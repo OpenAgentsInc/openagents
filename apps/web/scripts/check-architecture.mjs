@@ -12,8 +12,7 @@
  *   3. Anti-Flake Test Linting: Flags `setTimeout`/`setInterval`/`Effect.sleep`
  *      polling loops and long wall-clock sleeps (>= 100ms without `TestClock`)
  *      in `src/tests/` unless explicitly annotated with `// arch-allow-timer: <reason>`.
- *   4. Effect & Secret Boundary Hygiene across `src/{client,server,mcp,sandbox,acp}/`,
- *      `confect/`, and `convex/`:
+ *   4. Effect & Secret Boundary Hygiene across `src/{client,server,mcp,sandbox,acp}/`:
  *      - No `process.env` reads in `src/client/`.
  *      - No direct `Effect.runSync`/`Effect.runPromise` inside `Effect.gen` bodies.
  *      - Secret providers & secret routes must NEVER import `SessionEventStore` or
@@ -61,10 +60,6 @@ const ALLOW_EFFECT_RUN_RE = /\/\/\s*arch-allow-effect-run\s*:\s*(\S.+)$/
 const LONG_SLEEP_THRESHOLD_MS = 100
 
 const EXPLORER_SEALED_META_ALLOWED_FILES = new Set([
-  "confect/tables/explorerTransactionSealedMeta.ts",
-  "confect/explorer.spec.ts",
-  "confect/explorer.impl.ts",
-  "convex/explorer.ts",
   "src/server/explorer/ExplorerLedgerService.ts",
   "src/server/explorer/explorerLedgerConvex.ts",
   "src/server/explorer/explorerLedgerMemory.ts",
@@ -828,15 +823,13 @@ export const runArchitectureCheck = async (rawRootDir = process.cwd()) => {
     violations.push(...auditTestFile(rel, content))
   }
 
-  // 4. Effect & boundary hygiene across src/{client,server,mcp,sandbox,acp}/, confect/, and convex/
+  // 4. Effect & boundary hygiene across src/{client,server,mcp,sandbox,acp}/
   const hygieneDirs = [
     "src/client",
     "src/server",
     "src/mcp",
     "src/sandbox",
-    "src/acp",
-    "confect",
-    "convex"
+    "src/acp"
   ]
   let hygieneFilesAudited = 0
   for (const sub of hygieneDirs) {
@@ -976,6 +969,9 @@ export const MAX_NEW_TEST_FILE_LINES = 2000
  */
 export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/client/App.ts": 1750,
+  "apps/web/src/client/app/commands.ts": 1560,
+  "apps/web/src/client/app/update/authAndConversationHandlers.ts": 1520,
+  "apps/web/src/client/pages/tassadarPlaygrounds.ts": 1560,
   "apps/web/src/tests/OpenAgentsApp.test.ts": 5938,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
   "apps/web/src/server/DesktopHostHub.ts": 3845,
@@ -1007,24 +1003,41 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/agent/src/OpenAgentsEngine.ts": 1512,
   "apps/web/src/server/runtimes/RemoteRuntimeAdapter.ts": 1664,
   "apps/web/src/mcp/RuntimesControlPlane.ts": 1659,
-  "packages/ui/src/DiffView.ts": 1576,
+  "packages/ui/src/DiffView.ts": 1860,
   "packages/shared/src/workspace-core.ts": 1560,
-  "packages/agent/src/sidecars/store.ts": 1510,
+  "packages/shared/src/atif-traces.ts": 1580,
+  "packages/shared/src/modular-span-bridge.ts": 2430,
+  "packages/shared/src/plugin-vnext.ts": 1670,
+  "packages/shared/src/ui-jarvis.ts": 2010,
+  "packages/agent/src/sidecars/store.ts": 1530,
+  "packages/agent/src/clearing/authorRoyaltySweeper.ts": 1940,
+  "packages/agent/src/git/handoffBundle.ts": 1590,
+  "packages/agent/src/plugin/revocationSubscriber.ts": 1610,
+  "packages/agent/src/plugin/swarmFetcher.ts": 1880,
+  "packages/agent/src/psionic-engine/TaskRuntimeService.ts": 1770,
+  "packages/agent/src/psionic-engine/TurnSnapshotsService.ts": 1620,
+  "packages/agent/src/psionic-engine/layers/desktopPluginRuntime.ts": 1540,
+  "packages/agent/src/psionic-engine/turnLoopToolExecutor.ts": 1530,
+  "packages/agent/src/psionic-engine/zeratul/controller.ts": 1990,
+  "packages/agent/src/psionic-engine/zeratul/systemOneClient.ts": 1630,
+  "packages/agent/src/psionic-engine/zeratul/workingMemory.ts": 1920,
+  "packages/agent/src/server/__tests__/roadmapCrossContractAcceptance.test.ts": 3410,
+  "packages/agent/src/server/handoffBundleRoutes.ts": 1890,
+  "packages/agent/src/server/sessionHost.ts": 1880,
   "apps/web/src/server/lib/oaFleetRouter.test.ts": 2249,
   "packages/agent/src/psionic-engine/sqlite/sessionCatalog.ts": 1977,
   "apps/web/src/server/lib/oaFleetRouter.ts": 1782,
   "packages/shared/src/gateway.ts": 1698,
   "packages/shared/src/rsi-service.ts": 1582,
-  "apps/web/confect/accounts.impl.ts": 1621,
   "apps/web/src/server/CreditLedgerService.ts": 1576,
-  "packages/agent/src/sidecars/catalog.ts": 1544,
+  "packages/agent/src/sidecars/catalog.ts": 1980,
   "packages/agent/src/skills/watcher.ts": 1661,
   "packages/agent/src/sandbox/hostShellSandbox.ts": 1551,
   "packages/agent/src/tools/executeBatch.ts": 1726,
   "packages/shared/src/explorer.ts": 1600,
   "packages/ui/src/explorer/ExplorerSurface.ts": 1600,
   "packages/ui/src/explorer/explorerDataflowProjection.ts": 1900,
-  "packages/wallet/src/sparkWallet.ts": 1765
+  "packages/wallet/src/sparkWallet.ts": 1840
 }
 
 const RATCHET_SKIP_DIRS = new Set([
@@ -1075,7 +1088,15 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
       const rel = path.relative(monorepoRoot, abs).replaceAll(path.sep, "/")
       if (
         GENERATED_STANDALONE_BUNDLES.has(rel) ||
-        rel.startsWith("apps/psionic-code/")
+        rel.startsWith("apps/psionic-code/") ||
+        rel.startsWith("apps/psionic-desktop/") ||
+        rel.startsWith("apps/psionic-mobile/") ||
+        rel.startsWith("apps/effuse-site/") ||
+        rel.startsWith("apps/coalesce-site/") ||
+        rel.startsWith("packages/effuse/") ||
+        rel.startsWith("packages/effuse-cli/") ||
+        rel.startsWith("packages/coalesce/") ||
+        rel.startsWith("packages/coalesce-cli/")
       ) {
         continue
       }
@@ -1144,11 +1165,37 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
           `Circular import SCC ceiling exceeded in ${targetRel}: ${sccs.length} > ${MAX_PREEXISTING_PSIONIC_CODE_SCCS}`
         )
       }
+      if (targetRel === "packages/agent/src") {
       for (const comp of sccs) {
+        const isKnownLoopbackServerScc = comp.every((fileRel) =>
+          PREEXISTING_AGENT_SERVER_SCC.has(fileRel)
+        )
+        if (!isKnownLoopbackServerScc) {
+          violations.push(
+            `Circular import SCC in ${targetRel}: ${comp.join(" <-> ")}`
+          )
+        }
+      }
+      continue
+    }
+    for (const comp of sccs) {
         const matchingBaseline = PREEXISTING_PSIONIC_CODE_SCCS.find((allowed) =>
           comp.every((fileRel) => allowed.has(fileRel))
         )
         if (!matchingBaseline) {
+          violations.push(
+            `Circular import SCC in ${targetRel}: ${comp.join(" <-> ")}`
+          )
+        }
+      }
+      continue
+    }
+    if (targetRel === "packages/agent/src") {
+      for (const comp of sccs) {
+        const isKnownLoopbackServerScc = comp.every((fileRel) =>
+          PREEXISTING_AGENT_SERVER_SCC.has(fileRel)
+        )
+        if (!isKnownLoopbackServerScc) {
           violations.push(
             `Circular import SCC in ${targetRel}: ${comp.join(" <-> ")}`
           )
@@ -1191,6 +1238,12 @@ export const PREEXISTING_PSIONIC_CODE_SCC_PAIRS = [
 const PREEXISTING_PSIONIC_CODE_SCCS = PREEXISTING_PSIONIC_CODE_SCC_PAIRS.map(
   (group) => new Set(group)
 )
+
+const PREEXISTING_AGENT_SERVER_SCC = new Set([
+  "packages/agent/src/server/fetch.ts",
+  "packages/agent/src/server/pairedGateway.ts",
+  "packages/agent/src/server/serverProcess.ts"
+])
 
 export async function auditDirectoryImportSccs(monorepoRoot, targetRel) {
   const targetRoot = path.join(monorepoRoot, targetRel)

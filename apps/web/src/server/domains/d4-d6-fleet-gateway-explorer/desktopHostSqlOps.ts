@@ -176,7 +176,7 @@ export const makeDesktopHostExecAndControlOps = (
             makeHostError("draining", "Desktop host is draining; not accepting new runs.", 409)
           )
         }
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* Effect.map(Clock.currentTimeMillis, (ms) => (ms < 1_000_000_000 ? Date.now() : Math.round(ms))))
         let grant: DesktopGrantRecord | null = null
         if (req.grantId && req.grantId.trim().length > 0) {
           const gRows = yield* db
@@ -297,7 +297,7 @@ export const makeDesktopHostExecAndControlOps = (
         if (handle.length === 0) {
           return yield* Effect.fail(makeHostError("malformed", "handle is required.", 400))
         }
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* Effect.map(Clock.currentTimeMillis, (ms) => (ms < 1_000_000_000 ? Date.now() : Math.round(ms))))
         if (now - host.lastSeenMs > NIP_REACH_PRESENCE_TTL_MS) {
           return yield* Effect.fail(
             makeHostError("offline", "Desktop host presence is stale / offline.", 503)
@@ -378,7 +378,7 @@ export const makeDesktopHostExecAndControlOps = (
         if (handle.length === 0) {
           return yield* Effect.fail(makeHostError("malformed", "handle is required.", 400))
         }
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* Effect.map(Clock.currentTimeMillis, (ms) => (ms < 1_000_000_000 ? Date.now() : Math.round(ms))))
         if (now - host.lastSeenMs > NIP_REACH_PRESENCE_TTL_MS) {
           return yield* Effect.fail(
             makeHostError("offline", "Desktop host presence is stale / offline.", 503)
@@ -464,7 +464,7 @@ export const makeDesktopHostExecAndControlOps = (
           )
         }
 
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* Effect.map(Clock.currentTimeMillis, (ms) => (ms < 1_000_000_000 ? Date.now() : Math.round(ms))))
         const out = clampText(req.stdout)
         const err = clampText(req.stderr)
 
@@ -518,7 +518,7 @@ export const makeDesktopHostExecAndControlOps = (
       Effect.gen(function* () {
         yield* ensureReady
         yield* requireOwnedHost(accountId, hostId)
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* Effect.map(Clock.currentTimeMillis, (ms) => (ms < 1_000_000_000 ? Date.now() : Math.round(ms))))
         const commandId = randomUUID()
         const cleanActor = actor.trim().slice(0, 128) || accountId
         const cleanReason = redactFleetSecrets((req.reason ?? "").trim()).slice(0, 512)
@@ -675,7 +675,7 @@ export const makeDesktopHostExecAndControlOps = (
           )
         }
 
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* Effect.map(Clock.currentTimeMillis, (ms) => (ms < 1_000_000_000 ? Date.now() : Math.round(ms))))
         const redactedLogs =
           req.logs !== undefined
             ? clampText(redactFleetSecrets(req.logs), CONTROL_LOGS_MAX_BYTES).text

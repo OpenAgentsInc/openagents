@@ -41,7 +41,7 @@ export interface ResolvedEffuseEnvDeps extends EffuseDomainDeps {
 
 /**
  * Structural RPC client shape retained strictly for `@deprecated` `makeConvex` / `layerConvex`
- * test shims in unowned test suites, with `0` imports of `ConvexAdminClient.ts`.
+ * test shims in unowned test suites, with `0` legacy Convex admin client imports.
  */
 export interface LegacyRpcErrorLike {
   readonly status: number

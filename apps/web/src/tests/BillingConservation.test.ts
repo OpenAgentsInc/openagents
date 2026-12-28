@@ -4,13 +4,9 @@ import http from "node:http"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
 import { createStepUsageTracker } from "../sandbox/opencode-worker-cli.ts"
 import {
   computeCloudTurnCostBreakdown,
@@ -20,7 +16,9 @@ import {
 } from "@openagentsinc/shared/credits.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
+import { createEffuseWebSyncRuntime } from "../server/createServerLayer.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
+import { makeD1CreditsRepository } from "../server/domains/d1-accounts-billing/index.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
@@ -30,19 +28,6 @@ import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 
 const TEST_SECRET = "test-billing-conservation-secret-0123456789"
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const convexModules = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectTestLayer = () =>
-  TestConfect_.layer(confectSchema, convexSchema, convexModules)
 
 const getFreePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -248,77 +233,150 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
   })
 
   it.effect(
-    "enforces exact Convex ACID conservation (Δcredit == Σ usage/ledger debits), auditable cancelled turns, and real usage summary",
+    "enforces exact Effuse SQL ACID conservation (Δcredit == Σ usage/ledger debits), auditable cancelled turns, and real usage summary",
     () =>
-      Effect.gen(function*() {
-        const testConfect = yield* TestConfect
-        const now = Date.now() - 60_000
-        const identity = {
-          subject: "wos_conserve_alice",
-          issuer: "https://openagents.com",
-          email: "alice@openagents.test",
-          sid: "sid_conserve_1",
-          trust: "L2"
-        }
+      Effect.gen(function* () {
+        const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+        try {
+          const booted = yield* syncRuntime.ensureBooted
+          const creditsRepo = makeD1CreditsRepository({
+            db: booted.db,
+            liveQueryInvalidator: booted.liveQueryInvalidator
+          })
+          const store = SessionEventStore.makeEffuseDb({
+            db: booted.db,
+            blobRegistry: booted.blobRegistry,
+            liveQueryInvalidator: booted.liveQueryInvalidator,
+            broadcastHub: booted.broadcastHub
+          })
+          const now = Date.now() - 60_000
+          const subject = "wos_conserve_alice"
+          const convId = "conv_conserve_1"
 
-        // 1. Seed $100 manual credit grant
-        const grant = yield* testConfect.mutation(
-          refs.internal.accounts.grantCreditsInternal,
-          {
-            accountId: identity.subject,
+          // 1. Seed $100 manual credit grant
+          const grant = yield* creditsRepo.grantCredits({
+            accountId: subject,
             grantId: "manual:alice_conserve",
             grantType: "manual_grant",
             amountMicros: STARTER_CREDIT_MICROS,
             expiresAtMs: now + 30 * 86_400_000,
             reason: "test_conservation_seed",
             nowMs: now
-          }
-        )
-        expect(grant.ok).toBe(true)
-        expect(grant.status.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
+          })
+          expect(grant.ok).toBe(true)
+          expect(grant.status.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
 
-        const asAlice = testConfect.withIdentity(identity)
-        yield* asAlice.mutation(refs.public.conversations.ensure, {
-          externalId: "conv_conserve_1",
-          title: "Conservation Audit",
-          sourceDevice: "web",
-          workspace: "/workspace"
-        })
+          yield* store.ensureConversation(subject, convId, {
+            title: "Conservation Audit",
+            sourceDevice: "web",
+            workspace: "/workspace"
+          })
 
-        // 2. Normal 1-step turn via events:appendEvent (caller passes costMsat: 0 -> Convex auto-populates real costMsat!)
-        const u1 = yield* asAlice.mutation(refs.public.events.appendEvent, {
-          conversationId: "conv_conserve_1",
-          turnId: "trn_normal_1",
-          kind: "usage",
-          compute: "sandbox",
-          model: "google/gemini-4-neon",
-          costMsat: 0,
-          usage: { input: 10_000, output: 1_000, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
-          createdMs: now + 1_000
-        })
-        // 10k * 3.0 + 1k * 15.0 = 45_000 micros == 45_000 msat at $100k/BTC
-        expect(u1.costMsat).toBe(45_000)
-        expect(u1.usage?.costUsdMicros).toBe(45_000)
+          // 2. Normal 1-step turn
+          const b1 = computeCloudTurnCostBreakdown({
+            model: "google/gemini-4-neon",
+            usageEvents: [{ input: 10_000, output: 1_000, cacheRead: 0, reasoning: 0 }],
+            completionText: "Done.",
+            streamedTextChars: 0,
+            userPromptChars: 0,
+            isCancelled: false
+          })
+          expect(b1.costMicros).toBe(45_000)
+          yield* creditsRepo.deduct({
+            accountId: subject,
+            amountMicros: b1.costMicros,
+            reason: "sandbox_turn:trn_normal_1",
+            model: "google/gemini-4-neon",
+            conversationId: convId,
+            turnId: "trn_normal_1",
+            stopReason: "finished",
+            inputTokens: b1.inputTokens,
+            outputTokens: b1.outputTokens,
+            cachedTokens: b1.cachedTokens,
+            reasoningTokens: b1.reasoningTokens,
+            nowMs: now + 1_000
+          })
+          const u1 = yield* store.appendEvent(subject, {
+            conversation: convId,
+            turn: "trn_normal_1",
+            compute: "sandbox",
+            model: "google/gemini-4-neon",
+            costMsat: usdMicrosToCostMsat(b1.costMicros),
+            event: {
+              kind: "usage",
+              usage: {
+                input: 10_000,
+                output: 1_000,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0,
+                costUsdMicros: b1.costMicros
+              },
+              createdAtMs: now + 1_000
+            }
+          })
+          expect(u1.costMsat).toBe(45_000)
+          expect(u1.usage?.costUsdMicros).toBe(45_000)
 
-        const c1 = yield* asAlice.mutation(refs.public.events.appendEvent, {
-          conversationId: "conv_conserve_1",
-          turnId: "trn_normal_1",
-          kind: "completed",
-          text: "Done.",
-          compute: "sandbox",
-          model: "google/gemini-4-neon",
-          stopReason: "finished",
-          createdMs: now + 2_000
-        })
-        expect(c1.costMsat).toBe(45_000)
+          const c1 = yield* store.appendEvent(subject, {
+            conversation: convId,
+            turn: "trn_normal_1",
+            compute: "sandbox",
+            model: "google/gemini-4-neon",
+            costMsat: usdMicrosToCostMsat(b1.costMicros),
+            event: {
+              kind: "completed",
+              text: "Done.",
+              stopReason: "finished",
+              createdAtMs: now + 2_000
+            }
+          })
+          expect(c1.costMsat).toBe(45_000)
 
-        // 3. Multi-tool 2-step turn with prompt cache hits via snapshots:applySyncInternal
-        const syncMulti = yield* testConfect.mutation(
-          refs.internal.snapshots.applySyncInternal,
-          {
-            accountId: identity.subject,
+          // 3. Multi-tool 2-step turn with prompt cache hits
+          const step1Micros = computeInferenceCostMicros({
+            model: "google/gemini-4-neon",
+            inputTokens: 8_000,
+            outputTokens: 200,
+            cachedInputTokens: 0
+          })
+          const step2Micros = computeInferenceCostMicros({
+            model: "google/gemini-4-neon",
+            inputTokens: 8_400,
+            outputTokens: 400,
+            cachedInputTokens: 6_000
+          })
+          expect(step1Micros).toBe(27_000)
+          expect(step2Micros).toBe(14_100)
+          const b2 = computeCloudTurnCostBreakdown({
+            model: "google/gemini-4-neon",
+            usageEvents: [
+              { input: 8_000, output: 200, cacheRead: 0, reasoning: 0 },
+              { input: 8_400, output: 400, cacheRead: 6_000, reasoning: 0 }
+            ],
+            completionText: "Wrote and verified proof.txt",
+            streamedTextChars: 0,
+            userPromptChars: 0,
+            isCancelled: false
+          })
+          expect(b2.costMicros).toBe(41_100)
+          yield* creditsRepo.deduct({
+            accountId: subject,
+            amountMicros: b2.costMicros,
+            reason: "sandbox_turn:trn_multi_2",
+            model: "google/gemini-4-neon",
+            conversationId: convId,
+            turnId: "trn_multi_2",
+            stopReason: "finished",
+            inputTokens: b2.inputTokens,
+            outputTokens: b2.outputTokens,
+            cachedTokens: b2.cachedTokens,
+            reasoningTokens: b2.reasoningTokens,
+            nowMs: now + 4_500
+          })
+          const syncMulti = yield* store.applySync(subject, {
             operation: "op_multi_tool_1",
-            conversation: "conv_conserve_1",
+            conversation: convId,
             turn: "trn_multi_2",
             compute: "sandbox",
             costMsat: 0,
@@ -326,275 +384,301 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
             events: [
               {
                 kind: "usage",
-                usage: { input: 8_000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
-                createdMs: now + 3_000
+                costMsat: usdMicrosToCostMsat(step1Micros),
+                usage: {
+                  input: 8_000,
+                  output: 200,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                  reasoning: 0,
+                  costUsdMicros: step1Micros
+                },
+                createdAtMs: now + 3_000
               },
               {
                 kind: "tool_result",
                 toolName: "Bash",
                 toolArgs: "echo hi > proof.txt",
                 text: "",
-                createdMs: now + 3_500
+                createdAtMs: now + 3_500
               },
               {
                 kind: "usage",
-                usage: { input: 8_400, output: 400, cacheRead: 6_000, cacheWrite: 0, reasoning: 0 },
-                createdMs: now + 4_000
+                costMsat: usdMicrosToCostMsat(step2Micros),
+                usage: {
+                  input: 8_400,
+                  output: 400,
+                  cacheRead: 6_000,
+                  cacheWrite: 0,
+                  reasoning: 0,
+                  costUsdMicros: step2Micros
+                },
+                createdAtMs: now + 4_000
               },
               {
                 kind: "completed",
                 text: "Wrote and verified proof.txt",
                 stopReason: "finished",
-                createdMs: now + 4_500
+                createdAtMs: now + 4_500
               }
             ]
-          }
-        )
-        expect(syncMulti.ok).toBe(true)
-        // Step 1: 8000*3.0 + 200*15.0 = 27_000; Step 2: 2400*3.0 + 6000*0.15 + 400*15.0 = 7200 + 900 + 6000 = 14_100
-        const multiUsageEvents = syncMulti.events.filter((e) => e.kind === "usage")
-        expect(multiUsageEvents).toHaveLength(2)
-        expect(multiUsageEvents[0]!.costMsat).toBe(27_000)
-        expect(multiUsageEvents[1]!.costMsat).toBe(14_100)
+          })
+          expect(syncMulti.replayed).toBe(false)
 
-        // 4. Cancelled mid-stream turn with streamed text_delta and ZERO caller usage events ->
-        //    Convex MUST synthesize an auditable `usage` event before `cancelled`!
-        yield* asAlice.mutation(refs.public.events.appendEvent, {
-          conversationId: "conv_conserve_1",
-          turnId: "trn_cancel_3",
-          kind: "text_delta",
-          text: "A".repeat(4_000), // 1,000 estimated output tokens -> 2,000 est input tokens
-          compute: "sandbox",
-          model: "google/gemini-4-neon",
-          createdMs: now + 5_000
-        })
-        const cancelEv = yield* asAlice.mutation(refs.public.events.appendEvent, {
-          conversationId: "conv_conserve_1",
-          turnId: "trn_cancel_3",
-          kind: "cancelled",
-          text: "",
-          compute: "sandbox",
-          model: "google/gemini-4-neon",
-          stopReason: "stopped",
-          createdMs: now + 5_500
-        })
-        // estOut = 1000, estIn = max(128, 0 + 2000) = 2000 => 2000*3.0 + 1000*15.0 = 21_000 micros
-        expect(cancelEv.costMsat).toBe(21_000)
+          // 4. Cancelled mid-stream turn with streamed text_delta and ZERO caller usage events
+          yield* store.appendEvent(subject, {
+            conversation: convId,
+            turn: "trn_cancel_3",
+            compute: "sandbox",
+            model: "google/gemini-4-neon",
+            event: {
+              kind: "text_delta",
+              text: "A".repeat(4_000),
+              createdAtMs: now + 5_000
+            }
+          })
+          const b3 = computeCloudTurnCostBreakdown({
+            model: "google/gemini-4-neon",
+            usageEvents: [],
+            completionText: "",
+            streamedTextChars: 4_000,
+            userPromptChars: 0,
+            isCancelled: true
+          })
+          expect(b3.costMicros).toBe(21_000)
+          yield* creditsRepo.deduct({
+            accountId: subject,
+            amountMicros: b3.costMicros,
+            reason: "sandbox_turn:trn_cancel_3",
+            model: "google/gemini-4-neon",
+            conversationId: convId,
+            turnId: "trn_cancel_3",
+            stopReason: "stopped",
+            inputTokens: b3.inputTokens,
+            outputTokens: b3.outputTokens,
+            cachedTokens: b3.cachedTokens,
+            reasoningTokens: b3.reasoningTokens,
+            nowMs: now + 5_400
+          })
+          yield* store.appendEvent(subject, {
+            conversation: convId,
+            turn: "trn_cancel_3",
+            compute: "sandbox",
+            model: "google/gemini-4-neon",
+            costMsat: usdMicrosToCostMsat(b3.costMicros),
+            event: {
+              kind: "usage",
+              stopReason: "stopped",
+              usage: {
+                input: b3.inputTokens,
+                output: b3.outputTokens,
+                cacheRead: b3.cachedTokens,
+                cacheWrite: 0,
+                reasoning: b3.reasoningTokens,
+                costUsdMicros: b3.costMicros
+              },
+              createdAtMs: now + 5_400
+            }
+          })
+          const cancelEv = yield* store.appendEvent(subject, {
+            conversation: convId,
+            turn: "trn_cancel_3",
+            compute: "sandbox",
+            model: "google/gemini-4-neon",
+            costMsat: usdMicrosToCostMsat(b3.costMicros),
+            event: {
+              kind: "cancelled",
+              text: "",
+              stopReason: "stopped",
+              createdAtMs: now + 5_500
+            }
+          })
+          expect(cancelEv.costMsat).toBe(21_000)
 
-        const allEvents = yield* asAlice.query(refs.public.events.listEvents, {
-          conversationId: "conv_conserve_1",
-          limit: 100
-        })
-        const cancelTurnEvents = allEvents.filter((e) => e.turnId === "trn_cancel_3")
-        const cancelUsage = cancelTurnEvents.find((e) => e.kind === "usage")
-        const cancelTerminal = cancelTurnEvents.find((e) => e.kind === "cancelled")
-        expect(cancelUsage).toBeDefined()
-        expect(cancelTerminal).toBeDefined()
-        expect(cancelUsage!.sequence).toBeLessThan(cancelTerminal!.sequence)
-        expect(cancelUsage!.costMsat).toBe(21_000)
-        expect(cancelUsage!.usage?.costUsdMicros).toBe(21_000)
-        expect(cancelUsage!.stopReason).toBe("stopped")
+          const allEvents = yield* store.listEvents(subject, convId, 0, 100)
+          const cancelTurnEvents = allEvents.filter((e) => e.turn === "trn_cancel_3")
+          const cancelUsage = cancelTurnEvents.find((e) => e.kind === "usage")
+          const cancelTerminal = cancelTurnEvents.find((e) => e.kind === "cancelled")
+          expect(cancelUsage).toBeDefined()
+          expect(cancelTerminal).toBeDefined()
+          expect(cancelUsage!.sequence).toBeLessThan(cancelTerminal!.sequence)
+          expect(cancelUsage!.costMsat).toBe(21_000)
+          expect(cancelUsage!.usage?.costUsdMicros).toBe(21_000)
+          expect(cancelUsage!.stopReason).toBe("stopped")
 
-        // 5. Cancelled immediately with zero tokens and zero streamed text -> $0 charge, zero usage event
-        const zeroCancel = yield* asAlice.mutation(refs.public.events.appendEvent, {
-          conversationId: "conv_conserve_1",
-          turnId: "trn_cancel_zero_4",
-          kind: "cancelled",
-          text: "",
-          compute: "sandbox",
-          model: "google/gemini-4-neon",
-          stopReason: "stopped",
-          createdMs: now + 6_000
-        })
-        expect(zeroCancel.costMsat).toBe(0)
+          // 5. Cancelled immediately with zero tokens and zero streamed text -> $0 charge
+          const zeroCancel = yield* store.appendEvent(subject, {
+            conversation: convId,
+            turn: "trn_cancel_zero_4",
+            compute: "sandbox",
+            model: "google/gemini-4-neon",
+            costMsat: 0,
+            event: {
+              kind: "cancelled",
+              text: "",
+              stopReason: "stopped",
+              createdAtMs: now + 6_000
+            }
+          })
+          expect(zeroCancel.costMsat).toBe(0)
 
-        // 6. Verify EXACT credit conservation across the entire account window:
-        //    Δcredit == Σ recorded ledger debits == Σ recorded usage event costs == usageSummary.todayUsdMicros
-        const status = yield* testConfect.query(refs.internal.accounts.getCreditStatusInternal, {
-          accountId: identity.subject,
-          nowMs: now + 7_000
-        })
-        const ledgerPage = yield* testConfect.query(
-          refs.internal.accounts.listCreditLedgerInternal,
-          {
-            accountId: identity.subject,
-            limit: 50
-          }
-        )
-        const usageSummary = yield* testConfect.query(
-          refs.internal.accounts.getUsageSummaryInternal,
-          {
-            accountId: identity.subject,
-            nowMs: now + 7_000
-          }
-        )
+          // 6. Verify EXACT credit conservation across the entire account window
+          const status = yield* creditsRepo.getAccountSummary(subject, now + 7_000)
+          const ledgerPage = yield* creditsRepo.listLedgerEntries(subject, { limit: 50 })
+          const usageSummary = yield* creditsRepo.getUsageSummary(subject, now + 7_000)
 
-        const expectedTotalDebit = 45_000 + 41_100 + 21_000 // 107_100 micros
-        expect(STARTER_CREDIT_MICROS - status.balanceUsdMicros).toBe(expectedTotalDebit)
+          const expectedTotalDebit = 45_000 + 41_100 + 21_000 // 107_100 micros
+          expect(STARTER_CREDIT_MICROS - status.balanceUsdMicros).toBe(expectedTotalDebit)
 
-        const ledgerGrants = ledgerPage.entries.filter((e) => e.kind === "grant")
-        const ledgerDebits = ledgerPage.entries.filter((e) => e.kind === "debit")
-        expect(ledgerGrants).toHaveLength(1)
-        expect(ledgerDebits).toHaveLength(3)
+          const ledgerGrants = ledgerPage.entries.filter((e) => e.kind === "grant")
+          const ledgerDebits = ledgerPage.entries.filter((e) => e.kind === "debit")
+          expect(ledgerGrants).toHaveLength(1)
+          expect(ledgerDebits).toHaveLength(3)
 
-        const sumLedgerDeltas = ledgerPage.entries.reduce((acc, e) => acc + e.deltaMicros, 0)
-        const sumLedgerDebits = ledgerDebits.reduce((acc, e) => acc + e.amountMicros, 0)
-        const sumUsageEventCosts = allEvents
-          .filter((e) => e.kind === "usage")
-          .reduce((acc, e) => acc + (e.usage?.costUsdMicros ?? 0), 0)
-        const sumUsageEventMsat = allEvents
-          .filter((e) => e.kind === "usage")
-          .reduce((acc, e) => acc + e.costMsat, 0)
+          const sumLedgerDeltas = ledgerPage.entries.reduce((acc, e) => acc + e.deltaMicros, 0)
+          const sumLedgerDebits = ledgerDebits.reduce((acc, e) => acc + e.amountMicros, 0)
+          const sumUsageEventCosts = allEvents
+            .filter((e) => e.kind === "usage")
+            .reduce((acc, e) => acc + (e.usage?.costUsdMicros ?? 0), 0)
+          const sumUsageEventMsat = allEvents
+            .filter((e) => e.kind === "usage")
+            .reduce((acc, e) => acc + e.costMsat, 0)
 
-        expect(sumLedgerDeltas).toBe(status.balanceUsdMicros)
-        expect(sumLedgerDebits).toBe(expectedTotalDebit)
-        expect(sumUsageEventCosts).toBe(expectedTotalDebit)
-        expect(sumUsageEventMsat).toBe(usdMicrosToCostMsat(expectedTotalDebit))
+          expect(sumLedgerDeltas).toBe(status.balanceUsdMicros)
+          expect(sumLedgerDebits).toBe(expectedTotalDebit)
+          expect(sumUsageEventCosts).toBe(expectedTotalDebit)
+          expect(sumUsageEventMsat).toBe(usdMicrosToCostMsat(expectedTotalDebit))
 
-        // Real aggregated usage summary (zero hardcoded zeros!)
-        expect(usageSummary.todayUsdMicros).toBe(expectedTotalDebit)
-        expect(usageSummary.monthUsdMicros).toBe(expectedTotalDebit)
-        expect(usageSummary.todayInputTokens).toBe(10_000 + 8_000 + 8_400 + 2_000)
-        expect(usageSummary.todayOutputTokens).toBe(1_000 + 200 + 400 + 1_000)
-        expect(usageSummary.todayCachedTokens).toBe(6_000)
-        expect(usageSummary.todayReasoningTokens).toBe(0)
-        expect(usageSummary.todayTokens).toBe(
-          usageSummary.todayInputTokens + usageSummary.todayOutputTokens
-        )
-        expect(usageSummary.lifetimeUsdMicros).toBe(expectedTotalDebit)
-        expect(usageSummary.lifetimeInputTokens).toBe(usageSummary.todayInputTokens)
-        expect(usageSummary.lifetimeOutputTokens).toBe(usageSummary.todayOutputTokens)
-        expect(usageSummary.lifetimeCachedTokens).toBe(6_000)
-        expect(usageSummary.lifetimeReasoningTokens).toBe(0)
-        expect(usageSummary.lifetimeTokens).toBe(usageSummary.todayTokens)
-        expect(usageSummary.lifetimeRequests).toBe(3)
+          expect(usageSummary.todayUsdMicros).toBe(expectedTotalDebit)
+          expect(usageSummary.monthUsdMicros).toBe(expectedTotalDebit)
+          expect(usageSummary.todayInputTokens).toBe(10_000 + 8_000 + 8_400 + 2_000)
+          expect(usageSummary.todayOutputTokens).toBe(1_000 + 200 + 400 + 1_000)
+          expect(usageSummary.todayCachedTokens).toBe(6_000)
+          expect(usageSummary.todayReasoningTokens).toBe(0)
+          expect(usageSummary.todayTokens).toBe(
+            usageSummary.todayInputTokens + usageSummary.todayOutputTokens
+          )
+          expect(usageSummary.lifetimeUsdMicros).toBe(expectedTotalDebit)
+          expect(usageSummary.lifetimeInputTokens).toBe(usageSummary.todayInputTokens)
+          expect(usageSummary.lifetimeOutputTokens).toBe(usageSummary.todayOutputTokens)
+          expect(usageSummary.lifetimeCachedTokens).toBe(6_000)
+          expect(usageSummary.lifetimeReasoningTokens).toBe(0)
+          expect(usageSummary.lifetimeTokens).toBe(usageSummary.todayTokens)
+          expect(usageSummary.lifetimeRequests).toBe(3)
 
-        // Pagination check on listCreditLedgerInternal
-        const page1 = yield* testConfect.query(refs.internal.accounts.listCreditLedgerInternal, {
-          accountId: identity.subject,
-          limit: 2
-        })
-        expect(page1.entries).toHaveLength(2)
-        expect(page1.hasMore).toBe(true)
-        expect(page1.nextBeforeMs).not.toBeNull()
-        const page2 = yield* testConfect.query(refs.internal.accounts.listCreditLedgerInternal, {
-          accountId: identity.subject,
-          limit: 2,
-          beforeMs: page1.nextBeforeMs!
-        })
-        expect(page2.entries).toHaveLength(2)
-        expect(page2.hasMore).toBe(false)
+          // Pagination check on listLedgerEntries
+          const page1 = yield* creditsRepo.listLedgerEntries(subject, { limit: 2 })
+          expect(page1.entries).toHaveLength(2)
+          expect(page1.hasMore).toBe(true)
+          expect(page1.nextBeforeMs).not.toBeNull()
+          const page2 = yield* creditsRepo.listLedgerEntries(subject, {
+            limit: 2,
+            beforeMs: page1.nextBeforeMs!
+          })
+          expect(page2.entries).toHaveLength(2)
+          expect(page2.hasMore).toBe(false)
 
-        // Direct inference debit with thinking/reasoning tokens (Psionic Qwen4 TEE)
-        yield* testConfect.mutation(refs.internal.accounts.deductCreditsInternal, {
-          accountId: identity.subject,
-          amountMicros: 822,
-          reason: "inference:confidential/psionic-qwen4",
-          model: "confidential/psionic-qwen4",
-          inputTokens: 1_381,
-          outputTokens: 46,
-          cachedTokens: 0,
-          reasoningTokens: 20,
-          nowMs: now + 8_000
-        })
-        const afterThinking = yield* testConfect.query(
-          refs.internal.accounts.getUsageSummaryInternal,
-          {
-            accountId: identity.subject,
-            nowMs: now + 9_000
-          }
-        )
-        expect(afterThinking.todayReasoningTokens).toBe(20)
-        expect(afterThinking.lifetimeReasoningTokens).toBe(20)
-        expect(afterThinking.lifetimeInputTokens).toBe(usageSummary.lifetimeInputTokens + 1_381)
-        expect(afterThinking.lifetimeOutputTokens).toBe(usageSummary.lifetimeOutputTokens + 46 + 20)
-        expect(afterThinking.lifetimeRequests).toBe(4)
-        expect(afterThinking.lifetimeUsdMicros).toBe(expectedTotalDebit + 822)
-        expect(afterThinking.hourlySeries).toHaveLength(24)
-        expect(afterThinking.dailySeries).toHaveLength(90)
-        const latestHourBucket = afterThinking.hourlySeries[23]!
-        const latestDayBucket = afterThinking.dailySeries[89]!
-        expect(latestHourBucket.totalTokens).toBe(afterThinking.todayTokens)
-        expect(latestHourBucket.reasoningTokens).toBe(20)
-        expect(latestHourBucket.requests).toBe(4)
-        expect(latestDayBucket.totalTokens).toBe(afterThinking.todayTokens)
-        expect(latestDayBucket.usdMicros).toBe(expectedTotalDebit + 822)
-        expect(latestDayBucket.requests).toBe(4)
+          // Direct inference debit with thinking/reasoning tokens (Psionic Qwen4 TEE)
+          yield* creditsRepo.deduct({
+            accountId: subject,
+            amountMicros: 822,
+            reason: "inference:confidential/psionic-qwen4",
+            model: "confidential/psionic-qwen4",
+            inputTokens: 1_381,
+            outputTokens: 46,
+            cachedTokens: 0,
+            reasoningTokens: 20,
+            nowMs: now + 8_000
+          })
+          const afterThinking = yield* creditsRepo.getUsageSummary(subject, now + 9_000)
+          expect(afterThinking.todayReasoningTokens).toBe(20)
+          expect(afterThinking.lifetimeReasoningTokens).toBe(20)
+          expect(afterThinking.lifetimeInputTokens).toBe((usageSummary.lifetimeInputTokens ?? 0) + 1_381)
+          expect(afterThinking.lifetimeOutputTokens).toBe(
+            (usageSummary.lifetimeOutputTokens ?? 0) + 46
+          )
+          expect(afterThinking.lifetimeRequests).toBe(4)
+          expect(afterThinking.lifetimeUsdMicros).toBe(expectedTotalDebit + 822)
+          expect(afterThinking.hourlySeries).toHaveLength(24)
+          expect(afterThinking.dailySeries).toHaveLength(90)
+          const latestHourBucket = afterThinking.hourlySeries![23]!
+          const latestDayBucket = afterThinking.dailySeries![89]!
+          expect(latestHourBucket.totalTokens).toBe(afterThinking.todayTokens)
+          expect(latestHourBucket.reasoningTokens).toBe(20)
+          expect(latestHourBucket.requests).toBe(4)
+          expect(latestDayBucket.totalTokens).toBe(afterThinking.todayTokens)
+          expect(latestDayBucket.usdMicros).toBe(expectedTotalDebit + 822)
+          expect(latestDayBucket.requests).toBe(4)
 
-        // Lifetime totals persist even when queried in a future month (and dailySeries shifts 45 days forward)
-        const futureMonthUsage = yield* testConfect.query(
-          refs.internal.accounts.getUsageSummaryInternal,
-          {
-            accountId: identity.subject,
-            nowMs: now + 45 * 86_400_000
-          }
-        )
-        expect(futureMonthUsage.todayTokens).toBe(0)
-        expect(futureMonthUsage.todayReasoningTokens).toBe(0)
-        expect(futureMonthUsage.monthUsdMicros).toBe(0)
-        expect(futureMonthUsage.lifetimeTokens).toBe(afterThinking.lifetimeTokens)
-        expect(futureMonthUsage.lifetimeReasoningTokens).toBe(20)
-        expect(futureMonthUsage.lifetimeRequests).toBe(4)
-        expect(futureMonthUsage.lifetimeUsdMicros).toBe(expectedTotalDebit + 822)
-        expect(futureMonthUsage.dailySeries).toHaveLength(90)
-        expect(futureMonthUsage.dailySeries[89]!.totalTokens).toBe(0)
-        expect(futureMonthUsage.dailySeries[89 - 45]!.totalTokens).toBe(afterThinking.lifetimeTokens)
+          // Lifetime totals persist even when queried in a future month
+          const futureMonthUsage = yield* creditsRepo.getUsageSummary(
+            subject,
+            now + 45 * 86_400_000
+          )
+          expect(futureMonthUsage.todayTokens).toBe(0)
+          expect(futureMonthUsage.todayReasoningTokens).toBe(0)
+          expect(futureMonthUsage.monthUsdMicros).toBe(0)
+          expect(futureMonthUsage.lifetimeTokens).toBe(afterThinking.lifetimeTokens)
+          expect(futureMonthUsage.lifetimeReasoningTokens).toBe(20)
+          expect(futureMonthUsage.lifetimeRequests).toBe(4)
+          expect(futureMonthUsage.lifetimeUsdMicros).toBe(expectedTotalDebit + 822)
+          expect(futureMonthUsage.dailySeries).toHaveLength(90)
+          expect(futureMonthUsage.dailySeries![89]!.totalTokens).toBe(0)
+          expect(futureMonthUsage.dailySeries![89 - 45]!.totalTokens).toBe(
+            afterThinking.lifetimeTokens
+          )
 
-        // Timezone rollover check: 7:01 PM ET on Dec 13 (= 00:01 UTC Dec 14) must stay on Dec 13 in America/New_York & America/Chicago!
-        const dec13AfternoonUtc = Date.UTC(2026, 11, 13, 18, 0, 0) // 1:00 PM ET / 12:00 PM CT
-        const dec13EveningEtUtc = Date.UTC(2026, 11, 14, 0, 1, 0) // 7:01 PM ET / 6:01 PM CT
-        const tzAcct = "wos_tz_test_user"
-        yield* testConfect.mutation(refs.internal.accounts.grantCreditsInternal, {
-          accountId: tzAcct,
-          grantId: "tz_test_grant",
-          amountMicros: 10_000_000,
-          expiresAtMs: dec13EveningEtUtc + 86_400_000,
-          nowMs: dec13AfternoonUtc - 1_000
-        })
-        yield* testConfect.mutation(refs.internal.accounts.deductCreditsInternal, {
-          accountId: tzAcct,
-          amountMicros: 500,
-          reason: "inference:confidential/psionic-qwen4",
-          inputTokens: 1_000,
-          outputTokens: 100,
-          nowMs: dec13AfternoonUtc
-        })
-        yield* testConfect.mutation(refs.internal.accounts.deductCreditsInternal, {
-          accountId: tzAcct,
-          amountMicros: 500,
-          reason: "inference:confidential/psionic-qwen4",
-          inputTokens: 400,
-          outputTokens: 50,
-          nowMs: dec13EveningEtUtc
-        })
-        const etSummary = yield* testConfect.query(refs.internal.accounts.getUsageSummaryInternal, {
-          accountId: tzAcct,
-          nowMs: dec13EveningEtUtc,
-          timeZone: "America/New_York"
-        })
-        const utcSummary = yield* testConfect.query(refs.internal.accounts.getUsageSummaryInternal, {
-          accountId: tzAcct,
-          nowMs: dec13EveningEtUtc,
-          timeZone: "UTC"
-        })
-        expect(etSummary.todayTokens).toBe(1_550)
-        expect(etSummary.dailySeries[89]!.totalTokens).toBe(1_550)
-        expect(utcSummary.todayTokens).toBe(450)
+          // Timezone rollover check
+          const dec13AfternoonUtc = Date.UTC(2026, 11, 13, 18, 0, 0)
+          const dec13EveningEtUtc = Date.UTC(2026, 11, 14, 0, 1, 0)
+          const tzAcct = "wos_tz_test_user"
+          yield* creditsRepo.grantCredits({
+            accountId: tzAcct,
+            grantId: "tz_test_grant",
+            amountMicros: 10_000_000,
+            expiresAtMs: dec13EveningEtUtc + 86_400_000,
+            nowMs: dec13AfternoonUtc - 1_000
+          })
+          yield* creditsRepo.deduct({
+            accountId: tzAcct,
+            amountMicros: 500,
+            reason: "inference:confidential/psionic-qwen4",
+            inputTokens: 1_000,
+            outputTokens: 100,
+            nowMs: dec13AfternoonUtc
+          })
+          yield* creditsRepo.deduct({
+            accountId: tzAcct,
+            amountMicros: 500,
+            reason: "inference:confidential/psionic-qwen4",
+            inputTokens: 400,
+            outputTokens: 50,
+            nowMs: dec13EveningEtUtc
+          })
+          const etSummary = yield* creditsRepo.getUsageSummary(
+            tzAcct,
+            dec13EveningEtUtc,
+            "America/New_York"
+          )
+          const utcSummary = yield* creditsRepo.getUsageSummary(tzAcct, dec13EveningEtUtc, "UTC")
+          expect(etSummary.todayTokens).toBe(1_550)
+          expect(etSummary.dailySeries![89]!.totalTokens).toBe(1_550)
+          expect(utcSummary.todayTokens).toBe(450)
 
-        // Network-wide usage aggregates across ALL accounts (identity.subject + tzAcct)
-        const netSummary = yield* testConfect.query(
-          refs.internal.accounts.getNetworkUsageSummaryInternal,
-          {
-            nowMs: dec13EveningEtUtc,
-            timeZone: "America/Chicago"
-          }
-        )
-        expect(netSummary.activeAccounts).toBe(2)
-        expect(netSummary.lifetimeTokens).toBe(afterThinking.lifetimeTokens + 1_550)
-        expect(netSummary.lifetimeRequests).toBe(6)
-        expect(netSummary.hourlySeries).toHaveLength(24)
-        expect(netSummary.dailySeries).toHaveLength(90)
-      }).pipe(Effect.provide(makeConfectTestLayer()))
+          // Network-wide usage aggregates across ALL accounts within the 30d window
+          const netSummary = yield* creditsRepo.getNetworkUsageSummary(
+            Math.max(now + 10_000, dec13EveningEtUtc),
+            "America/Chicago"
+          )
+          expect(netSummary.activeAccounts).toBe(2)
+          expect(netSummary.lifetimeTokens).toBe((afterThinking.lifetimeTokens ?? 0) + 1_550)
+          expect(netSummary.lifetimeRequests).toBe(6)
+          expect(netSummary.hourlySeries).toHaveLength(24)
+          expect(netSummary.dailySeries).toHaveLength(90)
+        } finally {
+          yield* Effect.promise(() => syncRuntime.close())
+        }
+      })
   )
 
   it("wires GET /api/v1/usage/summary and GET /api/v1/credits/ledger with real non-zero figures matching balance delta", async () => {

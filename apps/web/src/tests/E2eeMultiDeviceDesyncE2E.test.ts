@@ -1,5 +1,4 @@
 import { generateKeyPairSync } from "node:crypto";
-import { Ref } from "@confect/core";
 import {
   deriveConversationDek,
   generateDeviceKeyPair,
@@ -13,14 +12,10 @@ import {
 } from "@openagentsinc/shared/e2ee-v3.ts";
 import { createNodeOa3eCryptoProvider } from "@openagentsinc/shared/node/e2ee-v3-node.ts";
 import type { OutboxDeliveryOutcome } from "@openagentsinc/shared/offline-outbox-core.ts";
-import { convexTest } from "convex-test";
-import type { UserIdentity } from "convex/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import convexSchema from "../../confect/_generated/convexSchema";
-import refs from "../../confect/_generated/refs";
 import {
   E2eeDeviceManager,
   encodeEncryptedTurnPayload,
@@ -30,17 +25,19 @@ import {
   type E2eeKeyBundleDoc,
   type E2eeRpcTransport,
 } from "../client/services/E2eeDeviceManager.ts";
+import {
+  createEffuseWebSyncRuntime,
+  dispatchEffuseSyncRpc,
+  SyncRpcHttpError,
+} from "../server/createServerLayer.ts";
+import {
+  decodeRowFromSql,
+  deviceKeyBundlesTable,
+  devicesTable,
+  turnEventsTable,
+} from "../server/db/index.ts";
 
-const confectModules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*",
-  ]),
-  "../../convex/_generated/api.js": async () => ({}),
-};
-
-const aliceIdentity: Partial<UserIdentity> = {
+const aliceIdentity = {
   subject: "acct_wave_e4_alice",
   issuer: "https://openagents.com",
   email: "alice-wave-e4@openagents.com",
@@ -89,49 +86,57 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const makeHarness = () => {
-  const t = convexTest(convexSchema, confectModules);
+const makeHarness = async () => {
+  const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } });
+  const booted = await Effect.runPromise(syncRuntime.ensureBooted);
 
-  const wrap = (tc: ReturnType<typeof t.withIdentity> | typeof t) => ({
-    query: <Q extends Ref.AnyQuery>(ref: Q, ...args: Ref.OptionalArgs<Q>) =>
-      Ref.runWithCodec(
-        ref,
-        (args[0] ?? {}) as Ref.Args<Q>,
-        (fnRef, encodedArgs) =>
-          (tc.query as (fn: unknown, a: unknown) => Promise<unknown>)(
-            fnRef,
-            encodedArgs,
-          ),
-      ),
-    mutation: <M extends Ref.AnyMutation>(
-      ref: M,
-      ...args: Ref.OptionalArgs<M>
-    ) =>
-      Ref.runWithCodec(
-        ref,
-        (args[0] ?? {}) as Ref.Args<M>,
-        (fnRef, encodedArgs) =>
-          (tc.mutation as (fn: unknown, a: unknown) => Promise<unknown>)(
-            fnRef,
-            encodedArgs,
-          ),
-      ),
-    finishAllScheduledFunctions: (advanceTimers: () => void) =>
-      t.finishAllScheduledFunctions(advanceTimers),
-  });
+  const makeClient = (subject: string) => {
+    const actor = {
+      id: subject,
+      accountId: subject,
+      email: aliceIdentity.email,
+      sessionId: aliceIdentity.sid,
+      isInternalAdmin: false,
+      authMethod: "session_cookie" as const,
+    };
+    return {
+      query: <T = unknown>(path: string, args: Record<string, unknown> = {}) =>
+        dispatchEffuseSyncRpc({
+          kind: "query",
+          path,
+          args,
+          actor,
+          booted,
+          requestOrigin: "http://localhost",
+        }) as Effect.Effect<T, SyncRpcHttpError>,
+      mutation: <T = unknown>(path: string, args: Record<string, unknown> = {}) =>
+        dispatchEffuseSyncRpc({
+          kind: "mutate",
+          path,
+          args,
+          actor,
+          booted,
+          requestOrigin: "http://localhost",
+        }) as Effect.Effect<T, SyncRpcHttpError>,
+    };
+  };
 
   return {
-    ...wrap(t),
-    withIdentity: (id: Partial<UserIdentity>) => wrap(t.withIdentity(id)),
-    raw: t,
+    booted,
+    withIdentity: (id: { readonly subject?: string | undefined }) =>
+      makeClient(id.subject ?? aliceIdentity.subject),
+    close: () => syncRuntime.close(),
   };
 };
 
-type Harness = ReturnType<typeof makeHarness>;
+type Harness = Awaited<ReturnType<typeof makeHarness>>;
 type ScopedClient = ReturnType<Harness["withIdentity"]>;
 
 const extractTaggedError = (cause: Cause.Cause<unknown>): Record<string, unknown> | null => {
   const squashed = Cause.squash(cause);
+  if (squashed instanceof SyncRpcHttpError && typeof squashed.errorData === "object" && squashed.errorData !== null) {
+    return squashed.errorData as Record<string, unknown>;
+  }
   if (typeof squashed === "object" && squashed !== null) {
     return squashed as Record<string, unknown>;
   }
@@ -139,8 +144,8 @@ const extractTaggedError = (cause: Cause.Cause<unknown>): Record<string, unknown
 };
 
 /**
- * Bridges real `E2eeDeviceManager` RPC calls directly onto the live Confect
- * `e2eeDevices` and `sync` public mutations/queries inside `convex-test`.
+ * Bridges real `E2eeDeviceManager` RPC calls directly onto the live Effuse
+ * `e2eeDevices:*` and `sync:applySync` public mutations/queries.
  */
 const makeConvexE2eeRpc = (
   client: ScopedClient,
@@ -151,17 +156,17 @@ const makeConvexE2eeRpc = (
 ): E2eeRpcTransport => ({
   registerE2eeDevice: async (args) =>
     (await Effect.runPromise(
-      client.mutation(refs.public.e2eeDevices.registerE2eeDevice, args),
+      client.mutation("e2eeDevices:registerE2eeDevice", args as unknown as Record<string, unknown>),
     )) as unknown as E2eeDeviceDoc,
 
   approveE2eeDevice: async (args) =>
     (await Effect.runPromise(
-      client.mutation(refs.public.e2eeDevices.approveE2eeDevice, args),
+      client.mutation("e2eeDevices:approveE2eeDevice", args as unknown as Record<string, unknown>),
     )) as unknown as E2eeDeviceDoc,
 
   revokeE2eeDevice: async (args) =>
     (await Effect.runPromise(
-      client.mutation(refs.public.e2eeDevices.revokeE2eeDevice, args),
+      client.mutation("e2eeDevices:revokeE2eeDevice", args as unknown as Record<string, unknown>),
     )) as unknown as {
       readonly device: E2eeDeviceDoc;
       readonly epoch: E2eeEpochDoc;
@@ -171,22 +176,22 @@ const makeConvexE2eeRpc = (
 
   listE2eeDevices: async (args) =>
     (await Effect.runPromise(
-      client.query(refs.public.e2eeDevices.listE2eeDevices, args ?? {}),
+      client.query("e2eeDevices:listE2eeDevices", (args ?? {}) as Record<string, unknown>),
     )) as unknown as ReadonlyArray<E2eeDeviceDoc>,
 
   getEpochChain: async (args) =>
     (await Effect.runPromise(
-      client.query(refs.public.e2eeDevices.getEpochChain, args ?? {}),
+      client.query("e2eeDevices:getEpochChain", (args ?? {}) as Record<string, unknown>),
     )) as unknown as ReadonlyArray<E2eeEpochDoc>,
 
   getDeviceKeyBundle: async (args) =>
     (await Effect.runPromise(
-      client.query(refs.public.e2eeDevices.getDeviceKeyBundle, args),
+      client.query("e2eeDevices:getDeviceKeyBundle", args as unknown as Record<string, unknown>),
     )) as unknown as E2eeKeyBundleDoc | null,
 
   uploadDeviceKeyBundle: async (args) =>
     (await Effect.runPromise(
-      client.mutation(refs.public.e2eeDevices.uploadDeviceKeyBundle, args),
+      client.mutation("e2eeDevices:uploadDeviceKeyBundle", args as unknown as Record<string, unknown>),
     )) as unknown as E2eeKeyBundleDoc,
 
   applyEncryptedSync: async (args: E2eeApplySyncInput): Promise<OutboxDeliveryOutcome> => {
@@ -200,7 +205,12 @@ const makeConvexE2eeRpc = (
     }
 
     const exit = await Effect.runPromise(
-      Effect.exit(client.mutation(refs.public.sync.applySync, args)),
+      Effect.exit(
+        client.mutation<{ readonly replayed: boolean }>(
+          "sync:applySync",
+          args as unknown as Record<string, unknown>,
+        ),
+      ),
     );
     if (Exit.isSuccess(exit)) {
       const ok: OutboxDeliveryOutcome = { kind: "ok", replayed: exit.value.replayed };
@@ -248,7 +258,17 @@ const pullAndDecryptConversation = async (
   conversationId: string,
 ): Promise<ReadonlyArray<DecryptedTurnView>> => {
   const rows = await Effect.runPromise(
-    client.query(refs.public.events.listEvents, { conversationId, limit: 200 }),
+    client.query<
+      ReadonlyArray<{
+        readonly sequence: number;
+        readonly conversationId: string;
+        readonly turnId: string;
+        readonly keyEpoch?: number;
+        readonly deviceId?: string;
+        readonly deviceOpSeq?: number;
+        readonly ciphertextEnvelope?: string;
+      }>
+    >("events:listEvents", { conversationId, limit: 200 }),
   );
   const out: Array<DecryptedTurnView> = [];
   for (const ev of rows) {
@@ -276,7 +296,7 @@ const pullAndDecryptConversation = async (
 
 describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
   it("completes the full 6-step Desktop A + Web B + iOS C E2EE drill with Passkey PRF, 6-digit SAS, Epoch 1->2 revocation, automatic EPOCH_STALE catchup, opaque wake push, and 45-day replay dedup", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
     configureOpaquePushEnv();
 
     const capturedPush: Array<CapturedPushRequest> = [];
@@ -294,7 +314,9 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     }) as typeof globalThis.fetch;
 
     const provider = createNodeOa3eCryptoProvider();
-    const h = makeHarness();
+    const h = await makeHarness();
+    const q = h.booted.db.quoteIdent;
+    try {
     const alice = h.withIdentity(aliceIdentity);
     const accountId = aliceIdentity.subject!;
     const conversationId = "conv_e4_3device_drill";
@@ -397,18 +419,20 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     expect(viewC1).toEqual(viewA1);
     expect(viewA1.map((v) => v.text)).toEqual(step1Sentinels);
 
-    // Raw Convex DB inspection: ZERO plaintext substrings anywhere in stored tables!
-    const rawDumpStep1 = await h.raw.run(async (ctx) => {
-      const [convs, turns, events, ops, epochs, bundles] = await Promise.all([
-        ctx.db.query("conversations").collect(),
-        ctx.db.query("turns").collect(),
-        ctx.db.query("turnEvents").collect(),
-        ctx.db.query("syncOperations").collect(),
-        ctx.db.query("accountKeyEpochs").collect(),
-        ctx.db.query("deviceKeyBundles").collect(),
-      ]);
-      return JSON.stringify({ convs, turns, events, ops, epochs, bundles });
-    });
+    // Raw Effuse SQL DB inspection: ZERO plaintext substrings anywhere in stored tables!
+    const rawDumpStep1 = await Effect.runPromise(
+      Effect.gen(function* () {
+        const [convs, turns, events, ops, epochs, bundles] = yield* Effect.all([
+          h.booted.db.query(`SELECT * FROM ${q("conversations")}`),
+          h.booted.db.query(`SELECT * FROM ${q("turns")}`),
+          h.booted.db.query(`SELECT * FROM ${q("turn_events")}`),
+          h.booted.db.query(`SELECT * FROM ${q("sync_operations")}`),
+          h.booted.db.query(`SELECT * FROM ${q("account_key_epochs")}`),
+          h.booted.db.query(`SELECT * FROM ${q("device_key_bundles")}`),
+        ]);
+        return JSON.stringify({ convs, turns, events, ops, epochs, bundles });
+      }),
+    );
     for (const s of step1Sentinels) {
       expect(rawDumpStep1).not.toContain(s);
     }
@@ -498,24 +522,24 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     expect(desktopA.getCurrentEpoch()).toBe(2);
 
     // Confirm permanent tombstone in DB & zero bundle for Web B at Epoch 2
-    const webBDeviceRow = await h.raw.run(async (ctx) =>
-      ctx.db
-        .query("devices")
-        .withIndex("by_account_device", (q) =>
-          q.eq("accountId", accountId).eq("deviceId", "dev_web_b"),
+    const webBDeviceRow = await Effect.runPromise(
+      h.booted.db
+        .query<Record<string, unknown>>(
+          `SELECT * FROM ${q("devices")} WHERE ${q("account_id")} = ? AND ${q("device_id")} = ? LIMIT 1`,
+          [accountId, "dev_web_b"],
         )
-        .first(),
+        .pipe(Effect.map((rs) => (rs[0] ? (decodeRowFromSql(devicesTable, rs[0]) as unknown as E2eeDeviceDoc) : null))),
     );
     expect(webBDeviceRow?.status).toBe("revoked");
     expect(typeof webBDeviceRow?.revokedAtMs).toBe("number");
 
-    const epoch2Bundles = await h.raw.run(async (ctx) =>
-      ctx.db
-        .query("deviceKeyBundles")
-        .withIndex("by_account_epoch_target", (q) =>
-          q.eq("accountId", accountId).eq("epoch", 2),
+    const epoch2Bundles = await Effect.runPromise(
+      h.booted.db
+        .query<Record<string, unknown>>(
+          `SELECT * FROM ${q("device_key_bundles")} WHERE ${q("account_id")} = ? AND ${q("epoch")} = ?`,
+          [accountId, 2],
         )
-        .collect(),
+        .pipe(Effect.map((rs) => rs.map((r) => decodeRowFromSql(deviceKeyBundlesTable, r) as unknown as E2eeKeyBundleDoc))),
     );
     expect(epoch2Bundles.map((b) => b.targetId).sort()).toEqual([
       "dev:dev_desktop_a",
@@ -567,9 +591,7 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     });
     expect(epoch2Flush.flushed).toBe(1);
 
-    await h.finishAllScheduledFunctions(() => {
-      vi.advanceTimersByTime(10_000);
-    });
+    vi.advanceTimersByTime(10_000);
 
     // -----------------------------------------------------------------------
     // STEP 4: Attempt sync from Web B -> assert DEVICE_REVOKED, zero access
@@ -586,7 +608,7 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     // Server refuses deviceKeyBundles(2) for revoked Web B
     const webBBundleExit = await Effect.runPromise(
       Effect.exit(
-        alice.query(refs.public.e2eeDevices.getDeviceKeyBundle, {
+        alice.query("e2eeDevices:getDeviceKeyBundle", {
           epoch: 2,
           targetId: "dev:dev_web_b",
         }),
@@ -594,7 +616,7 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     );
     expect(Exit.isFailure(webBBundleExit)).toBe(true);
 
-    // Even if Web B steals ALL raw Epoch 2 bundles & raw Epoch 2 turnEvent ciphertexts from Convex DB:
+    // Even if Web B steals ALL raw Epoch 2 bundles & raw Epoch 2 turnEvent ciphertexts from Effuse DB:
     //   a) Web B's KEM private key CANNOT decapsulate any Epoch 2 deviceKeyBundle
     for (const b of epoch2Bundles) {
       if (b.targetKind !== "device") continue;
@@ -607,13 +629,27 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
       ).toThrow();
     }
     //   b) Web B's stolen ASK_1 CANNOT decrypt the raw Epoch 2 turnEvent ciphertext
-    const rawEpoch2Events = await h.raw.run(async (ctx) =>
-      ctx.db
-        .query("turnEvents")
-        .withIndex("by_conv_seq", (q) =>
-          q.eq("accountId", accountId).eq("conversationId", conversationId),
+    const rawEpoch2Events = await Effect.runPromise(
+      h.booted.db
+        .query<Record<string, unknown>>(
+          `SELECT * FROM ${q("turn_events")} WHERE ${q("account_id")} = ? AND ${q("conversation_id")} = ?`,
+          [accountId, conversationId],
         )
-        .collect(),
+        .pipe(
+          Effect.map((rs) =>
+            rs.map(
+              (r) =>
+                decodeRowFromSql<{
+                  readonly turnId: string;
+                  readonly text: string;
+                  readonly keyEpoch?: number;
+                  readonly deviceId?: string;
+                  readonly deviceOpSeq?: number;
+                  readonly ciphertextEnvelope?: string;
+                }>(turnEventsTable, r),
+            ),
+          ),
+        ),
     );
     const epoch2EventRow = rawEpoch2Events.find((ev) => ev.keyEpoch === 2)!;
     expect(epoch2EventRow).toBeDefined();
@@ -668,12 +704,11 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
       expect(finalViewC.some((v) => v.text === expectedText)).toBe(true);
     }
 
-    // Verify raw Convex DB STILL contains ZERO plaintext across all 21 turns!
-    const rawDumpFinal = await h.raw.run(async (ctx) => {
-      const events = await ctx.db.query("turnEvents").collect();
-      return { events };
-    });
-    const rawEventsJson = JSON.stringify(rawDumpFinal.events);
+    // Verify raw Effuse SQL DB STILL contains ZERO plaintext across all 21 turns!
+    const rawDumpFinal = await Effect.runPromise(
+      h.booted.db.query(`SELECT * FROM ${q("turn_events")}`),
+    );
+    const rawEventsJson = JSON.stringify(rawDumpFinal);
     for (const s of [...step1Sentinels, ...desktopBatchTexts, EPOCH2_SECRET_TEXT, ...iosOfflineTexts]) {
       expect(rawEventsJson).not.toContain(s);
     }
@@ -682,32 +717,38 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     expect(serializedPush).not.toContain("PLAINTEXT_MUST_BE_STRIPPED_BY_SERVER");
 
     // -----------------------------------------------------------------------
-    // STEP 6: Simulate 45-day offline replay: prune syncOperations table completely,
+    // STEP 6: Simulate 45-day offline replay: prune sync_operations table completely,
     //         then replay an already-committed deviceOpSeq from iOS C with a fresh opId ->
     //         assert permanent lastCommittedDeviceOpSeq returns replayed: true & 0 duplicates!
     // -----------------------------------------------------------------------
-    const iosDeviceRow = await h.raw.run(async (ctx) =>
-      ctx.db
-        .query("devices")
-        .withIndex("by_account_device", (q) =>
-          q.eq("accountId", accountId).eq("deviceId", "dev_ios_c"),
+    const iosDeviceRow = await Effect.runPromise(
+      h.booted.db
+        .query<Record<string, unknown>>(
+          `SELECT * FROM ${q("devices")} WHERE ${q("account_id")} = ? AND ${q("device_id")} = ? LIMIT 1`,
+          [accountId, "dev_ios_c"],
         )
-        .first(),
+        .pipe(
+          Effect.map((rs) =>
+            rs[0]
+              ? decodeRowFromSql<{ readonly lastCommittedDeviceOpSeq?: number }>(devicesTable, rs[0])
+              : null,
+          ),
+        ),
     );
     const committedSeq = iosDeviceRow?.lastCommittedDeviceOpSeq ?? 0;
     expect(committedSeq).toBeGreaterThanOrEqual(8); // 3 from Step 1 + 5 from Step 5
 
-    // Completely prune syncOperations (simulating >30-day retention expiration)
-    await h.raw.run(async (ctx) => {
-      const allOps = await ctx.db.query("syncOperations").collect();
-      expect(allOps.length).toBeGreaterThan(0);
-      for (const op of allOps) {
-        await ctx.db.delete(op._id);
-      }
-    });
+    // Completely prune sync_operations (simulating >30-day retention expiration)
+    const opRowsBefore = await Effect.runPromise(
+      h.booted.db.query(`SELECT ${q("id")} FROM ${q("sync_operations")}`),
+    );
+    expect(opRowsBefore.length).toBeGreaterThan(0);
+    await Effect.runPromise(
+      h.booted.db.exec(`DELETE FROM ${q("sync_operations")}`, [], { role: "write" }),
+    );
 
     const replayReply = await Effect.runPromise(
-      alice.mutation(refs.public.sync.applySync, {
+      alice.mutation<{ readonly replayed: boolean }>("sync:applySync", {
         operation: "op_ios_45day_replay_fresh_id",
         conversation: conversationId,
         turn: "turn_ios_off_5",
@@ -734,5 +775,8 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     // Confirm ZERO duplicate turnEvents were created (still exactly 21!)
     const afterReplayEvents = await pullAndDecryptConversation(alice, iosC, conversationId);
     expect(afterReplayEvents).toHaveLength(21);
+    } finally {
+      await h.close();
+    }
   });
 });

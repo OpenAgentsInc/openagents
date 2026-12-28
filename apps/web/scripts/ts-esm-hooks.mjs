@@ -1,7 +1,7 @@
 /**
  * Tiny Node 24 built-in ESM hook (`module.registerHooks`) so standalone eval scripts
  * running via `node --experimental-strip-types --import ./scripts/ts-esm-hooks.mjs`
- * can import generated `confect/_generated/*` modules that omit `.ts` extensions.
+ * can import extensionless relative TypeScript modules.
  */
 import fs from "node:fs"
 import { registerHooks } from "node:module"

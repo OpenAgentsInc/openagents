@@ -2,7 +2,7 @@ import type { CapabilityProvenanceItem } from "@openagentsinc/shared/plugin-vnex
 import type { Plugin } from "./pluginContract.ts"
 
 export type { CapabilityProvenanceItem }
-import { type ConvexTurnProjection } from "../convexSyncPlugin.ts"
+import { type CloudTurnProjection } from "../cloudSyncPlugin.ts"
 import {
   type PsionicProviderPluginOptions,
   type PsionicTurnTelemetry
@@ -420,7 +420,7 @@ export interface OpenAgentsEngineOptions {
   /** Event sink receiving normalized OpenAgents turn/tool/streaming events. */
   readonly onEvent?: ((event: OpenAgentsEngineEvent) => void) | undefined
   /** Optional terminal turn hook for Convex persistence. */
-  readonly onTurnComplete?: ((turn: ConvexTurnProjection) => Promise<void> | void) | undefined
+  readonly onTurnComplete?: ((turn: CloudTurnProjection) => Promise<void> | void) | undefined
   /** Optional streaming delta hook for Convex live sync. */
   readonly onStreamDelta?:
     | ((delta: {

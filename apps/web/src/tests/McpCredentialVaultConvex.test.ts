@@ -3,16 +3,12 @@ import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
 import path from "node:path"
-import { Spec } from "@confect/core"
 import { Db, DbError } from "@openagentsinc/effuse/server"
-import { describe, expect, expectTypeOf, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer, Logger, Result } from "effect"
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
 import { vi } from "vitest"
-import refs from "../../confect/_generated/refs"
-import confectSpec from "../../confect/_generated/spec"
-import * as mcpCredentialsConvex from "../../convex/mcpCredentials"
 import { McpCacheStore } from "../mcp/CacheStore.ts"
 import { McpCredentialVault, type VaultError } from "../mcp/CredentialVault.ts"
 import { McpGateway } from "../mcp/Gateway.ts"
@@ -22,12 +18,14 @@ import { Auth } from "../server/Auth.ts"
 import { mcpCredentialsTable } from "../server/db/catalogDomainsPart3.ts"
 import {
   createLazyMemoryEffuseDeps,
+  D7_LIVE_QUERIES,
   makeMcpCredentialsRepo,
   makeStructuralHttpRpcClient,
   makeWebMaintenanceProcedures,
   type McpCredentialRowDoc,
   selectDecodedRows
 } from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
+import { buildExtendedWebLiveQueries } from "../server/routes/effuseSyncRpcDispatchPart2.ts"
 
 const startNodeServer = async (
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>
@@ -52,26 +50,11 @@ const readHttpBody = async (req: http.IncomingMessage): Promise<string> => {
 }
 
 describe("Issue #23 / #15134: Effuse mcp_credentials Vault & Cold-Start Durability", () => {
-  it("exposes zero public mcpCredentials functions at compile time, runtime, and Convex export metadata", () => {
-    expectTypeOf<"mcpCredentials" extends keyof typeof refs.public ? true : false>().toEqualTypeOf<false>()
-    expect("mcpCredentials" in refs.internal).toBe(true)
-
-    const specGroups = Spec.groups(confectSpec)
-    const specFns = Object.values(specGroups.mcpCredentials.functions) as Array<{
-      readonly functionVisibility?: string
-    }>
-    expect(specFns.length).toBeGreaterThanOrEqual(7)
-    for (const fnSpec of specFns) {
-      expect(fnSpec.functionVisibility).toBe("internal")
-    }
-
-    const exportedFns = Object.entries(mcpCredentialsConvex)
-    expect(exportedFns.length).toBeGreaterThanOrEqual(7)
-    for (const [name, fn] of exportedFns) {
-      const meta = fn as { readonly isInternal?: boolean; readonly isPublic?: boolean }
-      expect(meta.isInternal, `${name} must be strictly internal`).toBe(true)
-      expect(meta.isPublic, `${name} must not be public`).not.toBe(true)
-    }
+  it("exposes zero public mcpCredentials LiveQuery subscriptions across D7_LIVE_QUERIES and extended web LiveQueries", () => {
+    const { db, blobRegistry } = createLazyMemoryEffuseDeps()
+    const allLiveQueries = buildExtendedWebLiveQueries(db, blobRegistry, () => undefined)
+    expect(D7_LIVE_QUERIES.filter((q) => q.name.startsWith("mcpCredentials:"))).toEqual([])
+    expect(allLiveQueries.filter((q) => q.name.startsWith("mcpCredentials:"))).toEqual([])
   })
 
   it.effect(

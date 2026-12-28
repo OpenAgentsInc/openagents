@@ -166,12 +166,12 @@ describe("Option A1 SyncTokenService (RS256 Custom JWT, JWKS & Rotation)", () =>
     assert.strictEqual(clampSyncJwtTtlSeconds(900), 900)
 
     const svc = SyncTokenService.makeEphemeral({
-      convexUrl: "https://convex.openagents.com/"
+      convexUrl: "https://sync.openagents.com/"
     })
     assert.isTrue(svc.ephemeral)
     assert.strictEqual(svc.issuer, DEFAULT_SYNC_JWT_ISSUER)
     assert.strictEqual(svc.audience, DEFAULT_SYNC_JWT_AUDIENCE)
-    assert.strictEqual(svc.convexUrl, "https://convex.openagents.com")
+    assert.strictEqual(svc.convexUrl, "https://sync.openagents.com")
 
     const nowMs = 1_760_000_000_000
     const minted = await Effect.runPromise(
@@ -381,7 +381,7 @@ describe("Option A1 SyncTokenService (RS256 Custom JWT, JWKS & Rotation)", () =>
     }
 
     const svc = SyncTokenService.makeEphemeral({
-      convexUrl: "https://convex.openagents.com",
+      convexUrl: "https://sync.openagents.com",
       convexInternalSecret: "convex_internal_secret_123",
       maxRevokedSessions: 2,
       fetchImpl: mockFetchHttp
@@ -392,7 +392,7 @@ describe("Option A1 SyncTokenService (RS256 Custom JWT, JWKS & Rotation)", () =>
     assert.isTrue(r1.notifiedConvex)
     assert.isTrue(svc.isSessionRevoked("ses_1"))
     assert.strictEqual(httpCalls.length, 1)
-    assert.strictEqual(httpCalls[0]!.url, "https://convex-http.openagents.com/internal/revoke-session")
+    assert.strictEqual(httpCalls[0]!.url, "https://sync.openagents.com/internal/revoke-session")
     assert.strictEqual(httpCalls[0]!.auth, "Bearer convex_internal_secret_123")
     assert.strictEqual(httpCalls[0]!.secret, "convex_internal_secret_123")
     assert.strictEqual(httpCalls[0]!.body["accountId"], "acct_1")
@@ -419,7 +419,7 @@ describe("Option A1 SyncTokenService (RS256 Custom JWT, JWKS & Rotation)", () =>
     // Fallback to Convex /api/mutation when only CONVEX_DEPLOY_KEY is configured
     const mutationCalls: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = []
     const svcDeployKey = SyncTokenService.makeEphemeral({
-      convexUrl: "https://convex.openagents.com",
+      convexUrl: "https://sync.openagents.com",
       convexDeployKey: "prod:deploy_key_xyz",
       fetchImpl: async (input, init) => {
         const headers = new Headers(init?.headers)
@@ -435,13 +435,13 @@ describe("Option A1 SyncTokenService (RS256 Custom JWT, JWKS & Rotation)", () =>
     assert.isTrue(rMut.revokedLocally)
     assert.isTrue(rMut.notifiedConvex)
     assert.strictEqual(mutationCalls.length, 1)
-    assert.strictEqual(mutationCalls[0]!.url, "https://convex.openagents.com/api/mutation")
+    assert.strictEqual(mutationCalls[0]!.url, "https://sync.openagents.com/api/mutation")
     assert.strictEqual(mutationCalls[0]!.auth, "Convex prod:deploy_key_xyz")
     assert.strictEqual(mutationCalls[0]!.body["path"], "accounts:revokeSessionInternal")
 
     // Network failure in Convex notification is best-effort: still revokes locally and does not throw
     const svcFailingNet = SyncTokenService.makeEphemeral({
-      convexUrl: "https://convex.openagents.com",
+      convexUrl: "https://sync.openagents.com",
       convexInternalSecret: "sec",
       fetchImpl: async () => {
         throw new Error("ECONNREFUSED")
@@ -718,7 +718,7 @@ describe("HTTP Routes: /.well-known/jwks.json, /api/auth/sync-token, and Logout 
       alg: opts.syncJwtAlg,
       issuer: "https://openagents.com",
       audience: "openagents-sync",
-      convexUrl: "https://convex.openagents.com",
+      convexUrl: "https://sync.openagents.com",
       convexInternalSecret: opts.onConvexRevoke ? "internal_revoke_secret" : undefined,
       fetchImpl: opts.onConvexRevoke
         ? async (_url, init) => {
@@ -855,7 +855,7 @@ describe("HTTP Routes: /.well-known/jwks.json, /api/auth/sync-token, and Logout 
       assert.strictEqual(cookieMintBody.accountId, "acct_chris")
       assert.strictEqual(cookieMintBody.issuer, "https://openagents.com")
       assert.strictEqual(cookieMintBody.audience, "openagents-sync")
-      assert.strictEqual(cookieMintBody.convexUrl, "https://convex.openagents.com")
+      assert.strictEqual(cookieMintBody.convexUrl, "https://sync.openagents.com")
       assert.match(cookieMintBody.sid, /^ses_[0-9a-f]{32}$/)
       assert.isTrue(cookieMintBody.expiresAtMs > Date.now())
 
@@ -1058,7 +1058,7 @@ describe("HTTP Routes: /.well-known/jwks.json, /api/auth/sync-token, and Logout 
       privateKeyPem,
       issuer: "https://openagents.com",
       audience: "openagents-sync",
-      convexUrl: "https://convex.openagents.com",
+      convexUrl: "https://sync.openagents.com",
       profileSyncTtlMs: 60_000,
       fetchImpl: async (url, init) => {
         if (failNextCall) {
@@ -1142,7 +1142,7 @@ describe("HTTP Routes: /.well-known/jwks.json, /api/auth/sync-token, and Logout 
       assert.strictEqual(res2.status, 200)
       const body2 = (await res2.json()) as { token: string }
       assert.strictEqual(profileCalls.length, 1)
-      assert.strictEqual(profileCalls[0]!.url, "https://convex.openagents.com/api/mutation")
+      assert.strictEqual(profileCalls[0]!.url, "https://sync.openagents.com/api/mutation")
       assert.strictEqual(profileCalls[0]!.auth, `Bearer ${body2.token}`)
       assert.strictEqual(profileCalls[0]!.path, "accounts:upsertProfile")
       assert.deepStrictEqual(profileCalls[0]!.args, {

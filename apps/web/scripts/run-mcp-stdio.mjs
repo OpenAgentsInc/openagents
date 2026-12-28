@@ -2,8 +2,7 @@
 /**
  * Launcher for the pure Effect v4 stdio MCP server (`src/mcp/stdioEntry.ts`).
  * Registers a tiny Node 24 `module.registerHooks` resolver so extensionless
- * TypeScript imports inside `confect/_generated/*` resolve cleanly under
- * `node --experimental-strip-types`.
+ * relative TypeScript imports resolve cleanly under `node --experimental-strip-types`.
  */
 import fs from "node:fs"
 import module from "node:module"

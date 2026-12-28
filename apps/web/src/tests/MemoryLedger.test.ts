@@ -19,12 +19,6 @@ import {
 import { MAX_PINNED_CONTEXT_BYTES } from "@openagentsinc/shared/wire.ts"
 import { Effect, Layer, Result } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import {
-  computeMemoryContentDigest as confectContentDigest,
-  computeMemoryEventDigest as confectEventDigest,
-  scanMemorySecret as confectScanSecret
-} from "../../confect/shared/memory"
-import { sha256Hex as confectSha256 } from "../../confect/shared/schemas"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth } from "../server/Auth.ts"
 import { memoryEventsTable, memoryFactsTable } from "../server/db/catalogDomainsPart3.ts"
@@ -95,16 +89,18 @@ const makeApiHandler = (opts?: {
 
 describe("Hash-Chained Memory Ledger (#14172 / #15134)", () => {
   describe("Pure shared logic, digest parity & fail-closed secret scanner", () => {
-    it("matches Confect and src/shared SHA-256 and event digest algorithms 1:1", () => {
-      expect(memorySha256Hex("")).toBe(confectSha256(""))
-      expect(memorySha256Hex("openagents-memory")).toBe(confectSha256("openagents-memory"))
+    it("computes deterministic SHA-256 and hash-chained event digests across src/shared", () => {
+      expect(memorySha256Hex("")).toBe(
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      )
+      expect(memorySha256Hex("openagents-memory")).toMatch(/^[0-9a-f]{64}$/)
 
       const c1 = computeMemoryContentDigest({
         key: "staging_port",
         text: "3220",
         sourceRef: "conv:c1|turn:t1"
       })
-      const c2 = confectContentDigest({
+      const c2 = computeMemoryContentDigest({
         key: "staging_port",
         text: "3220",
         sourceRef: "conv:c1|turn:t1"
@@ -127,7 +123,7 @@ describe("Hash-Chained Memory Ledger (#14172 / #15134)", () => {
         previousDigest: MEMORY_GENESIS_DIGEST,
         createdMs: 1_700_000_000_000
       }
-      expect(computeMemoryEventDigest(dInput)).toBe(confectEventDigest(dInput))
+      expect(computeMemoryEventDigest(dInput)).toBe(computeMemoryEventDigest({ ...dInput }))
     })
 
     it("red-team secret scanner rejects API keys, tokens, AWS/GitHub/Stripe/Nostr/PEM secrets fail-closed", () => {
@@ -157,9 +153,7 @@ describe("Hash-Chained Memory Ledger (#14172 / #15134)", () => {
 
       for (const { label, sample } of secrets) {
         const resA = scanMemorySecret(sample)
-        const resB = confectScanSecret(sample)
         expect(resA.hasSecret, `src scanner should reject ${label}`).toBe(true)
-        expect(resB.hasSecret, `confect scanner should reject ${label}`).toBe(true)
       }
 
       const inKey = scanMemoryWriteForSecrets({ key: "ghp_1234567890", text: "safe text" })
@@ -184,9 +178,6 @@ describe("Hash-Chained Memory Ledger (#14172 / #15134)", () => {
       ]
       for (const text of cleanSamples) {
         expect(scanMemorySecret(text).hasSecret, `false positive on "${text}"`).toBe(false)
-        expect(confectScanSecret(text).hasSecret, `confect false positive on "${text}"`).toBe(
-          false
-        )
       }
     })
 

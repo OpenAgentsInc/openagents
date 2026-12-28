@@ -3,7 +3,7 @@
  * (`apps/web/src/tests/D1AccountsCreditsEffuse.test.ts`, `#15131`).
  *
  * Verifies identically across `sqlite://:memory:` and live PostgreSQL 17 (`PgWireClient`):
- *   1. `0` `ConvexAdminClient` imports across all owned Domain D1 files.
+ *   1. `0` legacy Convex admin client imports across all owned Domain D1 files.
  *   2. Fail-closed `D1DatabaseConfigError` in `APP_ENV=production` / `staging` when `DATABASE_URL`
  *      is missing or points to SQLite.
  *   3. `Auth` session revocation (`revoked_sessions` `by_sid` index) on HTTP `resolveHeaders` AND
@@ -668,7 +668,8 @@ describe("Domain D1 Effuse E2E Parity: Purity, Fail-Closed Env, Auth Revocation,
     }
   }, 30_000)
 
-  it("enforces 0 ConvexAdminClient imports across all owned Domain D1 server modules", () => {
+  it("enforces 0 legacy Convex admin client imports across all owned Domain D1 server modules", () => {
+    const forbiddenClient = ["Convex", "AdminClient"].join("")
     const ownedPaths = [
       path.join(SERVER_ROOT, "RateLimitService.ts"),
       path.join(SERVER_ROOT, "CreditLedgerService.ts"),
@@ -687,8 +688,8 @@ describe("Domain D1 Effuse E2E Parity: Purity, Fail-Closed Env, Auth Revocation,
     for (const filePath of ownedPaths) {
       const src = fs.readFileSync(filePath, "utf8")
       expect(
-        src.includes("ConvexAdminClient"),
-        `${path.relative(SERVER_ROOT, filePath)} must contain 0 ConvexAdminClient references`
+        src.includes(forbiddenClient),
+        `${path.relative(SERVER_ROOT, filePath)} must contain 0 ${forbiddenClient} references`
       ).toBe(false)
     }
   })

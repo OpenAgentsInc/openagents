@@ -1,6 +1,7 @@
 /**
- * End-to-End Verification Suite for `#15130` (`EC-M1`):
- *   1. 100% AST parity against all 63 `apps/web/confect/tables/*.ts` files (987 fields, 205 indexes)
+ * End-to-End Verification Suite for `#15130` (`EC-M1`) & `#15139` (`EC-M5`):
+ *   1. 100% DDL parity of `TABLE_CATALOG` (63 tables, 987 fields, 205 indexes) against committed
+ *      `apps/web/database/schema/schema.sql` and live SQLite + PostgreSQL 17 catalog metadata
  *   2. Forward-only `Migrations.run`, `Migrations.fresh`, & `schema.sql` boot on BOTH `node:sqlite`
  *      (`:memory:`) and real PostgreSQL 17 (`initdb` + `postgres` via `PgWireClient`)
  *   3. Representative Effect Schema row codec round-trips across all 63 tables on SQLite + PostgreSQL 17
@@ -23,7 +24,6 @@ import {
   Storage
 } from "@openagentsinc/effuse/server"
 import { Duration, Effect, Layer, Option, Result } from "effect"
-import ts from "typescript"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { importConvexExportToEffuse as cliImportConvexExport } from "../../scripts/migrate-convex-export-to-effuse.ts"
 import {
@@ -47,7 +47,6 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const WEB_ROOT = path.resolve(HERE, "../..")
 const MONOREPO_ROOT = path.resolve(WEB_ROOT, "../..")
-const CONFECT_TABLES_DIR = path.join(WEB_ROOT, "confect/tables")
 const SCHEMA_SQL_PATH = path.join(WEB_ROOT, "database/schema/schema.sql")
 
 interface EphemeralPgCluster {
@@ -333,141 +332,122 @@ afterAll(async () => {
 }, 30_000)
 
 describe("EC-M1 (#15130): 63-Table Confect -> Effuse SQL Schema, Codec & Importer", () => {
-  it("registers 100% of all 63 apps/web/confect/tables/*.ts files, 987 fields, and 205 indexes with <=63-char PG identifiers", () => {
-    const filesOnDisk = fs
-      .readdirSync(CONFECT_TABLES_DIR)
-      .filter((f) => f.endsWith(".ts"))
-      .sort()
-
-    expect(filesOnDisk.length).toBe(63)
+  it("registers all 63 TABLE_CATALOG tables, 987 fields, and 205 indexes in parity with schema.sql and live SQLite + PG17 DDL", async () => {
     expect(TABLE_CATALOG.length).toBe(63)
+    expect(TABLE_CATALOG_BY_CONFECT_NAME.size).toBe(63)
     expect(ALL_DOMAIN_SQL_INDEXES.length).toBe(205)
+    expect(fs.existsSync(SCHEMA_SQL_PATH)).toBe(true)
 
-    const catalogConfectNames = [...TABLE_CATALOG_BY_CONFECT_NAME.keys()].sort()
-    expect(catalogConfectNames).toEqual(filesOnDisk.map((f) => f.replace(/\.ts$/, "")))
+    const schemaSql = fs.readFileSync(SCHEMA_SQL_PATH, "utf8")
+    const ddlTables = new Map<string, ReadonlyArray<string>>()
+    const ddlIndexes = new Map<string, { readonly table: string; readonly cols: ReadonlyArray<string> }>()
 
-    let astFieldTotal = 0
-    let astIndexTotal = 0
-    const globalSqlIndexNames = new Set<string>()
-
-    for (const file of filesOnDisk) {
-      const confectName = file.replace(/\.ts$/, "")
-      const catalogEntry = TABLE_CATALOG_BY_CONFECT_NAME.get(confectName)
-      expect(catalogEntry, `missing catalog entry for ${confectName}`).toBeDefined()
-
-      const src = fs.readFileSync(path.join(CONFECT_TABLES_DIR, file), "utf8")
-      const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true)
-      const astFields: Array<{ readonly camelName: string; readonly sqlName: string; readonly expr: string }> = []
-      const astIndexes: Array<{ readonly name: string; readonly cols: ReadonlyArray<string> }> = []
-
-      const visit = (node: ts.Node): void => {
-        // Visit children first so chained `.index("first", ...).index("second", ...)` preserves source order
-        ts.forEachChild(node, visit)
-
-        if (ts.isCallExpression(node)) {
-          if (
-            ts.isPropertyAccessExpression(node.expression) &&
-            node.expression.name.text === "index"
-          ) {
-            const idxNameNode = node.arguments[0]
-            const colsNode = node.arguments[1]
-            if (
-              idxNameNode &&
-              ts.isStringLiteral(idxNameNode) &&
-              colsNode &&
-              ts.isArrayLiteralExpression(colsNode)
-            ) {
-              astIndexes.push({
-                name: idxNameNode.text,
-                cols: colsNode.elements
-                  .filter(ts.isStringLiteral)
-                  .map((el) => el.text)
-              })
-            }
-          }
-
-          if (
-            ts.isPropertyAccessExpression(node.expression) &&
-            ts.isIdentifier(node.expression.expression) &&
-            node.expression.expression.text === "Schema" &&
-            node.expression.name.text === "Struct"
-          ) {
-            let p: ts.Node | undefined = node.parent
-            let isTableRoot = false
-            while (p) {
-              if (
-                ts.isCallExpression(p) &&
-                ts.isPropertyAccessExpression(p.expression) &&
-                ts.isIdentifier(p.expression.expression) &&
-                p.expression.expression.text === "Table"
-              ) {
-                isTableRoot = true
-              }
-              if (ts.isVariableDeclaration(p)) {
-                isTableRoot = false
-                break
-              }
-              p = p.parent
-            }
-            const arg0 = node.arguments[0]
-            if (isTableRoot && arg0 && ts.isObjectLiteralExpression(arg0)) {
-              for (const prop of arg0.properties) {
-                if (ts.isPropertyAssignment(prop)) {
-                  const camelName = prop.name.getText(sf)
-                  astFields.push({
-                    camelName,
-                    sqlName: Inflector.snakeCase(camelName),
-                    expr: prop.initializer.getText(sf).replace(/\s+/g, " ")
-                  })
-                }
-              }
-            }
-          }
+    for (const rawLine of schemaSql.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      const tableMatch = /^CREATE TABLE IF NOT EXISTS "([^"]+)" \((.+)\);$/.exec(line)
+      if (tableMatch) {
+        const tableName = tableMatch[1]!
+        const body = tableMatch[2]!
+        const cols: Array<string> = []
+        const colRe = /(?:^|,\s*)"([^"]+)"\s+(?:TEXT|BIGINT|DOUBLE PRECISION|BOOLEAN|INTEGER|VARCHAR\(\d+\))\b/g
+        let m: RegExpExecArray | null
+        while ((m = colRe.exec(body)) !== null) {
+          cols.push(m[1]!)
         }
+        ddlTables.set(tableName, cols)
+        continue
       }
-      visit(sf)
-
-      astFieldTotal += astFields.length
-      astIndexTotal += astIndexes.length
-
-      expect(
-        catalogEntry!.columns.map((c) => ({ camelName: c.camelName, sqlName: c.sqlName })),
-        `column mismatch on ${confectName}`
-      ).toEqual(astFields.map((f) => ({ camelName: f.camelName, sqlName: f.sqlName })))
-
-      for (let i = 0; i < astFields.length; i++) {
-        const astF = astFields[i]!
-        const catF = catalogEntry!.columns[i]!
-        const expectOpt = astF.expr.startsWith("Schema.optional(")
-        const expectNull = astF.expr.includes("Schema.NullOr(")
-        const expectBlob = astF.expr.includes('Id("_storage")')
-        expect(catF.isOptional, `${confectName}.${catF.camelName} isOptional`).toBe(expectOpt)
-        expect(catF.isNullable, `${confectName}.${catF.camelName} isNullable`).toBe(expectNull)
-        expect(catF.isBlobStorageRef, `${confectName}.${catF.camelName} isBlobStorageRef`).toBe(
-          expectBlob
-        )
-      }
-
-      expect(
-        catalogEntry!.indexes.map((ix) => ({ name: ix.confectName, cols: ix.confectColumns })),
-        `index mismatch on ${confectName}`
-      ).toEqual(astIndexes)
-
-      for (const ix of catalogEntry!.indexes) {
-        expect(
-          ix.sqlName.length,
-          `PostgreSQL NAMEDATALEN > 63 on ${ix.sqlName}`
-        ).toBeLessThanOrEqual(63)
-        expect(globalSqlIndexNames.has(ix.sqlName), `duplicate SQL index ${ix.sqlName}`).toBe(
-          false
-        )
-        globalSqlIndexNames.add(ix.sqlName)
+      const indexMatch = /^CREATE (?:UNIQUE )?INDEX IF NOT EXISTS "([^"]+)" ON "([^"]+)" \((.+)\);$/.exec(line)
+      if (indexMatch) {
+        const idxName = indexMatch[1]!
+        const tableName = indexMatch[2]!
+        const colsBody = indexMatch[3]!
+        const cols = [...colsBody.matchAll(/"([^"]+)"/g)].map((c) => c[1]!)
+        ddlIndexes.set(idxName, { table: tableName, cols })
       }
     }
 
-    expect(astFieldTotal).toBe(987)
-    expect(astIndexTotal).toBe(205)
-  })
+    let catalogFieldTotal = 0
+    let catalogIndexTotal = 0
+    const globalSqlIndexNames = new Set<string>()
+
+    for (const catalogEntry of TABLE_CATALOG) {
+      expect(TABLE_CATALOG_BY_CONFECT_NAME.get(catalogEntry.confectName)).toBe(catalogEntry)
+      const ddlCols = ddlTables.get(catalogEntry.sqlName)
+      expect(ddlCols, `missing CREATE TABLE for ${catalogEntry.sqlName} in schema.sql`).toBeDefined()
+
+      const expectedSystemCols = [
+        "id",
+        catalogEntry.columns.some((c) => c.sqlName === "created_at_ms")
+          ? "_creation_time_ms"
+          : "created_at_ms",
+        ...(catalogEntry.columns.some((c) => c.sqlName === "updated_at_ms") ? [] : ["updated_at_ms"])
+      ]
+      const expectedAllCols = [...expectedSystemCols, ...catalogEntry.columns.map((c) => c.sqlName)]
+      expect(ddlCols, `schema.sql column mismatch on ${catalogEntry.sqlName}`).toEqual(expectedAllCols)
+
+      for (const col of catalogEntry.columns) {
+        expect(col.sqlName, `${catalogEntry.confectName}.${col.camelName} snake_case`).toBe(
+          Inflector.snakeCase(col.camelName)
+        )
+      }
+
+      catalogFieldTotal += catalogEntry.columns.length
+      catalogIndexTotal += catalogEntry.indexes.length
+
+      for (const ix of catalogEntry.indexes) {
+        expect(ix.sqlName.length, `PostgreSQL NAMEDATALEN > 63 on ${ix.sqlName}`).toBeLessThanOrEqual(
+          63
+        )
+        expect(globalSqlIndexNames.has(ix.sqlName), `duplicate SQL index ${ix.sqlName}`).toBe(false)
+        globalSqlIndexNames.add(ix.sqlName)
+
+        const ddlIx = ddlIndexes.get(ix.sqlName)
+        expect(ddlIx, `missing CREATE INDEX ${ix.sqlName} in schema.sql`).toBeDefined()
+        expect(ddlIx?.table).toBe(catalogEntry.sqlName)
+        expect(ddlIx?.cols).toEqual(ix.sqlColumns)
+      }
+    }
+
+    expect(catalogFieldTotal).toBe(987)
+    expect(catalogIndexTotal).toBe(205)
+
+    // Verify live SQLite & PostgreSQL 17 DDL column sets match schema.sql across all 63 tables
+    const verifyLiveColumnSets = async (writeUrl: string) => {
+      const layer = makeScopedDbLayer(writeUrl)
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const db = yield* Db
+          yield* Migrations.run(WEB_MIGRATIONS, { env: "staging", schemaSqlPath: SCHEMA_SQL_PATH })
+          for (const entry of TABLE_CATALOG) {
+            const expectedCols = ddlTables.get(entry.sqlName)!
+            if (db.dialect === "sqlite") {
+              const pragmaRows = yield* db.query<{ readonly name: string }>(
+                `PRAGMA table_info(${db.quoteIdent(entry.sqlName)})`
+              )
+              expect(pragmaRows.map((r) => r.name), `SQLite columns on ${entry.sqlName}`).toEqual(
+                expectedCols
+              )
+            } else {
+              const pgRows = yield* db.query<{ readonly column_name: string }>(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ? ORDER BY ordinal_position ASC",
+                [entry.sqlName]
+              )
+              expect(pgRows.map((r) => r.column_name), `PG17 columns on ${entry.sqlName}`).toEqual(
+                expectedCols
+              )
+            }
+          }
+        }).pipe(Effect.provide(layer), Effect.scoped)
+      )
+    }
+
+    await verifyLiveColumnSets("sqlite://:memory:")
+    if (pgCluster) {
+      const pgUrl = await pgCluster.createIsolatedDatabase("oa_ec_m5_ddl_cols")
+      await verifyLiveColumnSets(pgUrl)
+    }
+  }, 45_000)
 
   it("applies migrate, migrate:fresh, and schema.sql cleanly on both node:sqlite (:memory:) and PostgreSQL 17", async () => {
     expect(fs.existsSync(SCHEMA_SQL_PATH)).toBe(true)

@@ -76,19 +76,20 @@ npx --prefer-online psionic-code@rc
 
 ---
 
-## 2. OpenAgents Web & Self-Hosted Convex (`apps/web` + `~/work/openagents.com`)
+## 2. OpenAgents Web & Effuse Cloud Run Backend (`apps/web` + `~/work/openagents.com`)
 
-**Convex-before-Vercel lockstep (ZERO schema/function drift):** Whenever a change touches `apps/web/convex/` or `apps/web/confect/` and is bumped into `~/work/openagents.com`:
+**Effuse migrate-before-deploy lockstep (ZERO schema/function drift):** `apps/web` runs entirely on `@openagentsinc/effuse` + PostgreSQL 17 (`khala-sync-pg` in production/staging, `sqlite://` in local/self-hosted dev) with `/_effuse/ws` live queries and `/api/sync/*` RPCs (`#15139`). Whenever a change touches `apps/web/src/server/db/` or `apps/web/database/` and is bumped into `~/work/openagents.com`:
 
 ```sh
 # Inside a worktree of ~/work/openagents.com AFTER bumping vendor/openagents:
 pnpm install --prefer-offline
-CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm convex:deploy:staging
-CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm convex:deploy:production
-CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm convex:check:production
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm effuse:migrate:staging -- --json
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm deploy:web-backend:staging
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm effuse:migrate:production -- --json
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm deploy:web-backend:production
 ```
 
-Only push `openagents.com` to `origin/main` (triggering Vercel deploy) **after** production Convex deploy and check succeed, then verify the live `https://openagents.com` route end-to-end.
+Only push `openagents.com` to `origin/main` (triggering Vercel edge/static deploy) **after** production `effuse migrate --json` on `khala-sync-pg` and Cloud Run `OpenAgentsWebBackend` rollout succeed, then verify `https://openagents.com` end-to-end.
 
 ---
 
@@ -116,7 +117,7 @@ CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops gcloud compute ssh <vm> --zone=us-central1-c
 CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops gcloud storage ls "gs://openagentsgemini-psionic-ergo-us/zealot-v1/"
 ```
 
-*(Note: Convex deploys in §2 continue to use `CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config"`. On a fresh developer machine, provision `tpu-ops` with `roles/compute.instanceAdmin.v1`, `roles/compute.osAdminLogin`, `roles/iap.tunnelResourceAccessor`, `roles/iam.serviceAccountUser`, and project + bucket `roles/storage.objectAdmin` using `--condition=None`, activate `oa-tpu-ops.json` inside `gcloud config configurations create tpu-ops`, then switch back to `default`.)*
+*(Note: Cloud SQL `khala-sync-pg` & Cloud Run `OpenAgentsWebBackend` deploys in §2 continue to use `CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config"`. On a fresh developer machine, provision `tpu-ops` with `roles/compute.instanceAdmin.v1`, `roles/compute.osAdminLogin`, `roles/iap.tunnelResourceAccessor`, `roles/iam.serviceAccountUser`, and project + bucket `roles/storage.objectAdmin` using `--condition=None`, activate `oa-tpu-ops.json` inside `gcloud config configurations create tpu-ops`, then switch back to `default`.)*
 
 ---
 

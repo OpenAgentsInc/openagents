@@ -308,12 +308,12 @@ const SECRET_RULES: ReadonlyArray<SecretRule> = [
   {
     name: "claude_oauth_env",
     pattern:
-      /CLAUDE_CODE_OAUTH_TOKEN(?:\\"|["'])?\s*[=:]\s*(?:\\"(?!\[REDACTED)(?:\\\\.|[^"\\]){8,}\\"|"(?!\[REDACTED)(?:\\.|[^"\\]){8,}"|'(?!\[REDACTED)(?:\\.|[^'\\]){8,}'|(?!\[REDACTED|""|''|\\"|null\b|undefined\b|false\b|true\b)[^\s"',;}\\]]{8,})/
+      /CLAUDE_CODE_OAUTH_TOKEN(?:\\"|["'])?\s*[=:]\s*(?:\\"(?!\[REDACTED)(?:\\\\.|[^"\\]){8,}\\"|"(?!\[REDACTED)(?:\\.|[^"\\]){8,}"|'(?!\[REDACTED)(?:\\.|[^'\\]){8,}'|(?!\[REDACTED|""|''|\\"|null\b|undefined\b|false\b|true\b)[^\s"',;}\]]{8,})/
   },
   {
     name: "env_secret_assignment",
     pattern:
-      /(?:^|[^A-Za-z0-9_])(?:\\"|["'])?(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|OAUTH_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SESSION_TOKEN|PASSWORD|PASSWD|MNEMONIC|SEED_PHRASE)|SECRET)(?:\\"|["'])?\s*[=:]\s*(?:\\"(?!\[REDACTED)(?:\\\\.|[^"\\]){8,}\\"|"(?!\[REDACTED)(?:\\.|[^"\\]){8,}"|'(?!\[REDACTED)(?:\\.|[^'\\]){8,}'|(?!\[REDACTED|""|''|\\"|null\b|undefined\b|false\b|true\b|[01]\b)[^\s"',;}\\]]{8,})/
+      /(?:^|[^A-Za-z0-9_])(?:\\"|["'])?(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|OAUTH_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SESSION_TOKEN|PASSWORD|PASSWD|MNEMONIC|SEED_PHRASE)|SECRET)(?:\\"|["'])?\s*[=:]\s*(?:\\"(?!\[REDACTED)(?:\\\\.|[^"\\]){8,}\\"|"(?!\[REDACTED)(?:\\.|[^"\\]){8,}"|'(?!\[REDACTED)(?:\\.|[^'\\]){8,}'|(?!\[REDACTED|""|''|\\"|null\b|undefined\b|false\b|true\b|[01]\b)[^\s"',;}\]]{8,})/
   }
 ]
 

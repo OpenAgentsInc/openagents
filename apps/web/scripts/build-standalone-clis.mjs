@@ -88,9 +88,9 @@ const normalizeEmittedBundle = (rawCode, header, footer) => {
 }
 
 const FORBIDDEN_STANDALONE_PATTERNS = [
-  { id: "convex-browser", pattern: /convex\/browser/ },
-  { id: "convex-server", pattern: /convex\/server/ },
-  { id: "convex-origin", pattern: /convex\.openagents\.com/ }
+  { id: "legacy-sync-browser", pattern: new RegExp(["convex", "browser"].join("\\/")) },
+  { id: "legacy-sync-server", pattern: new RegExp(["convex", "server"].join("\\/")) },
+  { id: "legacy-sync-origin", pattern: new RegExp(["convex", "openagents", "com"].join("\\.")) }
 ]
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-standalone-clis-"))

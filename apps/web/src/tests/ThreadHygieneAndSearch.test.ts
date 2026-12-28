@@ -1,12 +1,9 @@
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
-import crons from "../../confect/crons"
 import { Auth } from "../server/Auth.ts"
+import { createEffuseWebSyncRuntime } from "../server/createServerLayer.ts"
+import { WEB_MAINTENANCE_CRON_SPECS } from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
 import { processGitHubWebhookEvent } from "../server/GitHubWebhookService.ts"
 import {
   REGISTERED_ROUTE_MODULES,
@@ -50,17 +47,6 @@ import {
   shouldAutoWakeThread
 } from "@openagentsinc/shared/thread-hygiene.ts"
 
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const modules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
 const makeRouteHarness = () => {
   const storeLayer = SessionEventStore.layerMemory
   const teamLayer = TeamProjectStore.layerMemory
@@ -83,7 +69,9 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
     for (const spec of THREAD_HYGIENE_ROUTE_SPECS) {
       expect(spec.authScope).toBe("authenticated")
     }
-    expect(crons.cronJobs["auto-settle inactive conversations"]).toBeDefined()
+    expect(
+      WEB_MAINTENANCE_CRON_SPECS.some((s) => s.name === "auto-settle inactive conversations")
+    ).toBe(true)
   })
 
   it.effect("supports fork, settle, snooze presets + auto-wake, archive, unread, side-chat promote & full-text search over HTTP", () =>
@@ -477,97 +465,89 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
     })
   )
 
-  it.effect("persists and executes Confect thread hygiene functions (fork, settle, snooze, auto-wake, promote, auto-settle)", () =>
-    Effect.gen(function*() {
-      const testConfect = yield* TestConfect
-      const authed = testConfect.withIdentity({ subject: "acct_hygiene_test" })
+  it.effect("persists and executes Effuse SQL thread hygiene functions (fork, settle, snooze, auto-wake, promote, auto-settle)", () =>
+    Effect.gen(function* () {
+      const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+      try {
+        const booted = yield* syncRuntime.ensureBooted
+        const store = SessionEventStore.makeEffuseDb({
+          db: booted.db,
+          blobRegistry: booted.blobRegistry,
+          liveQueryInvalidator: booted.liveQueryInvalidator,
+          broadcastHub: booted.broadcastHub
+        })
+        const acct = "acct_hygiene_test"
 
-      const created = yield* authed.mutation(refs.public.conversations.ensure, {
-        externalId: "cnv_cf_1",
-        title: "Confect Thread",
-        workspace: "/workspace/cf"
-      })
-      expect(created.externalId).toBe("cnv_cf_1")
+        const created = yield* store.ensureConversation(acct, "cnv_cf_1", {
+          title: "Effuse Thread",
+          workspace: "/workspace/cf"
+        })
+        expect(created.id).toBe("cnv_cf_1")
 
-      // Append Turn 1 & Turn 2 events via internal mutation
-      yield* testConfect.mutation(refs.internal.snapshots.appendEventInternal, {
-        accountId: "acct_hygiene_test",
-        conversationId: "cnv_cf_1",
-        turnId: "trn_cf_1",
-        kind: "user_message",
-        text: "First turn",
-        compute: "cloud",
-        costMsat: 0
-      })
-      yield* testConfect.mutation(refs.internal.snapshots.appendEventInternal, {
-        accountId: "acct_hygiene_test",
-        conversationId: "cnv_cf_1",
-        turnId: "trn_cf_1",
-        kind: "completed",
-        text: "First reply",
-        compute: "cloud",
-        costMsat: 0
-      })
-      yield* testConfect.mutation(refs.internal.snapshots.appendEventInternal, {
-        accountId: "acct_hygiene_test",
-        conversationId: "cnv_cf_1",
-        turnId: "trn_cf_2",
-        kind: "user_message",
-        text: "Second turn",
-        compute: "cloud",
-        costMsat: 0
-      })
+        // Append Turn 1 & Turn 2 events via Effuse SQL SessionEventStore
+        yield* store.appendEvent(acct, {
+          conversation: "cnv_cf_1",
+          turn: "trn_cf_1",
+          event: { kind: "user_message", text: "First turn" },
+          compute: "cloud",
+          costMsat: 0
+        })
+        yield* store.appendEvent(acct, {
+          conversation: "cnv_cf_1",
+          turn: "trn_cf_1",
+          event: { kind: "completed", text: "First reply" },
+          compute: "cloud",
+          costMsat: 0
+        })
+        yield* store.appendEvent(acct, {
+          conversation: "cnv_cf_1",
+          turn: "trn_cf_2",
+          event: { kind: "user_message", text: "Second turn" },
+          compute: "cloud",
+          costMsat: 0
+        })
 
-      // Fork at trn_cf_1
-      const forked = yield* authed.mutation(refs.public.conversations.forkConversation, {
-        sourceExternalId: "cnv_cf_1",
-        forkAtTurnId: "trn_cf_1"
-      })
-      expect(forked.conversation.forkedFromConversationId).toBe("cnv_cf_1")
-      expect(forked.conversation.forkedAtTurnId).toBe("trn_cf_1")
-      expect(forked.copiedEvents).toBe(2)
+        // Fork at trn_cf_1
+        const forked = yield* store.forkConversation(acct, "cnv_cf_1", {
+          turnId: "trn_cf_1"
+        })
+        expect(forked.conversation.forkedFromConversationId).toBe("cnv_cf_1")
+        expect(forked.conversation.forkedAtTurnId).toBe("trn_cf_1")
+        expect(forked.copiedEvents).toBe(2)
 
-      // Snooze then auto-wake via failed event
-      const snoozed = yield* authed.mutation(refs.public.conversations.snoozeConversation, {
-        externalId: "cnv_cf_1",
-        snoozedUntilMs: Date.now() + 3_600_000
-      })
-      expect(typeof snoozed.snoozedUntilMs).toBe("number")
+        // Snooze then auto-wake via failed event
+        const snoozed = yield* store.updateConversationMeta(acct, "cnv_cf_1", {
+          snoozedUntilMs: Date.now() + 3_600_000
+        })
+        expect(typeof snoozed.snoozedUntilMs).toBe("number")
 
-      yield* testConfect.mutation(refs.internal.snapshots.appendEventInternal, {
-        accountId: "acct_hygiene_test",
-        conversationId: "cnv_cf_1",
-        turnId: "trn_cf_2",
-        kind: "failed",
-        text: "Tool exited 1",
-        failed: true,
-        compute: "cloud",
-        costMsat: 0
-      })
-      const woken = yield* authed.query(refs.public.conversations.get, {
-        externalId: "cnv_cf_1"
-      })
-      expect(woken?.snoozedUntilMs).toBeUndefined()
-      expect(woken?.unread).toBe(true)
+        yield* store.appendEvent(acct, {
+          conversation: "cnv_cf_1",
+          turn: "trn_cf_2",
+          event: { kind: "failed", text: "Tool exited 1", failed: true },
+          compute: "cloud",
+          costMsat: 0
+        })
+        const woken = yield* store.getConversation(acct, "cnv_cf_1")
+        expect(woken?.snoozedUntilMs).toBeUndefined()
+        expect(woken?.unread).toBe(true)
 
-      // Mark read clears unread
-      const readDoc = yield* authed.mutation(refs.public.conversations.markReadState, {
-        externalId: "cnv_cf_1",
-        unread: false
-      })
-      expect(readDoc.unread).toBe(false)
+        // Mark read clears unread
+        const readDoc = yield* store.updateConversationMeta(acct, "cnv_cf_1", {
+          unread: false
+        })
+        expect(readDoc.unread).toBe(false)
 
-      // Auto-settle on merged PR
-      const mergedRes = yield* testConfect.mutation(
-        refs.internal.conversations.autoSettleForMergedPrInternal,
-        {
-          accountId: "acct_hygiene_test",
+        // Auto-settle on merged PR
+        const mergedRes = yield* store.autoSettleByPrMerge(acct, {
           conversationId: "cnv_cf_1",
           nowMs: Date.now()
-        }
-      )
-      expect(mergedRes.settledConversationIds).toContain("cnv_cf_1")
-    }).pipe(Effect.provide(TestConfect_.layer(confectSchema, convexSchema, modules)))
+        })
+        expect(mergedRes.settledConversationIds).toContain("cnv_cf_1")
+      } finally {
+        yield* Effect.promise(() => syncRuntime.close())
+      }
+    })
   )
 
   it("verifies pure RightPanel multi-tab reducer, Keybindings 40+ commands & when evaluator, and Activity/Find/Search logic", () => {

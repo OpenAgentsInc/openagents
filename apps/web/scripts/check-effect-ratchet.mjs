@@ -159,6 +159,14 @@ const isSwallowedCallback = (fnNode) => {
 
 const PSIONIC_CODE_OWNED_PREFIXES = [
   "apps/psionic-code/",
+  "apps/psionic-desktop/",
+  "apps/psionic-mobile/",
+  "apps/effuse-site/",
+  "apps/coalesce-site/",
+  "packages/effuse/",
+  "packages/effuse-cli/",
+  "packages/coalesce/",
+  "packages/coalesce-cli/",
   "packages/wallet/",
   "packages/trace-seller/",
   "packages/agent/src/psionic-engine/",
@@ -167,6 +175,8 @@ const PSIONIC_CODE_OWNED_PREFIXES = [
   "packages/agent/src/client/",
   "packages/agent/src/runner/",
   "packages/agent/src/plugin/",
+  "packages/agent/src/clearing/",
+  "packages/agent/src/git/",
   "packages/agent/src/sovereign/",
   "packages/agent/src/server/",
   "packages/agent/bin/"

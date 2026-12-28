@@ -2775,7 +2775,7 @@
       "step": "new",
       "files": [
         "packages/shared/src/public-projects.ts",
-        "apps/web/confect/tables/publicProjects.ts",
+        "apps/web/src/server/db/catalogDomainsPart1.ts",
         "apps/web/src/server/PublicProjectService.ts",
         "apps/web/src/server/routes/publicProjectRoutes.ts"
       ],

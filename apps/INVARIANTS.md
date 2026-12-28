@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (17 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (15 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Psionic Code launches directly into instant-type chat across Desktop, OpenTUI, and Mobile with zero loaders and monotonic perf ratchet (`#15119`)
 
@@ -53,7 +53,7 @@ Checks: `pnpm --dir apps/web exec vitest run src/tests/AgentDocsContract.test.ts
 
 Multi-part conversation uploads (`POST /api/v1/conversations/import/uploads`, `PUT /api/v1/conversations/import/uploads/:uploadId/parts/:index`, `POST /api/v1/conversations/import/uploads/:uploadId/complete`, and `DELETE /api/v1/conversations/import/uploads/:uploadId` in `apps/web/src/server/routes/conversationSyncRoutes.ts` and `apps/web/src/server/ConversationImportUploadStore.ts`) enforce the same security, encryption, and team ACL boundaries as single conversation imports:
 
-- **Zero in-memory or local-disk state between serverless invocations.** In Convex mode, upload session metadata lives in `atifTraceUploads` (`externalSessionId = "conv_import_v1"`) and uploaded parts live in Convex File Storage referenced by `atifTraceUploadChunks`, envelope-encrypted at rest (`oa_v2:`) scoped to the uploading account.
+- **Zero in-memory or local-disk state between serverless invocations.** In persistent Effuse SQL mode, upload session metadata lives in `atif_trace_uploads` (`externalSessionId = "conv_import_v1"`) and uploaded parts live in `storage_blobs` (`BlobRegistryService` + Effuse `Storage`) referenced by `atif_trace_upload_chunks`, envelope-encrypted at rest (`oa_v2:`) scoped to the uploading account.
 - **Strict account isolation, 1-hour expiry, and bounded limits.** Unknown, foreign-account, or expired uploads (`expiresMs <= nowMs`, 1-hour TTL) fail closed with HTTP `404`. Each part is capped at `3,500,000` bytes (`413 part_too_large`), each upload is capped at `32` parts (`400`), and decoded content is capped at `64 MiB` (`413`).
 
 Checks: `pnpm --dir apps/web exec vitest run src/tests/ImportContentEncoding.test.ts src/tests/ConversationImport.test.ts src/tests/TeamImportEncryptionAndAcl.test.ts src/tests/AgentDeviceAuthFlow.test.ts` and `pnpm --dir apps/web check:arch`.
@@ -129,3 +129,10 @@ Checks: `./vendor/coax/coax/bin/coax mutate runtime/local/kernels/gguf-header.co
 - **`O(log N)` Fenwick scroll-anchoring & `ui-mode-v2` coercion (`fenwick.coax`, `zeratulMode.ts`).** Variable-height turn indexing (`fenwick_prefix`, `fenwick_first_visible`) strictly separates user intent (`is_following_tail`) from viewport geometry (`at_bottom`) across software-keyboard springs and streaming deltas; retired `apps/psionic-mobile/src/composerBar.ts` remains deleted while legacy persisted `"full"` coerces to `"zeratul"` (`psionic.mobile.uiMode.v2`) and preserves `allow-all` (`bypassPermissions`) default.
 
 Checks: `./vendor/coax/coax/bin/coax test vendor/coax/coax/lib/ui3d/fenwick.coax`, `./vendor/coax/coax/bin/coax test vendor/coax/coax/lib/ui3d/zeratul_scene.coax`, `pnpm exec tear test packages/coalesce/tests/zeratulPureGpuWorkbench.tear.ts --fixed --schedule pct --runs 25`, and `pnpm --dir apps/psionic-mobile test`.
+
+## OpenAgents Web runs 100% on Effuse SQL (`PostgreSQL 17` / `SQLite`), `/_effuse/ws` live queries, and `/api/sync/*` RPCs with zero Convex/Confect packages (`#15139`)
+
+- **Zero Convex or Confect dependencies or directories.** Legacy `apps/web/{confect,convex}/` directories, legacy Convex admin/client shims, and all Confect/Convex npm packages remain permanently removed (`0` packages in `pnpm why convex`).
+- **63-table Effuse SQL catalog, `afterCommit` live-query invalidation, and pure-Node sandbox/relay sync.** `TABLE_CATALOG` (`apps/web/src/server/db/`) and `apps/web/database/schema/schema.sql` (`63` tables, `987` columns, `205` indexes) stay 1:1 across `sqlite://` and PostgreSQL 17 (`PgWireClient` on `khala-sync-pg`), `EffuseSyncRpcRoutes` (`/api/sync/{query,mutate,blobs/*}`) + `/_effuse/ws` power Web, CLI, Sandbox Bridge (`cloud-sync-client.ts`), and Desktop Relay (`relay-effuse.ts`), and `SyncTokenService` issues pure-Node RS256/EdDSA JWTs with SQL `revoked_sessions` enforcement.
+
+Checks: `pnpm --dir apps/web exec vitest run src/tests/ConvexToEffuseSchemaAndImporter.test.ts src/tests/ConfectDomain.test.ts src/tests/SandboxConvexBridge.test.ts` and `pnpm --dir apps/web verify`.

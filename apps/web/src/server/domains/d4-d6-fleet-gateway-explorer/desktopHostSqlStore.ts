@@ -73,6 +73,11 @@ import { makeDesktopHostExecAndControlOps } from "./desktopHostSqlOps.ts"
 
 export type { CoreDesktopHostHubMethods } from "./desktopHostSqlCodecs.ts"
 
+const currentEpochOrClockMs: Effect.Effect<number> = Effect.map(
+  Clock.currentTimeMillis,
+  (ms) => (ms < 1_000_000_000 ? Date.now() : Math.round(ms))
+)
+
 export const makeDesktopHostEffuseCore = (deps: {
   readonly db: DbApi
   readonly blobRegistry?: BlobRegistryApi | null | undefined
@@ -444,7 +449,7 @@ export const makeDesktopHostEffuseCore = (deps: {
             makeHostError("malformed", "At least one absolute workspace root is required.", 400)
           )
         }
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* currentEpochOrClockMs)
         const existing = yield* getHostRow(accountId, id)
         const nextGen = Math.max(
           existing?.generation ?? 0,
@@ -538,7 +543,7 @@ export const makeDesktopHostEffuseCore = (deps: {
       Effect.gen(function* () {
         yield* ensureReady
         const existing = yield* requireOwnedHost(accountId, hostId)
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* currentEpochOrClockMs)
         const nextRoots =
           req.workspaceRoots !== undefined && req.workspaceRoots.length > 0
             ? normalizeWorkspaceRoots(req.workspaceRoots)
@@ -618,7 +623,7 @@ export const makeDesktopHostEffuseCore = (deps: {
         if (!host) {
           return yield* Effect.fail(makeHostError("not_found", "Desktop host not registered.", 404))
         }
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* currentEpochOrClockMs)
         const rights = canonicalizeRights(req.rights)
         const requestedRoots =
           req.workspaceRoots && req.workspaceRoots.length > 0
@@ -696,7 +701,7 @@ export const makeDesktopHostEffuseCore = (deps: {
         if (!host) {
           return yield* Effect.fail(makeHostError("not_found", "Desktop host not registered.", 404))
         }
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* currentEpochOrClockMs)
         const outcome = yield* db
           .transaction(
             Effect.gen(function* () {
@@ -755,7 +760,7 @@ export const makeDesktopHostEffuseCore = (deps: {
     listHosts: (accountId) =>
       Effect.gen(function* () {
         yield* ensureReady
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* currentEpochOrClockMs)
         const [hostRows, grantRows, auditRows] = yield* Effect.all([
           db
             .query<Record<string, unknown>>(
@@ -824,7 +829,7 @@ export const makeDesktopHostEffuseCore = (deps: {
     listAllHostsSnapshot: () =>
       Effect.gen(function* () {
         yield* ensureReady
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* currentEpochOrClockMs)
         const [hostRows, grantRows] = yield* Effect.all([
           db
             .query<Record<string, unknown>>(
@@ -865,7 +870,7 @@ export const makeDesktopHostEffuseCore = (deps: {
         }
 
         const tryClaimOnce = Effect.gen(function* () {
-          const curNow = Math.round(yield* Clock.currentTimeMillis)
+          const curNow = Math.round(yield* currentEpochOrClockMs)
           return yield* db
             .transaction(
               Effect.gen(function* () {
@@ -922,7 +927,7 @@ export const makeDesktopHostEffuseCore = (deps: {
           return woken.value
         }
 
-        const endNow = Math.round(yield* Clock.currentTimeMillis)
+        const endNow = Math.round(yield* currentEpochOrClockMs)
         yield* db
           .exec(
             `UPDATE ${q("desktop_hosts")} SET ${q("last_seen_ms")} = ? WHERE ${q("account_id")} = ? AND ${q("host_id")} = ?`,
@@ -953,7 +958,7 @@ export const makeDesktopHostEffuseCore = (deps: {
           return yield* Effect.fail(makeHostError("not_found", "Execution request not found.", 404))
         }
 
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* currentEpochOrClockMs)
         const rawStdout = req.stdout ?? ""
         const stdoutByteLen = Buffer.byteLength(rawStdout, "utf8")
         const errClamped = clampText(req.stderr)
@@ -1036,7 +1041,7 @@ export const makeDesktopHostEffuseCore = (deps: {
             makeHostError("malformed", "Command must be 1..16384 characters.", 400)
           )
         }
-        const now = Math.round(yield* Clock.currentTimeMillis)
+        const now = Math.round(yield* currentEpochOrClockMs)
         const hostRows = yield* db
           .query<Record<string, unknown>>(
             `SELECT * FROM ${q("desktop_hosts")} WHERE ${q("account_id")} = ?`,
@@ -1203,7 +1208,7 @@ export const makeDesktopHostEffuseCore = (deps: {
           readCompletedExec(accountId, requestId)
         )
 
-        const finishNow = Math.round(yield* Clock.currentTimeMillis)
+        const finishNow = Math.round(yield* currentEpochOrClockMs)
         let res: DesktopExecResult
         if (Option.isSome(resOpt)) {
           res = resOpt.value

@@ -1,22 +1,15 @@
 // @vitest-environment happy-dom
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { afterEach, beforeEach } from "vitest"
 import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import { Effect, Layer, Result, Schema, Stream } from "effect"
 import { McpProtocol, McpServer, McpTest } from "effect/ai"
 import { HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
-import * as browserSessionsConvex from "../../convex/browserSessions"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
-import { BrowserSessionForbiddenError } from "../../confect/browserSessions.spec"
-import { UnauthenticatedError } from "../../confect/middleware/RequireAccount.spec"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import {
@@ -62,6 +55,8 @@ import {
   decryptBrowserSessionSnapshot,
   encryptBrowserSessionSnapshot
 } from "../server/BrowserSessionVault.ts"
+import { createEffuseWebSyncRuntime } from "../server/createServerLayer.ts"
+import { D7_LIVE_QUERIES, makeBrowserSessionsRepo } from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
 import { buildManagedPolicyApi, loadManagedPolicyFromEnv } from "../server/ManagedPolicy.ts"
 import {
   BROWSER_SESSION_ROUTE_SPECS,
@@ -80,19 +75,6 @@ import { validatePreviewTargetUrl } from "@openagentsinc/shared/preview.ts"
 import { makeManagedProviderAccount } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { BrowserSignInCard } from "@openagentsinc/ui/ai"
-
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const confectModules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectLayer = () => TestConfect_.layer(confectSchema, convexSchema, confectModules)
 
 const aliceIdentity = {
   subject: "acct_alice_bv_01",
@@ -432,45 +414,52 @@ describe("ADE-2 Security Policy: Loopback Isolation, SSRF Guards, AES-256-GCM AA
 
 // ---- 2. Confect `browserSessions` Account-Isolated CRUD Tests ----
 
-describe("ADE-2 Confect browserSessions Table & Zero-Ciphertext Public Isolation (#50)", () => {
-  it("exposes strictly non-secret public functions and server-internal encrypted functions", () => {
-    expectTypeOf<keyof typeof refs.public.browserSessions>().toEqualTypeOf<
-      "listByAccount" | "getById" | "touchLastUsed" | "revoke" | "wipeAll"
-    >()
-    expect(browserSessionsConvex.listByAccount.isPublic).toBe(true)
-    expect(browserSessionsConvex.getById.isPublic).toBe(true)
-    expect(browserSessionsConvex.touchLastUsed.isPublic).toBe(true)
-    expect(browserSessionsConvex.revoke.isPublic).toBe(true)
-    expect(browserSessionsConvex.wipeAll.isPublic).toBe(true)
-
-    expect(browserSessionsConvex.listByAccountInternal.isInternal).toBe(true)
-    expect(browserSessionsConvex.getByIdInternal.isInternal).toBe(true)
-    expect(browserSessionsConvex.upsertEncrypted.isInternal).toBe(true)
-    expect(browserSessionsConvex.touchLastUsedInternal.isInternal).toBe(true)
-    expect(browserSessionsConvex.revokeInternal.isInternal).toBe(true)
-    expect(browserSessionsConvex.wipeAllInternal.isInternal).toBe(true)
+describe("ADE-2 Effuse browser_sessions Table & Zero-Ciphertext Public Isolation (#50)", () => {
+  it("never exposes browserSessions ciphertext over LiveQuery", () => {
+    for (const q of D7_LIVE_QUERIES) {
+      expect(q.name).not.toMatch(/ciphertext|browserSessions:getEncrypted/i)
+    }
   })
 
-  it.layer(makeConfectLayer(), { buildPerTest: true })(
-    "enforces RequireAccount, cross-account isolation, zero ciphertext in public queries, and permanent wipe on revoke",
-    (test) => {
-      test.effect("rejects unauthenticated callers on public endpoints", () =>
-        Effect.gen(function*() {
-          const c = yield* TestConfect
-          const res = yield* Effect.result(c.query(refs.public.browserSessions.listByAccount, {}))
-          assert(Result.isFailure(res))
-          expect(res.failure).toBeInstanceOf(UnauthenticatedError)
+  describe("enforces account isolation, zero ciphertext in public records, and permanent wipe on revoke", () => {
+    it.effect("rejects unauthenticated HTTP callers on /api/browser/sessions", () =>
+      Effect.gen(function* () {
+        const authLayer = Layer.succeed(Auth, makeAuth())
+        const vaultLayer = BrowserSessionVault.layerMemory({
+          keyRing: BrowserSessionVault.makeKeyRingForTests("browser-vault-master-key-0123456789")
         })
-      )
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          Layer.mergeAll(BrowserSessionRoutes, HttpServer.layerServices).pipe(
+            Layer.provide(Layer.mergeAll(authLayer, vaultLayer, HttpServer.layerServices))
+          )
+        )
+        const res = yield* Effect.promise(() =>
+          handler(new Request("http://localhost/api/browser-sessions"))
+        )
+        expect(res.status).toBe(401)
+        yield* Effect.promise(() => dispose())
+      })
+    )
 
-      test.effect("supports full CRUD, strips ciphertext from public reads, blocks cross-account writes, and wipes ciphertext on revoke", () =>
-        Effect.gen(function*() {
-          const c = yield* TestConfect
+    it.effect("supports full CRUD, strips ciphertext from public reads, blocks cross-account writes, and wipes ciphertext on revoke", () =>
+      Effect.gen(function* () {
+        const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+        try {
+          const booted = yield* syncRuntime.ensureBooted
+          const repo = makeBrowserSessionsRepo({
+            db: booted.db,
+            blobRegistry: booted.blobRegistry,
+            liveQueryInvalidator: booted.liveQueryInvalidator
+          })
+          const vault = BrowserSessionVault.makeEffuseDb(
+            { db: booted.db },
+            { keyRing: BrowserSessionVault.makeKeyRingForTests("browser-vault-master-key-0123456789") }
+          )
 
           // Server-internal encrypted save for Alice
-          const saved = yield* c.mutation(refs.internal.browserSessions.upsertEncrypted, {
+          const saved = yield* repo.upsertEncrypted({
             accountId: aliceIdentity.subject,
-            sessionId: "bsess_confect_notion",
+            sessionId: "bsess_effuse_notion",
             origin: "https://notion.so",
             label: "notion.so",
             status: "active",
@@ -480,84 +469,76 @@ describe("ADE-2 Confect browserSessions Table & Zero-Ciphertext Public Isolation
             cookieCount: 3,
             ciphertextEnc: "v1:iv_enc:tag_enc:ct_secret_cookies_blob",
             keyVersion: "v1",
-            lastUsedAtMs: 1_800_000_000_000,
-            createdAtMs: 1_800_000_000_000,
             expiresAtMs: 1_800_600_000_000,
             nowMs: 1_800_000_000_000
           })
-          expect(saved.sessionId).toBe("bsess_confect_notion")
-          expect("ciphertextEnc" in saved).toBe(false)
+          expect(saved.sessionId).toBe("bsess_effuse_notion")
 
-          // Public query returns metadata ONLY — zero ciphertext!
-          const aliceList = yield* c
-            .withIdentity(aliceIdentity)
-            .query(refs.public.browserSessions.listByAccount, {})
+          // Public vault list/get returns metadata ONLY — zero ciphertext!
+          const aliceList = yield* vault.listSessions(aliceIdentity.subject)
           expect(aliceList).toHaveLength(1)
           expect("ciphertextEnc" in aliceList[0]!).toBe(false)
           expect(JSON.stringify(aliceList)).not.toContain("ct_secret_cookies_blob")
 
-          const aliceOne = yield* c
-            .withIdentity(aliceIdentity)
-            .query(refs.public.browserSessions.getById, { sessionId: "bsess_confect_notion" })
+          const aliceOne = yield* vault.getSession(aliceIdentity.subject, "bsess_effuse_notion")
           expect(aliceOne?.origin).toBe("https://notion.so")
           expect(aliceOne && "ciphertextEnc" in aliceOne).toBe(false)
 
-          // Server-internal query sees ciphertext for Alice, returns null for Bob
-          const internalAlice = yield* c.query(refs.internal.browserSessions.getByIdInternal, {
-            accountId: aliceIdentity.subject,
-            sessionId: "bsess_confect_notion"
-          })
+          // Server-internal repo query sees ciphertext for Alice, returns null for Bob
+          const internalAlice = yield* repo.getByAccountAndSessionId(
+            aliceIdentity.subject,
+            "bsess_effuse_notion"
+          )
           expect(internalAlice?.ciphertextEnc).toBe("v1:iv_enc:tag_enc:ct_secret_cookies_blob")
 
-          const internalBob = yield* c.query(refs.internal.browserSessions.getByIdInternal, {
-            accountId: bobIdentity.subject,
-            sessionId: "bsess_confect_notion"
-          })
+          const internalBob = yield* repo.getByAccountAndSessionId(
+            bobIdentity.subject,
+            "bsess_effuse_notion"
+          )
           expect(internalBob).toBeNull()
 
           // Bob cannot see, touch, or revoke Alice's session
-          const bobList = yield* c
-            .withIdentity(bobIdentity)
-            .query(refs.public.browserSessions.listByAccount, {})
+          const bobList = yield* vault.listSessions(bobIdentity.subject)
           expect(bobList).toHaveLength(0)
 
-          const bobRevoke = yield* Effect.result(
-            c
-              .withIdentity(bobIdentity)
-              .mutation(refs.public.browserSessions.revoke, { sessionId: "bsess_confect_notion" })
+          const bobRevoke = yield* repo.revoke(
+            bobIdentity.subject,
+            "bsess_effuse_notion",
+            1_800_000_111_000
           )
-          assert(Result.isFailure(bobRevoke))
-          expect(bobRevoke.failure).toBeInstanceOf(BrowserSessionForbiddenError)
+          expect(bobRevoke.revoked).toBe(false)
 
           // Alice touches lastUsedAtMs
-          const touched = yield* c
-            .withIdentity(aliceIdentity)
-            .mutation(refs.public.browserSessions.touchLastUsed, {
-              sessionId: "bsess_confect_notion",
-              nowMs: 1_800_000_555_000
-            })
+          yield* repo.touchLastUsed(
+            aliceIdentity.subject,
+            "bsess_effuse_notion",
+            1_800_000_555_000
+          )
+          const touched = yield* repo.getByAccountAndSessionId(
+            aliceIdentity.subject,
+            "bsess_effuse_notion"
+          )
           expect(touched?.lastUsedAtMs).toBe(1_800_000_555_000)
 
           // Alice revokes -> ciphertextEnc & keyVersion permanently wiped!
-          const rev = yield* c
-            .withIdentity(aliceIdentity)
-            .mutation(refs.public.browserSessions.revoke, {
-              sessionId: "bsess_confect_notion",
-              nowMs: 1_800_000_999_000
-            })
+          const rev = yield* repo.revoke(
+            aliceIdentity.subject,
+            "bsess_effuse_notion",
+            1_800_000_999_000
+          )
           expect(rev.revoked).toBe(true)
 
-          const afterRevokeRaw = yield* c.query(refs.internal.browserSessions.getByIdInternal, {
-            accountId: aliceIdentity.subject,
-            sessionId: "bsess_confect_notion"
-          })
+          const afterRevokeRaw = yield* repo.getByAccountAndSessionId(
+            aliceIdentity.subject,
+            "bsess_effuse_notion"
+          )
           expect(afterRevokeRaw?.status).toBe("revoked")
           expect(afterRevokeRaw?.cookieCount).toBe(0)
           expect(afterRevokeRaw?.ciphertextEnc).toBeUndefined()
           expect(afterRevokeRaw?.keyVersion).toBeUndefined()
 
-          // wipeAll removes all Alice rows without touching Bob
-          yield* c.mutation(refs.internal.browserSessions.upsertEncrypted, {
+          // wipeAllForAccount removes all Alice rows without touching Bob
+          yield* repo.upsertEncrypted({
             accountId: bobIdentity.subject,
             sessionId: "bsess_bob_linear",
             origin: "https://linear.app",
@@ -572,19 +553,17 @@ describe("ADE-2 Confect browserSessions Table & Zero-Ciphertext Public Isolation
             nowMs: 1_800_001_000_000
           })
 
-          const wiped = yield* c
-            .withIdentity(aliceIdentity)
-            .mutation(refs.public.browserSessions.wipeAll, {})
-          expect(wiped.wipedCount).toBe(1)
+          const wiped = yield* repo.wipeAllForAccount(aliceIdentity.subject)
+          expect(wiped.deletedCount).toBe(1)
 
-          const bobStillThere = yield* c
-            .withIdentity(bobIdentity)
-            .query(refs.public.browserSessions.listByAccount, {})
+          const bobStillThere = yield* vault.listSessions(bobIdentity.subject)
           expect(bobStillThere).toHaveLength(1)
-        })
-      )
-    }
-  )
+        } finally {
+          yield* Effect.promise(() => syncRuntime.close())
+        }
+      })
+    )
+  })
 })
 
 // ---- 3. Full Vault + HTTP Routes + MCP Integration Tests ----

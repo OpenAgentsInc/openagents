@@ -26,8 +26,6 @@ const PUBLIC_DIRS = [
   "../../packages/agent/src",
   "../../packages/voice/src",
   "../../packages/effect-acp/src",
-  "confect",
-  "convex",
   "evals"
 ]
 

@@ -304,7 +304,7 @@ describe("ATIF Trace Archive REST API & MCP 2026-07-28 data mining (#14184)", ()
         userMsg: "Migrate Convex storage for historical chats",
         toolName: "run_command",
         toolError: true,
-        obsContent: "ImportFailedError: Id not exported from @confect/core"
+        obsContent: "ImportFailedError: Id not exported from @openagentsinc/effuse"
       })
       const claudeRaw = sampleAtifLog({
         sessionId: "claude-1",

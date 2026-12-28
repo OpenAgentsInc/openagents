@@ -1,5 +1,5 @@
 {
-  "routeCount": 352,
+  "routeCount": 359,
   "tags": [
     {
       "name": "Auth",
@@ -55,7 +55,7 @@
     },
     {
       "name": "Sync",
-      "count": 9
+      "count": 16
     },
     {
       "name": "System",
@@ -1912,6 +1912,54 @@
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
+      "method": "GET",
+      "path": "/api/sync/blobs/{blobId}",
+      "authScope": "public",
+      "tag": "Sync",
+      "summary": "Download stored blob bytes via HMAC-signed download ticket or owner-authenticated credentials",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sync/blobs/upload-url",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Mint a short-lived HMAC-signed blob upload URL backed by BlobRegistryService",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sync/blobs/upload/{blobId}",
+      "authScope": "public",
+      "tag": "Sync",
+      "summary": "POST upload alias for binary blob bytes via HMAC-signed upload ticket or authenticated credentials",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/sync/blobs/upload/{blobId}",
+      "authScope": "public",
+      "tag": "Sync",
+      "summary": "Upload binary blob bytes via HMAC-signed upload ticket or authenticated session/bearer credentials",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sync/mutate",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Execute an authenticated, idempotency-keyed Effuse sync mutation across D1-D8 SQL repositories",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sync/mutation",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Compatibility alias for POST /api/sync/mutate",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
       "method": "POST",
       "path": "/api/sync/promote",
       "authScope": "authenticated",
@@ -1926,6 +1974,14 @@
       "tag": "Sync",
       "summary": "List explicitly promoted Local -> Pro sync records for the signed-in account",
       "source": "apps/web/src/server/routes/syncPromoteRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sync/query",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Execute an authenticated Effuse sync query across D1-D8 SQL repositories",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
       "method": "GET",

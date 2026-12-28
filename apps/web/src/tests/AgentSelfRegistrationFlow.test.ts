@@ -1,4 +1,3 @@
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
@@ -8,19 +7,19 @@ import {
   AGENT_GITHUB_GRANT_TYPE,
   agentGitHubGrantId
 } from "@openagentsinc/shared/credits.ts"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
 import { AgentReadyRoutes } from "../server/AgentReadyRoutes.ts"
 import { AgentSelfRegistrationService } from "../server/AgentSelfRegistrationService.ts"
 import { Auth } from "../server/Auth.ts"
 import { makeChatAuthGuard } from "../server/chatAuthGuard.ts"
+import { createEffuseWebSyncRuntime } from "../server/createServerLayer.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { LocalDevKmsAdapter } from "../server/crypto/CloudKmsProvider.ts"
 import {
   EncryptionKeyService,
   makeEncryptionKeyService
 } from "../server/crypto/EncryptionKeyService.ts"
+import { makeD1AccountsRepository, makeD1CreditsRepository } from "../server/domains/d1-accounts-billing/index.ts"
+import { makeAgentRegistrationsRepo } from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GatewayV1Service } from "../server/GatewayV1Service.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
@@ -38,20 +37,6 @@ import { WorkOSService } from "../server/WorkOSContract.ts"
 const TEST_SESSION_SECRET = "agent-self-reg-e2e-session-secret-0123456789abcdef!"
 const TEST_KEK =
   "projects/example-project/locations/us-central1/keyRings/oa-ring/cryptoKeys/oa-kek"
-
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const convexModules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectTestLayer = () =>
-  TestConfect_.layer(confectSchema, convexSchema, convexModules)
 
 interface MockGitHubUser {
   readonly id: number
@@ -526,75 +511,81 @@ describe("Headless AI Agent Self-Registration -> GitHub Owner Link ($5 Credit) -
   })
 
   it.effect(
-    "persists agent registrations, atomic one-time key wipe, account upsert, and 1x-per-GitHub-ID $5 credit anti-sybil in Confect Convex",
+    "persists agent registrations, atomic one-time key wipe, account upsert, and 1x-per-GitHub-ID $5 credit anti-sybil in Effuse SQL",
     () =>
-      Effect.gen(function*() {
-        const testConfect = yield* TestConfect
-        const now = 1_800_000_000_000
+      Effect.gen(function* () {
+        const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+        try {
+          const booted = yield* syncRuntime.ensureBooted
+          const regRepo = makeAgentRegistrationsRepo({
+            db: booted.db,
+            blobRegistry: booted.blobRegistry,
+            liveQueryInvalidator: booted.liveQueryInvalidator
+          })
+          const creditsRepo = makeD1CreditsRepository({
+            db: booted.db,
+            liveQueryInvalidator: booted.liveQueryInvalidator
+          })
+          const accountsRepo = makeD1AccountsRepository({
+            db: booted.db,
+            liveQueryInvalidator: booted.liveQueryInvalidator
+          })
+          const now = 1_800_000_000_000
 
-        // 1. Create registration in Convex
-        const created = yield* testConfect.mutation(
-          refs.internal.agentRegistrations.createRegistrationInternal,
-          {
-            registrationId: "areg_convex_1",
-            registrationTokenHash: "hash_convex_1",
+          // 1. Create registration in Effuse SQL
+          const created = yield* regRepo.createPending({
+            registrationId: "areg_effuse_1",
+            registrationTokenHash: "hash_effuse_1",
             claimCode: "OA-ABCD-2345",
-            accountId: "agent_convex_1",
-            agentName: "ConvexAgent",
-            keyLabel: "ConvexAgent key",
+            accountId: "agent_effuse_1",
+            agentName: "EffuseAgent",
+            keyLabel: "EffuseAgent key",
             minTier: "auto",
             createdMs: now,
             expiresAtMs: now + 900_000
-          }
-        )
-        expect(created.status).toBe("pending_github")
+          })
+          expect(created.collision).toBe(false)
+          const pendingDoc = yield* regRepo.getById("areg_effuse_1", now)
+          expect(pendingDoc?.status).toBe("pending_github")
 
-        // 2. Grant $5.00 onboarding credit for GitHub user 555001
-        const grant1 = yield* testConfect.mutation(
-          refs.internal.accounts.grantCreditsInternal,
-          {
-            accountId: "agent_convex_1",
+          // 2. Grant $5.00 onboarding credit for GitHub user 555001
+          const grant1 = yield* creditsRepo.grantCredits({
+            accountId: "agent_effuse_1",
             grantId: agentGitHubGrantId("555001"),
             grantType: AGENT_GITHUB_GRANT_TYPE,
             amountMicros: AGENT_GITHUB_CREDIT_MICROS,
             expiresAtMs: now + 30 * 86_400_000,
             reason: "Agent GitHub onboarding credit ($5.00)",
             githubUserId: "555001",
-            githubLogin: "convex-owner",
+            githubLogin: "effuse-owner",
             nowMs: now
-          }
-        )
-        expect(grant1.ok).toBe(true)
-        expect(grant1.status.balanceUsdMicros).toBe(5_000_000)
+          })
+          expect(grant1.ok).toBe(true)
+          expect(grant1.status.balanceUsdMicros).toBe(5_000_000)
 
-        // Second account with SAME githubUserId (even with different grantId!) is blocked by by_githubUserId anti-sybil
-        const grant2 = yield* testConfect.mutation(
-          refs.internal.accounts.grantCreditsInternal,
-          {
-            accountId: "agent_convex_2",
+          // Second account with SAME githubUserId (even with different grantId!) is blocked by anti-sybil
+          const grant2 = yield* creditsRepo.grantCredits({
+            accountId: "agent_effuse_2",
             grantId: "agent_github_5_gh_555001_alt",
             grantType: AGENT_GITHUB_GRANT_TYPE,
             amountMicros: AGENT_GITHUB_CREDIT_MICROS,
             expiresAtMs: now + 30 * 86_400_000,
             reason: "Duplicate attempt",
             githubUserId: "555001",
-            githubLogin: "convex-owner",
+            githubLogin: "effuse-owner",
             nowMs: now + 1_000
-          }
-        )
-        expect(grant2.ok).toBe(false)
-        expect(grant2.code).toBe("github_already_claimed")
+          })
+          expect(grant2.ok).toBe(false)
+          if (!grant2.ok) expect(grant2.code).toBe("github_already_claimed")
 
-        // 3. Complete registration atomically (upserts accounts row + stores encrypted key)
-        const completed = yield* testConfect.mutation(
-          refs.internal.agentRegistrations.completeRegistrationInternal,
-          {
-            registrationId: "areg_convex_1",
+          // 3. Complete registration atomically (upserts accounts row + stores encrypted key)
+          const completed = yield* regRepo.completeRegistration({
+            registrationId: "areg_effuse_1",
             githubUserId: "555001",
-            githubLogin: "convex-owner",
-            githubName: "Convex Owner",
-            githubEmail: "convex-owner@example.com",
-            apiKeyId: "mkey_convex_1",
+            githubLogin: "effuse-owner",
+            githubName: "Effuse Owner",
+            githubEmail: "effuse-owner@example.com",
+            apiKeyId: "mkey_effuse_1",
             apiKeyPrefix: "oa_live_12345678",
             encryptedApiKey: "enc_secret_payload_1",
             scopes: ["mesh:inference", "mesh:read", "usage:read", "account:read"],
@@ -603,35 +594,32 @@ describe("Headless AI Agent Self-Registration -> GitHub Owner Link ($5 Credit) -
             creditGrantStatus: "granted",
             creditExpiresAtMs: grant1.expiresAtMs,
             nowMs: now + 2_000
+          })
+          expect(completed.status).toBe("completed")
+
+          const acctProfile = yield* accountsRepo.me("agent_effuse_1")
+          expect(acctProfile?.email).toBe("effuse-owner@example.com")
+
+          // Non-destructive token lookup sees status === "completed" without consuming key
+          const peeked = yield* regRepo.getByTokenHash("hash_effuse_1")
+          expect(peeked?.status).toBe("completed")
+
+          // 4. First poll delivers encryptedApiKey and atomically transitions completed -> claimed + wipes secret
+          const firstPoll = yield* regRepo.pollByTokenHash("hash_effuse_1", now + 3_000)
+          expect(firstPoll.outcome).toBe("completed")
+          if (firstPoll.outcome === "completed") {
+            expect(firstPoll.encryptedApiKey).toBe("enc_secret_payload_1")
           }
-        )
-        expect(completed.ok).toBe(true)
-        expect(completed.doc?.status).toBe("completed")
+          expect(firstPoll.doc?.status).toBe("claimed")
+          expect(firstPoll.doc?.encryptedApiKey).toBeUndefined()
 
-        // Non-destructive token lookup sees status === "completed" without consuming key
-        const peeked = yield* testConfect.query(
-          refs.internal.agentRegistrations.getRegistrationByTokenHashInternal,
-          { registrationTokenHash: "hash_convex_1" }
-        )
-        expect(peeked?.status).toBe("completed")
-
-        // 4. First poll delivers encryptedApiKey and atomically transitions completed -> claimed + wipes secret
-        const firstPoll = yield* testConfect.mutation(
-          refs.internal.agentRegistrations.pollRegistrationInternal,
-          { registrationTokenHash: "hash_convex_1", nowMs: now + 3_000 }
-        )
-        expect(firstPoll.outcome).toBe("completed")
-        expect(firstPoll.encryptedApiKey).toBe("enc_secret_payload_1")
-        expect(firstPoll.doc?.status).toBe("claimed")
-        expect(firstPoll.doc?.encryptedApiKey).toBeUndefined()
-
-        // 5. Second poll returns claimed and NO encryptedApiKey
-        const secondPoll = yield* testConfect.mutation(
-          refs.internal.agentRegistrations.pollRegistrationInternal,
-          { registrationTokenHash: "hash_convex_1", nowMs: now + 4_000 }
-        )
-        expect(secondPoll.outcome).toBe("claimed")
-        expect(secondPoll.encryptedApiKey).toBeUndefined()
-      }).pipe(Effect.provide(makeConfectTestLayer()))
+          // 5. Second poll returns claimed and NO encryptedApiKey
+          const secondPoll = yield* regRepo.pollByTokenHash("hash_effuse_1", now + 4_000)
+          expect(secondPoll.outcome).toBe("claimed")
+          expect("encryptedApiKey" in secondPoll && secondPoll.encryptedApiKey).toBeFalsy()
+        } finally {
+          yield* Effect.promise(() => syncRuntime.close())
+        }
+      })
   )
 })

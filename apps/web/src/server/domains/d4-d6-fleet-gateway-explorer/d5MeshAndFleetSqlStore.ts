@@ -574,7 +574,7 @@ export const listActiveSwarmPylonsSql = (
     const [pylonRows, affinityRows] = yield* Effect.all([
       db
         .query<Record<string, unknown>>(
-          `SELECT * FROM ${q("mesh_swarm_pylons")} WHERE ${q("expires_at_ms")} > ? ORDER BY ${q("updated_at_ms")} DESC LIMIT 256`,
+          `SELECT * FROM ${q("mesh_swarm_pylons")} WHERE ${q("expires_at_ms")} > ? ORDER BY ${q("pylon_id")} ASC LIMIT 256`,
           [Math.round(nowMs)],
           { role: "write" }
         )

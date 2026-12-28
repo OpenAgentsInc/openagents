@@ -4,16 +4,10 @@ import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { TestConfect as TestConfect_ } from "@confect/test"
-import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest"
+import { Db } from "@openagentsinc/effuse/server"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Result, Schema } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import * as agentRuntimesConvex from "../../convex/agentRuntimes"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
-import { AgentRuntimeForbiddenError } from "../../confect/agentRuntimes.spec"
-import { UnauthenticatedError } from "../../confect/middleware/RequireAccount.spec"
 // @ts-expect-error ESM script module outside src/
 import * as desktopBridgeMod from "../../scripts/desktop-host-bridge.mjs"
 import {
@@ -29,6 +23,9 @@ import {
 } from "../server/AcpRegistryService.ts"
 import { AgentRuntimeError, AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
+import { createEffuseWebSyncRuntime } from "../server/createServerLayer.ts"
+import { makeD1TeamsRepository } from "../server/domains/d1-accounts-billing/index.ts"
+import { D7_LIVE_QUERIES, makeAgentRuntimesRepo } from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
 import { loadManagedPolicyFromEnv, ManagedPolicy } from "../server/ManagedPolicy.ts"
 import { ProviderAccountService } from "../server/ProviderAccountService.ts"
 import { isValidRouteAuthScope } from "../server/routes/routeAuth.ts"
@@ -75,19 +72,6 @@ const installDesktopAcpDistribution = desktopBridgeMod.installDesktopAcpDistribu
 const probeLocalAcpRuntimes = desktopBridgeMod.probeLocalAcpRuntimes as (
   opts?: Record<string, unknown>
 ) => { readonly platform: string; readonly runtimes: ReadonlyArray<{ readonly id: string }> }
-
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const confectModules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectLayer = () => TestConfect_.layer(confectSchema, convexSchema, confectModules)
 
 const aliceIdentity = {
   subject: "acct_alice_rt_01",
@@ -204,137 +188,138 @@ const buildStoredZip = (
 
 // ---- 1. Confect `agentRuntimes` Table, Spec & Impl Tests ----
 
-describe("Confect agentRuntimes table, CRUD, multi-instance & team RBAC (#44 / ACP-3)", () => {
-  it("exposes strictly the expected public and internal functions", () => {
-    expectTypeOf<keyof typeof refs.public.agentRuntimes>().toEqualTypeOf<
-      "listByAccount" | "listByTeam" | "getById" | "upsert" | "patchStatus" | "remove"
-    >()
-
-    expect(agentRuntimesConvex.listByAccount.isPublic).toBe(true)
-    expect(agentRuntimesConvex.listByTeam.isPublic).toBe(true)
-    expect(agentRuntimesConvex.getById.isPublic).toBe(true)
-    expect(agentRuntimesConvex.upsert.isPublic).toBe(true)
-    expect(agentRuntimesConvex.patchStatus.isPublic).toBe(true)
-    expect(agentRuntimesConvex.remove.isPublic).toBe(true)
-
-    expect(agentRuntimesConvex.listByAccountInternal.isInternal).toBe(true)
-    expect(agentRuntimesConvex.listByTeamInternal.isInternal).toBe(true)
-    expect(agentRuntimesConvex.getByIdInternal.isInternal).toBe(true)
-    expect(agentRuntimesConvex.upsertInternal.isInternal).toBe(true)
-    expect(agentRuntimesConvex.patchStatusInternal.isInternal).toBe(true)
-    expect(agentRuntimesConvex.removeInternal.isInternal).toBe(true)
+describe("Effuse agent_runtimes table, CRUD, multi-instance & team RBAC (#44 / ACP-3)", () => {
+  it("exposes agentRuntimes:list in D7_LIVE_QUERIES and never exposes endpoint secrets publicly", () => {
+    const names = D7_LIVE_QUERIES.map((q) => q.name).filter((n) => n.startsWith("agentRuntimes:"))
+    expect(names).toEqual(["agentRuntimes:list"])
   })
 
-  it.layer(makeConfectLayer(), { buildPerTest: true })(
-    "agentRuntimes CRUD, isolation, policy lock, and team scoping",
-    (test) => {
-      test.effect("rejects unauthenticated callers on public endpoints", () =>
-        Effect.gen(function*() {
-          const c = yield* TestConfect
-          const res = yield* Effect.result(c.query(refs.public.agentRuntimes.listByAccount, {}))
+  describe("agentRuntimes CRUD, isolation, policy lock, and team scoping", () => {
+    it.effect("rejects unauthenticated callers on LiveQuery agentRuntimes:list", () =>
+      Effect.gen(function* () {
+        const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+        try {
+          const booted = yield* syncRuntime.ensureBooted
+          const lq = D7_LIVE_QUERIES.find((q) => q.name === "agentRuntimes:list")!
+          const res = yield* Effect.result(
+            lq.run({}, { actor: undefined, socketId: "conn_unauth" }).pipe(
+              Effect.provideService(Db, booted.db)
+            )
+          )
           assert(Result.isFailure(res))
-          expect(res.failure).toBeInstanceOf(UnauthenticatedError)
-        })
-      )
+        } finally {
+          yield* Effect.promise(() => syncRuntime.close())
+        }
+      })
+    )
 
-      test.effect("enforces multi-instance CRUD, account isolation, team RBAC, and policy locks", () =>
-        Effect.gen(function*() {
-          const c = yield* TestConfect
+    it.effect("enforces multi-instance CRUD, account isolation, team RBAC, and policy locks", () =>
+      Effect.gen(function* () {
+        const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+        try {
+          const booted = yield* syncRuntime.ensureBooted
+          const repo = makeAgentRuntimesRepo({
+            db: booted.db,
+            blobRegistry: booted.blobRegistry,
+            liveQueryInvalidator: booted.liveQueryInvalidator
+          })
+          const teamsRepo = makeD1TeamsRepository({
+            db: booted.db,
+            liveQueryInvalidator: booted.liveQueryInvalidator
+          })
           const localCaps = defaultCapabilitiesForRuntimeKind("acp_local", "desktop")
 
           // Alice registers TWO distinct Hermes instances simultaneously
-          const hermesResearch = yield* c
-            .withIdentity(aliceIdentity)
-            .mutation(refs.public.agentRuntimes.upsert, {
-              runtimeId: "hermes-research",
-              displayName: "Hermes Research",
-              kind: "acp_local",
-              registryAgentId: "hermes",
-              transportConfig: {
-                kind: "acp_stdio",
-                command: "hermes",
-                args: ["acp", "-p", "research"]
-              },
-              hostScope: "desktop",
-              capabilities: localCaps,
-              status: "connected",
-              nowMs: 1_000_000
-            })
-          expect(hermesResearch.runtimeId).toBe("hermes-research")
+          const hermesResearchRes = yield* repo.upsert(aliceIdentity.subject, {
+            runtimeId: "hermes-research",
+            accountId: aliceIdentity.subject,
+            displayName: "Hermes Research",
+            kind: "acp_local",
+            registryAgentId: "hermes",
+            transportConfig: {
+              kind: "acp_stdio",
+              command: "hermes",
+              args: ["acp", "-p", "research"]
+            },
+            hostScope: "desktop",
+            capabilities: localCaps,
+            status: "connected",
+            managedPolicyLocked: false,
+            createdAtMs: 1_000_000,
+            updatedAtMs: 1_000_000
+          })
+          expect(hermesResearchRes.ok).toBe(true)
+          if (hermesResearchRes.ok) {
+            expect(hermesResearchRes.record.runtimeId).toBe("hermes-research")
+          }
 
-          const hermesOps = yield* c
-            .withIdentity(aliceIdentity)
-            .mutation(refs.public.agentRuntimes.upsert, {
-              runtimeId: "hermes-ops",
-              displayName: "Hermes Ops",
-              kind: "acp_local",
-              registryAgentId: "hermes",
-              transportConfig: {
-                kind: "acp_stdio",
-                command: "hermes",
-                args: ["acp", "-p", "ops"]
-              },
-              hostScope: "desktop",
-              capabilities: localCaps,
-              status: "connected",
-              nowMs: 1_000_100
-            })
-          expect(hermesOps.runtimeId).toBe("hermes-ops")
+          const hermesOpsRes = yield* repo.upsert(aliceIdentity.subject, {
+            runtimeId: "hermes-ops",
+            accountId: aliceIdentity.subject,
+            displayName: "Hermes Ops",
+            kind: "acp_local",
+            registryAgentId: "hermes",
+            transportConfig: {
+              kind: "acp_stdio",
+              command: "hermes",
+              args: ["acp", "-p", "ops"]
+            },
+            hostScope: "desktop",
+            capabilities: localCaps,
+            status: "connected",
+            managedPolicyLocked: false,
+            createdAtMs: 1_000_100,
+            updatedAtMs: 1_000_100
+          })
+          expect(hermesOpsRes.ok).toBe(true)
 
-          const aliceList = yield* c
-            .withIdentity(aliceIdentity)
-            .query(refs.public.agentRuntimes.listByAccount, {})
+          const aliceList = yield* repo.list(aliceIdentity.subject)
           expect(aliceList.map((r) => r.runtimeId)).toEqual(["hermes-ops", "hermes-research"])
 
           // Patch status on hermes-research
-          const patched = yield* c
-            .withIdentity(aliceIdentity)
-            .mutation(refs.public.agentRuntimes.patchStatus, {
-              runtimeId: "hermes-research",
-              status: "degraded",
-              lastError: "Desktop bridge offline",
-              nowMs: 1_000_200
-            })
-          expect(patched?.status).toBe("degraded")
-          expect(patched?.lastError).toBe("Desktop bridge offline")
+          const patched = yield* repo.updateStatus(aliceIdentity.subject, {
+            runtimeId: "hermes-research",
+            status: "degraded",
+            lastError: "Desktop bridge offline",
+            lastCheckedAtMs: 1_000_200,
+            nowMs: 1_000_200
+          })
+          expect(patched.status).toBe("ok")
+          if (patched.status === "ok") {
+            expect(patched.record.status).toBe("degraded")
+            expect(patched.record.lastError).toBe("Desktop bridge offline")
+          }
 
           // Bob cannot read, update, or remove Alice's personal runtimes
-          const bobList = yield* c
-            .withIdentity(bobIdentity)
-            .query(refs.public.agentRuntimes.listByAccount, {})
+          const bobList = yield* repo.list(bobIdentity.subject)
           expect(bobList).toHaveLength(0)
 
-          const bobGet = yield* c
-            .withIdentity(bobIdentity)
-            .query(refs.public.agentRuntimes.getById, { runtimeId: "hermes-research" })
+          const bobGet = yield* repo.get(bobIdentity.subject, "hermes-research")
           expect(bobGet).toBeNull()
 
-          const bobRemove = yield* Effect.result(
-            c
-              .withIdentity(bobIdentity)
-              .mutation(refs.public.agentRuntimes.remove, { runtimeId: "hermes-research" })
-          )
-          assert(Result.isFailure(bobRemove))
-          expect(bobRemove.failure).toBeInstanceOf(AgentRuntimeForbiddenError)
+          const bobRemove = yield* repo.remove(bobIdentity.subject, "hermes-research")
+          expect(bobRemove.ok).toBe(false)
+          if (!bobRemove.ok) expect(bobRemove.code).toBe("forbidden")
 
           // Team scoping: Alice creates team with Bob as member (Charlie is non-member)
-          const team = yield* c.withIdentity(aliceIdentity).mutation(refs.public.teams.create, {
-            name: "ACP Platform",
-            plan: "pro"
-          })
-          const inv = yield* c.withIdentity(aliceIdentity).mutation(refs.public.teams.inviteMember, {
-            teamId: team.id,
+          const team = yield* teamsRepo.createTeam(
+            aliceIdentity.subject,
+            { name: "ACP Platform", plan: "pro" },
+            { email: aliceIdentity.email }
+          )
+          const inv = yield* teamsRepo.inviteMember(aliceIdentity.subject, team.id, {
             email: bobIdentity.email,
             role: "member"
           })
           if (inv.kind === "invited" && inv.invitation) {
-            yield* c.withIdentity(bobIdentity).mutation(refs.public.teams.acceptInvitation, {
-              inviteId: inv.invitation.id
+            yield* teamsRepo.acceptInvitation(bobIdentity.subject, inv.invitation.id, {
+              email: bobIdentity.email
             })
           }
 
-          yield* c.withIdentity(aliceIdentity).mutation(refs.public.agentRuntimes.upsert, {
+          const teamUpsert = yield* repo.upsert(aliceIdentity.subject, {
             runtimeId: "team-devin-acp",
+            accountId: aliceIdentity.subject,
             teamId: team.id,
             displayName: "Team Devin ACP",
             kind: "acp_registry",
@@ -347,47 +332,38 @@ describe("Confect agentRuntimes table, CRUD, multi-instance & team RBAC (#44 / A
             capabilities: defaultCapabilitiesForRuntimeKind("acp_registry", "cloud"),
             status: "connected",
             managedPolicyLocked: true,
-            nowMs: 1_000_300
+            createdAtMs: 1_000_300,
+            updatedAtMs: 1_000_300
           })
+          expect(teamUpsert.ok).toBe(true)
 
-          // Bob (member) CAN read via listByTeam, CANNOT remove (non-admin)
-          const bobTeamList = yield* c
-            .withIdentity(bobIdentity)
-            .query(refs.public.agentRuntimes.listByTeam, { teamId: team.id })
+          // Bob (member) CAN read via list({ teamId }), CANNOT remove (non-admin)
+          const bobTeamList = yield* repo.list(bobIdentity.subject, { teamId: team.id })
           expect(bobTeamList.map((r) => r.runtimeId)).toEqual(["team-devin-acp"])
 
-          const bobTeamRemove = yield* Effect.result(
-            c
-              .withIdentity(bobIdentity)
-              .mutation(refs.public.agentRuntimes.remove, { runtimeId: "team-devin-acp" })
-          )
-          assert(Result.isFailure(bobTeamRemove))
-          expect(bobTeamRemove.failure).toBeInstanceOf(AgentRuntimeForbiddenError)
+          const bobTeamRemove = yield* repo.remove(bobIdentity.subject, "team-devin-acp")
+          expect(bobTeamRemove.ok).toBe(false)
+          if (!bobTeamRemove.ok) expect(bobTeamRemove.code).toBe("forbidden")
 
           // Even Alice cannot remove a policy-locked runtime
-          const aliceLockedRemove = yield* Effect.result(
-            c
-              .withIdentity(aliceIdentity)
-              .mutation(refs.public.agentRuntimes.remove, { runtimeId: "team-devin-acp" })
-          )
-          assert(Result.isFailure(aliceLockedRemove))
-          expect(aliceLockedRemove.failure).toBeInstanceOf(AgentRuntimeForbiddenError)
+          const aliceLockedRemove = yield* repo.remove(aliceIdentity.subject, "team-devin-acp")
+          expect(aliceLockedRemove.ok).toBe(false)
+          if (!aliceLockedRemove.ok) expect(aliceLockedRemove.code).toBe("policy_blocked")
 
           // Charlie (non-member) sees zero runtimes for the team
-          const charlieTeamList = yield* c
-            .withIdentity(charlieIdentity)
-            .query(refs.public.agentRuntimes.listByTeam, { teamId: team.id })
+          const charlieTeamList = yield* repo.list(charlieIdentity.subject, { teamId: team.id })
           expect(charlieTeamList).toHaveLength(0)
 
           // Alice removes unlocked personal runtime cleanly
-          const removed = yield* c
-            .withIdentity(aliceIdentity)
-            .mutation(refs.public.agentRuntimes.remove, { runtimeId: "hermes-ops" })
-          expect(removed.removed).toBe(true)
-        })
-      )
-    }
-  )
+          const removed = yield* repo.remove(aliceIdentity.subject, "hermes-ops")
+          expect(removed.ok).toBe(true)
+          if (removed.ok) expect(removed.deleted).toBe(true)
+        } finally {
+          yield* Effect.promise(() => syncRuntime.close())
+        }
+      })
+    )
+  })
 })
 
 // ---- 2. Official ACP Registry Schema, Resolution, SHA-256 & Zip-Slip Tests ----

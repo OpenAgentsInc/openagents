@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "id": "openagents.public-project.v1",
   "title": "OpenAgents Public Follow-Along Project Manifest & Telemetry Contract",
-  "note": "Pinned profile for docs/psionic/delegation/zealot-v1-6lanes/psionic-zealot.project.json, packages/shared/src/public-projects.ts, and apps/web/confect/tables/publicProjects.ts (#15001).",
+  "note": "Pinned profile for docs/psionic/delegation/zealot-v1-6lanes/psionic-zealot.project.json, packages/shared/src/public-projects.ts, and apps/web/src/server/db/catalogDomainsPart1.ts (#15001).",
   "type": "object",
   "additionalProperties": false,
   "required": [

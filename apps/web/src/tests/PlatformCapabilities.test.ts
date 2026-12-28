@@ -1,4 +1,3 @@
-import type { WebSocketClient } from "@confect/js"
 import { Query, Renderer } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { TestHost } from "effect/ui/testing"
@@ -14,7 +13,10 @@ import {
   TeamDetailsQuery,
   TeamsQuery
 } from "../client/queries/WorkspaceQueries.ts"
-import { ConvexBrowserClient } from "../client/services/ConvexClientLayer.ts"
+import {
+  type BrowserSyncSocketLike,
+  ConvexBrowserClient
+} from "../client/services/ConvexClientLayer.ts"
 import { setDesktopBridgeTestAdapter } from "../client/services/DesktopBridge.ts"
 import { LocalCache } from "../client/services/LocalCache.ts"
 import {
@@ -42,9 +44,9 @@ afterEach(() => {
   setDesktopBridgeTestAdapter(null)
 })
 
-const makeMockConvexWs = (): WebSocketClient.WebSocketClient =>
+const makeMockConvexWs = (): BrowserSyncSocketLike =>
   ({
-    url: "https://convex.openagents.com",
+    url: "https://openagents.com",
     setAuth: () => Effect.void,
     query: (ref: { readonly convexFunctionName: string }) => {
       if (ref.convexFunctionName === "desktop:listAudit") {
@@ -167,7 +169,7 @@ const makeMockConvexWs = (): WebSocketClient.WebSocketClient =>
       }
     },
     reactiveQueryResult: () => Stream.empty
-  }) as unknown as WebSocketClient.WebSocketClient
+  }) as unknown as BrowserSyncSocketLike
 
 describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => {
   it("constructs accurate web, desktop, mobile, and ssr capability presets with all cloud flags enabled", () => {
@@ -397,7 +399,7 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
 
       const makeMockConvex = () =>
         ConvexBrowserClient.layer({
-          convexUrl: "https://convex.openagents.com",
+          convexUrl: "https://openagents.com",
           fetchSyncTokenOverride: async () => ({
             kind: "token",
             token: {
@@ -407,7 +409,7 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
               audience: "openagents-sync",
               accountId: "acct_shared",
               sid: "sid_shared",
-              convexUrl: "https://convex.openagents.com"
+              convexUrl: "https://openagents.com"
             }
           }),
           buildWebSocketClient: () => Effect.succeed(makeMockConvexWs())
@@ -470,7 +472,7 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
       let tokenCalls = 0
       const logoutLayer = makeWebClientLayers({
         convex: ConvexBrowserClient.layer({
-          convexUrl: "https://convex.openagents.com",
+          convexUrl: "https://openagents.com",
           fetchSyncTokenOverride: async () => {
             tokenCalls += 1
             return {
@@ -482,7 +484,7 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
                 audience: "openagents-sync",
                 accountId: "acct_shared",
                 sid: "sid_shared",
-                convexUrl: "https://convex.openagents.com"
+                convexUrl: "https://openagents.com"
               }
             }
           },

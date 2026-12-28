@@ -389,11 +389,22 @@ export const dispatchDomainAccountTeamAndFleetRpc = (input: {
         return yield* (d4w.run({ accountId: acct, execId: asStr("execId") }, { socketId: "rpc", actor: { id: acct, isInternalAdmin } }) as Effect.Effect<unknown, unknown>).pipe(Effect.mapError(mapDomainErr))
       }
       if (path === "desktop:registerHost") {
+        const rawRoots = Array.isArray(args["workspaceRoots"]) ? args["workspaceRoots"].map(String).filter(Boolean) : []
         const h = yield* hub.registerHost(acct, {
           hostId: asStr("hostId"), label: asStr("label") || "Desktop", hostname: asStr("hostname") || "localhost",
           platform: asStr("platform") || "darwin", arch: asStr("arch") || "arm64", generation: asNum("generation") ?? 1,
-          workspaceRoots: Array.isArray(args["workspaceRoots"]) ? args["workspaceRoots"].map(String) : [],
+          workspaceRoots: rawRoots.length > 0 ? rawRoots : ["/"],
           capabilities: Array.isArray(args["capabilities"]) ? args["capabilities"].map(String) : [],
+          ...(typeof args["daemonVersion"] === "string" ? { daemonVersion: args["daemonVersion"] } : {}),
+          ...(typeof args["workerVersion"] === "string" ? { workerVersion: args["workerVersion"] } : {}),
+          ...(typeof args["stagedVersion"] === "string" ? { stagedVersion: args["stagedVersion"] } : {}),
+          ...(typeof args["drainState"] === "string" ? { drainState: args["drainState"] as never } : {}),
+          ...(asNum("diskFreeGb") !== undefined ? { diskFreeGb: asNum("diskFreeGb")! } : {}),
+          ...(asNum("uptimeMs") !== undefined ? { uptimeMs: asNum("uptimeMs")! } : {}),
+          ...(typeof args["lastCrashSummary"] === "string" ? { lastCrashSummary: args["lastCrashSummary"] } : {}),
+          ...(typeof args["updateStatus"] === "string" ? { updateStatus: args["updateStatus"] as never } : {}),
+          ...(asNum("activeRuns") !== undefined ? { activeRuns: asNum("activeRuns")! } : {}),
+          ...(asNum("maxRuns") !== undefined ? { maxRuns: asNum("maxRuns")! } : {}),
           ...(args["swarmSummary"] ? { swarmSummary: args["swarmSummary"] as never } : {})
         }).pipe(Effect.mapError(mapDomainErr))
         return { ...h, hostId: h.id }
@@ -408,10 +419,21 @@ export const dispatchDomainAccountTeamAndFleetRpc = (input: {
         return { ...g, grantId: g.id, issuedMs: g.issuedAtMs, expiresMs: g.expiresAtMs }
       }
       if (path === "desktop:heartbeatHost") {
-        return yield* hub.heartbeatHost(acct, asStr("hostId"), {
+        const hb = yield* hub.heartbeatHost(acct, asStr("hostId"), {
           capabilities: Array.isArray(args["capabilities"]) ? args["capabilities"].map(String) : undefined,
+          ...(typeof args["daemonVersion"] === "string" ? { daemonVersion: args["daemonVersion"] } : {}),
+          ...(typeof args["workerVersion"] === "string" ? { workerVersion: args["workerVersion"] } : {}),
+          ...(typeof args["stagedVersion"] === "string" ? { stagedVersion: args["stagedVersion"] } : {}),
+          ...(typeof args["drainState"] === "string" ? { drainState: args["drainState"] as never } : {}),
+          ...(asNum("diskFreeGb") !== undefined ? { diskFreeGb: asNum("diskFreeGb")! } : {}),
+          ...(asNum("uptimeMs") !== undefined ? { uptimeMs: asNum("uptimeMs")! } : {}),
+          ...(typeof args["lastCrashSummary"] === "string" ? { lastCrashSummary: args["lastCrashSummary"] } : {}),
+          ...(typeof args["updateStatus"] === "string" ? { updateStatus: args["updateStatus"] as never } : {}),
+          ...(asNum("activeRuns") !== undefined ? { activeRuns: asNum("activeRuns")! } : {}),
+          ...(asNum("maxRuns") !== undefined ? { maxRuns: asNum("maxRuns")! } : {}),
           ...(args["swarmSummary"] ? { swarmSummary: args["swarmSummary"] as never } : {})
         }).pipe(Effect.mapError(mapDomainErr))
+        return { ...hb, ...hb.host, hostId: hb.host.id }
       }
       if (path === "desktop:revokeHost") {
         const reason = asStr("reason")

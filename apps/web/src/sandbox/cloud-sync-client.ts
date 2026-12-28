@@ -4,8 +4,8 @@
  *
  * Targets Effuse HTTP (`/api/sync/query`, `/api/sync/mutate` with `Idempotency-Key`) and
  * RFC 6455 WebSockets (`ws(s)://<host>/_effuse/ws` via `createEffuseLiveClient`) against
- * `OA_API_URL` (`https://openagents.com` / staging / local) with zero `convex/*` or
- * `@confect/*` imports so it runs natively under `node --experimental-strip-types`
+ * `OA_API_URL` (`https://openagents.com` / staging / local) with zero legacy Convex or
+ * Confect package imports so it runs natively under `node --experimental-strip-types`
  * inside `Dockerfile.sandbox`.
  */
 import { randomUUID } from "node:crypto"

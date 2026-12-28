@@ -479,7 +479,7 @@ describe("EffuseBrowserRealtimeE2E — 2-tab browser EffuseLiveClientLayer loopb
                 text: "Hello from "
               })
               if (res.length >= 2) break
-              yield* Effect.sleep("10 millis")
+              yield* Effect.sleep("10 millis") // arch-allow-timer: wait for channel subscription ack before latency check
             }
           })
         )

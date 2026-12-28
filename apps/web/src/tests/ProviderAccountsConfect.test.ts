@@ -1,14 +1,13 @@
 import { Db, type DbApi } from "@openagentsinc/effuse/server"
-import { assert, describe, expect, expectTypeOf, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import * as Result from "effect/Result"
-import refs from "../../confect/_generated/refs"
-import * as providerAccountsConvex from "../../convex/providerAccounts"
 import { teamMembersTable, teamsTable } from "../server/db/index.ts"
 import {
   createLazyMemoryEffuseDeps,
+  D7_LIVE_QUERIES,
   makeProviderAccountsRepo,
   ProviderAccountsRepoError,
   providerAccountsListLiveQuery,
@@ -112,30 +111,14 @@ const removeTeamMember = (db: DbApi, teamId: string, accountId: string) =>
   )
 
 describe("Effuse provider_accounts & provider_account_secrets Vault (#27 / #15134)", () => {
-  it("exposes strictly the 4 public functions and marks all secret/vault helpers strictly internal", () => {
-    expectTypeOf<keyof typeof refs.public.providerAccounts>().toEqualTypeOf<
-      "list" | "get" | "disconnect" | "syncLocalDiscovered"
-    >()
-
-    expect(providerAccountsConvex.list.isPublic).toBe(true)
-    expect(providerAccountsConvex.get.isPublic).toBe(true)
-    expect(providerAccountsConvex.disconnect.isPublic).toBe(true)
-    expect(providerAccountsConvex.syncLocalDiscovered.isPublic).toBe(true)
-
-    expect(providerAccountsConvex.listInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.getAccountInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.upsertAccountWithSecretInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.upsertLocalDiscoveredInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.getSecretInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.acquireRefreshLockInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.completeRefreshInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.releaseRefreshLockInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.updateAccountMetadataInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.deleteAccountInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.savePendingOAuthInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.getPendingOAuthInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.consumePendingOAuthInternal.isInternal).toBe(true)
-    expect(providerAccountsConvex.cleanupExpiredPendingOAuthInternal.isInternal).toBe(true)
+  it("exposes strictly providerAccounts:list publicly in D7_LIVE_QUERIES and never exposes provider_account_secrets over LiveQuery", () => {
+    const publicNames = D7_LIVE_QUERIES.map((q) => q.name).filter((n) =>
+      n.startsWith("providerAccounts:")
+    )
+    expect(publicNames).toEqual(["providerAccounts:list"])
+    for (const q of D7_LIVE_QUERIES) {
+      expect(q.name).not.toMatch(/secret|token|oauth/i)
+    }
   })
 
   it.effect("rejects unauthenticated callers on LiveQuery providerAccounts:list", () =>

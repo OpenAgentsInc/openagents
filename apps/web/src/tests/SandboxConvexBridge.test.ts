@@ -1206,7 +1206,7 @@ rl.on("line", (line) => {
     }
   })
 
-  it("enforces 0 convex/browser imports or legacy convex endpoints across sandbox, standalone, public bundles, and Dockerfile.sandbox", async () => {
+  it("enforces 0 legacy Convex browser/server imports or endpoints across sandbox, standalone, public bundles, and Dockerfile.sandbox", async () => {
     execFileSync(process.execPath, ["--check", path.resolve("scripts/desktop-host-bridge.mjs")])
     execFileSync(process.execPath, ["--check", path.resolve("scripts/openagents-mcp.mjs")])
     execFileSync(process.execPath, ["--check", path.resolve("public/desktop-host-bridge.mjs")])

@@ -63,7 +63,6 @@ import {
   makeSecretProviderRegistry,
   SecretProviderRegistry
 } from "../server/secrets/SecretProvider.ts"
-import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 
 describe("P0-1: Auth HMAC domain separation and production secret fail-closed", () => {
   const secret = "test-auth-hmac-secret-32-bytes-minimum"
@@ -211,8 +210,8 @@ describe("P0-2: GitHubConnectionStore strict GCM validation, AAD binding, prod g
         { accountId: string; connected: boolean; login?: string; scopes: ReadonlyArray<string>; needsReauth: boolean }
       >()
 
-      const mockClient: ConvexAdminClientApi = {
-        url: "https://convex.test",
+      const mockClient: Parameters<typeof GitHubConnectionStore.makeConvex>[0]["client"] = {
+        url: "https://sync.openagents.test",
         query: <T = unknown>(name: string, args?: Record<string, unknown>) =>
           Effect.sync(() => {
             const accountId = String(args?.["accountId"] ?? "")
@@ -245,9 +244,7 @@ describe("P0-2: GitHubConnectionStore strict GCM validation, AAD binding, prod g
               statusDocs.delete(accountId)
             }
             return undefined as T
-          }),
-        action: <T = unknown>() => Effect.succeed(undefined as T),
-        watchDesktopExec: () => Effect.die("unused")
+          })
       }
 
       const store = GitHubConnectionStore.makeConvex({

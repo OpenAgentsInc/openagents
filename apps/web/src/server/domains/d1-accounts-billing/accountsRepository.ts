@@ -141,6 +141,7 @@ export interface D1AccountsRepository {
     readonly earnedMicros?: number | undefined
     readonly kickbackMicros?: number | undefined
     readonly nowMs?: number | undefined
+    readonly updatedMs?: number | undefined
   }) => Effect.Effect<ReferralStatsRowDoc, DbError>
   readonly getBalance: (
     callerAccountId: string,
@@ -413,7 +414,7 @@ export function makeD1AccountsRepository(options: {
 
     upsertReferralStats: (input) =>
       Effect.gen(function* () {
-        const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis)
+        const nowMs = input.updatedMs ?? input.nowMs ?? (yield* Clock.currentTimeMillis)
         return yield* db.transaction(
           Effect.gen(function* () {
             const rows = yield* db.query<Record<string, unknown>>(
@@ -423,6 +424,9 @@ export function makeD1AccountsRepository(options: {
             const existing = rows[0]
               ? decodeCatalogRow<ReferralStatsRowDoc>(referralStatsTable, rows[0])
               : null
+            if (existing && existing.updatedMs > nowMs) {
+              return existing
+            }
             const resolvedId = existing?._id ?? `refs:${input.accountId}`
             const next: ReferralStatsRowDoc = {
               _id: resolvedId,
@@ -525,6 +529,20 @@ export function makeD1AccountsRepository(options: {
               `SELECT * FROM ${balancesSql} WHERE ${q("account_id")} = ? LIMIT 1`,
               [input.accountId]
             )
+            if (rows[0]) {
+              const existingDoc = decodeCatalogRow<{
+                readonly _id: string
+                readonly _creationTime: number
+                readonly accountId: string
+                readonly paidMsat: number
+                readonly promoMicros: number
+                readonly promoNearestExpiryMs: number | null
+                readonly updatedMs: number
+              }>(accountBalancesTable, rows[0])
+              if (existingDoc.updatedMs > nowMs) {
+                return { ok: true as const }
+              }
+            }
             const existingId = rows[0] ? String(rows[0]["id"]) : `abal:${input.accountId}`
             const existingCreation = rows[0]
               ? Number(rows[0]["created_at_ms"] ?? nowMs)

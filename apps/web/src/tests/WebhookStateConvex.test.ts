@@ -3,13 +3,13 @@ import { describe, expect, it } from "@effect/vitest"
 import type { ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
 import { Effect, Layer, Result } from "effect"
 import { vi } from "vitest"
-import crons from "../../confect/crons"
 import { prFixIterationsTable, webhookDeliveriesTable } from "../server/db/catalogDomainsPart3.ts"
 import {
   createLazyMemoryEffuseDeps,
   type LegacyRpcClientLike,
   makeStructuralHttpRpcClient,
   makeWebMaintenanceProcedures,
+  registerWebMaintenanceSchedule,
   selectDecodedRows,
   WEB_MAINTENANCE_CRON_SPECS
 } from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
@@ -79,7 +79,7 @@ const makeSynchronizePrPayload = (repoSlug: string, prNumber: number) => ({
 })
 
 describe("Effuse webhook_deliveries, pr_fix_iterations, GitHubWebhookStateStore & Daily TTL Crons (#15134)", () => {
-  it("registers daily TTL pruning crons for both webhook state and mcp credentials in WEB_MAINTENANCE_CRON_SPECS & confect/crons.ts", () => {
+  it("registers daily TTL pruning crons for both webhook state and mcp credentials in WEB_MAINTENANCE_CRON_SPECS & Effuse Schedule", () => {
     const webhookSpec = WEB_MAINTENANCE_CRON_SPECS.find(
       (s) => s.procedure === "maintenance:cleanupExpiredWebhookState"
     )
@@ -101,8 +101,14 @@ describe("Effuse webhook_deliveries, pr_fix_iterations, GitHubWebhookStateStore 
       })
     )
 
-    expect(crons.cronJobs["cleanup expired webhook state"]).toBeDefined()
-    expect(crons.cronJobs["cleanup expired mcp credentials"]).toBeDefined()
+    const { db, blobRegistry } = createLazyMemoryEffuseDeps()
+    const schedule = registerWebMaintenanceSchedule({
+      db,
+      blobRegistry
+    })
+    const jobNames = schedule.tasks().map((j) => j.name)
+    expect(jobNames).toContain("cleanup expired webhook state")
+    expect(jobNames).toContain("cleanup expired mcp credentials")
   })
 
   it.effect(

@@ -1,10 +1,6 @@
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
 import {
   computeInferenceCostMicros,
   HELIUM_DAILY_NETWORK_CAP_DOLLARS,
@@ -13,25 +9,13 @@ import {
   utcDayStartMs
 } from "@openagentsinc/shared/credits.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
+import { createEffuseWebSyncRuntime } from "../server/createServerLayer.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
+import { makeD1CreditsRepository } from "../server/domains/d1-accounts-billing/index.ts"
 import { extractUsageFromJsonBody } from "../server/lib/inferenceUpstreamVertexAndUsage.ts"
 import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 
 const TEST_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const convexModules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectTestLayer = () =>
-  TestConfect_.layer(confectSchema, convexSchema, convexModules)
 
 describe("Free logged-in Gemini Helium + $1,000/day network-wide cap", () => {
   it("exports default $1,000/day Helium network cap", () => {
@@ -204,39 +188,48 @@ describe("Free logged-in Gemini Helium + $1,000/day network-wide cap", () => {
     }
   })
 
-  it.effect("Convex getModelDailyNetworkSpendInternal tracks free Helium token spend per UTC day", () =>
-    Effect.gen(function*() {
-      const testConfect = yield* TestConfect
-      const day1 = Date.UTC(2026, 11, 18, 12, 0, 0)
-      const day2 = Date.UTC(2026, 11, 19, 1, 0, 0)
+  it.effect("Effuse D1 getModelDailyNetworkSpend tracks free Helium token spend per UTC day", () =>
+    Effect.gen(function* () {
+      const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+      try {
+        const booted = yield* syncRuntime.ensureBooted
+        const creditsRepo = makeD1CreditsRepository({
+          db: booted.db,
+          liveQueryInvalidator: booted.liveQueryInvalidator
+        })
+        const day1 = Date.UTC(2026, 11, 18, 12, 0, 0)
+        const day2 = Date.UTC(2026, 11, 19, 1, 0, 0)
 
-      yield* testConfect.mutation(refs.internal.accounts.deductCreditsInternal, {
-        accountId: "wos_free_convex",
-        amountMicros: 0,
-        reason: "inference:google/gemini-helium",
-        model: "google/gemini-helium",
-        inputTokens: 1_000_000,
-        outputTokens: 500_000,
-        cachedTokens: 0,
-        reasoningTokens: 0,
-        nowMs: day1
-      })
+        yield* creditsRepo.deduct({
+          accountId: "wos_free_effuse",
+          amountMicros: 0,
+          reason: "inference:google/gemini-helium",
+          model: "google/gemini-helium",
+          inputTokens: 1_000_000,
+          outputTokens: 500_000,
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          nowMs: day1
+        })
 
-      const spendDay1 = yield* testConfect.query(
-        refs.internal.accounts.getModelDailyNetworkSpendInternal,
-        { model: "google/gemini-helium", nowMs: day1 + 60_000 }
-      )
-      expect(spendDay1.dayStartMs).toBe(utcDayStartMs(day1))
-      expect(spendDay1.requests).toBe(1)
-      expect(spendDay1.spendUsdMicros).toBeGreaterThanOrEqual(1_350_000)
+        const spendDay1 = yield* creditsRepo.getModelDailyNetworkSpend(
+          "google/gemini-helium",
+          day1 + 60_000
+        )
+        expect(spendDay1.dayStartMs).toBe(utcDayStartMs(day1))
+        expect(spendDay1.requests).toBe(1)
+        expect(spendDay1.spendUsdMicros).toBeGreaterThanOrEqual(1_350_000)
 
-      const spendDay2 = yield* testConfect.query(
-        refs.internal.accounts.getModelDailyNetworkSpendInternal,
-        { model: "google/gemini-helium", nowMs: day2 }
-      )
-      expect(spendDay2.requests).toBe(0)
-      expect(spendDay2.spendUsdMicros).toBe(0)
-    }).pipe(Effect.provide(makeConfectTestLayer()))
+        const spendDay2 = yield* creditsRepo.getModelDailyNetworkSpend(
+          "google/gemini-helium",
+          day2
+        )
+        expect(spendDay2.requests).toBe(0)
+        expect(spendDay2.spendUsdMicros).toBe(0)
+      } finally {
+        yield* Effect.promise(() => syncRuntime.close())
+      }
+    })
   )
 
   it("meters Vertex excluded reasoning_tokens in outputTokens without double-counting OpenAI included reasoning_tokens", () => {

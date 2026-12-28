@@ -1564,7 +1564,7 @@ rl.on("line", async (line) => {
       [
         "--experimental-strip-types",
         "-e",
-        'Promise.all([import("./src/sandbox/convex-client.ts"), import("./src/sandbox/workspace.ts"), import("./src/sandbox/providers.ts"), import("./src/sandbox/provider-drivers.ts"), import("@openagentsinc/shared/desktop-host-telemetry.ts"), import("@openagentsinc/shared/project-chats.ts"), import("@openagentsinc/shared/project-library-files.ts"), import("@openagentsinc/shared/provider-adapter-core.ts"), import("@openagentsinc/shared/provider-security.ts"), import("@openagentsinc/shared/sandbox-boot-decision.ts"), import("@openagentsinc/shared/side-effect-outbox.ts"), import("@openagentsinc/shared/turn-recovery.ts"), import("@openagentsinc/shared/workspace-core.ts"), import("@openagentsinc/shared/workspace-manifest.ts")]).then((mods) => console.log("DOCKERFILE_SMOKE_IMPORT_OK", mods.length))'
+        'Promise.all([import("./src/sandbox/cloud-sync-client.ts"), import("./src/sandbox/workspace.ts"), import("./src/sandbox/providers.ts"), import("./src/sandbox/provider-drivers.ts"), import("@openagentsinc/shared/desktop-host-telemetry.ts"), import("@openagentsinc/shared/project-chats.ts"), import("@openagentsinc/shared/project-library-files.ts"), import("@openagentsinc/shared/provider-adapter-core.ts"), import("@openagentsinc/shared/provider-security.ts"), import("@openagentsinc/shared/sandbox-boot-decision.ts"), import("@openagentsinc/shared/side-effect-outbox.ts"), import("@openagentsinc/shared/turn-recovery.ts"), import("@openagentsinc/shared/workspace-core.ts"), import("@openagentsinc/shared/workspace-manifest.ts")]).then((mods) => console.log("DOCKERFILE_SMOKE_IMPORT_OK", mods.length))'
       ],
       { encoding: "utf8" }
     )

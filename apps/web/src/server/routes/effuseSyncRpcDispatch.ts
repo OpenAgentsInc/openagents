@@ -91,12 +91,14 @@ export const buildPresignedBlobDownloadUrl = (input: {
 const mapStoreErr = (err: unknown): SyncRpcHttpError => {
   if (err instanceof SyncRpcHttpError) return err
   if (err instanceof EventStoreError) {
+    const staleMatch = /minWriteEpoch=(\d+),\s*currentEpoch=(\d+)/.exec(err.message)
     return new SyncRpcHttpError({
       status: err.status,
       message: err.message,
       errorData: {
         _tag: err.code === "EPOCH_STALE" ? "EpochStaleError" : err.code === "DEVICE_REVOKED" ? "DeviceRevokedError" : "EventStoreError",
         ...(err.code ? { code: err.code } : {}),
+        ...(staleMatch ? { minWriteEpoch: Number(staleMatch[1]), currentEpoch: Number(staleMatch[2]) } : {}),
         reason: err.message
       }
     })
@@ -289,7 +291,14 @@ export const dispatchEffuseSyncRpc = (input: {
         }
         const saved = yield* appendStreamDeltaSql({
           db, accountId: ownerAcct, conversationId: cid, turnId: tid, deltaSeq: nextSeq,
-          kind: deltaKind, text: typeof args["text"] === "string" ? args["text"] : "", createdMs: nowMs
+          kind: deltaKind,
+          text: typeof args["ciphertextEnvelope"] === "string" ? "" : typeof args["text"] === "string" ? args["text"] : "",
+          ...(typeof args["encryptionTier"] === "string" ? { encryptionTier: args["encryptionTier"] as never } : {}),
+          ...(num("keyEpoch") !== undefined ? { keyEpoch: num("keyEpoch")! } : {}),
+          ...(typeof args["ciphertextEnvelope"] === "string" ? { ciphertextEnvelope: args["ciphertextEnvelope"] } : {}),
+          ...(typeof args["deviceId"] === "string" ? { deviceId: args["deviceId"] } : {}),
+          ...(num("deviceOpSeq") !== undefined ? { deviceOpSeq: num("deviceOpSeq")! } : {}),
+          createdMs: nowMs
         }).pipe(Effect.mapError(mapStoreErr))
         yield* publishConversationStreamDelta(broadcastHub, {
           conversationId: cid, turnId: tid, deltaSeq: nextSeq, kind: deltaKind, text: saved.text, createdMs: saved.createdMs
@@ -355,18 +364,53 @@ export const dispatchEffuseSyncRpc = (input: {
         }
         const deltas = yield* listStreamDeltasSql({ db, ownerAccountId: convDoc.accountId, turnId: tid }).pipe(Effect.mapError(mapStoreErr))
         if (deltas.length === 0) return { compactedDeltas: 0, createdEvents: 0, lastEventSeq: convDoc.lastEventSeq }
-        const runs: Array<{ kind: "text_delta" | "thinking_delta"; text: string; createdMs: number }> = []
+        const runs: Array<{
+          kind: "text_delta" | "thinking_delta"
+          text: string
+          createdMs: number
+          encryptionTier?: (typeof deltas)[number]["encryptionTier"]
+          keyEpoch?: number | undefined
+          ciphertextEnvelope?: string | undefined
+          deviceId?: string | undefined
+          deviceOpSeq?: number | undefined
+        }> = []
         for (const d of deltas) {
           const k: "text_delta" | "thinking_delta" = d.kind === "thinking_delta" ? "thinking_delta" : "text_delta"
           const prev = runs[runs.length - 1]
-          if (prev && prev.kind === k) prev.text += d.text
-          else runs.push({ kind: k, text: d.text, createdMs: d.createdMs })
+          if (
+            prev &&
+            prev.kind === k &&
+            prev.ciphertextEnvelope === undefined &&
+            d.ciphertextEnvelope === undefined
+          ) {
+            prev.text += d.text
+          } else {
+            runs.push({
+              kind: k,
+              text: d.ciphertextEnvelope !== undefined ? "" : d.text,
+              createdMs: d.createdMs,
+              ...(d.encryptionTier !== undefined ? { encryptionTier: d.encryptionTier } : {}),
+              ...(d.keyEpoch !== undefined ? { keyEpoch: d.keyEpoch } : {}),
+              ...(d.ciphertextEnvelope !== undefined ? { ciphertextEnvelope: d.ciphertextEnvelope } : {}),
+              ...(d.deviceId !== undefined ? { deviceId: d.deviceId } : {}),
+              ...(d.deviceOpSeq !== undefined ? { deviceOpSeq: d.deviceOpSeq } : {})
+            })
+          }
         }
         let lastSeq = convDoc.lastEventSeq
         for (const run of runs) {
           const ev = yield* store.appendEvent(acct, {
             conversation: cid, turn: tid,
-            event: { kind: run.kind, text: run.text, createdAtMs: run.createdMs },
+            event: {
+              kind: run.kind,
+              text: run.text,
+              createdAtMs: run.createdMs,
+              ...(run.encryptionTier !== undefined ? { encryptionTier: run.encryptionTier } : {}),
+              ...(run.keyEpoch !== undefined ? { keyEpoch: run.keyEpoch } : {}),
+              ...(run.ciphertextEnvelope !== undefined ? { ciphertextEnvelope: run.ciphertextEnvelope } : {}),
+              ...(run.deviceId !== undefined ? { deviceId: run.deviceId } : {}),
+              ...(run.deviceOpSeq !== undefined ? { deviceOpSeq: run.deviceOpSeq } : {})
+            },
             compute: (str("compute") || "sandbox") as "cloud" | "local" | "sandbox",
             model: str("model"), sourceDevice: str("sourceDevice") || "cloud-sandbox", workspace: str("workspace")
           }).pipe(Effect.mapError(mapStoreErr))

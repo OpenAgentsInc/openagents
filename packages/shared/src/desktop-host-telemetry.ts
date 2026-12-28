@@ -163,11 +163,13 @@ export const redactFleetSecrets = (input: string): string => {
   out = out.replace(/((?:set-)?cookie\s*:\s*)[^\r\n",}]+/gi, "$1[REDACTED]")
   // 4. Bearer tokens
   out = out.replace(/(bearer\s+)[A-Za-z0-9._~+/=-]{4,}/gi, "$1[REDACTED]")
-  // 5. Direct prefixed provider, OpenAgents, 1Password, webhook, Google, Convex, HF, Groq & Resend tokens
+  // 5. Direct prefixed provider, OpenAgents, 1Password, webhook, Google, Convex, HF, Groq, Resend & swarm passkey tokens
   out = out.replace(
     /(?<![A-Za-z0-9_])(?:sk-(?:live|proj|ant|or|test|svcacct)-|sk-[A-Za-z0-9]|sk_(?:live|test)_|github_pat_|gh[pousr]_|xox[bpoas]-|nsec1|oa_sess_|oa_at_|oa_rt_|oa_mcp1\.|oa_vault1\.|oa_vault2\.|oa_bap1\.|whsec_|ops_|gsk_)[A-Za-z0-9._~+/=-]{6,}/gi,
     "[REDACTED]"
   )
+  out = out.replace(/(?<![A-Za-z0-9_])pfct_[A-Za-z0-9._~+=-]{4,}/gi, "[REDACTED]")
+  out = out.replace(/(:6970\/)[^\s/?#"']+(\/announce)/gi, "$1[REDACTED]$2")
   out = out.replace(
     /(?<![A-Za-z0-9_])sp1\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{6,}/g,
     "[REDACTED]"

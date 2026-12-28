@@ -78,6 +78,8 @@ that already touches the file (#13267 to #13269, #13280).
 | Metaverse Engine | The realm builder and world-creation tools on the Metaverse Engine. | Metaverse Engine Parts VI and X |
 | The Metaverse | The world that the Metaverse Engine runs: a set of realms on the open web. The `metaverse/` directory holds engine and realm code from before the engine had its own name. | Metaverse Engine Part VII |
 | Psionic | The machine-learning library: tensors, model execution, serving and training. | Psionic |
+| Effuse | OpenAgents' greenfield Effect `4.2.0` full-stack web, SQL (`PostgreSQL 17` / `SQLite`), `/_effuse/ws` live-query, 5-table durable workflow, and AI framework (`@openagentsinc/effuse`, zero Coax/Psionic/Native deps). | `packages/effuse/`, `packages/effuse-cli/` |
+| Coalesce | Layer-2 cross-platform GPU (`@openagentsinc/ui` Tier 1–3), `#authority` Coax C11/shaders, 3-tier `PsionicService` ML, and native bridge framework layered atop Effuse (`@openagentsinc/coalesce`). | `packages/coalesce/`, `packages/coalesce-cli/` |
 | Coder | The coding agent. It speaks as "I". | Coder |
 | OpenAgents | The general agent, its web and mobile apps, and the company. It speaks as "we". | [The OpenAgents Book](../../openagents/book/README.md) |
 | Execution owner | The one place that runs an agent task at a time: the device, a paired computer or a hosted service. Other clients present the task and never repeat its tool calls, model requests or payments. | [vendor/coax/coax/native.md](../../vendor/coax/coax/native.md#layers-and-execution-ownership) |
@@ -127,7 +129,7 @@ that already touches the file (#13267 to #13269, #13280).
 | Engine (Coder) | What runs a Coder task: Inky (`openagents/core/` + `oa-worker`), a Psionic-served local Inkling model, or an opt-in delegated CLI subagent (`Claude Code`, `Codex`, `Antigravity`). | Coder 9–13 |
 | Inky / `oa-worker` | OpenAgents' primary 24-layer Coax coding agent (`openagents/core/`, `#14051`–`#14053`), superseding the deprecated Microcoder loop (`#13983`). | Coder 9 |
 | RoutePlan / Foreman | Deterministic routing (`RoutePlan`, `#14056`) and multi-worker orchestration (`oa-worker` / `oa-subagent`, `#14096`) replacing the earlier single-file Router sketch. | Coder 17 |
-| Public project | A slim follow-along engineering project (`publicProjects` table, `openagents.public-project.v1`) published under `/openagents/:projectSlug` or `/p/:teamSlug/:projectSlug` with milestone progress, multi-repo GitHub sync, and live training telemetry (`#15001`). | `apps/web/confect/tables/publicProjects.ts`, `packages/shared/src/public-projects.ts` |
+| Public project | A slim follow-along engineering project (`public_projects` SQL table, `openagents.public-project.v1`) published under `/openagents/:projectSlug` or `/p/:teamSlug/:projectSlug` with milestone progress, multi-repo GitHub sync, and live training telemetry (`#15001`). | `apps/web/src/server/db/catalogDomainsPart1.ts`, `packages/shared/src/public-projects.ts` |
 | UI command IR (`oa.ui.cmd.v1`) | Closed, `#authority`-validated workspace navigation & 3D floor-grid minimizable pane program (`UiSceneSnapshot`, `UiCmdProgram`) shared across Desktop 3D, Psionic Code TUI, and Mobile Pure-GPU 3D (`#15092`). | `protocols/proto/ui/ui-cmd-v1.json`, `runtime/local/ui/ui-cmd-policy.coax` |
 
 ## Money and identity

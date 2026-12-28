@@ -314,8 +314,8 @@ export const redactProviderSecrets = (input: string): string => {
     "[REDACTED]"
   )
   out = out.replace(
-    /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret_key|secret_access_key|secret|private_key|privatekey|password|passwd|cookie|mnemonic|seed_phrase))\s*[=:]\s*\\")(?!\[REDACTED)(?:\\\\.|[^"\\])+\\"/gi,
-    '$1[REDACTED]\\"'
+    /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret_key|secret_access_key|secret|private_key|privatekey|password|passwd|cookie|mnemonic|seed_phrase))\s*[=:]\s*)(\\+)"(?!\[REDACTED)(?:\\\\.|[^"\\])+?\\+"/gi,
+    '$1$2"[REDACTED]$2"'
   )
   out = out.replace(
     /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret_key|secret_access_key|secret|private_key|privatekey|password|passwd|cookie|mnemonic|seed_phrase))\s*[=:]\s*")(?!\[REDACTED)(?:\\.|[^"\\])+"/gi,

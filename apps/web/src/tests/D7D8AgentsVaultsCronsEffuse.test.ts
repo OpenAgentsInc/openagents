@@ -1,7 +1,7 @@
 /**
  * End-to-End Verification Suite for `#15134` (`EC-M2d`):
  *   - Domains D7 & D8 on BOTH `sqlite://:memory:` AND live PostgreSQL 17 (`PgWireClient`)
- *   - All 12 D7/D8 server/MCP stores & KMS-encrypted vaults (`0` `ConvexAdminClient` imports,
+ *   - All 12 D7/D8 server/MCP stores & KMS-encrypted vaults (`0` legacy Convex admin imports,
  *     `0` duplicate `makeMemory` Maps)
  *   - `D7_LIVE_QUERIES` ACLs + `afterCommit` `LiveQueryInvalidator` (`0` pushes on TX rollback)
  *   - Chunked ATIF v2.0 upload assembly into Effuse `Storage` + `storage_blobs` (`BlobRegistryService`)

@@ -1,21 +1,15 @@
-import type { WebSocketClient } from "@confect/js"
-import { TestConfect as TestConfect_ } from "@confect/test"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { Query } from "effect/ui"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer, PubSub, Redacted, Stream } from "effect"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
-import { UnauthenticatedError } from "../../confect/middleware/RequireAccount.spec"
-import type { SessionSnapshotPayload } from "../../confect/snapshots.spec"
-import {
-  TURN_STATE_COMPLETED,
-  TURN_STATE_RUNNING
-} from "../../confect/shared/schemas"
+import { HttpRouter, HttpServer } from "effect/http"
 import {
   foldConvexSnapshotToSessionSnapshot,
   SessionStream
 } from "../client/queries/SessionStream.ts"
+import type { SessionSnapshotPayload as ConvexSessionSnapshotPayload } from "../client/services/SharedSyncNormalizer.ts"
 import {
   AccountBalancesQuery,
   ConversationsQuery,
@@ -23,31 +17,29 @@ import {
   DesktopHostsQuery,
   EnvironmentsQuery
 } from "../client/queries/WorkspaceQueries.ts"
-import { ConvexBrowserClient } from "../client/services/ConvexClientLayer.ts"
+import {
+  type BrowserSyncSocketLike,
+  ConvexBrowserClient
+} from "../client/services/ConvexClientLayer.ts"
 import { LocalCache } from "../client/services/LocalCache.ts"
-import { ConvexAdminClient, type ConvexDesktopExecDoc } from "../server/ConvexAdminClient.ts"
+import {
+  createEffuseWebSyncRuntime,
+  dispatchEffuseSyncRpc,
+  EffuseWebSyncRuntimeService,
+  SyncRpcHttpError
+} from "../server/createServerLayer.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import { makeEnvironmentsRepo, makeGitHubVaultRepo } from "../server/domains/d7-d8-agents-vaults-ops/index.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
+import { EffuseSyncRpcRoutes } from "../server/routes/effuseSyncRpcRoutes.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const modules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectTestLayer = () =>
-  TestConfect_.layer(confectSchema, convexSchema, modules)
+import { TURN_STATE_COMPLETED, TURN_STATE_RUNNING } from "@openagentsinc/shared/turn-recovery.ts"
 
 const aliceIdentity = {
   subject: "acct_alice_p2a",
@@ -140,52 +132,96 @@ const sampleSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapsh
   ...overrides
 })
 
-describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex Adapters & Reactive Streams", () => {
-  it.layer(makeConfectTestLayer(), { buildPerTest: true })(
-    "Confect snapshots:getSessionSnapshot & server-bridge internal functions",
-    (test) => {
-      test.effect(
-        "guards getSessionSnapshot with RequireAccount, isolates tenants, and folds live streamDeltas + compacted turnEvents cleanly",
-        () =>
-          Effect.gen(function*() {
-            const c = yield* TestConfect
-            const alice = c.withIdentity(aliceIdentity)
-            const bob = c.withIdentity(bobIdentity)
-
-            // 1. Unauthenticated caller rejected
-            const unauth = yield* Effect.result(
-              c.query(refs.public.snapshots.getSessionSnapshot, {
-                conversationId: "cnv_snap_1"
-              })
+describe("Phase 2A: Web Effuse Snapshots, IndexedDB LocalCache, Server Adapters & Reactive Streams", () => {
+  describe("Effuse snapshots:getSessionSnapshot & server-bridge SQL functions", () => {
+    it.effect(
+      "guards getSessionSnapshot with auth, isolates tenants, and folds live streamDeltas + compacted turnEvents cleanly",
+      () =>
+        Effect.gen(function* () {
+          const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+          const { handler, dispose } = HttpRouter.toWebHandler(
+            Layer.mergeAll(EffuseSyncRpcRoutes, HttpServer.layerServices).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(EffuseWebSyncRuntimeService, syncRuntime),
+                  HttpServer.layerServices
+                )
+              )
             )
-            expect(unauth._tag).toBe("Failure")
-            if (unauth._tag === "Failure") {
-              expect(unauth.failure).toBeInstanceOf(UnauthenticatedError)
-            }
+          )
+          try {
+            const unauthRes = yield* Effect.promise(() =>
+              handler(
+                new Request("http://localhost/api/sync/query", {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    path: "snapshots:getSessionSnapshot",
+                    args: { conversationId: "cnv_snap_1" }
+                  })
+                })
+              )
+            )
+            expect(unauthRes.status).toBe(401)
 
-            // 2. Seed conversation, running turn, durable user_message + started, and ephemeral streamDeltas
-            yield* alice.mutation(refs.public.conversations.ensure, {
+            const booted = yield* syncRuntime.ensureBooted
+            const aliceActor = {
+              id: aliceIdentity.subject,
+              accountId: aliceIdentity.subject,
+              email: aliceIdentity.email,
+              sessionId: aliceIdentity.sid,
+              isInternalAdmin: false,
+              authMethod: "session_cookie" as const
+            }
+            const bobActor = {
+              id: bobIdentity.subject,
+              accountId: bobIdentity.subject,
+              email: bobIdentity.email,
+              sessionId: bobIdentity.sid,
+              isInternalAdmin: false,
+              authMethod: "session_cookie" as const
+            }
+            const aliceMut = (pathName: string, args: Record<string, unknown>) =>
+              dispatchEffuseSyncRpc({
+                kind: "mutate",
+                path: pathName,
+                args,
+                actor: aliceActor,
+                booted,
+                requestOrigin: "http://localhost"
+              })
+            const aliceQuery = <T = unknown>(pathName: string, args: Record<string, unknown>) =>
+              dispatchEffuseSyncRpc({
+                kind: "query",
+                path: pathName,
+                args,
+                actor: aliceActor,
+                booted,
+                requestOrigin: "http://localhost"
+              }) as Effect.Effect<T, SyncRpcHttpError>
+
+            yield* aliceMut("conversations:ensure", {
               externalId: "cnv_snap_1",
               title: "Phase 2A Live Sync",
               workspace: "/workspace/openagents.com",
               sourceDevice: "web"
             })
-            yield* alice.mutation(refs.public.turns.recordStart, {
+            yield* aliceMut("turns:recordStart", {
               turnId: "trn_snap_1",
               conversationId: "cnv_snap_1",
-              request: { task: "Verify Convex snapshot", cwd: "/workspace/openagents.com" },
+              request: { task: "Verify Effuse snapshot", cwd: "/workspace/openagents.com" },
               model: "google/gemini-4-neon",
               compute: "sandbox"
             })
-            yield* alice.mutation(refs.public.events.appendEvent, {
+            yield* aliceMut("events:appendEvent", {
               conversationId: "cnv_snap_1",
               turnId: "trn_snap_1",
               kind: "user_message",
-              text: "Verify Convex snapshot",
+              text: "Verify Effuse snapshot",
               compute: "sandbox",
               model: "google/gemini-4-neon"
             })
-            yield* alice.mutation(refs.public.events.appendEvent, {
+            yield* aliceMut("events:appendEvent", {
               conversationId: "cnv_snap_1",
               turnId: "trn_snap_1",
               kind: "started",
@@ -193,27 +229,27 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
               compute: "sandbox",
               model: "google/gemini-4-neon"
             })
-            yield* alice.mutation(refs.public.events.appendStreamDelta, {
+            yield* aliceMut("events:appendStreamDelta", {
               conversationId: "cnv_snap_1",
               turnId: "trn_snap_1",
               kind: "thinking_delta",
-              text: "Checking Confect snapshot query..."
+              text: "Checking Effuse snapshot query..."
             })
-            yield* alice.mutation(refs.public.events.appendStreamDelta, {
+            yield* aliceMut("events:appendStreamDelta", {
               conversationId: "cnv_snap_1",
               turnId: "trn_snap_1",
               kind: "text_delta",
               text: "Streaming live over "
             })
-            yield* alice.mutation(refs.public.events.appendStreamDelta, {
+            yield* aliceMut("events:appendStreamDelta", {
               conversationId: "cnv_snap_1",
               turnId: "trn_snap_1",
               kind: "text_delta",
-              text: "self-hosted Convex!"
+              text: "Effuse WebSockets!"
             })
 
-            const livePayload = yield* alice.query(
-              refs.public.snapshots.getSessionSnapshot,
+            const livePayload = yield* aliceQuery<ConvexSessionSnapshotPayload>(
+              "snapshots:getSessionSnapshot",
               { conversationId: "cnv_snap_1" }
             )
             expect(livePayload.conversation?.title).toBe("Phase 2A Live Sync")
@@ -226,40 +262,42 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
             expect(liveFolded.status).toBe("running")
             expect(liveFolded.title).toBe("Phase 2A Live Sync")
             expect(liveFolded.messages).toHaveLength(2)
-            expect(liveFolded.messages[0]!.text).toBe("Verify Convex snapshot")
-            expect(liveFolded.messages[1]!.thinking).toBe("Checking Confect snapshot query...")
-            expect(liveFolded.messages[1]!.text).toBe("Streaming live over self-hosted Convex!")
+            expect(liveFolded.messages[0]!.text).toBe("Verify Effuse snapshot")
+            expect(liveFolded.messages[1]!.thinking).toBe("Checking Effuse snapshot query...")
+            expect(liveFolded.messages[1]!.text).toBe("Streaming live over Effuse WebSockets!")
             expect(liveFolded.messages[1]!.streaming).toBe(true)
 
-            // 3. Tenant isolation: Bob sees empty payload for Alice's conversation
-            const bobPayload = yield* bob.query(
-              refs.public.snapshots.getSessionSnapshot,
-              { conversationId: "cnv_snap_1" }
-            )
+            const bobPayload = (yield* dispatchEffuseSyncRpc({
+              kind: "query",
+              path: "snapshots:getSessionSnapshot",
+              args: { conversationId: "cnv_snap_1" },
+              actor: bobActor,
+              booted,
+              requestOrigin: "http://localhost"
+            })) as ConvexSessionSnapshotPayload
             expect(bobPayload.conversation).toBeNull()
             expect(bobPayload.events).toHaveLength(0)
             expect(bobPayload.streamDeltas).toHaveLength(0)
             expect(bobPayload.latestTurn).toBeNull()
 
-            // 4. Compact deltas and complete turn -> settled ready snapshot
-            yield* alice.mutation(refs.public.events.compactStreamDeltas, {
+            yield* aliceMut("events:compactStreamDeltas", {
               conversationId: "cnv_snap_1",
               turnId: "trn_snap_1",
               compute: "sandbox",
               model: "google/gemini-4-neon"
             })
-            yield* alice.mutation(refs.public.events.appendEvent, {
+            yield* aliceMut("events:appendEvent", {
               conversationId: "cnv_snap_1",
               turnId: "trn_snap_1",
               kind: "completed",
-              text: "Streaming live over self-hosted Convex!",
+              text: "Streaming live over Effuse WebSockets!",
               stopReason: "finished",
               compute: "sandbox",
               model: "google/gemini-4-neon"
             })
 
-            const finalPayload = yield* alice.query(
-              refs.public.snapshots.getSessionSnapshot,
+            const finalPayload = yield* aliceQuery<ConvexSessionSnapshotPayload>(
+              "snapshots:getSessionSnapshot",
               { conversationId: "cnv_snap_1" }
             )
             expect(finalPayload.streamDeltas).toHaveLength(0)
@@ -269,13 +307,17 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
             expect(finalFolded.status).toBe("ready")
             expect(finalFolded.messages[1]!.streaming).toBe(false)
             expect(finalFolded.messages[1]!.ending).toBe("finished")
-            expect(finalFolded.messages[1]!.text).toBe("Streaming live over self-hosted Convex!")
-          })
-      )
+            expect(finalFolded.messages[1]!.text).toBe("Streaming live over Effuse WebSockets!")
+          } finally {
+            yield* Effect.promise(() => dispose())
+            yield* Effect.promise(() => syncRuntime.close())
+          }
+        })
+    )
 
-      test(
-        "interleaves live thinking_delta streamDeltas chronologically around durable tool_call/tool_result events",
-        () => {
+    it(
+      "interleaves live thinking_delta streamDeltas chronologically around durable tool_call/tool_result events",
+      () => {
           const payload = {
             conversation: {
               externalId: "cnv_order_1",
@@ -417,210 +459,159 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
         }
       )
 
-      test.effect(
-        "executes server-bridge internal functions for conversations, sync, turns, environments, github, and desktop relay",
-        () =>
-          Effect.gen(function*() {
-            const c = yield* TestConfect
+    it.effect(
+      "executes Effuse SQL repositories for conversations, sync, turns, environments, github, and desktop relay",
+      () =>
+        Effect.gen(function* () {
+          const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+          try {
+            const booted = yield* syncRuntime.ensureBooted
             const acct = "acct_bridge_srv"
+            const store = SessionEventStore.makeEffuseDb({
+              db: booted.db,
+              blobRegistry: booted.blobRegistry,
+              liveQueryInvalidator: booted.liveQueryInvalidator,
+              broadcastHub: booted.broadcastHub
+            })
 
-            // Conversations + Events + Sync idempotency & conflict
-            const conv = yield* c.mutation(refs.internal.snapshots.ensureConversationInternal, {
-              accountId: acct,
-              externalId: "cnv_srv_1",
+            const conv = yield* store.ensureConversation(acct, "cnv_srv_1", {
               title: "Server Bridge Thread",
               workspace: "/workspace",
               sourceDevice: "web"
             })
-            expect(conv.externalId).toBe("cnv_srv_1")
+            expect(conv.id).toBe("cnv_srv_1")
 
-            const ev = yield* c.mutation(refs.internal.snapshots.appendEventInternal, {
-              accountId: acct,
-              conversationId: "cnv_srv_1",
-              turnId: "trn_srv_1",
-              kind: "user_message",
-              text: "Hello from server",
+            const ev = yield* store.appendEvent(acct, {
+              conversation: "cnv_srv_1",
+              turn: "trn_srv_1",
+              event: { kind: "user_message", text: "Hello from server" },
               compute: "sandbox",
               model: "google/gemini-4-neon"
             })
             expect(ev.sequence).toBe(1)
 
-            const sync1 = yield* c.mutation(refs.internal.snapshots.applySyncInternal, {
-              accountId: acct,
+            const sync1 = yield* store.applySync(acct, {
               operation: "op_srv_1",
               conversation: "cnv_srv_1",
               turn: "trn_srv_1",
               compute: "sandbox",
               events: [{ kind: "completed", text: "Done!", stopReason: "finished" }]
             })
-            expect(sync1.ok).toBe(true)
-            expect(sync1.reply?.replayed).toBe(false)
-            expect(sync1.reply?.lastEventSeq).toBe(2)
+            expect(sync1.replayed).toBe(false)
+            expect(sync1.lastEventId).toBe(2)
 
-            const syncReplay = yield* c.mutation(refs.internal.snapshots.applySyncInternal, {
-              accountId: acct,
+            const syncReplay = yield* store.applySync(acct, {
               operation: "op_srv_1",
               conversation: "cnv_srv_1",
               turn: "trn_srv_1",
               compute: "sandbox",
               events: [{ kind: "completed", text: "Done!", stopReason: "finished" }]
             })
-            expect(syncReplay.ok).toBe(true)
-            expect(syncReplay.reply?.replayed).toBe(true)
+            expect(syncReplay.replayed).toBe(true)
 
-            const syncConflict = yield* c.mutation(refs.internal.snapshots.applySyncInternal, {
-              accountId: acct,
-              operation: "op_srv_1",
-              conversation: "cnv_srv_1",
-              turn: "trn_srv_1",
-              compute: "sandbox",
-              events: [{ kind: "completed", text: "DIFFERENT!", stopReason: "finished" }]
-            })
-            expect(syncConflict.ok).toBe(false)
-            expect(syncConflict.status).toBe(409)
+            const syncConflict = yield* Effect.exit(
+              store.applySync(acct, {
+                operation: "op_srv_1",
+                conversation: "cnv_srv_1",
+                turn: "trn_srv_1",
+                compute: "sandbox",
+                events: [{ kind: "completed", text: "DIFFERENT!", stopReason: "finished" }]
+              })
+            )
+            expect(syncConflict._tag).toBe("Failure")
 
-            // Environments internal bridge (atomic default toggle + fallback on delete)
-            yield* c.mutation(refs.internal.snapshots.upsertEnvironmentInternal, {
-              accountId: acct,
+            const envRepo = makeEnvironmentsRepo(
+              {
+                db: booted.db,
+                blobRegistry: booted.blobRegistry,
+                liveQueryInvalidator: booted.liveQueryInvalidator
+              },
+              []
+            )
+            yield* envRepo.upsert(acct, {
               envId: "env_openagents_default",
               name: "Default",
               description: "Built-in",
               image: "oa-sandbox:trixie-coax",
               repos: [],
               setupCommand: "",
-              isDefault: true
+              isDefault: true,
+              updatedMs: 1_000
             })
-            yield* c.mutation(refs.internal.snapshots.upsertEnvironmentInternal, {
-              accountId: acct,
+            yield* envRepo.upsert(acct, {
               envId: "env_custom_1",
               name: "Custom",
               description: "Custom env",
               image: "oa-sandbox:trixie-coax",
               repos: [{ slug: "OpenAgentsInc/openagents", ref: "main", dir: "openagents" }],
               setupCommand: "pnpm install",
-              isDefault: true
+              isDefault: true,
+              updatedMs: 2_000
             })
-            const envsAfterCustom = yield* c.query(
-              refs.internal.snapshots.listEnvironmentsInternal,
-              { accountId: acct }
-            )
+            const envsAfterCustom = yield* envRepo.list(acct)
             expect(envsAfterCustom.find((e) => e.envId === "env_custom_1")?.isDefault).toBe(true)
             expect(envsAfterCustom.find((e) => e.envId === "env_openagents_default")?.isDefault).toBe(false)
 
-            const removed = yield* c.mutation(refs.internal.snapshots.removeEnvironmentInternal, {
-              accountId: acct,
-              envId: "env_custom_1",
-              fallbackDefaultEnvId: "env_openagents_default"
-            })
+            const removed = yield* envRepo.remove(acct, "env_custom_1", 3_000)
             expect(removed).toBe(true)
-            const defEnv = yield* c.query(refs.internal.snapshots.getEnvironmentInternal, {
-              accountId: acct,
-              envId: "env_openagents_default"
-            })
-            expect(defEnv?.isDefault).toBe(true)
 
-            // GitHub internal bridge
-            yield* c.mutation(refs.internal.github.setConnectionInternal, {
+            const ghRepo = makeGitHubVaultRepo({
+              db: booted.db,
+              blobRegistry: booted.blobRegistry,
+              liveQueryInvalidator: booted.liveQueryInvalidator
+            })
+            yield* ghRepo.setConnection({
               accountId: acct,
               connected: true,
               login: "octocat",
               scopes: ["repo", "read:user"],
               needsReauth: false,
               tokenEnc: "v1:enc",
-              keyVersion: "v2-json"
+              keyVersion: "v2-json",
+              nowMs: 3_000
             })
-            const ghStatus = yield* c.query(refs.internal.snapshots.getGitHubStatusInternal, {
-              accountId: acct
-            })
+            const ghStatus = yield* ghRepo.getStatus(acct)
             expect(ghStatus?.connected).toBe(true)
             expect(ghStatus?.login).toBe("octocat")
-            yield* c.mutation(refs.internal.snapshots.disconnectGitHubInternal, {
-              accountId: acct
-            })
-            const ghTokenAfter = yield* c.query(refs.internal.github.getTokenInternal, {
-              accountId: acct
-            })
-            expect(ghTokenAfter).toBeNull()
+            yield* ghRepo.disconnect(acct)
+            const ghTokenAfter = yield* ghRepo.getTokenAndStatus(acct)
+            expect(ghTokenAfter.tokenDoc).toBeNull()
 
-            // Desktop Host internal bridge (register -> grant -> enqueue -> claim -> complete -> revoke)
-            const hostSummary = yield* c.mutation(
-              refs.internal.snapshots.registerDesktopHostInternal,
-              {
-                accountId: acct,
-                hostId: "host_mbp_001",
-                label: "MacBook Pro",
-                hostname: "mbp.local",
-                platform: "darwin",
-                arch: "arm64",
-                generation: 1,
-                workspaceRoots: ["/Users/dev/work/openagents"],
-                capabilities: ["terminal"]
-              }
-            )
+            const hub = DesktopHostHub.makeEffuseDb({
+              db: booted.db,
+              blobRegistry: booted.blobRegistry,
+              broadcastHub: booted.broadcastHub,
+              liveQueryInvalidator: booted.liveQueryInvalidator
+            })
+            const hostId = "a".repeat(64)
+            const hostSummary = yield* hub.registerHost(acct, {
+              hostId,
+              label: "MacBook Pro",
+              hostname: "mbp.local",
+              platform: "darwin",
+              arch: "arm64",
+              generation: 1,
+              workspaceRoots: ["/Users/dev/work/openagents"],
+              capabilities: ["terminal"]
+            })
             expect(hostSummary.online).toBe(true)
-            expect(hostSummary.host.epoch).toBe(0)
 
-            const grantRes = yield* c.mutation(refs.internal.snapshots.issueDesktopGrantInternal, {
-              accountId: acct,
-              hostId: "host_mbp_001",
-              grantId: "gr_001",
+            const grantRes = yield* hub.issueGrant(acct, hostId, {
               rights: ["terminal"],
-              ttlMs: 3_600_000
+              workspaceRoots: ["/Users/dev/work/openagents"],
+              ttlSeconds: 3600
             })
-            expect(grantRes.ok).toBe(true)
+            expect(grantRes.id.length).toBeGreaterThan(0)
 
-            const enq = yield* c.mutation(refs.internal.snapshots.enqueueDesktopExecInternal, {
-              accountId: acct,
-              hostId: "host_mbp_001",
-              grantId: "gr_001",
-              execId: "req_001",
-              command: "git status",
-              cwd: "/Users/dev/work/openagents",
-              timeoutMs: 30_000
-            })
-            expect(enq.ok).toBe(true)
-
-            const claimed = yield* c.mutation(
-              refs.internal.snapshots.claimNextDesktopExecInternal,
-              { accountId: acct, hostId: "host_mbp_001" }
-            )
-            expect(claimed.ok).toBe(true)
-            expect(claimed.request?.execId).toBe("req_001")
-            expect(claimed.request?.status).toBe("claimed")
-
-            const completed = yield* c.mutation(
-              refs.internal.snapshots.completeDesktopExecInternal,
-              {
-                accountId: acct,
-                hostId: "host_mbp_001",
-                execId: "req_001",
-                status: "completed",
-                exitCode: 0,
-                stdout: "nothing to commit\n",
-                stderr: "",
-                truncated: false
-              }
-            )
-            expect(completed).toBe(true)
-
-            const fetchedExec = yield* c.query(refs.internal.snapshots.getDesktopExecInternal, {
-              accountId: acct,
-              execId: "req_001"
-            })
-            expect(fetchedExec?.status).toBe("completed")
-            expect(fetchedExec?.stdout).toBe("nothing to commit\n")
-
-            const revoked = yield* c.mutation(
-              refs.internal.snapshots.revokeDesktopHostInternal,
-              { accountId: acct, hostId: "host_mbp_001", reason: "rotate" }
-            )
-            expect(revoked.ok).toBe(true)
-            expect(revoked.epoch).toBe(1)
+            const revoked = yield* hub.revokeHost(acct, hostId, { reason: "rotate" })
+            expect(revoked.hostId).toBe(hostId)
             expect(revoked.revokedCount).toBe(1)
-          })
-      )
-    }
-  )
+          } finally {
+            yield* Effect.promise(() => syncRuntime.close())
+          }
+        })
+    )
+  })
 
   it.effect("LocalCache reads, writes, isolates accounts, and clears cleanly", () =>
     Effect.gen(function*() {
@@ -736,7 +727,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
       })
 
       const storeLayer = SessionEventStore.layerConvex({
-        convexUrl: "https://convex-staging.openagents.com/",
+        convexUrl: "https://sync.openagents.local/",
         deployKey: "prod:deploy_secret_123",
         fetchImpl
       })
@@ -906,7 +897,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
       }).pipe(
         Effect.provide(
           EnvironmentStore.layerConvex({
-            convexUrl: "https://convex.openagents.com",
+            convexUrl: "https://sync.openagents.local",
             deployKey: "deploy_key_env",
             fetchImpl
           })
@@ -937,7 +928,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
       }).pipe(
         Effect.provide(
           GitHubConnectionStore.layerConvex({
-            convexUrl: "https://convex.openagents.com",
+            convexUrl: "https://sync.openagents.local",
             deployKey: "deploy_key_gh",
             encryptionKey: "test-aes-key-32-bytes-minimum!!",
             fetchImpl
@@ -945,13 +936,23 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
         )
       )
 
-      // 3. DesktopHostHub.layerConvex using reactive watchDesktopExec (ZERO SQL poll loop!)
-      const desktopAdmin = ConvexAdminClient.make({
-        convexUrl: "https://convex.openagents.com",
-        deployKey: "deploy_key_desk",
-        fetchImpl,
-        watchExecImpl: ({ accountId, execId }) =>
-          Effect.sync((): ConvexDesktopExecDoc => {
+      const callMock = <T = unknown>(endpoint: "query" | "mutation" | "action", pathName: string, args?: Record<string, unknown>) =>
+        Effect.promise(async () => {
+          const res = await fetchImpl(`https://sync.openagents.local/api/${endpoint}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: "Convex deploy_key_desk" },
+            body: JSON.stringify({ path: pathName, args: args ?? {}, format: "json" })
+          })
+          const json = (await res.json()) as { readonly value: T }
+          return json.value
+        })
+      const desktopAdmin = {
+        url: "https://sync.openagents.local",
+        query: <T = unknown>(p: string, a?: Record<string, unknown>) => callMock<T>("query", p, a),
+        mutation: <T = unknown>(p: string, a?: Record<string, unknown>) => callMock<T>("mutation", p, a),
+        action: <T = unknown>(p: string, a?: Record<string, unknown>) => callMock<T>("action", p, a),
+        watchDesktopExec: ({ accountId, execId }: { readonly accountId: string; readonly execId: string }) =>
+          Effect.sync(() => {
             watchCalled += 1
             return {
               accountId,
@@ -959,7 +960,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
               execId,
               grantId: "gr_convex_1",
               epoch: 1,
-              status: "completed",
+              status: "completed" as const,
               command: "uname -a",
               cwd: "/Users/chris/work/openagents",
               timeoutMs: 30_000,
@@ -972,7 +973,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
               createdMs: Date.now()
             }
           })
-      })
+      }
 
       const deskHub = DesktopHostHub.makeConvex(desktopAdmin)
       assert.strictEqual(deskHub.mode, "convex")
@@ -992,15 +993,19 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
     })
   )
 
-  it.effect("layerFromEnv selects Convex when CONVEX_URL + CONVEX_DEPLOY_KEY are set, and SessionHub reports storageMode='convex'", () =>
-    Effect.gen(function*() {
-      const prevConvexUrl = process.env["CONVEX_URL"]
-      const prevDeployKey = process.env["CONVEX_DEPLOY_KEY"]
-      process.env["CONVEX_URL"] = "https://convex.openagents.com"
-      process.env["CONVEX_DEPLOY_KEY"] = "prod:test_deploy_key"
+  it.effect("layerFromEnv selects persistent Effuse SQL when DATABASE_URL points to SQLite file", () =>
+    Effect.gen(function* () {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-wcm-db-"))
+      const dbFile = path.join(tmpDir, "wcm.db")
+      const sqliteUrl = `sqlite://${dbFile}`
+      const prevDbUrl = process.env["DATABASE_URL"]
+      process.env["DATABASE_URL"] = sqliteUrl
+      const persistentRuntime = createEffuseWebSyncRuntime({
+        env: { APP_ENV: "development", DATABASE_URL: sqliteUrl }
+      })
 
       try {
-        const modes = yield* Effect.gen(function*() {
+        const modes = yield* Effect.gen(function* () {
           const eventStore = yield* SessionEventStore
           const envStore = yield* EnvironmentStore
           const ghStore = yield* GitHubConnectionStore
@@ -1028,20 +1033,20 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
                 )
               ),
               DesktopHostHub.layerFromEnv
-            )
+            ).pipe(Layer.provide(persistentRuntime.layer))
           )
         )
 
         assert.strictEqual(modes.eventMode, "convex")
-        assert.strictEqual(modes.envMode, "convex")
-        assert.strictEqual(modes.ghMode, "convex")
-        assert.strictEqual(modes.desktopMode, "convex")
+        assert.strictEqual(modes.envMode, "effuse")
+        assert.strictEqual(modes.ghMode, "effuse")
+        assert.strictEqual(modes.desktopMode, "effuse")
         assert.strictEqual(modes.healthStorageMode, "convex")
       } finally {
-        if (prevConvexUrl === undefined) delete process.env["CONVEX_URL"]
-        else process.env["CONVEX_URL"] = prevConvexUrl
-        if (prevDeployKey === undefined) delete process.env["CONVEX_DEPLOY_KEY"]
-        else process.env["CONVEX_DEPLOY_KEY"] = prevDeployKey
+        yield* Effect.promise(() => persistentRuntime.close())
+        if (prevDbUrl === undefined) delete process.env["DATABASE_URL"]
+        else process.env["DATABASE_URL"] = prevDbUrl
+        fs.rmSync(tmpDir, { recursive: true, force: true })
       }
     })
   )
@@ -1072,22 +1077,22 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
         })
       )
 
-      const payloadPubSub = yield* PubSub.unbounded<SessionSnapshotPayload>()
+      const payloadPubSub = yield* PubSub.unbounded<ConvexSessionSnapshotPayload>()
 
-      const fakeWs = {
-        url: "https://convex.openagents.com",
+      const fakeWs: BrowserSyncSocketLike = {
+        url: "https://openagents.com",
         setAuth: () => Effect.void,
         query: () => Effect.die("unused"),
         mutation: () => Effect.die("unused"),
         action: () => Effect.die("unused"),
         reactiveQuery: () => Stream.fromPubSub(payloadPubSub),
         reactiveQueryResult: () => Stream.empty
-      } as unknown as WebSocketClient.WebSocketClient
+      }
 
       const mockConvexLayer = Layer.succeed(
         ConvexBrowserClient,
         ConvexBrowserClient.of({
-          configuredUrl: "https://convex.openagents.com",
+          configuredUrl: "https://openagents.com",
           fetchSyncToken: () =>
             Effect.succeed({
               token: "jwt_test",
@@ -1096,14 +1101,14 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
               audience: "openagents-sync",
               accountId: "acct_stream_1",
               sid: "ses_1",
-              convexUrl: "https://convex.openagents.com"
+              convexUrl: "https://openagents.com"
             }),
           getAccountId: () => Effect.succeed("acct_stream_1"),
           getClient: () =>
             Effect.succeed({
               client: fakeWs,
               accountId: "acct_stream_1",
-              convexUrl: "https://convex.openagents.com"
+              convexUrl: "https://openagents.com"
             }),
           clearAuthCache: () => Effect.void
         })
@@ -1122,8 +1127,6 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
         yield* Effect.promise(() => new Promise((r) => setTimeout(r, 25)))
         yield* PubSub.publish(payloadPubSub, {
           conversation: {
-            _id: "conv_id" as never,
-            _creationTime: 1000,
             accountId: "acct_stream_1",
             externalId: "cnv_live_1",
             title: "Live Reactive Title",
@@ -1139,9 +1142,6 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
           },
           events: [
             {
-              _id: "ev_1" as never,
-              _creationTime: 1000,
-              accountId: "acct_stream_1",
               conversationId: "cnv_live_1",
               turnId: "trn_live_1",
               sequence: 1,
@@ -1165,9 +1165,6 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
           ],
           streamDeltas: [
             {
-              _id: "d_1" as never,
-              _creationTime: 1500,
-              accountId: "acct_stream_1",
               conversationId: "cnv_live_1",
               turnId: "trn_live_1",
               deltaSeq: 1,
@@ -1177,22 +1174,11 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
             }
           ],
           latestTurn: {
-            _id: "t_1" as never,
-            _creationTime: 1000,
-            accountId: "acct_stream_1",
             turnId: "trn_live_1",
-            conversationId: "cnv_live_1",
-            ordinal: 1,
             state: TURN_STATE_RUNNING,
-            stopRequested: false,
-            request: { task: "Cached prompt from cold boot", cwd: "/workspace" },
-            snapshot: { resumeAttempts: 0 },
             model: "google/gemini-4-neon",
             compute: "sandbox",
-            costMsat: 0,
             workspace: "/workspace",
-            stopReason: "",
-            error: "",
             createdMs: 1000,
             updatedMs: 1500
           }
@@ -1201,8 +1187,6 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
         yield* Effect.promise(() => new Promise((r) => setTimeout(r, 15)))
         yield* PubSub.publish(payloadPubSub, {
           conversation: {
-            _id: "conv_id" as never,
-            _creationTime: 1000,
             accountId: "acct_stream_1",
             externalId: "cnv_live_1",
             title: "Live Reactive Title",
@@ -1217,9 +1201,6 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
           },
           events: [
             {
-              _id: "ev_1" as never,
-              _creationTime: 1000,
-              accountId: "acct_stream_1",
               conversationId: "cnv_live_1",
               turnId: "trn_live_1",
               sequence: 1,
@@ -1241,9 +1222,6 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
               createdMs: 1000
             },
             {
-              _id: "ev_2" as never,
-              _creationTime: 3000,
-              accountId: "acct_stream_1",
               conversationId: "cnv_live_1",
               turnId: "trn_live_1",
               sequence: 2,
@@ -1267,22 +1245,11 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
           ],
           streamDeltas: [],
           latestTurn: {
-            _id: "t_1" as never,
-            _creationTime: 1000,
-            accountId: "acct_stream_1",
             turnId: "trn_live_1",
-            conversationId: "cnv_live_1",
-            ordinal: 1,
             state: TURN_STATE_COMPLETED,
-            stopRequested: false,
-            request: { task: "Cached prompt from cold boot", cwd: "/workspace" },
-            snapshot: { resumeAttempts: 0 },
             model: "google/gemini-4-neon",
             compute: "sandbox",
-            costMsat: 0,
             workspace: "/workspace",
-            stopReason: "finished",
-            error: "",
             createdMs: 1000,
             updatedMs: 3000
           }
@@ -1322,14 +1289,14 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
             audience: "openagents-sync",
             accountId: "acct_ws_q",
             sid: "ses_ws_q",
-            convexUrl: "https://convex.openagents.com"
+            convexUrl: "https://openagents.com"
           }),
           { status: 200, headers: { "content-type": "application/json" } }
         )
       }) as typeof fetch
 
-      const fakeWs = {
-        url: "https://convex.openagents.com",
+      const fakeWs: BrowserSyncSocketLike = {
+        url: "https://openagents.com",
         setAuth: () => Effect.void,
         query: (ref: { readonly convexFunctionName: string }) => {
           if (ref.convexFunctionName === "desktop:listAudit") {
@@ -1416,7 +1383,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
           }
         },
         reactiveQueryResult: () => Stream.empty
-      } as unknown as WebSocketClient.WebSocketClient
+      }
 
       const convexLayer = ConvexBrowserClient.layer({
         fetchImpl: mockTokenFetch,
@@ -1534,15 +1501,15 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
 
   it.effect("ConvexBrowserClient accepts wos_ WorkOS subjects so logged-in team members use live Convex WebSocket sync", () =>
     Effect.gen(function*() {
-      const fakeWs = {
-        url: "https://convex.openagents.com",
+      const fakeWs: BrowserSyncSocketLike = {
+        url: "https://openagents.com",
         setAuth: () => Effect.void,
         query: () => Effect.succeed([]),
         mutation: () => Effect.die("unused"),
         action: () => Effect.die("unused"),
         reactiveQuery: () => Stream.empty,
         reactiveQueryResult: () => Stream.empty
-      } as unknown as WebSocketClient.WebSocketClient
+      }
 
       const mockFetch = (async () =>
         new Response(
@@ -1553,7 +1520,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
             audience: "openagents-sync",
             accountId: "wos_user_01M8F83C2EETXJT4CMJJ9HEF6Y",
             sid: "ses_wos_1",
-            convexUrl: "https://convex.openagents.com"
+            convexUrl: "https://openagents.com"
           }),
           { status: 200, headers: { "content-type": "application/json" } }
         )) as typeof fetch

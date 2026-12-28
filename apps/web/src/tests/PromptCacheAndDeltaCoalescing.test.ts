@@ -4,12 +4,8 @@ import http from "node:http"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
 import { OpenAgentsEngine, type OpenAgentsEngineEvent } from "@openagentsinc/agent/OpenAgentsEngine.ts"
 import { createStepUsageTracker } from "../sandbox/opencode-worker-cli.ts"
 import {
@@ -20,6 +16,7 @@ import {
   openaiToAnthropicRequest,
   openaiToGeminiRequest
 } from "../sandbox/providers.ts"
+import { createEffuseWebSyncRuntime, dispatchEffuseSyncRpc } from "../server/createServerLayer.ts"
 import { normalizeInferenceRequestBody } from "../server/routes/inferenceRoutes.ts"
 import {
   foldCloudEventsToSnapshot,
@@ -27,20 +24,6 @@ import {
   type CloudChatEvent
 } from "@openagentsinc/shared/cloud-wire.ts"
 import { parseWorkerLine } from "@openagentsinc/shared/wire.ts"
-
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const convexModules = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectTestLayer = () =>
-  TestConfect_.layer(confectSchema, convexSchema, convexModules)
 
 const getFreePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -796,44 +779,70 @@ rl.on("line", async (line) => {
   }, 25_000)
 
   it.effect(
-    "defense-in-depth: snapshots:applySyncInternal coalesces adjacent text_delta events into O(segments) Convex rows losslessly",
+    "defense-in-depth: sync:applySync coalesces adjacent text_delta events into O(segments) Effuse SQL rows losslessly",
     () =>
       Effect.gen(function* () {
-        const testConfect = yield* TestConfect
-        const accountId = "wos_sync_coalesce_1"
-        const conversation = "conv_sync_coalesce_1"
-        const turn = "trn_sync_coalesce_1"
+        const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+        try {
+          const booted = yield* syncRuntime.ensureBooted
+          const accountId = "wos_sync_coalesce_1"
+          const conversation = "conv_sync_coalesce_1"
+          const turn = "trn_sync_coalesce_1"
+          const actor = {
+            id: accountId,
+            accountId,
+            isInternalAdmin: true,
+            authMethod: "internal_secret" as const
+          }
 
-        const preEvents = Array.from({ length: 25 }, (_, i) => ({
-          kind: "text_delta" as const,
-          text: `P${i} `
-        }))
-        const postEvents = Array.from({ length: 25 }, (_, i) => ({
-          kind: "text_delta" as const,
-          text: `Q${i} `
-        }))
+          const preEvents = Array.from({ length: 25 }, (_, i) => ({
+            kind: "text_delta" as const,
+            text: `P${i} `
+          }))
+          const postEvents = Array.from({ length: 25 }, (_, i) => ({
+            kind: "text_delta" as const,
+            text: `Q${i} `
+          }))
 
-        const syncRes = yield* testConfect.mutation(refs.internal.snapshots.applySyncInternal, {
-          accountId,
-          operation: "op_coalesce_batch_1",
-          conversation,
-          turn,
-          compute: "sandbox",
-          model: "google/gemini-4-neon",
-          events: [
-            ...preEvents,
-            { kind: "tool_call", toolId: "tc1", toolName: "Read", toolArgs: "README.md" },
-            { kind: "tool_result", toolId: "tc1", toolName: "Read", text: "ok" },
-            ...postEvents,
-            { kind: "completed", text: "", stopReason: "finished" }
-          ]
-        })
+          const syncRes = (yield* dispatchEffuseSyncRpc({
+            kind: "mutate",
+            path: "sync:applySync",
+            args: {
+              accountId,
+              operation: "op_coalesce_batch_1",
+              conversation,
+              turn,
+              compute: "sandbox",
+              model: "google/gemini-4-neon",
+              events: [
+                ...preEvents,
+                { kind: "tool_call", toolId: "tc1", toolName: "Read", toolArgs: "README.md" },
+                { kind: "tool_result", toolId: "tc1", toolName: "Read", text: "ok" },
+                ...postEvents,
+                { kind: "completed", text: "", stopReason: "finished" }
+              ]
+            },
+            actor,
+            booted,
+            requestOrigin: "http://localhost"
+          })) as { readonly replayed: boolean; readonly lastEventId: number }
 
-        expect(syncRes.ok).toBe(true)
-        const storedTextDeltas = syncRes.events.filter((e) => e.kind === "text_delta")
-        expect(storedTextDeltas.length).toBe(2)
-        expect(storedTextDeltas[0]!.text).toBe(preEvents.map((e) => e.text).join(""))
-        expect(storedTextDeltas[1]!.text).toBe(postEvents.map((e) => e.text).join(""))
-      }).pipe(Effect.provide(makeConfectTestLayer()))
+          expect(syncRes.replayed).toBe(false)
+          const allEvents = (yield* dispatchEffuseSyncRpc({
+            kind: "query",
+            path: "events:listEvents",
+            args: { conversationId: conversation, limit: 100 },
+            actor,
+            booted,
+            requestOrigin: "http://localhost"
+          })) as ReadonlyArray<{ readonly kind: string; readonly text: string }>
+          const storedTextDeltas = allEvents.filter((e) => e.kind === "text_delta")
+          expect(storedTextDeltas.length).toBe(2)
+          expect(storedTextDeltas[0]!.text).toBe(preEvents.map((e) => e.text).join(""))
+          expect(storedTextDeltas[1]!.text).toBe(postEvents.map((e) => e.text).join(""))
+        } finally {
+          yield* Effect.promise(() => syncRuntime.close())
+        }
+      })
   )
 })

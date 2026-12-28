@@ -10,7 +10,6 @@ import {
 } from "../server/crypto/CloudKmsProvider.ts"
 import { makeEncryptionKeyService } from "../server/crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope } from "../server/crypto/VaultCryptoV2.ts"
-import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 import { DocumentText } from "../server/DocumentText.ts"
 import { MemoryLedgerStore, MemoryLedgerStoreError } from "../server/MemoryLedgerStore.ts"
 import { SessionUploadError, SessionUploadStore } from "../server/SessionUploadStore.ts"
@@ -240,8 +239,8 @@ describe("Pro Cloud User-Data Stores: VaultCryptoV2 / Cloud KMS & Team CMEK At-R
       })
 
       const storedDocs = new Map<string, Record<string, unknown>>()
-      const mockConvex: ConvexAdminClientApi = {
-        url: "https://mock.convex.local",
+      const mockConvex: Parameters<typeof TraceArchiveStore.makeConvex>[0] = {
+        url: "https://sync.openagents.local",
         query: <T>(pathName: string, args?: Record<string, unknown>) => {
           if (pathName === "traces:checkDigestsInternal") {
             return Effect.succeed([] as unknown as T)
@@ -260,9 +259,7 @@ describe("Pro Cloud User-Data Stores: VaultCryptoV2 / Cloud KMS & Team CMEK At-R
             return Effect.succeed({ created: true, doc } as unknown as T)
           }
           return Effect.succeed({ deleted: true } as unknown as T)
-        },
-        action: <T>() => Effect.succeed(null as unknown as T),
-        watchDesktopExec: () => Effect.succeed(null)
+        }
       }
 
       const store = TraceArchiveStore.makeConvex(mockConvex, { encryptionService })

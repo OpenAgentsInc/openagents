@@ -8,7 +8,7 @@ import { HttpRouter, HttpServer } from "effect/http"
 import { assert } from "vitest"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth, resolvePrincipalSessionId, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
-import { ConvexAdminClient } from "../server/ConvexAdminClient.ts"
+import { createEffuseWebSyncRuntime, dispatchEffuseSyncRpc, SyncRpcHttpError } from "../server/createServerLayer.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "../server/DesktopHostHub.ts"
 import { isValidRouteAuthScope } from "../server/routes/routeAuth.ts"
 import { WORKSPACE_PROXY_ROUTE_SPECS, WorkspaceProxyRoutes } from "../server/routes/workspaceProxyRoutes.ts"
@@ -469,94 +469,79 @@ describe("WP-0.2 Tenant-Scoped /api/workspace/* Proxy Routes", () => {
           const offlineBody = (await offlineRes.json()) as { code: string }
           assert.strictEqual(offlineBody.code, "desktop_host_offline")
 
-          // 4. Desktop host timeout -> 504 desktop_host_timeout over HTTP (via Convex watchExec null timeout)
-          const timeoutHub = DesktopHostHub.makeConvex(
-            ConvexAdminClient.make({
-              convexUrl: "https://convex.local",
-              deployKey: "test-key",
-              fetchImpl: async (_input, init) => {
-                const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string }
-                if (body.path === "snapshots:listDesktopHostsInternal") {
-                  return new Response(
-                    JSON.stringify({
-                      status: "success",
-                      value: {
-                        hosts: [
-                          {
-                            online: true,
-                            host: {
-                              accountId: "acct_alice",
-                              hostId: "host_timeout_1",
-                              label: "Slow Studio",
-                              hostname: "studio.local",
-                              platform: "darwin",
-                              arch: "arm64",
-                              generation: 1,
-                              epoch: 1,
-                              workspaceRoots: [realMain],
-                              capabilities: ["terminal", "workspace_read"],
-                              lastSeenMs: Date.now(),
-                              updatedMs: Date.now()
-                            },
-                            activeGrants: [
-                              {
-                                grantId: "grant_t1",
-                                accountId: "acct_alice",
-                                hostId: "host_timeout_1",
-                                epoch: 1,
-                                rights: ["terminal"],
-                                workspaceRoots: [realMain],
-                                issuedMs: Date.now() - 1000,
-                                expiresMs: Date.now() + 60_000,
-                                revokedMs: null
-                              }
-                            ]
-                          }
-                        ],
-                        audit: []
-                      }
-                    }),
-                    { status: 200, headers: { "content-type": "application/json" } }
-                  )
-                }
-                if (body.path === "snapshots:enqueueDesktopExecInternal") {
-                  return new Response(
-                    JSON.stringify({
-                      status: "success",
-                      value: {
-                        ok: true,
-                        status: 200,
-                        message: "enqueued",
-                        exec: {
+          // 4. Desktop host timeout -> 504 desktop_host_timeout over HTTP (via RPC watchExec null timeout)
+          const timeoutHub = DesktopHostHub.makeConvex({
+            query: <T = unknown>(pathName: string) =>
+              Effect.sync(() => {
+                if (pathName === "snapshots:listDesktopHostsInternal") {
+                  return {
+                    hosts: [
+                      {
+                        online: true,
+                        host: {
                           accountId: "acct_alice",
                           hostId: "host_timeout_1",
-                          execId: "exec_t1",
-                          grantId: "grant_t1",
+                          label: "Slow Studio",
+                          hostname: "studio.local",
+                          platform: "darwin",
+                          arch: "arm64",
+                          generation: 1,
                           epoch: 1,
-                          status: "pending",
-                          command: "__oa_workspace__ ...",
-                          cwd: realMain,
-                          timeoutMs: 12_000,
-                          exitCode: null,
-                          signal: null,
-                          stdout: "",
-                          stderr: "",
-                          truncated: false,
-                          createdMs: Date.now()
-                        }
+                          workspaceRoots: [realMain],
+                          capabilities: ["terminal", "workspace_read"],
+                          lastSeenMs: Date.now(),
+                          updatedMs: Date.now()
+                        },
+                        activeGrants: [
+                          {
+                            grantId: "grant_t1",
+                            accountId: "acct_alice",
+                            hostId: "host_timeout_1",
+                            epoch: 1,
+                            rights: ["terminal"],
+                            workspaceRoots: [realMain],
+                            issuedMs: Date.now() - 1000,
+                            expiresMs: Date.now() + 60_000,
+                            revokedMs: null
+                          }
+                        ]
                       }
-                    }),
-                    { status: 200, headers: { "content-type": "application/json" } }
-                  )
+                    ],
+                    audit: []
+                  } as T
                 }
-                return new Response(
-                  JSON.stringify({ status: "success", value: { ok: true } }),
-                  { status: 200, headers: { "content-type": "application/json" } }
-                )
-              },
-              watchExecImpl: () => Effect.succeed(null)
-            })
-          )
+                return { ok: true } as T
+              }),
+            mutation: <T = unknown>(pathName: string) =>
+              Effect.sync(() => {
+                if (pathName === "snapshots:enqueueDesktopExecInternal") {
+                  return {
+                    ok: true,
+                    status: 200,
+                    message: "enqueued",
+                    exec: {
+                      accountId: "acct_alice",
+                      hostId: "host_timeout_1",
+                      execId: "exec_t1",
+                      grantId: "grant_t1",
+                      epoch: 1,
+                      status: "pending",
+                      command: "__oa_workspace__ ...",
+                      cwd: realMain,
+                      timeoutMs: 12_000,
+                      exitCode: null,
+                      signal: null,
+                      stdout: "",
+                      stderr: "",
+                      truncated: false,
+                      createdMs: Date.now()
+                    }
+                  } as T
+                }
+                return { ok: true } as T
+              }),
+            watchDesktopExec: () => Effect.succeed(null)
+          })
           const timeoutApp = await makeTestApp({
             backendLayer: remoteBackend,
             desktopHub: timeoutHub
@@ -833,37 +818,29 @@ describe("WP-0.2 Tenant-Scoped /api/workspace/* Proxy Routes", () => {
     })
   })
 
-  it("propagates executionTarget, desktopHostId, and branchName in SessionEventStore.makeConvex", async () => {
-    const convexStore = SessionEventStore.makeConvex(
-      ConvexAdminClient.make({
-        convexUrl: "https://convex.local",
-        deployKey: "test-key",
-        fetchImpl: async () =>
-          new Response(
-            JSON.stringify({
-              status: "success",
-              value: {
-                accountId: "acct_alice",
-                externalId: "sess_conv_dt",
-                revision: 2,
-                title: "Desktop Convex Thread",
-                sourceDevice: "web",
-                workspace: "/Users/alice/repo",
-                executionTarget: "desktop",
-                desktopHostId: "host_studio_1",
-                branchName: "feat/ws-proxy",
-                pinned: false,
-                archived: false,
-                lastEventSeq: 1,
-                createdMs: 100,
-                updatedMs: 200
-              }
-            }),
-            { status: 200, headers: { "content-type": "application/json" } }
-          )
-      })
-    )
-    const conv = await Effect.runPromise(convexStore.getConversation("acct_alice", "sess_conv_dt"))
+  it("propagates executionTarget, desktopHostId, and branchName in SessionEventStore RPC adapter", async () => {
+    const rpcStore = SessionEventStore.makeConvex({
+      url: "https://sync.openagents.local",
+      query: <T = unknown>() =>
+        Effect.succeed({
+          accountId: "acct_alice",
+          externalId: "sess_conv_dt",
+          revision: 2,
+          title: "Desktop Sync Thread",
+          sourceDevice: "web",
+          workspace: "/Users/alice/repo",
+          executionTarget: "desktop",
+          desktopHostId: "host_studio_1",
+          branchName: "feat/ws-proxy",
+          pinned: false,
+          archived: false,
+          lastEventSeq: 1,
+          createdMs: 100,
+          updatedMs: 200
+        } as T),
+      mutation: <T = unknown>() => Effect.die("unused") as Effect.Effect<T, never>
+    })
+    const conv = await Effect.runPromise(rpcStore.getConversation("acct_alice", "sess_conv_dt"))
     assert.isNotNull(conv)
     assert.strictEqual(conv!.executionTarget, "desktop")
     assert.strictEqual(conv!.desktopHostId, "host_studio_1")
@@ -930,100 +907,128 @@ describe("WP-0.2 Tenant-Scoped /api/workspace/* Proxy Routes", () => {
     })
   })
 
-  it("hydrates offloaded stdoutStorageId blobs in ConvexAdminClient.watchDesktopExec with acting-as account identity", async () => {
+  it("hydrates offloaded stdoutStorageId blobs in Effuse desktop:watchExec and enforces account ownership on events:getBlobUrl", async () => {
     const offloadedJson = JSON.stringify({
       ok: true,
       action: "file",
       data: { path: "big.ts", content: "const x = 1", truncated: false, bytes: 11, language: "typescript" }
     })
-    const seenAuthHeaders: Array<{ readonly path: string; readonly authorization: string }> = []
-    const mockFetch: typeof fetch = async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-      if (url.endsWith("/api/query")) {
-        const headers = new Headers(init?.headers)
-        const authHeader = headers.get("authorization") ?? ""
-        const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string }
-        seenAuthHeaders.push({ path: body.path ?? "", authorization: authHeader })
+    const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const booted = yield* syncRuntime.ensureBooted
+          const storedBlob = yield* booted.blobRegistry.putBlob({
+            bytes: Buffer.from(offloadedJson, "utf8"),
+            contentType: "application/json",
+            accountId: "acct_1"
+          })
 
-        // Mimic real Convex RequireAccount middleware on `events:getBlobUrl`:
-        // bare `Convex <deployKey>` MUST be rejected with UnauthenticatedError!
-        if (body.path === "events:getBlobUrl") {
-          if (authHeader === "Convex test-key" || !authHeader.startsWith("Convex test-key:")) {
-            return new Response(
-              JSON.stringify({
-                status: "error",
-                errorMessage: "UnauthenticatedError: missing_identity"
-              }),
-              { status: 560, headers: { "content-type": "application/json" } }
-            )
+          const aliceActor = {
+            id: "acct_1",
+            accountId: "acct_1",
+            isInternalAdmin: false,
+            authMethod: "session_cookie" as const
           }
-          const encodedIdentity = authHeader.slice("Convex test-key:".length)
-          const decodedIdentity = JSON.parse(
-            Buffer.from(encodedIdentity, "base64").toString("utf8")
-          ) as {
-            readonly subject?: string
-            readonly issuer?: string
-            readonly tokenIdentifier?: string
-            readonly sid?: string
-            readonly trust?: string
+          const bobActor = {
+            id: "acct_2",
+            accountId: "acct_2",
+            isInternalAdmin: false,
+            authMethod: "session_cookie" as const
           }
-          assert.strictEqual(decodedIdentity.subject, "acct_1")
-          assert.strictEqual(decodedIdentity.issuer, "https://openagents.com")
-          assert.strictEqual(decodedIdentity.tokenIdentifier, "https://openagents.com|acct_1")
-          assert.strictEqual(decodedIdentity.sid, "")
-          assert.strictEqual(decodedIdentity.trust, "L1")
-          return new Response(
-            JSON.stringify({ status: "success", value: "https://convex.local/storage/blob_1" }),
-            { status: 200, headers: { "content-type": "application/json" } }
+
+          const hostId = "b".repeat(64)
+          yield* dispatchEffuseSyncRpc({
+            kind: "mutate",
+            path: "desktop:registerHost",
+            args: { hostId, label: "Studio", hostname: "studio", workspaceRoots: ["/repo"] },
+            actor: aliceActor,
+            booted,
+            requestOrigin: "http://localhost"
+          })
+          const grant = (yield* dispatchEffuseSyncRpc({
+            kind: "mutate",
+            path: "desktop:issueGrant",
+            args: { hostId, rights: ["terminal"], workspaceRoots: ["/repo"] },
+            actor: aliceActor,
+            booted,
+            requestOrigin: "http://localhost"
+          })) as { readonly grantId: string }
+
+          yield* dispatchEffuseSyncRpc({
+            kind: "mutate",
+            path: "desktop:enqueueExec",
+            args: { execId: "exec_blob_1", hostId, grantId: grant.grantId, command: "__oa_workspace__ ...", cwd: "/repo" },
+            actor: aliceActor,
+            booted,
+            requestOrigin: "http://localhost"
+          })
+          yield* dispatchEffuseSyncRpc({
+            kind: "mutate",
+            path: "desktop:claimExec",
+            args: { execId: "exec_blob_1", claimedBy: hostId },
+            actor: aliceActor,
+            booted,
+            requestOrigin: "http://localhost"
+          })
+          yield* dispatchEffuseSyncRpc({
+            kind: "mutate",
+            path: "desktop:completeExec",
+            args: {
+              execId: "exec_blob_1",
+              status: "completed",
+              exitCode: 0,
+              stdout: "",
+              stdoutStorageId: storedBlob.blobId,
+              stderr: "",
+              truncated: false,
+              durationMs: 12
+            },
+            actor: aliceActor,
+            booted,
+            requestOrigin: "http://localhost"
+          })
+
+          const hydrated = (yield* dispatchEffuseSyncRpc({
+            kind: "query",
+            path: "desktop:watchExec",
+            args: { execId: "exec_blob_1" },
+            actor: aliceActor,
+            booted,
+            requestOrigin: "http://localhost"
+          })) as { readonly stdout: string; readonly stdoutStorageId: string | null } | null
+          assert.isNotNull(hydrated)
+          assert.strictEqual(hydrated!.stdout, offloadedJson)
+          assert.strictEqual(hydrated!.stdoutStorageId, storedBlob.blobId)
+
+          // Owner receives signed blob download URL; cross-account caller is rejected 403
+          const aliceBlobUrl = (yield* dispatchEffuseSyncRpc({
+            kind: "query",
+            path: "events:getBlobUrl",
+            args: { storageId: storedBlob.blobId },
+            actor: aliceActor,
+            booted,
+            requestOrigin: "http://localhost"
+          })) as string | null
+          assert.isNotNull(aliceBlobUrl)
+          assert.include(aliceBlobUrl!, `/api/sync/blobs/${encodeURIComponent(storedBlob.blobId)}`)
+
+          const bobErr = yield* Effect.flip(
+            dispatchEffuseSyncRpc({
+              kind: "query",
+              path: "events:getBlobUrl",
+              args: { storageId: storedBlob.blobId },
+              actor: bobActor,
+              booted,
+              requestOrigin: "http://localhost"
+            })
           )
-        }
-        return new Response(
-          JSON.stringify({ status: "success", value: { ok: true } }),
-          { status: 200, headers: { "content-type": "application/json" } }
-        )
-      }
-      if (url === "https://convex.local/storage/blob_1") {
-        return new Response(JSON.stringify({ stdout: offloadedJson, stderr: "" }), { status: 200 })
-      }
-      return new Response("not found", { status: 404 })
-    }
-
-    const client = ConvexAdminClient.make({
-      convexUrl: "https://convex.local",
-      deployKey: "test-key",
-      fetchImpl: mockFetch,
-      watchExecImpl: () =>
-        Effect.succeed({
-          accountId: "acct_1",
-          hostId: "host_1",
-          execId: "exec_1",
-          grantId: "grant_1",
-          epoch: 1,
-          status: "completed",
-          command: "__oa_workspace__ ...",
-          cwd: "/repo",
-          timeoutMs: 12_000,
-          exitCode: 0,
-          signal: null,
-          stdout: "(preview truncated)",
-          stdoutStorageId: "storage_blob_1",
-          stderr: "",
-          truncated: false,
-          createdMs: 1
+          assert.instanceOf(bobErr, SyncRpcHttpError)
+          assert.strictEqual(bobErr.status, 403)
         })
-    })
-
-    const hydrated = await Effect.runPromise(
-      client.watchDesktopExec({ accountId: "acct_1", execId: "exec_1", timeoutMs: 5000 })
-    )
-    assert.isNotNull(hydrated)
-    assert.strictEqual(hydrated!.stdout, offloadedJson)
-    assert.strictEqual(seenAuthHeaders.length, 1)
-    assert.strictEqual(seenAuthHeaders[0]!.path, "events:getBlobUrl")
-    assert.isTrue(seenAuthHeaders[0]!.authorization.startsWith("Convex test-key:"))
-
-    // Queries without actingAsAccountId still send bare admin deploy key
-    await Effect.runPromise(client.query("snapshots:getDesktopExecInternal", { execId: "exec_1" }))
-    assert.strictEqual(seenAuthHeaders[1]!.authorization, "Convex test-key")
+      )
+    } finally {
+      await syncRuntime.close()
+    }
   })
 })

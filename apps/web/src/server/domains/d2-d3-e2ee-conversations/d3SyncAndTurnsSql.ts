@@ -278,7 +278,22 @@ export function buildD3SyncAndTurnsMethods(
             eventsToAppend.push({ kind: "user_message", text: req.userText })
           }
           for (const item of req.events ?? []) {
-            eventsToAppend.push(item)
+            const prev = eventsToAppend[eventsToAppend.length - 1]
+            if (
+              prev &&
+              (item.kind === "text_delta" || item.kind === "thinking_delta") &&
+              prev.kind === item.kind &&
+              prev.ciphertextEnvelope === undefined &&
+              item.ciphertextEnvelope === undefined &&
+              req.ciphertextEnvelope === undefined
+            ) {
+              eventsToAppend[eventsToAppend.length - 1] = {
+                ...prev,
+                text: `${prev.text ?? ""}${item.text ?? ""}`
+              }
+            } else {
+              eventsToAppend.push(item)
+            }
           }
           if (
             req.error &&

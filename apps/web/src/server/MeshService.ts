@@ -97,6 +97,11 @@ export type {
   SwarmTurnSettlementResult
 }
 
+const currentEpochOrClockMs: Effect.Effect<number> = Effect.map(
+  Clock.currentTimeMillis,
+  (ms) => (ms < 1_000_000_000 ? Math.round(performance.timeOrigin + performance.now()) : Math.round(ms))
+)
+
 export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
   "openagents/MeshService"
 ) {
@@ -176,7 +181,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
       const upsertSwarmPylon: MeshServiceApi["upsertSwarmPylon"] = (pylon, opts) =>
         Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
+          const nowMs = yield* currentEpochOrClockMs
           return yield* upsertSwarmPylonSql(db, pylon, nowMs, {
             ownerAccountId: opts?.ownerAccountId,
             beaconEventJson: opts?.beaconEventJson
@@ -197,13 +202,13 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
       const recordSwarmCacheAffinity: MeshServiceApi["recordSwarmCacheAffinity"] = (hint) =>
         Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
+          const nowMs = yield* currentEpochOrClockMs
           return yield* recordSwarmCacheAffinitySql(db, hint, nowMs)
         })
 
       const listRoutingCandidates: MeshServiceApi["listRoutingCandidates"] = (accountId, opts) =>
         Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
+          const nowMs = yield* currentEpochOrClockMs
 
           let ownedNodes: Array<FleetOwnedNodeCandidate> = []
           const cleanAccount = (accountId ?? "").trim()
@@ -274,7 +279,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         MeshServiceApi["resolveSwarmSettlementParticipants"]
       > = (input) =>
         Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
+          const nowMs = yield* currentEpochOrClockMs
           let operatorAccountId: string | null = null
           const cleanPylonId = (input.pylonId ?? "").trim()
           const cleanPubkey = (input.pylonPubkey ?? "").trim().toLowerCase()
@@ -304,7 +309,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
       const getOverview: MeshServiceApi["getOverview"] = (accountId) =>
         Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
+          const nowMs = yield* currentEpochOrClockMs
           const snapshotHosts = deps.desktopHostHub.listAllHostsSnapshot
             ? yield* deps.desktopHostHub.listAllHostsSnapshot().pipe(Effect.orElseSucceed(() => []))
             : []
@@ -361,7 +366,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
       const getTopology: MeshServiceApi["getTopology"] = (accountId) =>
         Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
+          const nowMs = yield* currentEpochOrClockMs
           const [hosts, activeSwarmPylons] = yield* Effect.all([
             listAccountHostsSafe(accountId),
             listActiveSwarmPylonsSql(db, nowMs)

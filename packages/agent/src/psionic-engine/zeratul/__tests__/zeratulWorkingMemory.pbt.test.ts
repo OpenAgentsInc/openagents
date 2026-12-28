@@ -1452,10 +1452,10 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     wm.recordToolOutput({
       round: 2,
       toolName: "bash",
-      commandOrTarget: "cat apps/web/convex/schema.ts",
+      commandOrTarget: "cat apps/web/src/server/db/index.ts",
       ok: true,
       exitCode: 0,
-      prunedOutput: 'exit 0\nexport { default } from "../confect/_generated/convexSchema";',
+      prunedOutput: 'exit 0\nexport * from "./tableCatalog.ts";',
       rawLineCount: 2,
       keptLineCount: 2
     })

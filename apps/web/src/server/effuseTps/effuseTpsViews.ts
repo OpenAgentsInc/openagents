@@ -1044,7 +1044,7 @@ export const EFFUSE_TPS_DARKLIT_CSS = `
   --_sem-alert: var(--oa-sem-alert);
   --_sem-info: var(--oa-sem-info);
   --_sem-warn: var(--oa-sem-warn);
-  --_font: "Psionic Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --_font: "Psionic Sans", sans-serif;
   --_text-micro: 12px;
   --_text-ui: 13px;
   --_radius-full: 9999px;
@@ -1059,7 +1059,7 @@ html, body {
   margin: 0;
   background: var(--oa-void);
   color: var(--oa-ink-primary);
-  font-family: "Psionic Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Psionic Sans", sans-serif;
   font-feature-settings: "kern" 1;
   -webkit-font-smoothing: antialiased;
 }

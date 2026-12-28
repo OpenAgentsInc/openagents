@@ -2,14 +2,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { TestConfect as TestConfect_ } from "@confect/test"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import convexSchema from "../../confect/_generated/convexSchema"
-import refs from "../../confect/_generated/refs"
-import confectSchema from "../../confect/_generated/schema"
 import { foldConvexSnapshotToSessionSnapshot } from "../client/queries/SessionStream.ts"
+import type { SessionSnapshotPayload as ConvexSessionSnapshotPayload } from "../client/services/SharedSyncNormalizer.ts"
 import { createAcpSandboxDriver } from "../sandbox/acp-sandbox-driver.ts"
+import { createEffuseWebSyncRuntime, dispatchEffuseSyncRpc } from "../server/createServerLayer.ts"
 import { WorkerBackend, type AttachedWorkerSession } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -43,20 +41,6 @@ import { parseWorkerLine, type WorkerEvent } from "@openagentsinc/shared/wire.ts
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE_DIR = path.join(__dirname, "fixtures", "provider-replay")
-
-const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
-
-const modules: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob([
-    "../../convex/**/*.ts",
-    "../../convex/**/*.js",
-    "!../../convex/**/*.*.*"
-  ]),
-  "../../convex/_generated/api.js": async () => ({})
-}
-
-const makeConfectTestLayer = () =>
-  TestConfect_.layer(confectSchema, convexSchema, modules)
 
 const aliceIdentity = {
   subject: "acct_alice_replay_01",
@@ -605,15 +589,22 @@ describe("Multi-Provider Recorded NDJSON Replay Corpus (#39)", () => {
     }
   })
 
-  it.layer(makeConfectTestLayer(), { buildPerTest: true })(
-    "projects all 4 provider replay transcripts cleanly into Convex turnEvents/streamDeltas and folds via SessionStream",
-    (test) => {
-      test.effect(
-        "persists oa-worker, claude-code, codex-app-server, and gemini-acp replays into Convex and verifies snapshot parity",
-        () =>
-          Effect.gen(function*() {
-            const c = yield* TestConfect
-            const alice = c.withIdentity(aliceIdentity)
+  describe("projects all 4 provider replay transcripts cleanly into Effuse turn_events/stream_deltas and folds via SessionStream", () => {
+    it.effect(
+      "persists oa-worker, claude-code, codex-app-server, and gemini-acp replays into Effuse SQL and verifies snapshot parity",
+      () =>
+        Effect.gen(function* () {
+          const syncRuntime = createEffuseWebSyncRuntime({ env: { APP_ENV: "development" } })
+          try {
+            const booted = yield* syncRuntime.ensureBooted
+            const aliceActor = {
+              id: aliceIdentity.subject,
+              accountId: aliceIdentity.subject,
+              email: aliceIdentity.email,
+              sessionId: aliceIdentity.sid,
+              isInternalAdmin: false,
+              authMethod: "session_cookie" as const
+            }
 
             const matrix: ReadonlyArray<{
               readonly harness: ReplayHarness
@@ -651,85 +642,123 @@ describe("Multi-Provider Recorded NDJSON Replay Corpus (#39)", () => {
               const convId = `conv_replay_${entry.harness.replaceAll("-", "_")}`
               const turnId = `trn_replay_${entry.harness.replaceAll("-", "_")}`
 
-              yield* alice.mutation(refs.public.conversations.ensure, {
-                externalId: convId,
-                title: `Replay ${entry.harness}`,
-                workspace: "/workspace/openagents.com"
+              yield* dispatchEffuseSyncRpc({
+                kind: "mutate",
+                path: "conversations:ensure",
+                args: {
+                  externalId: convId,
+                  title: `Replay ${entry.harness}`,
+                  workspace: "/workspace/openagents.com"
+                },
+                actor: aliceActor,
+                booted,
+                requestOrigin: "http://localhost"
               })
-              yield* alice.mutation(refs.public.turns.recordStart, {
-                conversationId: convId,
-                turnId,
-                model: entry.model,
-                compute: "sandbox",
-                request: {
-                  task: `Run ${entry.harness} replay`,
-                  cwd: "/workspace/openagents.com",
-                  harness: entry.harness,
-                  model: entry.model
-                }
+              yield* dispatchEffuseSyncRpc({
+                kind: "mutate",
+                path: "turns:recordStart",
+                args: {
+                  conversationId: convId,
+                  turnId,
+                  model: entry.model,
+                  compute: "sandbox",
+                  request: {
+                    task: `Run ${entry.harness} replay`,
+                    cwd: "/workspace/openagents.com",
+                    harness: entry.harness,
+                    model: entry.model
+                  }
+                },
+                actor: aliceActor,
+                booted,
+                requestOrigin: "http://localhost"
               })
-              yield* alice.mutation(refs.public.events.appendEvent, {
-                conversationId: convId,
-                turnId,
-                kind: "user_message",
-                text: `Run ${entry.harness} replay`,
-                model: entry.model,
-                compute: "sandbox"
+              yield* dispatchEffuseSyncRpc({
+                kind: "mutate",
+                path: "events:appendEvent",
+                args: {
+                  conversationId: convId,
+                  turnId,
+                  kind: "user_message",
+                  text: `Run ${entry.harness} replay`,
+                  model: entry.model,
+                  compute: "sandbox"
+                },
+                actor: aliceActor,
+                booted,
+                requestOrigin: "http://localhost"
               })
 
               const replayed = replayFixtureNormalized(entry.harness, entry.file)
 
-              // Persist streaming text/thinking via appendStreamDelta until terminal, then compact —
-              // and persist durable structural events via appendEvent (matching real bridge behavior!)
               for (const ev of replayed.settledEvents) {
                 if (ev.kind === CC_EV_TEXT_DELTA || ev.kind === CC_EV_THINKING_DELTA) {
-                  yield* alice.mutation(refs.public.events.appendEvent, {
-                    conversationId: convId,
-                    turnId,
-                    kind: ev.kind,
-                    text: ev.text ?? "",
-                    model: entry.model,
-                    compute: "sandbox",
-                    createdMs: ev.createdAtMs
+                  yield* dispatchEffuseSyncRpc({
+                    kind: "mutate",
+                    path: "events:appendEvent",
+                    args: {
+                      conversationId: convId,
+                      turnId,
+                      kind: ev.kind,
+                      text: ev.text ?? "",
+                      model: entry.model,
+                      compute: "sandbox",
+                      createdMs: ev.createdAtMs
+                    },
+                    actor: aliceActor,
+                    booted,
+                    requestOrigin: "http://localhost"
                   })
                 } else {
-                  yield* alice.mutation(refs.public.events.appendEvent, {
-                    conversationId: convId,
-                    turnId,
-                    kind: ev.kind,
-                    ...(ev.text !== undefined ? { text: ev.text } : {}),
-                    ...(ev.toolId !== undefined ? { toolId: ev.toolId } : {}),
-                    ...(ev.toolName !== undefined ? { toolName: ev.toolName } : {}),
-                    ...(ev.toolArgs !== undefined ? { toolArgs: ev.toolArgs } : {}),
-                    ...(ev.diff !== undefined ? { diff: ev.diff } : {}),
-                    ...(ev.failed !== undefined ? { failed: ev.failed } : {}),
-                    ...(ev.approvalStatus !== undefined ? { approvalStatus: ev.approvalStatus } : {}),
-                    ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
-                    ...(ev.question !== undefined ? { question: ev.question } : {}),
-                    ...(ev.options !== undefined ? { options: [...ev.options] } : {}),
-                    ...(ev.usage !== undefined ? { usage: ev.usage } : {}),
-                    ...(ev.stopReason !== undefined ? { stopReason: ev.stopReason } : {}),
-                    model: entry.model,
-                    compute: "sandbox",
-                    createdMs: ev.createdAtMs
+                  yield* dispatchEffuseSyncRpc({
+                    kind: "mutate",
+                    path: "events:appendEvent",
+                    args: {
+                      conversationId: convId,
+                      turnId,
+                      kind: ev.kind,
+                      ...(ev.text !== undefined ? { text: ev.text } : {}),
+                      ...(ev.toolId !== undefined ? { toolId: ev.toolId } : {}),
+                      ...(ev.toolName !== undefined ? { toolName: ev.toolName } : {}),
+                      ...(ev.toolArgs !== undefined ? { toolArgs: ev.toolArgs } : {}),
+                      ...(ev.diff !== undefined ? { diff: ev.diff } : {}),
+                      ...(ev.failed !== undefined ? { failed: ev.failed } : {}),
+                      ...(ev.approvalStatus !== undefined ? { approvalStatus: ev.approvalStatus } : {}),
+                      ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
+                      ...(ev.question !== undefined ? { question: ev.question } : {}),
+                      ...(ev.options !== undefined ? { options: [...ev.options] } : {}),
+                      ...(ev.usage !== undefined ? { usage: ev.usage } : {}),
+                      ...(ev.stopReason !== undefined ? { stopReason: ev.stopReason } : {}),
+                      model: entry.model,
+                      compute: "sandbox",
+                      createdMs: ev.createdAtMs
+                    },
+                    actor: aliceActor,
+                    booted,
+                    requestOrigin: "http://localhost"
                   })
                 }
               }
 
-              const payload = yield* alice.query(refs.public.snapshots.getSessionSnapshot, {
-                conversationId: convId
-              })
+              const payload = (yield* dispatchEffuseSyncRpc({
+                kind: "query",
+                path: "snapshots:getSessionSnapshot",
+                args: { conversationId: convId },
+                actor: aliceActor,
+                booted,
+                requestOrigin: "http://localhost"
+              })) as ConvexSessionSnapshotPayload
               assert(payload.conversation !== null)
               expect(payload.conversation.activeTurnId).toBeUndefined()
               expect(payload.streamDeltas).toHaveLength(0)
 
-              const foldedConvex = foldConvexSnapshotToSessionSnapshot(convId, payload, {
+              const foldedEffuse = foldConvexSnapshotToSessionSnapshot(convId, payload, {
                 defaultModel: entry.model,
                 nowMs: FIXED_BASE_NOW_MS + 10_000
               })
-              expect(foldedConvex.status).toBe("ready")
-              expect(foldedConvex.pendingPermit).toBeNull()
-              const assistant = foldedConvex.messages.find((m) => m.role === "assistant")
+              expect(foldedEffuse.status).toBe("ready")
+              expect(foldedEffuse.pendingPermit).toBeNull()
+              const assistant = foldedEffuse.messages.find((m) => m.role === "assistant")
               assert(assistant !== undefined)
               expect(assistant.streaming).toBe(false)
               expect(assistant.text).toContain(entry.expectedTextFragment)
@@ -738,10 +767,12 @@ describe("Multi-Provider Recorded NDJSON Replay Corpus (#39)", () => {
               const timeline = resolveMessageActivity(assistant)
               expect(timeline.every((item) => item.running !== true)).toBe(true)
             }
-          })
-      )
-    }
-  )
+          } finally {
+            yield* Effect.promise(() => syncRuntime.close())
+          }
+        })
+    )
+  })
 
   it("drives Cloud Sandbox createAcpSandboxDriver('antigravity-acp') through lazy -32000 auth, httpMcp override, fs diff synthesis, invoke_subagent normalization, elicitation & soft quota (#14344)", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-cloud-agy-driver-"))

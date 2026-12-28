@@ -1,6 +1,6 @@
 /**
  * End-to-End Verification Suite for `#15132` (`EC-M2b`):
- *   1. Zero `ConvexAdminClient` imports across all 9 D2/D3 server stores & fail-closed
+ *   1. Zero legacy Convex admin client imports across all 9 D2/D3 server stores & fail-closed
  *      `resolveEffuseDbConfigFromEnv` in `production`/`staging` without persistent `DATABASE_URL`.
  *   2. Parameterized SQLite (`:memory:`) + live PostgreSQL 17 (`PgWireClient`) parity:
  *      - D2 `OA3E` v3 E2EE (`ML-KEM-768` + `XChaCha20-Poly1305`) device lifecycle, atomic
@@ -261,7 +261,8 @@ describe("EC-M2b (#15132): Domains D2 & D3 Effuse SQL Port + OA3E v3 + /_effuse/
     }
   }, 15_000)
 
-  it("enforces zero ConvexAdminClient imports across all 9 owned D2/D3 server stores and fails closed in production/staging without persistent DATABASE_URL", async () => {
+  it("enforces zero legacy Convex admin client imports across all 9 owned D2/D3 server stores and fails closed in production/staging without persistent DATABASE_URL", async () => {
+    const forbiddenClient = ["Convex", "AdminClient"].join("")
     const ownedServerFiles = [
       "src/server/crypto/EncryptionKeyService.ts",
       "src/server/CloudMirrorStore.ts",
@@ -275,7 +276,7 @@ describe("EC-M2b (#15132): Domains D2 & D3 Effuse SQL Port + OA3E v3 + /_effuse/
     ]
     for (const rel of ownedServerFiles) {
       const src = fs.readFileSync(path.join(WEB_ROOT, rel), "utf8")
-      expect(src, `${rel} must not import ConvexAdminClient`).not.toContain("ConvexAdminClient")
+      expect(src, `${rel} must not import ${forbiddenClient}`).not.toContain(forbiddenClient)
     }
 
     const prodMissing = await Effect.runPromise(

@@ -125,11 +125,11 @@ const fetchGcsObjectText = async (objectPath: string, token: string): Promise<st
 
 const fetchLiveZealotTrainingSnapshot = async (): Promise<ZealotTrainingRunSnapshot> => {
   if (!isZealotGcsLiveEnabled()) {
-    return CANONICAL_ZEALOT_TRAINING_RUN
+    return { ...CANONICAL_ZEALOT_TRAINING_RUN, liveGcsSynced: false }
   }
   const token = await fetchMetadataBearerToken()
   if (!token) {
-    return CANONICAL_ZEALOT_TRAINING_RUN
+    return { ...CANONICAL_ZEALOT_TRAINING_RUN, liveGcsSynced: false }
   }
   const [stage2Metrics, stage2LatestTagRaw, frozenShaSums] = await Promise.all([
     fetchGcsObjectText("zealot-v1/stage2/metrics.jsonl", token),
@@ -137,7 +137,7 @@ const fetchLiveZealotTrainingSnapshot = async (): Promise<ZealotTrainingRunSnaps
     fetchGcsObjectText("zealot-v1/zealot-base-96m-v1/SHA256SUMS.txt", token)
   ])
   if (!stage2Metrics && !stage2LatestTagRaw && !frozenShaSums) {
-    return CANONICAL_ZEALOT_TRAINING_RUN
+    return { ...CANONICAL_ZEALOT_TRAINING_RUN, liveGcsSynced: false }
   }
   const latestTag = (stage2LatestTagRaw ?? "").trim()
   const latestManifest =
