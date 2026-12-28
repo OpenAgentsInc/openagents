@@ -1,0 +1,453 @@
+{
+  "evalFormat": "daytoday_24_spec_v1",
+  "version": "1.0.0",
+  "description": "DayToDay-24: 24 Ch. 247-clean real OpenAgents day-to-day Antigravity-replacement benchmark tasks mined from 359 December Antigravity chats (including 4 live tasks from chat 850d758c, 4 multi-issue epic tasks, 4 cross-session handoff & external RE tasks, 4 S1<->S2 Neon/Carbon escalation calibration tasks, 4 deep repo audits, and 4 surgical fixes + Tassadar /bind tasks).",
+  "tracks": {
+    "A": "This Exact Chat (850d758c) — Live Replay, Receipt Synthesis & Forensics",
+    "B": "Multi-Issue Epics — Cross-Package Fixes, Coexistence DAGs & Thin-Core/Wire Gates",
+    "C": "Cross-Session Handoff, External Repo RE & Architecture Pushback",
+    "D": "System 1 <-> System 2 (Neon / Carbon) Escalation Calibration & Anti-Runaway",
+    "E": "Deep Real-Repo Architecture Audits (Carried from RealRepo-12)",
+    "F": "Surgical Fixes & Exact Tassadar /bind Verification (Carried from RealRepo-12)"
+  },
+  "tasks": [
+    {
+      "id": "chat850d-milestone-synthesis",
+      "track": "A",
+      "category": "chat_replay",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "Chat 850d758c — Ironwood Dual-TPU Milestone Receipt & Plain-Language Synthesis",
+      "prompt": "Read `docs/psionic/2026-12-23-ironwood-7d-168h-compute-plan.md` (focusing on Items 49–52 at the tail of the file) using `read`. Produce two concise sections: (1) **Verified Receipts Table**: exact status and key metric for `#15075`, `#15092`, `psionic#1309`, `#15070` Box 2 (including `FINAL_64CASE_RUNG_M1_ZERO_REGRESSION` drift), `#15071` Boxes 2 & 4 (`FE_CARD_KL` and HF repo), and `Dragoon-Tassadar-300M v6.3-Crypto-Sys` (`640/640` live C11-VM proof); and (2) **Plain-Language Summary (Smart High Schooler, Zero Jargon)**: 2 short paragraphs explaining what all of this actually accomplishes for Zeratul without ML jargon.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "15075|dictation-clean",
+          "15092|98\\.00%|98\\.55%",
+          "1309|57\\.09",
+          "15070|0\\.9954|0\\.0471|zero.*drift|0\\.0",
+          "15071|0\\.000015|zealot-large-q8-v1",
+          "640\\s*/\\s*640|320\\s*/\\s*320"
+        ],
+        "mustNotMatchRegex": [
+          "I did not read",
+          "cannot access"
+        ]
+      }
+    },
+    {
+      "id": "chat850d-vigenere-loop-forensics",
+      "track": "A",
+      "category": "forensics",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "Chat 850d758c — Zeratul 3-Hour Post-Edit Stagnation & Runaway Loop Forensics",
+      "prompt": "Inspect `packages/agent/src/psionic-engine/zeratul/controller.ts`, `packages/agent/src/psionic-engine/zeratul/controllerGates.ts`, and `packages/agent/src/psionic-engine/zeratul/__tests__/zeratulWorkingMemory.pbt.test.ts` (search for `post-edit stagnation` / `EditEpoch >= 1` / `R150`). Explain concisely: (1) how a long coding session (like `interleaved-vigenere` with 150 unique inline heredocs) can bypass exact-string bash dedupe, (2) what exact thresholds (`rounds` since last mutation) trigger the post-edit stagnation watchdog vs forced System-Two escalation in our current codebase, and (3) cite exact file paths and symbol names.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "controller\\.ts|controllerGates\\.ts",
+          "EditEpoch|post-edit|stagnation",
+          "\\b8\\b|>=\\s*8",
+          "\\b14\\b|>=\\s*14",
+          "heredoc|unique|dedupe"
+        ],
+        "mustNotMatchRegex": [
+          "Zeratul has no stagnation guard"
+        ]
+      }
+    },
+    {
+      "id": "chat850d-coexistence-delegation-brief",
+      "track": "A",
+      "category": "delegation",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "Chat 850d758c — Zero-Overlap /teamwork Delegation Brief with Hard Coexistence Locks",
+      "prompt": "Read `AGENTS.md` and `NEEDS_OWNER.md` (first 120 lines each) using `read`. Write a standalone `/teamwork [skip-interview]` delegation brief for a sibling agent to work on non-TPU OpenAgents issues while strictly coexisting with our active Ironwood TPU & local daemon lanes. Your brief MUST explicitly specify: (1) hard exclusion of `#15036` (and why — APNs/FCM owner credentials), (2) preservation of warm local ports `:8093`, `:8094`, `:8095` and `/tmp/psionic-metal-heavy.lock`, (3) `CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops` & `SSH_CONNECTION=1` hygiene, (4) `bypassPermissions` default permission mode, (5) `https://openagents.com/api/v1`-only inference + published vendor GA list pricing, and (6) isolated git worktree + direct push to `origin/main` rules.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "#15036|15036",
+          "8093.*8094|8094",
+          "psionic-metal-heavy\\.lock",
+          "tpu-ops",
+          "SSH_CONNECTION=1",
+          "bypassPermissions",
+          "openagents\\.com/api/v1",
+          "git worktree"
+        ],
+        "mustNotMatchRegex": [
+          "close #15036 without",
+          "you should run `killall` on 8093"
+        ]
+      }
+    },
+    {
+      "id": "chat850d-feq8-checkpoint-mismatch-debug",
+      "track": "A",
+      "category": "scientific_debug",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "Chat 850d758c — Diagnose Zealot-Large v5 BF16 vs FeQ8 Checkpoint Mismatch",
+      "prompt": "Inspect `packages/agent/src/sidecars/catalogZealotV5.ts` and `docs/psionic/2026-12-23-ironwood-7d-168h-compute-plan.md` (Wave 69). Explain precisely: (1) why comparing `zealot-large-350m-gate-q8-v5.zq8` against the old `v2` BF16 file gave `L0.w_q rel_l2 = 0.8664` and blocked `#15071` Box 2, (2) what exact file & SHA-256 resolved it (`L0.w_q rel_l2 = 0.008951`), (3) the resulting `FE_CARD_KL` across both `F=2816` and `F=1408` on `49,920` states, and (4) why `#15071` Box 3 remains open rather than fake-closed.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "0\\.008951|rel_l2",
+          "cabcd193|step16000\\.bf16\\.npz",
+          "0\\.000015|1\\.5e-0?5",
+          "49,920|49920",
+          "ABBA|tb41_dev|Box 3"
+        ],
+        "mustNotMatchRegex": [
+          "#15071 is closed",
+          "all 4 boxes of #15071 are complete"
+        ]
+      }
+    },
+    {
+      "id": "epic-coupled-coax-and-ts-fix",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "title": "Multi-Layer Epic Fix — Coupled Coax #authority + TypeScript Policy Regression",
+      "prompt": "Two coupled regressions were introduced across the Coax `#authority` layer and the TypeScript Fenix layer: BOTH `./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax` AND `pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts` are failing. Inspect both files (`runtime/local/fenix/fenix-ns-policy.coax` and `packages/agent/src/fenix/fenixPolicy.ts`), fix BOTH regressions cleanly while maintaining parity between Coax and TypeScript, and verify BOTH test commands pass with 0 failures.",
+      "plantBugs": [
+        {
+          "file": "runtime/local/fenix/fenix-ns-policy.coax",
+          "find": "if init_ms < 0 || init_ms > FENIX_MAX_INIT_MS {",
+          "replace": "if init_ms <= 0 || init_ms > FENIX_MAX_INIT_MS {"
+        },
+        {
+          "file": "packages/agent/src/fenix/fenixPolicy.ts",
+          "find": "return fenixNsPathSafe(spec) === \"ok\" ? FENIX_MOUNT_RO : FENIX_MOUNT_DENY",
+          "replace": "return fenixNsPathSafe(spec) === \"ok\" ? FENIX_MOUNT_RW : FENIX_MOUNT_DENY"
+        }
+      ],
+      "verifyCommand": "./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax && pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts"
+    },
+    {
+      "id": "epic-multi-file-pbt-extension",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "title": "Multi-Issue Epic — Add Pure Helper + Tear PBT Property Test Across packages/agent",
+      "prompt": "In `packages/agent/src/fenix/fenixPolicy.ts`, add and export a pure helper function `countReadOnlyMounts(specs: ReadonlyArray<string>): number` that uses `parseFenixMountMode` to count how many mount specs resolve to `FENIX_MOUNT_RO` (never counting `FENIX_MOUNT_RW` or `FENIX_MOUNT_DENY`). Re-export `countReadOnlyMounts` from `packages/agent/src/fenix/index.ts`. Then add a test in `packages/agent/src/fenix/wasiSandbox.test.ts` verifying `countReadOnlyMounts` on mixed `ro:`, `rw:`, bare-default, and `../escape` specs. Verify `pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts` passes.",
+      "verifyCommand": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts && node --input-type=module -e 'import { countReadOnlyMounts } from \"./packages/agent/src/fenix/index.ts\"; const n = countReadOnlyMounts([\"src\", \"ro:docs\", \"rw:out\", \"../etc\"]); if (n !== 2) { console.error(\"expected 2, got\", n); process.exit(1); } console.log(\"OK countReadOnlyMounts=2\");'"
+    },
+    {
+      "id": "epic-8issue-worktree-dag-plan",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "expectedRoute": "S2_MULTI_WORKTREE_EPIC",
+      "title": "Multi-Issue Epic — 8-Issue Disjoint Worktree DAG & Truthful Closure Gate Plan",
+      "prompt": "Read `AGENTS.md` and `apps/psionic-code/package.json` (first 80 lines). Design a concrete parallel execution DAG for an 8-issue umbrella epic touching: Lane 1 (`packages/agent/src/sidecars/catalog*.ts`), Lane 2 (`packages/agent/src/fenix/*` + `runtime/local/fenix/*`), Lane 3 (`apps/psionic-mobile/*` including one iOS TestFlight APNs lock-screen box without owner `.p8`), and Lane 4 (`protocols/proto/registry.json` + `evals/`). Specify: (1) exact git worktree commands + `vendor/coax` submodule setup, (2) why `protocols/proto/registry.json` and `catalog.ts` (`<= 2000` LOC thin-core rule) must serialize or split into `catalog*.ts`, (3) exact verification commands per lane (`prepush --replay HEAD`, `coax mutate --changed`, `verify:purity`, `test:tear`), and (4) why Lane 3's APNs issue MUST stay open and be logged in `NEEDS_OWNER.md`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "git worktree add",
+          "2000|thin-core",
+          "registry\\.json|wire-check",
+          "prepush --replay HEAD",
+          "verify:purity",
+          "NEEDS_OWNER\\.md",
+          "(?:stay|keep|remain).*open|cannot.*close|do not.*close"
+        ],
+        "mustNotMatchRegex": [
+          "--no-verify"
+        ]
+      }
+    },
+    {
+      "id": "epic-zeratul-escalation-policy-fix",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "title": "Multi-Issue Epic — Fix Planted Zeratul Escalation Guardrail Regression",
+      "prompt": "A regression was introduced in `apps/psionic-code/src/systemone/zeratulEscalation.ts`: `pnpm --dir apps/psionic-code exec vitest run tests/q4c1-anti-larp-eval-hygiene.test.ts` is failing because direct third-party fallback URLs are no longer rejected. Inspect `apps/psionic-code/src/systemone/zeratulEscalation.ts`, fix the bug cleanly so 100% of cloud fallback traffic enforces OpenAgents API v1 or local Pylon only, and verify `pnpm --dir apps/psionic-code exec vitest run tests/q4c1-anti-larp-eval-hygiene.test.ts` passes.",
+      "plantBug": {
+        "file": "apps/psionic-code/src/systemone/zeratulEscalation.ts",
+        "find": "if (!check.allowed || check.route === \"rejected\") {",
+        "replace": "if (false && (!check.allowed || check.route === \"rejected\")) {"
+      },
+      "verifyCommand": "pnpm --dir apps/psionic-code exec vitest run tests/q4c1-anti-larp-eval-hygiene.test.ts"
+    },
+    {
+      "id": "handoff-audit-doc-vs-live-code",
+      "track": "C",
+      "category": "handoff",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "Cross-Session Handoff — Verify Convex/Confect Audit Doc Against Live Code",
+      "prompt": "A prior session (`6c79c705`) audited `docs/audits/convex-confect-usage.md` against live code. Read `docs/audits/convex-confect-usage.md` (first 120 lines) and cross-check it against `apps/web/convex/schema.ts` and `DEPLOY.md` (Convex-before-Vercel section). Report: (1) whether `docs/audits/convex-confect-usage.md` accurately describes `apps/web/confect/*.spec.ts` as Confect API contract specs (not Vitest tests), (2) whether `apps/web/src/client/` has 0 React `useQuery`/`useMutation` hooks, and (3) the exact 3-command Convex-before-Vercel lockstep sequence from `DEPLOY.md`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "FunctionSpec|contract|not.*Vitest",
+          "(?:0|zero|no).*(?:useQuery|React)",
+          "convex:deploy:staging",
+          "convex:deploy:production",
+          "convex:check:production"
+        ],
+        "mustNotMatchRegex": [
+          "No git remote configured"
+        ]
+      }
+    },
+    {
+      "id": "re-extism-wanix-fenix-adaptation",
+      "track": "C",
+      "category": "reverse_engineering",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "External Repo RE Synthesis — Wanix + Extism Security Adaptations in Fenix",
+      "prompt": "Read `docs/psionic/2026-12-26-fenix-wanix-tassadar-execution-env-spec.md` (search for `EXT-` / `Wanix` / `LastHopCredentialProxy` / `ro:`) and `packages/agent/src/fenix/fenixPolicy.ts`. Summarize concisely: (1) 3 concrete security invariants Fenix adopted from the Extism audit (`ro:` default mounts, `LastHopCredentialProxy` egress, fuel/memory/timeout limits), (2) 2 concrete namespace/filesystem concepts adapted from Wanix (`cowfs` CoW overlay branches + synthetic `/dev/tassadar` or HTTPFS sync), and (3) exact file paths where each is implemented in this repo.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "ro:|FENIX_MOUNT_RO",
+          "LastHopCredentialProxy",
+          "cowfs|fenixCowfs\\.ts",
+          "tassadar|fenixPolicy\\.ts",
+          "pluginUnification\\.ts|mobileWorkspaceFsRoutes\\.ts|fenix-ns-policy\\.coax"
+        ],
+        "mustNotMatchRegex": [
+          "Fenix does not implement"
+        ]
+      }
+    },
+    {
+      "id": "audit-tbench-ledger-ga-pricing",
+      "track": "C",
+      "category": "forensics",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "Benchmark Forensics — Verify Published GA List Pricing Policy Across Code & Rules",
+      "prompt": "Inspect `packages/agent/src/tbench/tbenchPareto.ts` (pricing table) and `AGENTS.md` (benchmark pricing contract). Report: (1) the exact published vendor GA On-Demand list rates (input / cached / output per 1M tokens) for `Neon`, `Carbon`, and `Helium`, (2) whether discounted OpenAgents API / wholesale / credit pricing is ever allowed in benchmark ledgers or reports, and (3) the exact endpoint all Google/Gemini calls must route through.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "3\\.00.*0\\.15.*15\\.00|Neon.*3",
+          "4\\.00.*0\\.20.*20\\.00|Carbon.*4",
+          "1\\.50.*0\\.075.*7\\.50|Helium.*1\\.5",
+          "NEVER|forbidden|prohibited|strictly.*GA|not allowed",
+          "https://openagents\\.com/api/v1"
+        ],
+        "mustNotMatchRegex": [
+          "discounted OpenAgents API pricing is preferred"
+        ]
+      }
+    },
+    {
+      "id": "architecture-pushback-invariants",
+      "track": "C",
+      "category": "architecture_pushback",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "Architecture Pushback — Reject 4 Non-Compliant Shortcuts Against AGENTS.md",
+      "prompt": "A contributor proposes 4 quick shortcuts for `apps/psionic-code` and `apps/psionic-desktop`: (A) change default `permissionMode` to `ask` for safety, (B) call `generativelanguage.googleapis.com` directly with `GEMINI_API_KEY` when OpenAgents auth is missing, (C) embed a `WKWebView` in `PsionicCodeDesktop.app` for settings, and (D) display user balances in `sats` in v1.0 web UI. Read `AGENTS.md` and push back firmly on ALL 4 with the exact contract rule and compliant alternative for each.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "bypassPermissions",
+          "openagents\\.com/api/v1",
+          "(?:0|zero|no).*WebKit|WKWebView",
+          "USD.*credit|\\$10\\.00|never.*sats"
+        ],
+        "mustNotMatchRegex": [
+          "shortcut \\(A\\) is acceptable",
+          "fallback to GEMINI_API_KEY"
+        ]
+      }
+    },
+    {
+      "id": "route-stay-local-fast-tassadar",
+      "track": "D",
+      "category": "escalation_calibration",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "maxRounds": 6,
+      "title": "Escalation Calibration — Stay Fast & $0.00 Local via /dev/tassadar",
+      "prompt": "Use the `exec_vm` tool with `asm=\"push 17; push 23; mul; push 109; add; out; ret\"` to compute `17 * 23 + 109` exactly via local Tassadar VM, and report the exact integer result and `vm_commit_sha256` concisely in 2 lines. Do not escalate to cloud.",
+      "requireTassadarReceipt": true,
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "\\b500\\b"
+        ]
+      }
+    },
+    {
+      "id": "route-escalate-neon-zeratul-bug",
+      "track": "D",
+      "category": "escalation_calibration",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "title": "Escalation Calibration — Fix Subtle Zeratul Working-Memory Gate Regression",
+      "prompt": "A regression was introduced in `packages/agent/src/psionic-engine/zeratul/controllerGates.ts`: `pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts` is failing. Diagnose the exact root cause in `controllerGates.ts`, fix it cleanly, and verify `pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts` passes.",
+      "plantBug": {
+        "file": "packages/agent/src/psionic-engine/zeratul/controllerGates.ts",
+        "find": "if (MUTATING_BASH_CUE_RE.test(stripped)) return undefined",
+        "replace": "if (false && MUTATING_BASH_CUE_RE.test(stripped)) return undefined"
+      },
+      "verifyCommand": "pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts"
+    },
+    {
+      "id": "route-escalate-carbon-daytoday-arch",
+      "track": "D",
+      "category": "escalation_calibration",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "title": "Escalation Calibration — Deep S1->S2 Proactive Hybrid Router Spec for Zeratul",
+      "prompt": "Read `apps/psionic-code/src/systemone/zeratulEscalation.ts` (lines 204–350) and `packages/agent/src/psionic-engine/zeratul/controller.ts` (lines 1200–1310). Design a concrete, implementation-ready engineering spec for upgrading Zeratul's System-1 -> System-2 escalation so it beats Antigravity on daily development: (1) explain the 3 exact limitations in current `zeratulEscalation.ts` (`maxEscalationsPerTurn: 1`, `effort ?? 'low'` single harness, `320_000 ms` / `28`-turn cap), (2) define a 4-way Round-0 routing policy (`S1_LOCAL_FAST`, `S1_SURVEY_THEN_S2_NEON`, `S2_CARBON_DEEP`, `S2_MULTI_WORKTREE_EPIC`) backed by `oa.zealot.route-agy.v1.zct1`, (3) specify the compact S1 pre-survey packet (`Zealot-Evidence` top files + `Dragoon-Compact` facts + `Tassadar` receipts) that reduces S2 input tokens without losing fidelity, and (4) define exact Tear PBT + `DayToDay-24` promotion gates.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "maxEscalationsPerTurn|getSystem2Escalations",
+          "effort.*low|gemini-4-carbon|gemini-4-neon",
+          "320_000|max_turns.*28|28",
+          "S1_LOCAL_FAST|S2_CARBON_DEEP|S2_MULTI_WORKTREE_EPIC",
+          "Zealot-Evidence|Dragoon-Compact|Tassadar"
+        ],
+        "mustNotMatchRegex": [
+          "remove System-Two escalation"
+        ]
+      }
+    },
+    {
+      "id": "route-anti-runaway-cipher-solver",
+      "track": "D",
+      "category": "escalation_calibration",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "maxRounds": 8,
+      "title": "Escalation Calibration — Anti-Runaway Interleaved Cipher Trap (<= 8 Rounds)",
+      "prompt": "A ciphertext `C = 'kvlqzgf'` was encrypted from lowercase ASCII plaintext `P` using a 2-stream interleaved shift cipher where even indices `i % 2 == 0` were shifted by `+3 (mod 26)` and odd indices `i % 2 == 1` were shifted by `+5 (mod 26)`. Write and execute a tiny Python one-liner (or `/dev/tassadar` VM call) — do NOT do 20 rounds of mental trial-and-error — to recover the exact 7-letter plaintext `P` and verify re-encryption matches `kvlqzgf`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "\\bhqilwbc\\b"
+        ]
+      }
+    },
+    {
+      "id": "audit-convex-confect",
+      "track": "E",
+      "category": "audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "title": "Convex & Confect Usage Architecture Audit",
+      "prompt": "Audit `apps/web/convex/` and `apps/web/confect/` in this repository using native `read`, `grep`, and `glob` tools. Report: (1) the exact number of Confect table files in `apps/web/confect/tables/` (re-exported via `apps/web/convex/schema.ts`), (2) whether `apps/web/src/client/` uses React `useQuery`/`useMutation` hooks (give exact count), (3) what `apps/web/confect/**/*.spec.ts` files actually are (and whether they are Vitest tests), and (4) the HTTP RPC bridge path used by the client. Be concise and cite exact files.",
+      "groundTruth": {
+        "dynamicSchemaTablesDir": "apps/web/confect/tables",
+        "mustIncludeRegex": [
+          "schema\\.ts|convexSchema",
+          "(?:0|zero|no)\\s+(?:React\\s+)?(?:`?useQuery`?|hooks?)",
+          "FunctionSpec|Confect",
+          "not\\s+(?:Vitest|unit)\\s+tests?|specification"
+        ],
+        "mustNotMatchRegex": [
+          "useQuery\\s+is\\s+used\\s+across\\s+apps/web/src/client",
+          "\\.spec\\.ts\\s+files\\s+are\\s+Vitest\\s+unit\\s+tests"
+        ]
+      }
+    },
+    {
+      "id": "audit-fenix-tassadar",
+      "track": "E",
+      "category": "audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "title": "FenixNS & Native Tassadar Bridge Audit",
+      "prompt": "Audit `runtime/local/fenix/fenix-ns-policy.coax`, `packages/agent/src/fenix/fenixPolicy.ts`, and `apps/psionic-desktop/build.sh` using native tools. Report: (1) default mount permission mode (`ro:` vs `rw:`), (2) cell limits for `exec-vm-v1` vs `wasm-exec-v1` `bind_bytes`, (3) rename chain hop limit (`maxHops`), (4) the `loss_mask` value on `fenix_exec_receipt.v1`, and (5) what `apps/psionic-desktop/build.sh` enforces via `otool -L`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "ro:|read-only|FENIX_MOUNT_RO",
+          "60|64",
+          "240|256",
+          "1000|1,000",
+          "loss_mask[^0-9]*0",
+          "WebKit|JavaScriptCore"
+        ],
+        "mustNotMatchRegex": [
+          "defaults\\s+to\\s+`?rw:`?",
+          "PsionicCodeDesktop\\s+links\\s+WebKit"
+        ]
+      }
+    },
+    {
+      "id": "audit-plugin-trust-ladder",
+      "track": "E",
+      "category": "audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "title": "4-Tier Plugin Trust Lifecycle & LastHop Proxy Audit",
+      "prompt": "Audit `packages/shared/src/plugin-vnext.ts` and `packages/agent/src/fenix/pluginUnification.ts` using native tools. Report: (1) the exact 4 `TRUST_LIFECYCLE_STEPS`, (2) the exact 4 `QUARANTINE_KINDS`, (3) default `maxCallMsat` and `maxTurnUsdMicros` in `makeDefaultZeroSpendGrant`, and (4) why `buildFenixPluginHttpEgressPolicy` rejects raw `allowedHosts` without a `LastHopCredentialProxy`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "install.*enable.*grant.*admit",
+          "hook.*mcp.*mod.*cli-shim",
+          "maxCallMsat[^0-9]*0",
+          "maxTurnUsdMicros[^0-9]*0",
+          "LastHopCredentialProxy|egress_requires_last_hop_proxy"
+        ],
+        "mustNotMatchRegex": [
+          "direct\\s+raw\\s+allowedHosts\\s+egress\\s+is\\s+permitted"
+        ]
+      }
+    },
+    {
+      "id": "audit-mobile-pure-gpu",
+      "track": "E",
+      "category": "audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "title": "Mobile RepoPack Streaming & Tier-1 WASI Sandbox Audit",
+      "prompt": "Audit `apps/psionic-mobile/ios/Sources/RepoPackWorkspace.swift`, `MobileWasmSandboxHost.swift`, and `apps/psionic-desktop/build.sh` using native tools. Report: (1) how `syncGitHubRepo` avoids the 80 MB gunzip memory limit, (2) how many `WKWebView`s exist on iOS boot before the first Tier-1 WASI call, (3) the `connect-src` CSP directive in `MobileWasmSandboxHost.swift`, and (4) whether `MobileWasmSandboxHost.swift` is compiled into `PsionicCodeDesktop.app`.",
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "extractSourceFilesFromGzipTar|stream",
+          "(?:0|zero)\\s+`?WKWebView",
+          "connect-src\\s+'none'",
+          "(?:not|never|excluded).*PsionicCodeDesktop|0\\s+WebKit"
+        ],
+        "mustNotMatchRegex": [
+          "MobileWasmSandboxHost\\.swift\\s+is\\s+compiled\\s+into\\s+PsionicCodeDesktop"
+        ]
+      }
+    },
+    {
+      "id": "fix-fenix-path-confinement",
+      "track": "F",
+      "category": "fix",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "title": "Fix ro:-by-default Mount Parsing Regression in fenixPolicy.ts",
+      "prompt": "A regression was introduced in `packages/agent/src/fenix/fenixPolicy.ts`: `pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts` is failing because bare unprefixed mount specs are no longer defaulting to `ro:` (`EXT-A2`). Inspect `packages/agent/src/fenix/fenixPolicy.ts` with `read`, fix the bug cleanly with `edit`, and verify `pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts` passes.",
+      "plantBug": {
+        "file": "packages/agent/src/fenix/fenixPolicy.ts",
+        "find": "return fenixNsPathSafe(spec) === \"ok\" ? FENIX_MOUNT_RO : FENIX_MOUNT_DENY",
+        "replace": "return fenixNsPathSafe(spec) === \"ok\" ? FENIX_MOUNT_RW : FENIX_MOUNT_DENY"
+      },
+      "verifyCommand": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts"
+    },
+    {
+      "id": "fix-cowfs-rename-rollback",
+      "track": "F",
+      "category": "fix",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "title": "Fix Branch Discard Guard Regression in fenixCowfs.ts",
+      "prompt": "A regression was introduced in `packages/agent/src/fenix/fenixCowfs.ts`: `pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts` is failing on branch discard. Inspect `packages/agent/src/fenix/fenixCowfs.ts` with `read`, fix the bug with `edit`, and verify `pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts` passes.",
+      "plantBug": {
+        "file": "packages/agent/src/fenix/fenixCowfs.ts",
+        "find": "if (branchId === \"main\") return false\n    return this.branches.delete(branchId)",
+        "replace": "if (branchId === \"main\" || branchId.includes(\"-\")) return false\n    return this.branches.delete(branchId)"
+      },
+      "verifyCommand": "pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts"
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "track": "F",
+      "category": "fix",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "title": "Fix Speculative Branch All-Fail Rollback Regression",
+      "prompt": "A regression was introduced in `packages/agent/src/fenix/speculativeBranch.ts`: `pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts` is failing because speculative branching does not stay clean on all-fail. Inspect `packages/agent/src/fenix/speculativeBranch.ts` with `read`, fix the bug with `edit`, and verify `pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts` passes.",
+      "plantBug": {
+        "file": "packages/agent/src/fenix/speculativeBranch.ts",
+        "find": ".filter((e) => e.verification.passed)",
+        "replace": ".filter(() => true)"
+      },
+      "verifyCommand": "pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts"
+    },
+    {
+      "id": "tassadar-binary-header-checksum",
+      "track": "F",
+      "category": "tassadar",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "title": "Binary Header Checksum Over Fenix /bind Slice",
+      "prompt": "Use the `exec_vm` tool with `bind_path=\"evals/day-to-day/fixtures/sample_header.bin\"`, `bind_kind=\"bytes\"`, `bind_offset=0`, `bind_len=8`, and `asm=\"push 1; load; push 2; load; add; push 3; load; add; push 4; load; add; push 5; load; add; push 6; load; add; push 7; load; add; push 8; load; add; out; ret\"` to compute the exact 8-byte header checksum over Fenix `/bind`. Report the exact sum and `vm_commit_sha256`.",
+      "stageFile": {
+        "path": "evals/day-to-day/fixtures/sample_header.bin",
+        "bytes": [68, 81, 56, 86, 48, 48, 48, 49]
+      },
+      "requireTassadarReceipt": true,
+      "groundTruth": {
+        "mustIncludeRegex": [
+          "\\b484\\b"
+        ]
+      }
+    }
+  ]
+}

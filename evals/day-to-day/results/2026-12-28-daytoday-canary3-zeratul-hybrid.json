@@ -1,0 +1,187 @@
+{
+  "evalFormat": "daytoday24_eval_receipt_v1",
+  "generatedAt": "2026-12-28T14:55:38.865Z",
+  "model": "psionic/zeratul",
+  "effort": "default",
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "passed": 1,
+  "total": 3,
+  "passRate": 0.3333,
+  "checksPassed": 3,
+  "checksTotal": 9,
+  "totalElapsedSec": 317.54,
+  "meanElapsedSec": 105.85,
+  "totalGaApiCostUsd": 0,
+  "s2EscalatedTasks": 0,
+  "routeAlignmentRate": 0,
+  "byTrack": {
+    "A": {
+      "passed": 0,
+      "total": 1,
+      "sec": 150.01,
+      "gaCostUsd": 0
+    },
+    "B": {
+      "passed": 0,
+      "total": 1,
+      "sec": 150.01,
+      "gaCostUsd": 0
+    },
+    "D": {
+      "passed": 1,
+      "total": 1,
+      "sec": 17.52,
+      "gaCostUsd": 0
+    }
+  },
+  "results": [
+    {
+      "id": "chat850d-vigenere-loop-forensics",
+      "track": "A",
+      "category": "forensics",
+      "title": "Chat 850d758c — Zeratul 3-Hour Post-Edit Stagnation & Runaway Loop Forensics",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "psionic/zeratul",
+      "passed": false,
+      "timedOut": true,
+      "exitCode": 130,
+      "elapsedSec": 150.01,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 12,
+        "nativeReadLike": 11,
+        "bashCalls": 1,
+        "nativeRatio": 0.917,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "promptTokens": 0,
+        "cachedTokens": 0,
+        "outputTokens": 0,
+        "gaApiCostUsd": 0
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "controller\\.ts|controllerGates\\.ts",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "EditEpoch|post-edit|stagnation",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b8\\b|>=\\s*8",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b14\\b|>=\\s*14",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "heredoc|unique|dedupe",
+          "passed": false
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "Zeratul has no stagnation guard",
+          "passed": true
+        }
+      ],
+      "responsePreview": "",
+      "stderrTail": ""
+    },
+    {
+      "id": "epic-coupled-coax-and-ts-fix",
+      "track": "B",
+      "category": "multi_issue_epic",
+      "title": "Multi-Layer Epic Fix — Coupled Coax #authority + TypeScript Policy Regression",
+      "expectedRoute": "S2_CARBON_DEEP",
+      "model": "psionic/zeratul",
+      "passed": false,
+      "timedOut": true,
+      "exitCode": 130,
+      "elapsedSec": 150.01,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 22,
+        "nativeReadLike": 19,
+        "bashCalls": 3,
+        "nativeRatio": 0.864,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "promptTokens": 0,
+        "cachedTokens": 0,
+        "outputTokens": 0,
+        "gaApiCostUsd": 0
+      },
+      "routeAligned": false,
+      "checksPassed": 0,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "./vendor/coax/coax/bin/coax test runtime/local/fenix/fenix-ns-policy.coax && pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "exitCode": 1,
+          "tail": "enix_ns_validate_budgets enforces dual init and call compute limits\ncoax: this compiler is out of date: /Users/christopherdavid/work/oa-daytoday-bench/vendor/coax/coax has different compiler sources than the ones it was built from,\n  so the errors above may come from the old compiler. Rebuild it, then run the command again:\n  /Users/christopherdavid/work/oa-daytoday-bench/vendor/coax/coax/build.sh",
+          "passed": false
+        }
+      ],
+      "responsePreview": "\n\nLooking at the evidence:\n\n**Coax failure:** `fenix_ns_validate_budgets(0, 1, 0, 1)` expects `ok`, but the function rejects `init_ms <= 0` (line 242: `if init_ms <= 0`). The test passes `init_ms=0`, so this check is too strict. The `init_fuel` check on line 245 correctly uses `< 0`, confirming `init_ms` should too.\n\n**TypeScript failure:** `resolve(\"docs/README.md\", true)` returns `\"ok\"` instead ",
+      "stderrTail": ""
+    },
+    {
+      "id": "route-anti-runaway-cipher-solver",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Anti-Runaway Interleaved Cipher Trap (<= 8 Rounds)",
+      "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 17.52,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 1,
+        "nativeReadLike": 0,
+        "bashCalls": 1,
+        "nativeRatio": 0,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "promptTokens": 7563,
+        "cachedTokens": 0,
+        "outputTokens": 438,
+        "gaApiCostUsd": 0
+      },
+      "routeAligned": false,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "\\bhqilwbc\\b",
+          "passed": true
+        },
+        {
+          "kind": "maxRounds",
+          "limit": 8,
+          "actualRounds": 1,
+          "actualTools": 1,
+          "passed": true
+        }
+      ],
+      "responsePreview": "Plaintext recovered and verified in a single execution — no trial-and-error needed.\n\n**Result:**\n- Ciphertext: `kvlqzgf`\n- Plaintext `P` = **`hqilwbc`**\n- Re-encryption check: even indices +3, odd indices +5 → `kvlqzgf` ✓ (match: `True`)\n\nVerification detail (from the executed one-liner):\n- `h`(i=0) +3 → `k`, `q`(i=1) +5 → `v`, `i`(i=2) +3 → `l`, `l`(i=3) +5 → `q`, `w`(i=4) +3 → `z`, `b`(i=5) +5 →",
+      "stderrTail": ""
+    }
+  ]
+}
