@@ -189,6 +189,22 @@ stateDiagram-v2
 4. **Signed Content-Addressed Weight Store (`PMW1`):**
    - Downloaded mobile model packs live in `Application Support/OpenAgents/Models/blobs/<sha256>` with `NSURLIsExcludedFromBackupKey = true` (preventing multi-hundred-MB iCloud backup bloat) and Android `Context.noBackupFilesDir`, admitted via `psionic/lib/model-io/` streaming SHA-256 + Ed25519 manifest checks before `mmap`.
 
+### 3.5 Apple Silicon AGX Metal Per-Process Baseline & Surface Memory Policy (`surface-memory-policy.coax`)
+
+Empirical profiling on Apple Silicon (Anomaly `isocast/blood/chat-hud`) shows that **every separate macOS process calling `MTLCreateSystemDefaultDevice()` incurs a `293.5 MiB` (`AGX_METAL_PER_PROCESS_MIB :: 294`) dirty AGX Metal driver baseline** before rendering a single frame. Spawning standalone Metal companion utilities (chat HUDs, menu-bar popovers, voice pills) therefore burns `~300 MiB` of unified memory per helper process.
+
+Coalesce enforces this hardware boundary in `#authority` Coax (`runtime/local/coalesce/surface-memory-policy.coax`, schema `oa.coalesce.surface-memory-policy.v1`, `0` surviving mutants) via two `#export_c` admission procedures (`surface_select_backend` and `surface_admit_footprint`):
+
+| Surface Role | Process Mode | Area / Shader Constraints | Admitted Backend | RSS Cap & AGX Baseline |
+| :--- | :--- | :--- | :--- | :--- |
+| `SURFACE_ROLE_PRIMARY_WINDOW` (`0`) | Main or dedicated window | `1..16384 pt` per axis | `SURFACE_BACKEND_FULL_GPU` (`0`) | `512 MiB` (`294 MiB` AGX baseline) |
+| `SURFACE_ROLE_COMPUTE_DAEMON` (`4`) | Headless or offscreen daemon | `0..16384 pt` per axis | `SURFACE_BACKEND_FULL_GPU` (`0`) | `2048 MiB` (`294 MiB` AGX baseline) |
+| `SURFACE_ROLE_COMPANION_HUD` (`1`), `SURFACE_ROLE_MENUBAR_POPOVER` (`2`), `SURFACE_ROLE_VOICE_PILL` (`3`) | Standalone process (`is_separate_process != 0`) or no shared device | Area `<= 400,000 pt^2` (`COMPANION_MAX_AREA_PT2`, `~632×632 pt`), `requires_3d_shader == 0` | `SURFACE_BACKEND_FLAT_2D_CG` (`2`, CoreGraphics/AppKit flat 2D, `0` `MTLDevice`) | `<= 25 MiB` (`COMPANION_FLAT_2D_BUDGET_MIB`, `0 MiB` AGX); `>= 294 MiB` flags `agx_leak_detected` |
+| Companion roles (`1`, `2`, `3`) | Main desktop process (`is_separate_process == 0` & `has_shared_device != 0`) | Area `<= 400,000 pt^2` (2D or 3D shaders permitted) | `SURFACE_BACKEND_SHARED_DEVICE` (`1`, reuses existing `MTLDevice`) | `25 MiB` incremental (`512 MiB` host process RSS cap, `0 MiB` extra AGX) |
+
+- **Fail-Closed Refusals:** Companion surfaces exceeding `400,000 pt^2` return `refused_companion_oversize` (must use `SURFACE_ROLE_PRIMARY_WINDOW` or shrink). Standalone companion processes (or hosts with `has_shared_device == 0`) requesting `requires_3d_shader != 0` return `refused_standalone_metal` instead of instantiating a fresh `MTLDevice`.
+- **Runtime Leak Guard (`surface_admit_footprint`):** Audits observed RSS against role budgets and explicitly classifies any standalone companion process with `observed_rss_mib >= 294` as `SurfaceFootprintStatus.agx_leak_detected`.
+
 ---
 
 ## 4. GPU Graphics in Coalesce: Where `<GpuCanvas>` Belongs
@@ -444,6 +460,7 @@ runtime/local/
     ota-pmu1.coax                        # #authority Ed25519 PMU1 verify, runtimeFingerprint, 2-strike quarantine
     oa3e-transport.coax                  # #authority X25519+ML-KEM-768, AES-256-GCM, replay fence
     mobile-hw-policy.coax                # #authority Jetsam <=45% admission, thermal governor, bg GPU gate
+    surface-memory-policy.coax           # #authority Apple Silicon 293.5 MiB AGX baseline & companion flat-2D/shared-device gate
     psionic-mobile-bridge.coax           # #authority C11 glue into vendor/psionic (FeZealotQ8, Parakeet/Whisper, mmap)
 
 apps/

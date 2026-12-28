@@ -1,0 +1,420 @@
+#authority;
+#run_steps 150000000;
+
+// #authority Apple Silicon AGX Metal Baseline & Surface Memory Admission Policy (#15157 W2, Coalesce §3.5).
+// Empirical baseline (Anomaly `isocast/blood/chat-hud` on Apple Silicon):
+//   Every separate macOS process that instantiates an `MTLDevice` incurs a ~293.5 MiB
+//   (`AGX_METAL_PER_PROCESS_MIB :: 294`) AGX Metal driver dirty footprint baseline before
+//   rendering a single frame.
+// Enforces:
+//   - Primary windows and compute daemons receive `SURFACE_BACKEND_FULL_GPU`.
+//   - Standalone companion HUDs, menu-bar popovers, and voice pills (`is_separate_process != 0`)
+//     MUST NOT instantiate a fresh `MTLDevice`: they receive `SURFACE_BACKEND_FLAT_2D_CG`
+//     (CoreGraphics/AppKit flat 2D, 0 `MTLDevice`, <= 25 MiB RSS budget, area <= 400,000 pt^2).
+//   - In-process companion surfaces inside the main desktop process (`is_separate_process == 0`)
+//     with an existing shared `MTLDevice` (`has_shared_device != 0`) receive
+//     `SURFACE_BACKEND_SHARED_DEVICE` (0 extra AGX baseline).
+//   - Standalone companion processes observing RSS >= 294 MiB are flagged `agx_leak_detected`.
+
+SURFACE_ROLE_PRIMARY_WINDOW  :: 0;
+SURFACE_ROLE_COMPANION_HUD   :: 1;
+SURFACE_ROLE_MENUBAR_POPOVER :: 2;
+SURFACE_ROLE_VOICE_PILL      :: 3;
+SURFACE_ROLE_COMPUTE_DAEMON  :: 4;
+
+SURFACE_BACKEND_FULL_GPU      :: 0; // Metal / Vulkan / WebGPU (owns MTLDevice)
+SURFACE_BACKEND_SHARED_DEVICE :: 1; // Reuse existing main-process MTLDevice (0 extra AGX baseline)
+SURFACE_BACKEND_FLAT_2D_CG    :: 2; // CoreGraphics / AppKit flat 2D (0 MTLDevice)
+
+AGX_METAL_PER_PROCESS_MIB     :: 294;     // Measured 293.5 MiB Apple Silicon AGX Metal per-process baseline
+COMPANION_FLAT_2D_BUDGET_MIB  :: 25;      // <= 25 MiB RSS cap for standalone flat-2D companion surfaces
+COMPANION_MAX_AREA_PT2        :: 400000;  // <= ~632x632 pt companion HUD area ceiling
+PRIMARY_WINDOW_BUDGET_MIB     :: 512;     // Primary GPU window RSS budget (includes 294 MiB AGX baseline)
+COMPUTE_DAEMON_BUDGET_MIB     :: 2048;    // Compute daemon RSS budget (includes 294 MiB AGX baseline + weights/KV)
+SURFACE_MAX_DIM_PT            :: 16384;   // Max logical dimension (16384 * 16384 = 268,435,456 < u32 max)
+SURFACE_MAX_RSS_MIB           :: 1048576; // 1 TiB RSS sanity upper bound
+
+SurfaceAdmissionStatus :: enum u8 {
+  admitted                   = 0;
+  refused_standalone_metal   = 1;
+  refused_companion_oversize = 2;
+  bad_input                  = 3;
+}
+
+SurfaceAdmissionDecision :: struct {
+  status: SurfaceAdmissionStatus;
+  backend: u32;
+  max_rss_mib: u32;
+  estimated_agx_mib: u32;
+  allows_mtl_device: bool;
+}
+
+SurfaceFootprintStatus :: enum u8 {
+  ok                = 0;
+  exceeds_budget    = 1;
+  agx_leak_detected = 2;
+  bad_input         = 3;
+}
+
+SurfaceFootprintVerdict :: struct {
+  status: SurfaceFootprintStatus;
+  budget_mib: u32;
+  observed_rss_mib: u32;
+  excess_mib: u32;
+}
+
+smp_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.surface-memory-policy.v1";
+}
+
+surface_is_companion_role :: (role: u32) -> bool #export_c #pure #stack_bound(1024) {
+  return role == SURFACE_ROLE_COMPANION_HUD
+    || role == SURFACE_ROLE_MENUBAR_POPOVER
+    || role == SURFACE_ROLE_VOICE_PILL;
+}
+
+surface_select_backend :: (
+  role: u32,
+  is_separate_process: u32,
+  width_pt: u32,
+  height_pt: u32,
+  has_shared_device: u32,
+  requires_3d_shader: u32
+) -> SurfaceAdmissionDecision #export_c #effects(traps) #stack_bound(1024) {
+  if role > SURFACE_ROLE_COMPUTE_DAEMON || width_pt > SURFACE_MAX_DIM_PT || height_pt > SURFACE_MAX_DIM_PT {
+    return SurfaceAdmissionDecision.{
+      status = SurfaceAdmissionStatus.bad_input,
+      backend = SURFACE_BACKEND_FLAT_2D_CG,
+      max_rss_mib = 0,
+      estimated_agx_mib = 0,
+      allows_mtl_device = false
+    };
+  }
+
+  if role == SURFACE_ROLE_COMPUTE_DAEMON {
+    return SurfaceAdmissionDecision.{
+      status = SurfaceAdmissionStatus.admitted,
+      backend = SURFACE_BACKEND_FULL_GPU,
+      max_rss_mib = COMPUTE_DAEMON_BUDGET_MIB,
+      estimated_agx_mib = AGX_METAL_PER_PROCESS_MIB,
+      allows_mtl_device = true
+    };
+  }
+
+  if width_pt == 0 || height_pt == 0 {
+    return SurfaceAdmissionDecision.{
+      status = SurfaceAdmissionStatus.bad_input,
+      backend = SURFACE_BACKEND_FLAT_2D_CG,
+      max_rss_mib = 0,
+      estimated_agx_mib = 0,
+      allows_mtl_device = false
+    };
+  }
+
+  if role == SURFACE_ROLE_PRIMARY_WINDOW {
+    return SurfaceAdmissionDecision.{
+      status = SurfaceAdmissionStatus.admitted,
+      backend = SURFACE_BACKEND_FULL_GPU,
+      max_rss_mib = PRIMARY_WINDOW_BUDGET_MIB,
+      estimated_agx_mib = AGX_METAL_PER_PROCESS_MIB,
+      allows_mtl_device = true
+    };
+  }
+
+  // Remaining roles are strictly companion roles (HUD, menubar popover, voice pill).
+  // width_pt <= 16384 && height_pt <= 16384 guarantees area_pt2 <= 268,435,456 (never overflows u32).
+  area_pt2 := width_pt * height_pt;
+  if area_pt2 > COMPANION_MAX_AREA_PT2 { // mutant: equivalent // 400001 = 7 * 57143 (57143 prime > SURFACE_MAX_DIM_PT 16384), so no valid width_pt * height_pt equals 400001
+    return SurfaceAdmissionDecision.{
+      status = SurfaceAdmissionStatus.refused_companion_oversize,
+      backend = SURFACE_BACKEND_FLAT_2D_CG,
+      max_rss_mib = COMPANION_FLAT_2D_BUDGET_MIB,
+      estimated_agx_mib = 0,
+      allows_mtl_device = false
+    };
+  }
+
+  if is_separate_process == 0 && has_shared_device != 0 {
+    return SurfaceAdmissionDecision.{
+      status = SurfaceAdmissionStatus.admitted,
+      backend = SURFACE_BACKEND_SHARED_DEVICE,
+      max_rss_mib = COMPANION_FLAT_2D_BUDGET_MIB,
+      estimated_agx_mib = 0,
+      allows_mtl_device = true
+    };
+  }
+
+  if requires_3d_shader != 0 {
+    return SurfaceAdmissionDecision.{
+      status = SurfaceAdmissionStatus.refused_standalone_metal,
+      backend = SURFACE_BACKEND_FLAT_2D_CG,
+      max_rss_mib = COMPANION_FLAT_2D_BUDGET_MIB,
+      estimated_agx_mib = 0,
+      allows_mtl_device = false
+    };
+  }
+
+  return SurfaceAdmissionDecision.{
+    status = SurfaceAdmissionStatus.admitted,
+    backend = SURFACE_BACKEND_FLAT_2D_CG,
+    max_rss_mib = COMPANION_FLAT_2D_BUDGET_MIB,
+    estimated_agx_mib = 0,
+    allows_mtl_device = false
+  };
+}
+
+surface_admit_footprint :: (
+  role: u32,
+  is_separate_process: u32,
+  observed_rss_mib: u32
+) -> SurfaceFootprintVerdict #export_c #effects(traps) #stack_bound(1024) {
+  if role > SURFACE_ROLE_COMPUTE_DAEMON || observed_rss_mib == 0 || observed_rss_mib > SURFACE_MAX_RSS_MIB {
+    return SurfaceFootprintVerdict.{
+      status = SurfaceFootprintStatus.bad_input,
+      budget_mib = 0,
+      observed_rss_mib = observed_rss_mib,
+      excess_mib = 0
+    };
+  }
+
+  if surface_is_companion_role(role) && is_separate_process != 0 {
+    if observed_rss_mib >= AGX_METAL_PER_PROCESS_MIB {
+      return SurfaceFootprintVerdict.{
+        status = SurfaceFootprintStatus.agx_leak_detected,
+        budget_mib = COMPANION_FLAT_2D_BUDGET_MIB,
+        observed_rss_mib = observed_rss_mib,
+        excess_mib = observed_rss_mib - COMPANION_FLAT_2D_BUDGET_MIB
+      };
+    }
+    if observed_rss_mib > COMPANION_FLAT_2D_BUDGET_MIB {
+      return SurfaceFootprintVerdict.{
+        status = SurfaceFootprintStatus.exceeds_budget,
+        budget_mib = COMPANION_FLAT_2D_BUDGET_MIB,
+        observed_rss_mib = observed_rss_mib,
+        excess_mib = observed_rss_mib - COMPANION_FLAT_2D_BUDGET_MIB
+      };
+    }
+    return SurfaceFootprintVerdict.{
+      status = SurfaceFootprintStatus.ok,
+      budget_mib = COMPANION_FLAT_2D_BUDGET_MIB,
+      observed_rss_mib = observed_rss_mib,
+      excess_mib = 0
+    };
+  }
+
+  budget_mib: u32 = ifx role == SURFACE_ROLE_COMPUTE_DAEMON then COMPUTE_DAEMON_BUDGET_MIB else PRIMARY_WINDOW_BUDGET_MIB;
+  if observed_rss_mib > budget_mib {
+    return SurfaceFootprintVerdict.{
+      status = SurfaceFootprintStatus.exceeds_budget,
+      budget_mib = budget_mib,
+      observed_rss_mib = observed_rss_mib,
+      excess_mib = observed_rss_mib - budget_mib
+    };
+  }
+  return SurfaceFootprintVerdict.{
+    status = SurfaceFootprintStatus.ok,
+    budget_mib = budget_mib,
+    observed_rss_mib = observed_rss_mib,
+    excess_mib = 0
+  };
+}
+
+#test "surface_select_backend enforces 294 MiB AGX baseline, flat-2D standalone companions, shared device, and full GPU roles" {
+  #assert smp_schema_id() == "oa.coalesce.surface-memory-policy.v1";
+
+  #assert !surface_is_companion_role(SURFACE_ROLE_PRIMARY_WINDOW);
+  #assert surface_is_companion_role(SURFACE_ROLE_COMPANION_HUD);
+  #assert surface_is_companion_role(SURFACE_ROLE_MENUBAR_POPOVER);
+  #assert surface_is_companion_role(SURFACE_ROLE_VOICE_PILL);
+  #assert !surface_is_companion_role(SURFACE_ROLE_COMPUTE_DAEMON);
+  #assert !surface_is_companion_role(5);
+
+  // Primary window gets FULL_GPU at nominal and max logical dimensions
+  pw := surface_select_backend(SURFACE_ROLE_PRIMARY_WINDOW, 0, 1280, 840, 0, 1);
+  #assert pw.status == SurfaceAdmissionStatus.admitted;
+  #assert pw.backend == SURFACE_BACKEND_FULL_GPU;
+  #assert pw.max_rss_mib == PRIMARY_WINDOW_BUDGET_MIB;
+  #assert pw.estimated_agx_mib == AGX_METAL_PER_PROCESS_MIB;
+  #assert pw.allows_mtl_device;
+
+  pw_max := surface_select_backend(SURFACE_ROLE_PRIMARY_WINDOW, 1, SURFACE_MAX_DIM_PT, SURFACE_MAX_DIM_PT, 0, 0);
+  #assert pw_max.status == SurfaceAdmissionStatus.admitted;
+  #assert pw_max.backend == SURFACE_BACKEND_FULL_GPU;
+
+  // Compute daemon gets FULL_GPU even with 0x0 headless dimensions
+  cd := surface_select_backend(SURFACE_ROLE_COMPUTE_DAEMON, 1, 0, 0, 0, 1);
+  #assert cd.status == SurfaceAdmissionStatus.admitted;
+  #assert cd.backend == SURFACE_BACKEND_FULL_GPU;
+  #assert cd.max_rss_mib == COMPUTE_DAEMON_BUDGET_MIB;
+  #assert cd.estimated_agx_mib == AGX_METAL_PER_PROCESS_MIB;
+  #assert cd.allows_mtl_device;
+
+  // Standalone companion HUD / menubar popover / voice pill MUST use FLAT_2D_CG (0 MTLDevice),
+  // even when caller erroneously sets has_shared_device = 1.
+  hud := surface_select_backend(SURFACE_ROLE_COMPANION_HUD, 1, 800, 500, 1, 0);
+  #assert hud.status == SurfaceAdmissionStatus.admitted;
+  #assert hud.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert hud.max_rss_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert hud.estimated_agx_mib == 0;
+  #assert !hud.allows_mtl_device;
+
+  popover := surface_select_backend(SURFACE_ROLE_MENUBAR_POPOVER, 1, 360, 480, 0, 0);
+  #assert popover.status == SurfaceAdmissionStatus.admitted;
+  #assert popover.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert popover.max_rss_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert popover.estimated_agx_mib == 0;
+  #assert !popover.allows_mtl_device;
+
+  pill := surface_select_backend(SURFACE_ROLE_VOICE_PILL, 1, 220, 48, 0, 0);
+  #assert pill.status == SurfaceAdmissionStatus.admitted;
+  #assert pill.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert pill.max_rss_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert pill.estimated_agx_mib == 0;
+  #assert !pill.allows_mtl_device;
+
+  // Standalone companion requesting a 3D shader refuses fresh MTLDevice instantiation
+  hud_3d := surface_select_backend(SURFACE_ROLE_COMPANION_HUD, 1, 400, 300, 1, 1);
+  #assert hud_3d.status == SurfaceAdmissionStatus.refused_standalone_metal;
+  #assert hud_3d.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert hud_3d.max_rss_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert hud_3d.estimated_agx_mib == 0;
+  #assert !hud_3d.allows_mtl_device;
+
+  // In-process companion without an existing shared device: 2D admitted as FLAT_2D_CG, 3D refused
+  inproc_2d := surface_select_backend(SURFACE_ROLE_MENUBAR_POPOVER, 0, 360, 480, 0, 0);
+  #assert inproc_2d.status == SurfaceAdmissionStatus.admitted;
+  #assert inproc_2d.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert !inproc_2d.allows_mtl_device;
+
+  inproc_3d_no_dev := surface_select_backend(SURFACE_ROLE_VOICE_PILL, 0, 220, 48, 0, 1);
+  #assert inproc_3d_no_dev.status == SurfaceAdmissionStatus.refused_standalone_metal;
+  #assert inproc_3d_no_dev.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert !inproc_3d_no_dev.allows_mtl_device;
+
+  // In-process companion WITH shared main-process MTLDevice gets SHARED_DEVICE (0 extra AGX tax)
+  shared := surface_select_backend(SURFACE_ROLE_VOICE_PILL, 0, 220, 48, 1, 1);
+  #assert shared.status == SurfaceAdmissionStatus.admitted;
+  #assert shared.backend == SURFACE_BACKEND_SHARED_DEVICE;
+  #assert shared.max_rss_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert shared.estimated_agx_mib == 0;
+  #assert shared.allows_mtl_device;
+
+  // Companion area boundary: 800*500 == 400000 admitted above; 626*639 == 400014 (> 400000) refused
+  oversize := surface_select_backend(SURFACE_ROLE_COMPANION_HUD, 0, 626, 639, 1, 0);
+  #assert oversize.status == SurfaceAdmissionStatus.refused_companion_oversize;
+  #assert oversize.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert oversize.max_rss_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert oversize.estimated_agx_mib == 0;
+  #assert !oversize.allows_mtl_device;
+
+  // Exact bad_input boundaries
+  bad_role := surface_select_backend(5, 0, 300, 300, 0, 0);
+  #assert bad_role.status == SurfaceAdmissionStatus.bad_input;
+  #assert bad_role.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert bad_role.max_rss_mib == 0;
+  #assert bad_role.estimated_agx_mib == 0;
+  #assert !bad_role.allows_mtl_device;
+
+  zero_w := surface_select_backend(SURFACE_ROLE_PRIMARY_WINDOW, 0, 0, 400, 0, 0);
+  #assert zero_w.status == SurfaceAdmissionStatus.bad_input;
+  #assert zero_w.backend == SURFACE_BACKEND_FLAT_2D_CG;
+  #assert zero_w.max_rss_mib == 0;
+  #assert zero_w.estimated_agx_mib == 0;
+  #assert !zero_w.allows_mtl_device;
+  #assert surface_select_backend(SURFACE_ROLE_PRIMARY_WINDOW, 0, 400, 0, 0, 0).status == SurfaceAdmissionStatus.bad_input;
+  #assert surface_select_backend(SURFACE_ROLE_PRIMARY_WINDOW, 0, SURFACE_MAX_DIM_PT + 1, 400, 0, 0).status == SurfaceAdmissionStatus.bad_input;
+  #assert surface_select_backend(SURFACE_ROLE_PRIMARY_WINDOW, 0, 400, SURFACE_MAX_DIM_PT + 1, 0, 0).status == SurfaceAdmissionStatus.bad_input;
+  #assert surface_select_backend(SURFACE_ROLE_COMPUTE_DAEMON, 1, SURFACE_MAX_DIM_PT + 1, 0, 0, 0).status == SurfaceAdmissionStatus.bad_input;
+  #assert surface_select_backend(SURFACE_ROLE_COMPUTE_DAEMON, 1, 0, SURFACE_MAX_DIM_PT + 1, 0, 0).status == SurfaceAdmissionStatus.bad_input;
+}
+
+#test "surface_admit_footprint enforces 25 MiB companion budget, detects 294 MiB AGX Metal leaks, and checks role budgets" {
+  // Standalone companion within 25 MiB budget
+  ok_hud := surface_admit_footprint(SURFACE_ROLE_COMPANION_HUD, 1, 25);
+  #assert ok_hud.status == SurfaceFootprintStatus.ok;
+  #assert ok_hud.budget_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert ok_hud.observed_rss_mib == 25;
+  #assert ok_hud.excess_mib == 0;
+
+  // Standalone companion exceeding 25 MiB but below 294 MiB AGX baseline
+  over_popover := surface_admit_footprint(SURFACE_ROLE_MENUBAR_POPOVER, 1, 26);
+  #assert over_popover.status == SurfaceFootprintStatus.exceeds_budget;
+  #assert over_popover.budget_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert over_popover.observed_rss_mib == 26;
+  #assert over_popover.excess_mib == 1;
+
+  near_agx := surface_admit_footprint(SURFACE_ROLE_VOICE_PILL, 1, 293);
+  #assert near_agx.status == SurfaceFootprintStatus.exceeds_budget;
+  #assert near_agx.budget_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert near_agx.observed_rss_mib == 293;
+  #assert near_agx.excess_mib == 268;
+
+  // Standalone companion hitting >= 294 MiB AGX Metal baseline -> agx_leak_detected
+  leak := surface_admit_footprint(SURFACE_ROLE_VOICE_PILL, 1, 294);
+  #assert leak.status == SurfaceFootprintStatus.agx_leak_detected;
+  #assert leak.budget_mib == COMPANION_FLAT_2D_BUDGET_MIB;
+  #assert leak.observed_rss_mib == 294;
+  #assert leak.excess_mib == 269;
+
+  // In-process companion shares primary window 512 MiB host process budget
+  inproc_ok := surface_admit_footprint(SURFACE_ROLE_COMPANION_HUD, 0, 512);
+  #assert inproc_ok.status == SurfaceFootprintStatus.ok;
+  #assert inproc_ok.budget_mib == PRIMARY_WINDOW_BUDGET_MIB;
+  #assert inproc_ok.observed_rss_mib == 512;
+  #assert inproc_ok.excess_mib == 0;
+
+  inproc_over := surface_admit_footprint(SURFACE_ROLE_COMPANION_HUD, 0, 513);
+  #assert inproc_over.status == SurfaceFootprintStatus.exceeds_budget;
+  #assert inproc_over.budget_mib == PRIMARY_WINDOW_BUDGET_MIB;
+  #assert inproc_over.observed_rss_mib == 513;
+  #assert inproc_over.excess_mib == 1;
+
+  // Primary window 512 MiB budget
+  pw_ok := surface_admit_footprint(SURFACE_ROLE_PRIMARY_WINDOW, 1, 512);
+  #assert pw_ok.status == SurfaceFootprintStatus.ok;
+  #assert pw_ok.budget_mib == PRIMARY_WINDOW_BUDGET_MIB;
+  #assert pw_ok.observed_rss_mib == 512;
+  #assert pw_ok.excess_mib == 0;
+
+  pw_over := surface_admit_footprint(SURFACE_ROLE_PRIMARY_WINDOW, 0, 513);
+  #assert pw_over.status == SurfaceFootprintStatus.exceeds_budget;
+  #assert pw_over.budget_mib == PRIMARY_WINDOW_BUDGET_MIB;
+  #assert pw_over.observed_rss_mib == 513;
+  #assert pw_over.excess_mib == 1;
+
+  // Compute daemon 2048 MiB budget
+  cd_ok := surface_admit_footprint(SURFACE_ROLE_COMPUTE_DAEMON, 1, 2048);
+  #assert cd_ok.status == SurfaceFootprintStatus.ok;
+  #assert cd_ok.budget_mib == COMPUTE_DAEMON_BUDGET_MIB;
+  #assert cd_ok.observed_rss_mib == 2048;
+  #assert cd_ok.excess_mib == 0;
+
+  cd_over := surface_admit_footprint(SURFACE_ROLE_COMPUTE_DAEMON, 1, 2049);
+  #assert cd_over.status == SurfaceFootprintStatus.exceeds_budget;
+  #assert cd_over.budget_mib == COMPUTE_DAEMON_BUDGET_MIB;
+  #assert cd_over.observed_rss_mib == 2049;
+  #assert cd_over.excess_mib == 1;
+
+  // Exact upper valid RSS bound and bad_input boundaries
+  max_valid := surface_admit_footprint(SURFACE_ROLE_COMPUTE_DAEMON, 1, SURFACE_MAX_RSS_MIB);
+  #assert max_valid.status == SurfaceFootprintStatus.exceeds_budget;
+  #assert max_valid.excess_mib == SURFACE_MAX_RSS_MIB - COMPUTE_DAEMON_BUDGET_MIB;
+
+  bad_role := surface_admit_footprint(5, 1, 10);
+  #assert bad_role.status == SurfaceFootprintStatus.bad_input;
+  #assert bad_role.budget_mib == 0;
+  #assert bad_role.observed_rss_mib == 10;
+  #assert bad_role.excess_mib == 0;
+
+  bad_zero := surface_admit_footprint(SURFACE_ROLE_COMPANION_HUD, 1, 0);
+  #assert bad_zero.status == SurfaceFootprintStatus.bad_input;
+  #assert bad_zero.budget_mib == 0;
+  #assert bad_zero.observed_rss_mib == 0;
+  #assert bad_zero.excess_mib == 0;
+
+  bad_max := surface_admit_footprint(SURFACE_ROLE_COMPANION_HUD, 1, SURFACE_MAX_RSS_MIB + 1);
+  #assert bad_max.status == SurfaceFootprintStatus.bad_input;
+  #assert bad_max.budget_mib == 0;
+  #assert bad_max.observed_rss_mib == SURFACE_MAX_RSS_MIB + 1;
+  #assert bad_max.excess_mib == 0;
+}
