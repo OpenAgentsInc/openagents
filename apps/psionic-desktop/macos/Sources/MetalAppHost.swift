@@ -49,6 +49,19 @@ private struct HudFrostQuadGpu {
     var params: SIMD4<Float>
 }
 
+private struct ClipRectGpu {
+    var rect: SIMD4<Float>
+    var radii: SIMD4<Float>
+}
+
+private func subpixelVerticalFade(y: Float, y0: Float, y1: Float, fadeY: Float) -> Float {
+    guard fadeY > 0.001, y1 > y0 else { return 1.0 }
+    if y < y0 || y > y1 { return 0.0 }
+    let edge = min(y - y0, y1 - y)
+    let t = max(0.0, min(1.0, edge / fadeY))
+    return t * t * (3.0 - 2.0 * t)
+}
+
 @MainActor
 final class CoaxMetalRenderer {
     let device: MTLDevice
@@ -65,6 +78,7 @@ final class CoaxMetalRenderer {
     let slabBuffer: MTLBuffer
     let glyphBuffer: MTLBuffer
     let frostBuffer: MTLBuffer
+    let clipBuffer: MTLBuffer
     private var frostBackdropTex: MTLTexture?
     private var frostSampler: MTLSamplerState?
     private var rawSlabsScratch: [cui3d_core_instance_t]
@@ -94,6 +108,7 @@ final class CoaxMetalRenderer {
     private(set) var lastGlyphCount: Int = 0
     private(set) var lastBand1GlyphCount: Int = 0
     private(set) var lastFrostCount: Int = 0
+    private(set) var lastRoundedClipCount: Int = 0
     private(set) var lastA11yCount: Int = 0
     private(set) var lastViewportPt = SIMD2<Float>(1280, 840)
 
@@ -103,6 +118,7 @@ final class CoaxMetalRenderer {
         precondition(MemoryLayout<cui3d_core_instance_t>.stride == 96)
         precondition(MemoryLayout<GlyphQuadGpu>.stride == 64)
         precondition(MemoryLayout<HudFrostQuadGpu>.stride == 80)
+        precondition(MemoryLayout<ClipRectGpu>.stride == 32)
 
         let tM0 = monotonicNs()
         guard let dev = device, let queue = dev.makeCommandQueue() else { return nil }
@@ -134,6 +150,7 @@ final class CoaxMetalRenderer {
         guard let sBuf = dev.makeBuffer(length: 2048 * MemoryLayout<cui3d_core_instance_t>.stride, options: .storageModeShared),
               let gBuf = dev.makeBuffer(length: 8192 * MemoryLayout<GlyphQuadGpu>.stride, options: .storageModeShared),
               let fBuf = dev.makeBuffer(length: 8 * MemoryLayout<HudFrostQuadGpu>.stride, options: .storageModeShared),
+              let cBuf = dev.makeBuffer(length: 32 * MemoryLayout<ClipRectGpu>.stride, options: .storageModeShared),
               let st = cui3d_app_state_alloc()
         else { return nil }
 
@@ -149,6 +166,7 @@ final class CoaxMetalRenderer {
         self.slabBuffer = sBuf
         self.glyphBuffer = gBuf
         self.frostBuffer = fBuf
+        self.clipBuffer = cBuf
         self.frostBackdropTex = nil
         let smpD = MTLSamplerDescriptor()
         smpD.minFilter = .linear
@@ -356,9 +374,43 @@ final class CoaxMetalRenderer {
             }
         }
 
-        // Rasterize Coax `Ui3dTextRun[]` -> Band-0 & Band-1 `GlyphQuadGpu[]` via CoreText R8 atlas
+        // Wave B (#15159): Intern unique rounded CSG ClipRect containers from textRuns[i].pad0
+        let clipPtr = clipBuffer.contents().bindMemory(to: ClipRectGpu.self, capacity: 32)
+        var clipCount = 0
+        for ri in 0..<runCount {
+            let rPt = textRuns[ri].pad0
+            if rPt == 0 || clipCount >= 32 { continue }
+            let cr = textRuns[ri].clip_rect
+            let cw = cr.z - cr.x
+            let ch = cr.w - cr.y
+            if cw <= 0.0 || ch <= 0.0 { continue }
+            var dup = false
+            for ci in 0..<clipCount {
+                let ex = clipPtr[ci].rect
+                if abs(ex.x - cr.x) < 0.5 && abs(ex.y - cr.y) < 0.5 && abs(ex.z - cw) < 0.5 && abs(ex.w - ch) < 0.5 {
+                    dup = true
+                    break
+                }
+            }
+            if !dup {
+                let rf = Float(rPt)
+                clipPtr[clipCount] = ClipRectGpu(
+                    rect: SIMD4<Float>(cr.x, cr.y, cw, ch),
+                    radii: SIMD4<Float>(rf, rf, rf, rf)
+                )
+                clipCount += 1
+            }
+        }
+        let gpuClipLen = max(clipCount, 1)
+        if clipCount == 0 {
+            clipPtr[0] = ClipRectGpu(rect: .zero, radii: .zero)
+        }
+        lastRoundedClipCount = clipCount
+
+        // Rasterize Coax `Ui3dTextRun[]` -> Band-0 & Band-1 `GlyphQuadGpu[]` via 4-bin subpixel R8 + BGRA8 Color Emoji atlas (#15159 Wave B)
         let glyphPtr = glyphBuffer.contents().bindMemory(to: GlyphQuadGpu.self, capacity: maxGlyphs)
         var gCount = 0
+        let dprF = Float(dpr)
         func rasterizeRuns(overlayBand: Bool) -> Int {
             let start = gCount
             for ri in 0..<runCount {
@@ -374,19 +426,28 @@ final class CoaxMetalRenderer {
                 let baseY = run.baseline_y_pt
                 let color = SIMD4<Float>(run.color.x, run.color.y, run.color.z, run.color.w)
                 let clip = SIMD4<Float>(run.clip_rect.x, run.clip_rect.y, run.clip_rect.z, run.clip_rect.w)
+                let hasFadeY = (run.flags & 1024) != 0 && run.pad1 > 0
+                let fadeYPt = hasFadeY ? Float(run.pad1) / 100.0 : 0.0
                 for scalar in str.unicodeScalars {
                     if gCount >= maxGlyphs { break }
-                    let e = atlas.entry(for: scalar, style: style)
+                    let bin = Cui3dGlyphAtlas.subpixelBin(forXPt: penX, dpr: dpr)
+                    let e = atlas.entry(for: scalar, style: style, subpixelBin: bin)
                     if e.sizePt.x > 0.1 && e.sizePt.y > 0.1 {
-                        let gx = penX + e.bearingPt.x
+                        let gx = floor(penX * dprF) / dprF + e.bearingPt.x
                         let gy = baseY - e.bearingPt.y
-                        glyphPtr[gCount] = GlyphQuadGpu(
-                            dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
-                            uvRect: e.uvRect,
-                            color: color,
-                            clipRect: clip
-                        )
-                        gCount += 1
+                        var gCol = e.isColor ? SIMD4<Float>(1.0, 1.0, 1.0, color.w) : color
+                        if hasFadeY {
+                            gCol.w *= subpixelVerticalFade(y: gy + e.sizePt.y * 0.5, y0: clip.y, y1: clip.w, fadeY: fadeYPt)
+                        }
+                        if gCol.w > 0.002 {
+                            glyphPtr[gCount] = GlyphQuadGpu(
+                                dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
+                                uvRect: e.uvRect,
+                                color: gCol,
+                                clipRect: clip
+                            )
+                            gCount += 1
+                        }
                     }
                     penX += e.advancePt
                 }
@@ -415,10 +476,10 @@ final class CoaxMetalRenderer {
             globals.canvas_ground = cui3d_v4_t(x: unnPal.window.x, y: unnPal.window.y, z: unnPal.window.z, w: unnPal.window.w)
         }
         var bgLen = SIMD4<UInt32>(1, 0, 0, 0)
-        var b0SlLen = SIMD4<UInt32>(1, UInt32(max(b0Slabs, 1)), 0, 0)
-        var b0GlLen = SIMD4<UInt32>(1, UInt32(max(b0Glyphs, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), 0)
-        var b1SlLen = SIMD4<UInt32>(1, UInt32(max(b1Slabs, 1)), 0, 0)
-        var b1GlLen = SIMD4<UInt32>(1, UInt32(max(b1Glyphs, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), 0)
+        var b0SlLen = SIMD4<UInt32>(1, UInt32(max(b0Slabs, 1)), UInt32(gpuClipLen), 0)
+        var b0GlLen = SIMD4<UInt32>(1, UInt32(max(b0Glyphs, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), UInt32(gpuClipLen))
+        var b1SlLen = SIMD4<UInt32>(1, UInt32(max(b1Slabs, 1)), UInt32(gpuClipLen), 0)
+        var b1GlLen = SIMD4<UInt32>(1, UInt32(max(b1Glyphs, 1)), UInt32(atlas.atlasSize * atlas.atlasSize), UInt32(gpuClipLen))
         var frLen = SIMD4<UInt32>(1, UInt32(max(frostCount, 1)), 0, 0)
         let gSize = MemoryLayout<cui3d_theme_globals_t>.stride
         let lSize = MemoryLayout<SIMD4<UInt32>>.stride
@@ -446,6 +507,7 @@ final class CoaxMetalRenderer {
             enc.setVertexBytes(&b0SlLen, length: lSize, index: 29)
             enc.setFragmentBytes(&globals, length: gSize, index: 0)
             enc.setFragmentBuffer(slabBuffer, offset: 0, index: 1)
+            enc.setFragmentBuffer(clipBuffer, offset: 0, index: 2)
             enc.setFragmentBytes(&b0SlLen, length: lSize, index: 29)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b0Slabs)
         }
@@ -459,6 +521,7 @@ final class CoaxMetalRenderer {
             enc.setFragmentBytes(&globals, length: gSize, index: 0)
             enc.setFragmentBuffer(glyphBuffer, offset: 0, index: 1)
             enc.setFragmentBuffer(atlas.u32Buffer, offset: 0, index: 2)
+            enc.setFragmentBuffer(clipBuffer, offset: 0, index: 3)
             enc.setFragmentBytes(&b0GlLen, length: lSize, index: 29)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b0Glyphs)
         }
@@ -504,6 +567,7 @@ final class CoaxMetalRenderer {
                 enc1.setVertexBytes(&b1SlLen, length: lSize, index: 29)
                 enc1.setFragmentBytes(&globals, length: gSize, index: 0)
                 enc1.setFragmentBuffer(slabBuffer, offset: b0Slabs * slabStride, index: 1)
+                enc1.setFragmentBuffer(clipBuffer, offset: 0, index: 2)
                 enc1.setFragmentBytes(&b1SlLen, length: lSize, index: 29)
                 enc1.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b1Slabs)
             }
@@ -515,6 +579,7 @@ final class CoaxMetalRenderer {
                 enc1.setFragmentBytes(&globals, length: gSize, index: 0)
                 enc1.setFragmentBuffer(glyphBuffer, offset: b0Glyphs * glyphStride, index: 1)
                 enc1.setFragmentBuffer(atlas.u32Buffer, offset: 0, index: 2)
+                enc1.setFragmentBuffer(clipBuffer, offset: 0, index: 3)
                 enc1.setFragmentBytes(&b1GlLen, length: lSize, index: 29)
                 enc1.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b1Glyphs)
             }
@@ -527,6 +592,7 @@ final class CoaxMetalRenderer {
                 enc.setVertexBytes(&b1SlLen, length: lSize, index: 29)
                 enc.setFragmentBytes(&globals, length: gSize, index: 0)
                 enc.setFragmentBuffer(slabBuffer, offset: b0Slabs * slabStride, index: 1)
+                enc.setFragmentBuffer(clipBuffer, offset: 0, index: 2)
                 enc.setFragmentBytes(&b1SlLen, length: lSize, index: 29)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b1Slabs)
             }
@@ -538,6 +604,7 @@ final class CoaxMetalRenderer {
                 enc.setFragmentBytes(&globals, length: gSize, index: 0)
                 enc.setFragmentBuffer(glyphBuffer, offset: b0Glyphs * glyphStride, index: 1)
                 enc.setFragmentBuffer(atlas.u32Buffer, offset: 0, index: 2)
+                enc.setFragmentBuffer(clipBuffer, offset: 0, index: 3)
                 enc.setFragmentBytes(&b1GlLen, length: lSize, index: 29)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: b1Glyphs)
             }
@@ -875,15 +942,21 @@ private func runSelfTest(args: [String]) -> Int32 {
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
     let drawBandsOk = r.lastBand0SlabCount > 0 && r.lastBand1SlabCount > 0 && r.lastBand1GlyphCount > 0
     let liveFrostOk = r.lastFrostCount > 0 && r.lastFrostCount <= 8
+    let roundedClipsOk = r.lastRoundedClipCount > 0
+    let emojiEntry = r.atlas.entry(for: Unicode.Scalar(0x1F680)!, style: .sansBody, subpixelBin: 2)
+    let subpixelBinOk = Cui3dGlyphAtlas.subpixelBin(forXPt: 10.375, dpr: 2.0) == 3
+    let subpixelEmojiOk = emojiEntry.isColor && emojiEntry.sizePt.x > 1.0 && subpixelBinOk
     cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_WORKBENCH, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk
     let receipt: [String: Any] = [
         "ok": ok,
         "slabV2PlanesVerified": slabV2PlanesOk,
         "frostShaderVerified": frostShaderOk,
         "drawBandsVerified": drawBandsOk,
         "liveFrostPassVerified": liveFrostOk,
+        "roundedClipsVerified": roundedClipsOk,
+        "subpixelEmojiVerified": subpixelEmojiOk,
         "metalDeviceName": r.device.name,
         "initialDefaultTheme": "psionic",
         "initialDefaultPermissionMode": "bypassPermissions",

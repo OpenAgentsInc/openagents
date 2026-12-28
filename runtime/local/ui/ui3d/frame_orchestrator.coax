@@ -17,6 +17,121 @@ UI3D_BAND1_OVERLAY    :: 128.0;
 UI3D_BAND1_FROST      :: 129.0;
 UI3D_RUN_FLAG_OVERLAY :: cast(u32)256;
 
+// Wave B (#15159): Soft vertical clip fade flag (fade_y_pt * 100 stored in Ui3dTextRun.pad1)
+UI3D_RUN_FLAG_FADE_Y  :: cast(u32)1024;
+
+// Stamps a rounded CSG clip radius (in pt) onto `runs[r0..<r1].pad0` so GPU `hud_slab` & `hud_glyph`
+// evaluate exact 4-corner `ClipRect` SDF coverage (#15159 Wave B).
+fo_tag_rounded_clip_range :: (
+  runs: [] Ui3dTextRun,
+  r0: u32,
+  r1: u32,
+  radius_pt: u32
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  r_end := cast(int)r1;
+  if r_end > runs.count { r_end = runs.count; }
+  r_beg := cast(int)r0;
+  if r_beg < r_end {
+    for j: r_beg..<r_end {
+      runs[j].pad0 = radius_pt;
+    }
+  }
+}
+
+// WCAG AA 4.5:1 auto-flipping button fill state resolver (#15159 Wave B, `tokens.coax`).
+fo_btn_fill :: (
+  st: [] const Ui3dAppState,
+  target_kind: u32,
+  target_index: s32,
+  base_bg: V4,
+  fg: V4
+) -> V4 #effects(reads, traps) #budget(heap_allocs = 0) {
+  bs := ui3d_button_fill_states(base_bg, fg);
+  if st.count >= 1 {
+    if st[0].pressed_kind == target_kind && st[0].pressed_index == target_index {
+      return bs.pressed;
+    }
+    if st[0].hovered_kind == target_kind && st[0].hovered_index == target_index {
+      return bs.hover;
+    }
+  }
+  return bs.normal;
+}
+
+// Emits a single rolling tabular-mono odometer wheel cell with `fade_y` soft vertical clip (#15159 Wave B).
+fo_emit_odometer_wheel :: (
+  cur: [] Ui3dFrameCursors,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  x_pt: f32,
+  baseline_y_pt: f32,
+  cell_clip: V4,
+  color: V4,
+  w: OdometerWheel,
+  fade_cpx: u32
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  line_h: f32 = 14.0;
+  c_digit: [1]u8;
+  c_digit[0] = cast(u8)(48 + (w.current_digit % 10));
+  a_cur := color.w * w.reveal * (1.0 - w.offset_frac * 0.45);
+  r0 := cur[0].text_run_count;
+  if cui3d_emit_text_run(cur, runs, utf8_buf, x_pt, baseline_y_pt - w.offset_frac * line_h, cell_clip, ui3d_with_alpha(color, a_cur), UI3D_STYLE_MONO_STAT, UI3D_RUN_FLAG_FADE_Y, c_digit[..]) {
+    if cast(int)r0 < runs.count { runs[cast(int)r0].pad1 = fade_cpx; }
+  }
+  if w.offset_frac > 0.001 {
+    n_digit: [1]u8;
+    n_digit[0] = cast(u8)(48 + (w.next_digit % 10));
+    a_next := color.w * max_f32(w.reveal, w.offset_frac);
+    r1 := cur[0].text_run_count;
+    if cui3d_emit_text_run(cur, runs, utf8_buf, x_pt, baseline_y_pt + (1.0 - w.offset_frac) * line_h, cell_clip, ui3d_with_alpha(color, a_next), UI3D_STYLE_MONO_STAT, UI3D_RUN_FLAG_FADE_Y, n_digit[..]) {
+      if cast(int)r1 < runs.count { runs[cast(int)r1].pad1 = fade_cpx; }
+    }
+  }
+}
+
+// Emits `$X.XXX` mechanical spring odometer using `odometer_decompose_wheels` + `odometer_compute_fade_pt` (#15159 Wave B).
+fo_emit_odometer_usd :: (
+  cur: [] Ui3dFrameCursors,
+  runs: [] Ui3dTextRun,
+  utf8_buf: [] u8,
+  x_pt: f32,
+  baseline_y_pt: f32,
+  clip_rect: V4,
+  color: V4,
+  display_millis: f32
+) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  wheels: [5]OdometerWheel;
+  _ := odometer_decompose_wheels(display_millis, wheels[..]);
+  fade_pt := odometer_compute_fade_pt(11.0, 18.0);
+  fade_cpx := cast(u32)(fade_pt * 100.0 + 0.5);
+  cell_clip := v4(
+    max_f32(clip_rect.x, x_pt - 2.0),
+    max_f32(clip_rect.y, baseline_y_pt - 12.0),
+    min_f32(clip_rect.z, x_pt + 66.0),
+    min_f32(clip_rect.w, baseline_y_pt + 5.0)
+  );
+  adv: f32 = 6.8;
+  cx := x_pt;
+  fo_emit_str(cur, runs, utf8_buf, cx, baseline_y_pt, cell_clip, color, UI3D_STYLE_MONO_STAT, "$");
+  cx = cx + adv;
+  if wheels[0].reveal > 0.01 {
+    fo_emit_odometer_wheel(cur, runs, utf8_buf, cx, baseline_y_pt, cell_clip, color, wheels[0], fade_cpx);
+    cx = cx + adv;
+  }
+  w_dollars := wheels[1];
+  if w_dollars.reveal < 0.99 { w_dollars.reveal = 1.0; }
+  fo_emit_odometer_wheel(cur, runs, utf8_buf, cx, baseline_y_pt, cell_clip, color, w_dollars, fade_cpx);
+  cx = cx + adv;
+  fo_emit_str(cur, runs, utf8_buf, cx, baseline_y_pt, cell_clip, color, UI3D_STYLE_MONO_STAT, ".");
+  cx = cx + 4.5;
+  for fi: 2..<5 {
+    wf := wheels[fi];
+    if wf.reveal < 0.99 { wf.reveal = 1.0; }
+    fo_emit_odometer_wheel(cur, runs, utf8_buf, cx, baseline_y_pt, cell_clip, color, wf, fade_cpx);
+    cx = cx + adv;
+  }
+}
+
 // Stamps Band-1 overlay layer onto slabs in `[s0, s1)` and text runs in `[r0, r1)`.
 // When `frost_rel >= 0`, marks slab `s0 + frost_rel` as QUAD_FROST backdrop-blur eligible.
 fo_tag_overlay_range :: (
@@ -995,12 +1110,14 @@ fo_emit_sidebar :: (
       "apps/psionic-desktop/macos/Sources/MetalAppHost.swift",
       "apps/psionic-desktop/linux/src/SdlGlHost.cpp"
     ];
+    sb_r0 := cur[0].text_run_count;
     for fi: 0..<5 {
       if ry + 24.0 > m.list_bottom { break; }
       fo_emit_str(cur, runs, utf8_buf, m.inner_x + 6.0, ry + 16.0, list_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, files[fi]);
       fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(m.inner_x, ry, m.inner_w, 22.0), UI3D_HIT_FILE_TREE_ROW, cast(s32)fi, cast(u64)(800 + fi), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, files[fi]);
       ry = ry + 24.0;
     }
+    fo_tag_rounded_clip_range(runs, sb_r0, cur[0].text_run_count, 6);
   } else {
     s_t := [12]u8.['P','s','i','o','n','i','c',' ','C','o','d','e'];
     s_sub := [10]u8.['L','o','c','a','l',' ','P','Q','4','A'];
@@ -1058,7 +1175,7 @@ fo_emit_minimal_chat :: (
   sb_btn_x := st[0].traffic_light_inset_pt + 10.0;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(sb_btn_x, 7.0, 26.0, 24.0), clip_rect = full_clip,
-    fill_color = pal.surface_base, accent_color = pal.border,
+    fill_color = fo_btn_fill(st, UI3D_HIT_SIDEBAR_TOGGLE, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
     params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.65, 0.0)
   });
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
@@ -1071,9 +1188,10 @@ fo_emit_minimal_chat :: (
   rx := vw - 14.0;
   if cui3d_app_plugin_enabled(st, UI3D_PLUG_SPLIT) != 0 {
     rx = rx - 52.0;
+    sp_bg := ifx st[0].split_enabled != 0 then pal.accent_wash else pal.surface_base;
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(rx, 7.0, 48.0, 24.0), clip_rect = full_clip,
-      fill_color = ifx st[0].split_enabled != 0 then pal.accent_wash else pal.surface_base,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_SPLIT_TOGGLE, 0, sp_bg, pal.text_primary),
       accent_color = ifx st[0].split_enabled != 0 then pal.accent else pal.border,
       params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
     });
@@ -1083,9 +1201,10 @@ fo_emit_minimal_chat :: (
   }
   if cui3d_app_plugin_enabled(st, UI3D_PLUG_FILES) != 0 {
     rx = rx - 48.0;
+    df_bg := ifx st[0].diff_open != 0 then pal.accent_wash else pal.surface_base;
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(rx, 7.0, 44.0, 24.0), clip_rect = full_clip,
-      fill_color = ifx st[0].diff_open != 0 then pal.accent_wash else pal.surface_base,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_DIFF_TOGGLE, 0, df_bg, pal.text_primary),
       accent_color = ifx st[0].diff_open != 0 then pal.accent else pal.border,
       params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
     });
@@ -1322,7 +1441,9 @@ fo_emit_minimal_chat :: (
                     params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
                   });
                   th_clip := v4(max_f32(stream_clip.x, text_x - 2.0), max_f32(stream_clip.y, vp_top + 1.0), min_f32(stream_clip.z, col.col_x + col.col_w - 8.0), min_f32(stream_clip.w, vp_top + tv.x - 1.0));
+                  th_r0 := cur[0].text_run_count;
                   _ := fo_emit_wrapped_text(st, cur, runs, utf8_buf, text_x, vp_top + UI3D_TREE_THOUGHT_PAD_Y_PT, vp_w - 8.0, UI3D_TREE_THOUGHT_LINE_H_PT, th_clip, ui3d_with_alpha(pal.text_secondary, 0.90), UI3D_STYLE_SANS_SMALL, rm.text_off, rm.text_len, 15);
+                  fo_tag_rounded_clip_range(runs, th_r0, cur[0].text_run_count, 6);
                 }
               }
               cur_y = cur_y + row_h;
@@ -1460,12 +1581,12 @@ fo_emit_minimal_chat :: (
     params = v4(12.0, 18.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.90, 0.0)
   });
 
-  // Add (`+`) button
+  // Add (`+`) button (WCAG AA 4.5:1 auto-flipping fill)
   add_x := col.col_x + 10.0;
   add_y := pill_y + pill_h - 38.0;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(add_x, add_y, 28.0, 28.0), clip_rect = full_clip,
-    fill_color = pal.surface_base, accent_color = pal.border,
+    fill_color = fo_btn_fill(st, UI3D_HIT_APP_ADD_MENU, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
     params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
   });
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
@@ -1487,19 +1608,23 @@ fo_emit_minimal_chat :: (
   }
   cur[0].has_airlock = 1;
   air_clip := v4(air.x_pt, air.y_pt - 4.0, air.x_pt + air.w_pt, air.y_pt + air.h_pt + 4.0);
+  air_r0 := cur[0].text_run_count;
   if st[0].draft_len > 0 {
     _ := cui3d_emit_text_run(cur, runs, utf8_buf, air.x_pt, air.y_pt + 16.0, air_clip, pal.text_primary, UI3D_STYLE_SANS_BODY, 0, st[0].draft[0..<cast(int)st[0].draft_len]);
   } else {
     fo_emit_str(cur, runs, utf8_buf, air.x_pt, air.y_pt + 16.0, air_clip, pal.text_tertiary, UI3D_STYLE_SANS_BODY, "Ask anything...");
   }
+  fo_tag_rounded_clip_range(runs, air_r0, cur[0].text_run_count, 8);
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(air.x_pt, air.y_pt, air.w_pt, air.h_pt), UI3D_HIT_COMPOSER_INPUT, 0, 202, UI3D_CURSOR_IBEAM, GPU_A11Y_ROLE_TEXTFIELD, "Message composer");
 
-  // Send / Stop button with Retina GPU SDF Vector Icons (Kind 15: Arrow-Up / Filled Stop Square)
+  // Send / Stop button with Retina GPU SDF Vector Icons (Kind 15) + WCAG AA 4.5:1 auto-flipping fill
   send_x := col.col_x + col.col_w - 42.0;
   send_y := pill_y + pill_h - 40.0;
+  send_base := ifx st[0].turn_running != 0 then pal.danger_wash else pal.primary_bg;
+  send_fg := ifx st[0].turn_running != 0 then pal.danger else pal.primary_ink;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(send_x, send_y, 32.0, 32.0), clip_rect = full_clip,
-    fill_color = ifx st[0].turn_running != 0 then pal.danger_wash else pal.primary_bg,
+    fill_color = fo_btn_fill(st, UI3D_HIT_SEND_BUTTON, 0, send_base, send_fg),
     accent_color = ifx st[0].turn_running != 0 then pal.danger else pal.accent_bright,
     params = v4(9.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
   });
@@ -1513,13 +1638,13 @@ fo_emit_minimal_chat :: (
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(send_x, send_y, 32.0, 32.0), UI3D_HIT_SEND_BUTTON, 0, 203, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Send message");
   fo_tag_overlay_range(slabs, runs, comp_s0, cur[0].slab_count, comp_r0, cur[0].text_run_count, 0);
 
-  // ---- Composer Footer Chips: Model · Permission (`Allow all`) · Profile (`Balanced`) · Live GA Cost (`$0.000`) ----
+  // ---- Composer Footer Chips: Model · Permission (`Allow all`) · Profile (`Balanced`) · Live GA Cost Odometer (`$0.000`) ----
   fx := col.col_x + 4.0;
   // 1. Model chip
   mod_lbl := ifx st[0].active_backend != 0 then "Cloud TEE" else "Local PQ4A";
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(fx, footer_y, 92.0, 24.0), clip_rect = full_clip,
-    fill_color = pal.surface_base, accent_color = pal.border,
+    fill_color = fo_btn_fill(st, UI3D_HIT_APP_MODEL_MENU, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
     params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
   });
   fo_emit_str(cur, runs, utf8_buf, fx + 10.0, footer_y + 16.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, mod_lbl);
@@ -1530,7 +1655,7 @@ fo_emit_minimal_chat :: (
   perm_lbl := fo_perm_label(st[0].permission_mode);
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(fx, footer_y, 82.0, 24.0), clip_rect = full_clip,
-    fill_color = pal.surface_base, accent_color = pal.border,
+    fill_color = fo_btn_fill(st, UI3D_HIT_APP_PERM_CYCLE, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
     params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
   });
   fo_emit_str(cur, runs, utf8_buf, fx + 10.0, footer_y + 16.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, perm_lbl);
@@ -1544,7 +1669,7 @@ fo_emit_minimal_chat :: (
     prof_edge := ifx st[0].profile_code == UI3D_PROFILE_FRUGAL then pal.success else (ifx st[0].profile_code == UI3D_PROFILE_MAX_SPEED then pal.warning else pal.accent);
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(fx, footer_y, 86.0, 24.0), clip_rect = full_clip,
-      fill_color = pal.surface_base, accent_color = prof_edge,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_PROFILE_CYCLE, 0, pal.surface_base, prof_edge), accent_color = prof_edge,
       params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
     });
     fo_emit_str(cur, runs, utf8_buf, fx + 10.0, footer_y + 16.0, full_clip, prof_edge, UI3D_STYLE_SANS_SMALL, prof_lbl);
@@ -1556,30 +1681,29 @@ fo_emit_minimal_chat :: (
   if cui3d_app_plugin_enabled(st, UI3D_PLUG_TBENCH) != 0 {
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(fx, footer_y, 78.0, 24.0), clip_rect = full_clip,
-      fill_color = pal.surface_base, accent_color = pal.success,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_TBENCH_CHIP, 0, pal.surface_base, pal.success), accent_color = pal.success,
       params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
     });
     fo_emit_str(cur, runs, utf8_buf, fx + 10.0, footer_y + 16.0, full_clip, pal.success, UI3D_STYLE_SANS_SMALL, "TBench");
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(fx, footer_y, 78.0, 24.0), UI3D_HIT_APP_TBENCH_CHIP, 0, 213, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Terminal-Bench");
   }
 
-  // 5. Right-aligned Live Route & Published-GA Cost Chip (`S1 · $0.000`, `Neon · $0.290`, `Carbon · $0.220` — ONLY when `daytoday` enabled)
+  // 5. Right-aligned Live Route & Published-GA Cost Mechanical Odometer (`odometer.coax`, #15159 Wave B)
   daytoday_cap_u64: u64 = cast(u64)(ifx st[0].daytoday_budget_cap_micros > 0 then st[0].daytoday_budget_cap_micros else 25000000);
   if daytoday_on {
     be := cui3d_daytoday_eval_budget(cast(u64)st[0].ga_cost_micros, daytoday_cap_u64, st[0].profile_code);
     cost_ink := ifx be.band == UI3D_BUDGET_BAND_HARD_100_STOP then pal.danger else (ifx be.band >= UI3D_BUDGET_BAND_SOFT_70_WARN then pal.warning else pal.text_secondary);
     route_tag := ifx st[0].active_backend == 2 then "Carbon" else (ifx st[0].active_backend == 1 then "Neon" else "S1");
-    usd_buf: [16]u8;
-    usd_len := fo_format_usd(st[0].ga_cost_micros, usd_buf[..]);
-    chip_w: f32 = 124.0;
+    chip_w: f32 = 128.0;
     cost_x := col.col_x + col.col_w - chip_w;
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(cost_x, footer_y, chip_w, 24.0), clip_rect = full_clip,
-      fill_color = pal.surface_base, accent_color = ifx be.band >= UI3D_BUDGET_BAND_SOFT_70_WARN then cost_ink else pal.border,
+      fill_color = fo_btn_fill(st, UI3D_HIT_APP_DAYTODAY_COST_CHIP, 0, pal.surface_base, cost_ink),
+      accent_color = ifx be.band >= UI3D_BUDGET_BAND_SOFT_70_WARN then cost_ink else pal.border,
       params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
     });
     fo_emit_str(cur, runs, utf8_buf, cost_x + 8.0, footer_y + 16.0, full_clip, cost_ink, UI3D_STYLE_MONO_STAT, route_tag);
-    _ := cui3d_emit_text_run(cur, runs, utf8_buf, cost_x + 56.0, footer_y + 16.0, full_clip, cost_ink, UI3D_STYLE_MONO_STAT, 0, usd_buf[0..<cast(int)usd_len]);
+    fo_emit_odometer_usd(cur, runs, utf8_buf, cost_x + 56.0, footer_y + 16.0, full_clip, cost_ink, st[0].ga_cost_display_millis);
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(cost_x, footer_y, chip_w, 24.0), UI3D_HIT_APP_DAYTODAY_COST_CHIP, 0, 214, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Published GA cost");
   }
 
@@ -1725,6 +1849,7 @@ fo_emit_minimal_chat :: (
     list_clip := v4(mx + 12.0, list_top, mx + mw - 12.0, list_bot);
     row_w := ifx max_ps > 0.5 then (mw - 42.0) else (mw - 32.0);
 
+    pl_list_r0 := cur[0].text_run_count;
     for pi: 0..<cast(int)st[0].plugin_count {
       pl := st[0].plugins[pi];
       ry := list_top + cast(f32)pi * 48.0 - st[0].plugins_scroll_y;
@@ -1750,6 +1875,7 @@ fo_emit_minimal_chat :: (
         fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 16.0, hy0, row_w, hy1 - hy0), UI3D_HIT_APP_PLUGINS_TOGGLE, cast(s32)pi, cast(u64)(710 + pi), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Toggle plugin");
       }
     }
+    fo_tag_rounded_clip_range(runs, pl_list_r0, cur[0].text_run_count, 8);
     if max_ps > 0.5 {
       thumb_h := max_f32(28.0, list_h * (list_h / max_f32(list_h, total_ph)));
       thumb_y := list_top + (list_h - thumb_h) * (st[0].plugins_scroll_y / max_ps);
@@ -1902,7 +2028,7 @@ fo_emit_workbench :: (
 
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(right_x + 16.0, 152.0, 96.0, 32.0), clip_rect = full_clip,
-    fill_color = pal.primary_bg, accent_color = pal.accent_bright,
+    fill_color = fo_btn_fill(st, UI3D_HIT_APP_APPROVAL_ALLOW, 0, pal.primary_bg, pal.primary_ink), accent_color = pal.accent_bright,
     params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
   });
   fo_emit_str(cur, runs, utf8_buf, right_x + 42.0, 172.5, full_clip, pal.primary_ink, UI3D_STYLE_SANS_BUTTON, "Allow");
@@ -1910,7 +2036,7 @@ fo_emit_workbench :: (
 
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(right_x + 124.0, 152.0, 96.0, 32.0), clip_rect = full_clip,
-    fill_color = pal.danger_wash, accent_color = pal.danger,
+    fill_color = fo_btn_fill(st, UI3D_HIT_APP_APPROVAL_DENY, 0, pal.danger_wash, pal.danger), accent_color = pal.danger,
     params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.82, 0.0)
   });
   fo_emit_str(cur, runs, utf8_buf, right_x + 152.0, 172.5, full_clip, pal.danger, UI3D_STYLE_SANS_BUTTON, "Deny");
@@ -2095,7 +2221,12 @@ cui3d_app_render_kernel :: (
     st[0].onboard_hl[i] = op.highlight_anim;
   }
 
-  animating: u32 = ifx (abs(st[0].sidebar_open_anim - sb_target) > 0.005 || abs(st[0].diff_anim - diff_target) > 0.01 || abs(st[0].composer_h_pt - cs.target_h_pt) > 0.5) then 1 else 0;
+  // Wave B (#15159): Step mechanical spring odometer for live GA cost counter
+  target_cost_millis := cast(f32)(st[0].ga_cost_micros / 1000);
+  st[0].ga_cost_display_millis = odometer_step_value(st[0].ga_cost_display_millis, target_cost_millis, safe_dt, st[0].reduced_motion);
+  odo_anim := abs(st[0].ga_cost_display_millis - target_cost_millis) > ODOMETER_SNAP_EPS;
+
+  animating: u32 = ifx (abs(st[0].sidebar_open_anim - sb_target) > 0.005 || abs(st[0].diff_anim - diff_target) > 0.01 || abs(st[0].composer_h_pt - cs.target_h_pt) > 0.5 || odo_anim) then 1 else 0;
   st[0].static_pause_eligible = cui3d_ergo_static_pause_eligible(animating, st[0].turn_running, st[0].voice_live, 0, 0);
   dirty_flags: u32 = ifx st[0].static_pause_eligible != 0 then (GPU_DIRTY_NEEDS_REDRAW | GPU_DIRTY_STATIC_PAUSE_ELIGIBLE) else GPU_DIRTY_NEEDS_REDRAW;
 
@@ -2144,14 +2275,23 @@ cui3d_app_render_kernel :: (
   #assert !has_prof_off;
 
   st[0].plugins_mask = st[0].plugins_mask | UI3D_PLUG_DAYTODAY;
+  st[0].ga_cost_micros = 290000;
   cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
   has_prof_on := false;
   has_cost_on := false;
+  has_odo_fade := false;
+  has_rounded_clip := false;
   for hi: 0..<cast(int)cur[0].hit_count {
     if hits[hi].target_kind == UI3D_HIT_APP_PROFILE_CYCLE { has_prof_on = true; }
     if hits[hi].target_kind == UI3D_HIT_APP_DAYTODAY_COST_CHIP { has_cost_on = true; }
   }
-  #assert has_prof_on && has_cost_on;
+  for ri: 0..<cast(int)cur[0].text_run_count {
+    if (runs[ri].flags & UI3D_RUN_FLAG_FADE_Y) != 0 && runs[ri].pad1 > 0 { has_odo_fade = true; }
+    if runs[ri].pad0 > 0 { has_rounded_clip = true; }
+  }
+  #assert has_prof_on && has_cost_on && has_odo_fade && has_rounded_clip && st[0].ga_cost_display_millis > 0.0;
+  st[0].ga_cost_micros = 0;
+  st[0].ga_cost_display_millis = 0.0;
 
   // 1b. GFM Markdown table inside assistant message emits Switchglass outer container, header band, dividers, and inline code pills
   tbl_md := "My instruments:\n\n| Tool | Purpose |\n|---|---|\n| `read` | Pull a file slice into Working Memory. |\n| `grep` | Search content across the tree. |";

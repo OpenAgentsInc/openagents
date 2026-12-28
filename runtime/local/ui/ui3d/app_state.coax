@@ -18,6 +18,7 @@
 #load "activity_tree.coax";
 #load "composer_chrome.coax";
 #load "app_policy.coax";
+#load "odometer.coax";
 
 // ---- Screens ----
 UI3D_APP_SCREEN_MINIMAL_CHAT :: 0;
@@ -351,7 +352,7 @@ Ui3dAppState :: struct {
   sim_time: f32;
   fenwick_total_h: f32;
   split_ratio: f32;
-  pad_f0: f32;
+  ga_cost_display_millis: f32;
   pad_f1: f32;
 
   last_airlock: InputAirlockRect;

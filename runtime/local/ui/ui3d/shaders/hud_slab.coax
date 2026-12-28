@@ -11,6 +11,7 @@
 #load "@coax/ui_core/backend/gpu.coax";
 #load "@coax/ui3d/camera.coax";
 #load "sdf.coax";
+#load "../clip_table.coax";
 
 HudSlabVaryings :: struct {
   pos: V4;
@@ -1219,24 +1220,51 @@ hud_slab_vs :: (
   };
 }
 
+// Evaluates exact 4-corner rounded CSG coverage when `clip_rect` (x0,y0,x1,y1) matches an interned ClipRect (x0,y0,w,h) (#15159 Wave B).
+hs_rounded_clip_cov :: (pt: V2, clip_rect: V4, clips: [] ClipRect, aa: f32) -> f32 #effects(reads, traps) {
+  n := clips.count;
+  if n > 16 { n = 16; }
+  for ci: 0..<n {
+    cr := clips[ci];
+    if cr.rect.z > 0.0 && cr.rect.w > 0.0 && (cr.radii.x > 0.0 || cr.radii.y > 0.0 || cr.radii.z > 0.0 || cr.radii.w > 0.0) {
+      if abs(cr.rect.x - clip_rect.x) < 0.5 && abs(cr.rect.y - clip_rect.y) < 0.5
+        && abs((cr.rect.x + cr.rect.z) - clip_rect.z) < 0.5 && abs((cr.rect.y + cr.rect.w) - clip_rect.w) < 0.5 {
+        return clip_coverage(cr, pt, aa);
+      }
+    }
+  }
+  return 1.0;
+}
+
 hud_slab_fs :: (
   vin: HudSlabVaryings,
   globals: [] ThemeGpuGlobals,
-  instances: [] Ui3dInstance
+  instances: [] Ui3dInstance,
+  clips: [] ClipRect
 ) -> V4 #effects(reads, traps) {
   if vin.uv.z < 0.0 {
     gpu_discard();
     return v4(0.0, 0.0, 0.0, 0.0);
   }
   z0: u32 = 0;
+  g := globals[z0];
   idx: u32 = cast(u32)(vin.uv.z + 0.5);
-  out := hs_eval_fragment(v2(vin.uv.x, vin.uv.y), globals[z0], instances[idx]);
+  inst := instances[idx];
+  pt := v2(vin.uv.x, vin.uv.y);
+  out := hs_eval_fragment(pt, g, inst);
   if out.w <= 0.0001 {
     gpu_discard();
     return v4(0.0, 0.0, 0.0, 0.0);
   }
-  dith := sdf_ign_dither_srgb(v2(vin.uv.x, vin.uv.y), out);
-  return v4(dith.x, dith.y, dith.z, out.w);
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  clip_cov := hs_rounded_clip_cov(pt, inst.clip_rect, clips, 0.75 / dpr);
+  if clip_cov <= 0.0001 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  scaled := v4(out.x * clip_cov, out.y * clip_cov, out.z * clip_cov, out.w * clip_cov);
+  dith := sdf_ign_dither_srgb(pt, scaled);
+  return v4(dith.x, dith.y, dith.z, scaled.w);
 }
 
 #test "hud_slab ABI sizes, hs_atan2 quadrants, vertex projection, and key kinds evaluate cleanly" {
@@ -1297,20 +1325,21 @@ hud_slab_fs :: (
   #assert v5.pos.x > v0.pos.x && v5.pos.y < v0.pos.y;
 
   // Kind 12 center pixel is opaque; outside clip is transparent
-  k12_in := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(250.0, 140.0, 0.0, 12.0) }, g[..], insts[..]);
-  k12_out := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(-20.0, -20.0, 0.0, 12.0) }, g[..], insts[..]);
+  no_clips := [1]ClipRect.[ClipRect.{ rect = v4(0.0, 0.0, 0.0, 0.0), radii = v4(0.0, 0.0, 0.0, 0.0) }];
+  k12_in := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(250.0, 140.0, 0.0, 12.0) }, g[..], insts[..], no_clips[..]);
+  k12_out := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(-20.0, -20.0, 0.0, 12.0) }, g[..], insts[..], no_clips[..]);
   #assert k12_in.w > 0.85 && k12_out.w == 0.0;
 
   // Kind 13 spinner center core is visible
-  k13_core := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(112.0, 112.0, 1.0, 13.0) }, g[..], insts[..]);
+  k13_core := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(112.0, 112.0, 1.0, 13.0) }, g[..], insts[..], no_clips[..]);
   #assert k13_core.w > 0.5;
 
   // Kind 14 trunk at x = 28.5, y = 4.0 is visible
-  k14_trunk := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(28.5, 24.0, 2.0, 14.0) }, g[..], insts[..]);
+  k14_trunk := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(28.5, 24.0, 2.0, 14.0) }, g[..], insts[..], no_clips[..]);
   #assert k14_trunk.w > 0.5;
 
   // Kind 15 Plus icon center (70, 70) is visible
-  k15_plus := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(70.0, 70.0, 3.0, 15.0) }, g[..], insts[..]);
+  k15_plus := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(70.0, 70.0, 3.0, 15.0) }, g[..], insts[..], no_clips[..]);
   #assert k15_plus.w > 0.5;
 
   // Wave A (#15159): Band-1 frosted overlay tag (extra.w = 129.0) renders full Switchglass + Wallace drop shadow
@@ -1324,10 +1353,26 @@ hud_slab_fs :: (
       extra = v4(0.0, 0.0, 0.90, 129.0)
     }
   ];
-  ov_in := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(200.0, 128.0, 0.0, 12.0) }, g[..], ov[..]);
-  ov_shadow := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(200.0, 182.0, 0.0, 12.0) }, g[..], ov[..]);
+  ov_in := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(200.0, 128.0, 0.0, 12.0) }, g[..], ov[..], no_clips[..]);
+  ov_shadow := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(200.0, 182.0, 0.0, 12.0) }, g[..], ov[..], no_clips[..]);
   #assert ov_in.w > 0.80 && ov_in.x <= ov_in.w && ov_in.y <= ov_in.w && ov_in.z <= ov_in.w;
   #assert ov_shadow.w > 0.01 && ov_shadow.w < 0.60;
+
+  // Wave B (#15159): Rounded CSG ClipRect (x, y, w, h) trims outside rounded corner while preserving interior
+  r_clips := [1]ClipRect.[ClipRect.{ rect = v4(80.0, 80.0, 240.0, 96.0), radii = v4(24.0, 24.0, 24.0, 24.0) }];
+  ov_rc := [1]Ui3dInstance.[
+    Ui3dInstance.{
+      rect = v4(80.0, 80.0, 240.0, 96.0),
+      clip_rect = v4(80.0, 80.0, 320.0, 176.0),
+      fill_color = v4(0.10, 0.20, 0.30, 0.95),
+      accent_color = g[0].accent_tint,
+      params = v4(0.0, 0.0, 0.0, 12.0),
+      extra = v4(0.0, 0.0, 0.0, 0.0)
+    }
+  ];
+  rc_corner := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(81.0, 81.0, 0.0, 12.0) }, g[..], ov_rc[..], r_clips[..]);
+  rc_center := hud_slab_fs(HudSlabVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(200.0, 128.0, 0.0, 12.0) }, g[..], ov_rc[..], r_clips[..]);
+  #assert rc_corner.w == 0.0 && rc_center.w > 0.85;
 }
 
 #forall "hs_eval_fragment is NaN-free and premultiplied RGBA stays in [0..1] across ALL kinds 0..15 and all 3 themes" kind_i: 0..<16, theme_i: 0..<3, ex_i: 0..<4, px_i: 0..<3 {

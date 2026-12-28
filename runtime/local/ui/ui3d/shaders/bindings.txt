@@ -9,3 +9,4 @@ atlas 0 2
 img_atlas 0 2
 backdrop_tex 0 2
 backdrop_smp 0 3
+clips 0 3

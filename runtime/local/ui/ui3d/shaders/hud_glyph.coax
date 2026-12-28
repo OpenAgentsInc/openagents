@@ -8,6 +8,7 @@
 #load "@coax/gpu/shader.coax";
 #load "@coax/ui_core/backend/gpu.coax";
 #load "@coax/ui3d/camera.coax";
+#load "../clip_table.coax";
 
 HudGlyphVaryings :: struct {
   pos: V4;
@@ -95,14 +96,32 @@ hud_glyph_vs :: (
   };
 }
 
+// Evaluates exact 4-corner rounded CSG coverage when `clip_rect` (x0,y0,x1,y1) matches an interned ClipRect (x0,y0,w,h) (#15159 Wave B).
+hg_rounded_clip_cov :: (pt: V2, clip_rect: V4, clips: [] ClipRect, aa: f32) -> f32 #effects(reads, traps) {
+  n := clips.count;
+  if n > 16 { n = 16; }
+  for ci: 0..<n {
+    cr := clips[ci];
+    if cr.rect.z > 0.0 && cr.rect.w > 0.0 && (cr.radii.x > 0.0 || cr.radii.y > 0.0 || cr.radii.z > 0.0 || cr.radii.w > 0.0) {
+      if abs(cr.rect.x - clip_rect.x) < 0.5 && abs(cr.rect.y - clip_rect.y) < 0.5
+        && abs((cr.rect.x + cr.rect.z) - clip_rect.z) < 0.5 && abs((cr.rect.y + cr.rect.w) - clip_rect.w) < 0.5 {
+        return clip_coverage(cr, pt, aa);
+      }
+    }
+  }
+  return 1.0;
+}
+
 hud_glyph_fs :: (
   vin: HudGlyphVaryings,
   globals: [] ThemeGpuGlobals,
   quads: [] GlyphQuadInstance,
-  atlas: [] u32
+  atlas: [] u32,
+  clips: [] ClipRect
 ) -> V4 #effects(reads, traps) {
   z0: u32 = 0;
-  if vin.uv.z < 0.0 || globals[z0].viewport_and_dpr.x <= 0.0 {
+  g := globals[z0];
+  if vin.uv.z < 0.0 || g.viewport_and_dpr.x <= 0.0 {
     gpu_discard();
     return v4(0.0, 0.0, 0.0, 0.0);
   }
@@ -117,6 +136,13 @@ hud_glyph_fs :: (
     return v4(0.0, 0.0, 0.0, 0.0);
   }
 
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  clip_cov := hg_rounded_clip_cov(v2(vin.uv.x, vin.uv.y), q.clip_rect, clips, 0.75 / dpr);
+  if clip_cov <= 0.001 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
   tx := saturate_f32((vin.uv.x - q.dst_rect.x) / max_f32(q.dst_rect.z, 0.001));
   ty := saturate_f32((vin.uv.y - q.dst_rect.y) / max_f32(q.dst_rect.w, 0.001));
   u := lerp_f32(q.uv_rect.x, q.uv_rect.z, tx);
@@ -126,7 +152,7 @@ hud_glyph_fs :: (
 
   // Support both RGBA8 alpha-mask / color-emoji tiles (coverage in .w) and R8-in-RGBA8 masks (coverage in .x when .w == 0)
   cov := saturate_f32(ifx texel.w > 0.0001 then texel.w else texel.x);
-  alpha := saturate_f32(cov * saturate_f32(q.color.w));
+  alpha := saturate_f32(cov * saturate_f32(q.color.w) * clip_cov);
   if alpha <= 0.001 {
     gpu_discard();
     return v4(0.0, 0.0, 0.0, 0.0);
@@ -175,15 +201,16 @@ hud_glyph_fs :: (
   for ti: 0..<4096 {
     tex_rgba[ti] = 4294967295;
   }
-  inside := hud_glyph_fs(v5, g[..], qs[..], tex_rgba[..]);
+  no_clips := [1]ClipRect.[ClipRect.{ rect = v4(0.0, 0.0, 0.0, 0.0), radii = v4(0.0, 0.0, 0.0, 0.0) }];
+  inside := hud_glyph_fs(v5, g[..], qs[..], tex_rgba[..], no_clips[..]);
   clipped := hud_glyph_fs(HudGlyphVaryings.{
     pos = v4(0.0, 0.0, 0.0, 1.0),
     uv = v4(10.0, 10.0, 0.0, 0.0)
-  }, g[..], qs[..], tex_rgba[..]);
+  }, g[..], qs[..], tex_rgba[..], no_clips[..]);
   degen := hud_glyph_fs(HudGlyphVaryings.{
     pos = v4(0.0, 0.0, 0.0, 1.0),
     uv = v4(10.0, 10.0, 1.0, 0.0)
-  }, g[..], qs[..], tex_rgba[..]);
+  }, g[..], qs[..], tex_rgba[..], no_clips[..]);
   #assert inside.w > 0.9 && clipped.w == 0.0 && degen.w == 0.0;
 
   // R8-in-RGBA8 glyph mask (coverage in low byte, alpha byte 0)
@@ -191,8 +218,16 @@ hud_glyph_fs :: (
   for ti: 0..<4096 {
     tex_r8[ti] = 200;
   }
-  r8_out := hud_glyph_fs(v5, g[..], qs[..], tex_r8[..]);
+  r8_out := hud_glyph_fs(v5, g[..], qs[..], tex_r8[..], no_clips[..]);
   #assert r8_out.w > 0.7 && r8_out.w < 0.85;
+
+  // Rounded CSG ClipRect (x, y, w, h) trims glyph pixels outside the rounded corner (#15159 Wave B)
+  r_clips := [1]ClipRect.[ClipRect.{ rect = v4(20.0, 60.0, 180.0, 80.0), radii = v4(20.0, 20.0, 20.0, 20.0) }];
+  corner_g := hud_glyph_fs(HudGlyphVaryings.{
+    pos = v4(0.0, 0.0, 0.0, 1.0),
+    uv = v4(21.0, 61.0, 0.0, 0.0)
+  }, g[..], qs[..], tex_rgba[..], r_clips[..]);
+  #assert corner_g.w == 0.0;
 }
 
 #forall "hud_glyph_fs is NaN-free and premultiplied RGBA stays in [0, 1]" ui: 0..<4, vi: 0..<4, ai: 0..<3, clip_i: 0..<2 {
@@ -208,11 +243,12 @@ hud_glyph_fs :: (
   for ti: 0..<4096 {
     tex_buf[ti] = 4294967295;
   }
+  no_clips := [1]ClipRect.[ClipRect.{ rect = v4(0.0, 0.0, 0.0, 0.0), radii = v4(0.0, 0.0, 0.0, 0.0) }];
   vin := HudGlyphVaryings.{
     pos = v4(0.0, 0.0, 0.0, 1.0),
     uv = v4(10.0 + cast(f32)ui * 5.0, 10.0 + cast(f32)vi * 5.0, 0.0, 0.0)
   };
-  c := hud_glyph_fs(vin, g[..], qs[..], tex_buf[..]);
+  c := hud_glyph_fs(vin, g[..], qs[..], tex_buf[..], no_clips[..]);
   #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
   #assert c.w >= 0.0 && c.w <= 1.0;
   #assert c.x >= 0.0 && c.x <= c.w && c.y >= 0.0 && c.y <= c.w && c.z >= 0.0 && c.z <= c.w;
