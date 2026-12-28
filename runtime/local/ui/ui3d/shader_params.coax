@@ -1,0 +1,432 @@
+// Workstream 9 (#15157): Single-source `#authority` Shader-Struct Parameter Schema &
+// Deterministic Little-Endian WGSL/Metal Uniform Packer (modeled on Blood `pkg/shader/{schema,controls}.blood`).
+//
+// Hard Rules:
+//   - Zero `bool` fields inside `@repr(C)` structs (E0707).
+//   - Zero heap allocations on packing and validation hot paths (`#budget(heap_allocs = 0)`).
+//   - Finite/range clamping with NaN/Inf -> default fallback and atomic overflow refusal.
+
+#load "@coax/gpu/shader.coax";
+#authority;
+
+// ---- ShaderParamKind ----
+PARAM_FLOAT      :: 0;
+PARAM_INT        :: 1;
+PARAM_BOOL_U32   :: 2;
+PARAM_COLOR_RGBA :: 3;
+PARAM_VEC2       :: 4;
+
+// ---- ShaderParamDesc Flags ----
+SHADER_PARAM_FLAG_NONE      :: 0;
+SHADER_PARAM_FLAG_SNAP_STEP :: 1;
+
+// Exact IEEE-754 f32 range representable as s32 without overflow on cast(s32)
+SHADER_PARAM_INT_MIN_F32 :: -2147483520.0;
+SHADER_PARAM_INT_MAX_F32 ::  2147483520.0;
+
+// 28 B exact `@repr(C)` parameter descriptor (7 x 4 B, zero padding holes, zero `bool`).
+ShaderParamDesc :: struct {
+  kind: u32;
+  offset_bytes: u32;
+  min_val: f32;
+  max_val: f32;
+  step_val: f32;
+  default_val: f32;
+  flags: u32;
+}
+
+// True iff `x` is a finite IEEE-754 `f32` (not NaN, not +/-Infinity).
+// For finite x, `x - x == 0.0`; for NaN or +/-Inf, `x - x` is NaN (`!= 0.0`).
+shader_param_is_finite :: (x: f32) -> bool #pure {
+  return (x - x) == 0.0;
+}
+
+// WGSL/Metal uniform byte size for a parameter kind (`0` if invalid).
+shader_param_byte_size :: (kind: u32) -> u32 #pure {
+  if kind == PARAM_FLOAT || kind == PARAM_INT || kind == PARAM_BOOL_U32 {
+    return 4;
+  }
+  if kind == PARAM_VEC2 {
+    return 8;
+  }
+  if kind == PARAM_COLOR_RGBA {
+    return 16;
+  }
+  return 0;
+}
+
+// WGSL/Metal uniform alignment in bytes for a parameter kind (`0` if invalid).
+shader_param_align_bytes :: (kind: u32) -> u32 #pure {
+  if kind == PARAM_FLOAT || kind == PARAM_INT || kind == PARAM_BOOL_U32 {
+    return 4;
+  }
+  if kind == PARAM_VEC2 {
+    return 8;
+  }
+  if kind == PARAM_COLOR_RGBA {
+    return 16;
+  }
+  return 0;
+}
+
+// Number of scalar `f32` input lanes consumed from `values` for `kind` (`0` if invalid).
+shader_param_lane_count :: (kind: u32) -> u32 #pure {
+  if kind == PARAM_FLOAT || kind == PARAM_INT || kind == PARAM_BOOL_U32 {
+    return 1;
+  }
+  if kind == PARAM_VEC2 {
+    return 2;
+  }
+  if kind == PARAM_COLOR_RGBA {
+    return 4;
+  }
+  return 0;
+}
+
+// Validates a single parameter descriptor against `dst_len` with overflow-safe bounds
+// and strict WGSL/Metal alignment checks.
+shader_param_validate_desc :: (d: ShaderParamDesc, dst_len: u32) -> bool #effects(traps) #budget(heap_allocs = 0) {
+  sz := shader_param_byte_size(d.kind);
+  if sz == 0 {
+    return false;
+  }
+  al := shader_param_align_bytes(d.kind);
+  if (d.offset_bytes & (al - 1)) != 0 {
+    return false;
+  }
+  if d.offset_bytes > dst_len || sz > dst_len - d.offset_bytes { // mutant: equivalent // sz >= 4 so offset_bytes == dst_len also fails sz > 0
+    return false;
+  }
+  if !shader_param_is_finite(d.min_val) || !shader_param_is_finite(d.max_val) {
+    return false;
+  }
+  if !shader_param_is_finite(d.default_val) || !shader_param_is_finite(d.step_val) {
+    return false;
+  }
+  if d.min_val > d.max_val || d.step_val < 0.0 {
+    return false;
+  }
+  return true;
+}
+
+// Sanitizes a scalar input: replaces NaN/+Inf/-Inf with clamped `default_val`,
+// clamps to `[min_val, max_val]`, optionally quantizes to `step_val`, and flushes `-0.0` to `+0.0`.
+shader_param_sanitize_f32 :: (raw: f32, d: ShaderParamDesc) -> f32 #pure {
+  def_v := clamp_f32(d.default_val, d.min_val, d.max_val);
+  v := ifx shader_param_is_finite(raw) then raw else def_v;
+  v = clamp_f32(v, d.min_val, d.max_val);
+  if (d.flags & SHADER_PARAM_FLAG_SNAP_STEP) != 0 && d.step_val > 0.0 {
+    steps := floor((v - d.min_val) / d.step_val + 0.5);
+    v = clamp_f32(d.min_val + steps * d.step_val, d.min_val, d.max_val);
+  }
+  if v == 0.0 {
+    return 0.0;
+  }
+  return v;
+}
+
+// Branchless two's-complement conversion from s32 to u32 without checked-cast traps.
+shader_s32_to_u32_bits :: (iv: s32) -> u32 #effects(traps) #budget(heap_allocs = 0) {
+  shifted := cast(u32)(cast(s64)iv + 2147483648);
+  return shifted ^ 0x80000000;
+}
+
+// Writes a 32-bit unsigned word into `dst_bytes` at `off` in little-endian byte order.
+shader_write_u32_le :: (dst_bytes: [] u8, off: int, word: u32) #effects(writes, traps) #budget(heap_allocs = 0) {
+  dst_bytes[off]     = cast(u8)(word & 0xFF);
+  dst_bytes[off + 1] = cast(u8)((word >> 8) & 0xFF);
+  dst_bytes[off + 2] = cast(u8)((word >> 16) & 0xFF);
+  dst_bytes[off + 3] = cast(u8)((word >> 24) & 0xFF);
+}
+
+// Deterministic zero-allocation little-endian WGSL/Metal uniform packer.
+// Pre-validates all descriptors, alignments, value lane counts, and destination bounds atomically;
+// returns `0` (without mutating `dst_bytes`) on any invalid descriptor or buffer overflow,
+// or the high-water `bytes_written` on success.
+shader_pack_params_le :: (
+  descs: [] const ShaderParamDesc,
+  values: [] const f32,
+  dst_bytes: [] u8
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  dst_len := cast(u32)dst_bytes.count;
+  val_count := cast(u32)values.count;
+
+  // Phase 1: Atomic validation pass (zero writes on error)
+  need_lanes: u32 = 0;
+  max_end: u32 = 0;
+  for i: 0..<descs.count {
+    d := descs[i];
+    if !shader_param_validate_desc(d, dst_len) {
+      return 0;
+    }
+    lanes := shader_param_lane_count(d.kind);
+    if lanes > val_count - need_lanes {
+      return 0;
+    }
+    need_lanes = need_lanes + lanes;
+    end_b := d.offset_bytes + shader_param_byte_size(d.kind);
+    if end_b > max_end { // mutant: equivalent // equal end_b assigns identical max_end
+      max_end = end_b;
+    }
+  }
+
+  // Phase 2: Deterministic little-endian packing pass
+  vi: int = 0;
+  for i: 0..<descs.count {
+    d := descs[i];
+    off := cast(int)d.offset_bytes;
+
+    if d.kind == PARAM_FLOAT {
+      val := shader_param_sanitize_f32(values[vi], d);
+      shader_write_u32_le(dst_bytes, off, f32_bits(val));
+      vi = vi + 1;
+    } else if d.kind == PARAM_INT {
+      val := shader_param_sanitize_f32(values[vi], d);
+      rounded := clamp_f32(floor(val + 0.5), SHADER_PARAM_INT_MIN_F32, SHADER_PARAM_INT_MAX_F32);
+      iv := cast(s32)rounded;
+      shader_write_u32_le(dst_bytes, off, shader_s32_to_u32_bits(iv));
+      vi = vi + 1;
+    } else if d.kind == PARAM_BOOL_U32 {
+      def_b: u32 = ifx d.default_val >= 0.5 then 1 else 0;
+      raw := values[vi];
+      b: u32 = ifx shader_param_is_finite(raw) then (ifx raw >= 0.5 then 1 else 0) else def_b;
+      shader_write_u32_le(dst_bytes, off, b);
+      vi = vi + 1;
+    } else if d.kind == PARAM_VEC2 {
+      vx := shader_param_sanitize_f32(values[vi], d);
+      vy := shader_param_sanitize_f32(values[vi + 1], d);
+      shader_write_u32_le(dst_bytes, off, f32_bits(vx));
+      shader_write_u32_le(dst_bytes, off + 4, f32_bits(vy));
+      vi = vi + 2;
+    } else {
+      // PARAM_COLOR_RGBA (validated in Phase 1)
+      c0 := shader_param_sanitize_f32(values[vi], d);
+      c1 := shader_param_sanitize_f32(values[vi + 1], d);
+      c2 := shader_param_sanitize_f32(values[vi + 2], d);
+      c3 := shader_param_sanitize_f32(values[vi + 3], d);
+      shader_write_u32_le(dst_bytes, off, f32_bits(c0));
+      shader_write_u32_le(dst_bytes, off + 4, f32_bits(c1));
+      shader_write_u32_le(dst_bytes, off + 8, f32_bits(c2));
+      shader_write_u32_le(dst_bytes, off + 12, f32_bits(c3));
+      vi = vi + 4;
+    }
+  }
+
+  return max_end;
+}
+
+// Helper for reading back a packed LE u32 in tests
+shader_read_u32_le :: (src: [] const u8, off: int) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  b0 := cast(u32)src[off];
+  b1 := cast(u32)src[off + 1] << 8;
+  b2 := cast(u32)src[off + 2] << 16;
+  b3 := cast(u32)src[off + 3] << 24;
+  return b0 | b1 | b2 | b3;
+}
+
+#test "ShaderParamDesc ABI size, kind metadata, and finite checks" #budget(heap_allocs = 0) {
+  #assert size_of(ShaderParamDesc) == 28;
+
+  // Kind byte sizes, alignments, and lane counts (including invalid kind)
+  #assert shader_param_byte_size(PARAM_FLOAT) == 4 && shader_param_align_bytes(PARAM_FLOAT) == 4 && shader_param_lane_count(PARAM_FLOAT) == 1;
+  #assert shader_param_byte_size(PARAM_INT) == 4 && shader_param_align_bytes(PARAM_INT) == 4 && shader_param_lane_count(PARAM_INT) == 1;
+  #assert shader_param_byte_size(PARAM_BOOL_U32) == 4 && shader_param_align_bytes(PARAM_BOOL_U32) == 4 && shader_param_lane_count(PARAM_BOOL_U32) == 1;
+  #assert shader_param_byte_size(PARAM_VEC2) == 8 && shader_param_align_bytes(PARAM_VEC2) == 8 && shader_param_lane_count(PARAM_VEC2) == 2;
+  #assert shader_param_byte_size(PARAM_COLOR_RGBA) == 16 && shader_param_align_bytes(PARAM_COLOR_RGBA) == 16 && shader_param_lane_count(PARAM_COLOR_RGBA) == 4;
+  #assert shader_param_byte_size(5) == 0 && shader_param_align_bytes(5) == 0 && shader_param_lane_count(5) == 0;
+
+  nan_f := f32_from_bits(0x7FC00000);
+  inf_f := f32_from_bits(0x7F800000);
+  ninf_f := f32_from_bits(0xFF800000);
+  #assert !shader_param_is_finite(nan_f);
+  #assert !shader_param_is_finite(inf_f);
+  #assert !shader_param_is_finite(ninf_f);
+  #assert shader_param_is_finite(0.0);
+  #assert shader_param_is_finite(-1.5);
+  #assert shader_param_is_finite(3.4e38);
+}
+
+#test "shader_pack_params_le packs all five kinds with clamping, step snap, and NaN/Inf fallback" #budget(heap_allocs = 0) {
+  nan_f := f32_from_bits(0x7FC00000);
+  inf_f := f32_from_bits(0x7F800000);
+  ninf_f := f32_from_bits(0xFF800000);
+  neg_zero := f32_from_bits(0x80000000);
+
+  // Layout (52 bytes total; trailing FLOAT after COLOR_RGBA proves vi += 4 advances accurately):
+  //   0..3:   PARAM_FLOAT      [1.0, 3.0], step 0.5,  default 2.0, SNAP_STEP
+  //   4..7:   PARAM_INT        [-10, 10],  step 1.0,  default 3.0
+  //   8..11:  PARAM_BOOL_U32   [0, 1],     step 1.0,  default 1.0
+  //   16..23: PARAM_VEC2       [-2, 2],    step 0.0,  default 0.25
+  //   32..47: PARAM_COLOR_RGBA [0, 1],     step 0.0,  default 0.5
+  //   48..51: PARAM_FLOAT      [0, 2],     step 0.5,  default 1.0, NONE (must NOT snap when flag=0)
+  descs := [6]ShaderParamDesc.[
+    ShaderParamDesc.{ kind = PARAM_FLOAT,      offset_bytes = 0,  min_val = 1.0,   max_val = 3.0,  step_val = 0.5,  default_val = 2.0,  flags = SHADER_PARAM_FLAG_SNAP_STEP },
+    ShaderParamDesc.{ kind = PARAM_INT,        offset_bytes = 4,  min_val = -10.0, max_val = 10.0, step_val = 1.0,  default_val = 3.0,  flags = SHADER_PARAM_FLAG_NONE },
+    ShaderParamDesc.{ kind = PARAM_BOOL_U32,   offset_bytes = 8,  min_val = 0.0,   max_val = 1.0,  step_val = 1.0,  default_val = 1.0,  flags = SHADER_PARAM_FLAG_NONE },
+    ShaderParamDesc.{ kind = PARAM_VEC2,       offset_bytes = 16, min_val = -2.0,  max_val = 2.0,  step_val = 0.0,  default_val = 0.25, flags = SHADER_PARAM_FLAG_NONE },
+    ShaderParamDesc.{ kind = PARAM_COLOR_RGBA, offset_bytes = 32, min_val = 0.0,   max_val = 1.0,  step_val = 0.0,  default_val = 0.5,  flags = SHADER_PARAM_FLAG_NONE },
+    ShaderParamDesc.{ kind = PARAM_FLOAT,      offset_bytes = 48, min_val = 0.0,   max_val = 2.0,  step_val = 0.5,  default_val = 1.0,  flags = SHADER_PARAM_FLAG_NONE }
+  ];
+
+  // Normal + clamping + non-zero-min snapping + negative int + exact LE byte checks
+  vals: [10]f32;
+  vals[0] = 1.63;     // snaps relative to min_val=1.0 -> 1.5 (0x3FC00000 LE: 00 00 C0 3F)
+  vals[1] = -3.7;     // rounds to -4 (0xFFFFFFFC LE: FC FF FF FF)
+  vals[2] = 0.5;      // exact bool boundary >= 0.5 -> 1
+  vals[3] = -5.0;     // clamps to -2.0
+  vals[4] = neg_zero; // flushes -0.0 -> +0.0 (0x00000000)
+  vals[5] = 0.25;     // R
+  vals[6] = 1.5;      // G clamps to 1.0
+  vals[7] = 0.625;    // B (distinct from preceding lanes)
+  vals[8] = 0.75;     // A
+  vals[9] = 0.375;    // un-snapped float despite step_val=0.5 because flags=0
+  out: [52]u8;
+  n := shader_pack_params_le(descs[..], vals[..], out[..]);
+  #assert n == 52;
+
+  // Verify exact little-endian bytes for 1.5 (0x3FC00000 -> 00 00 C0 3F)
+  #assert out[0] == 0x00 && out[1] == 0x00 && out[2] == 0xC0 && out[3] == 0x3F;
+  #assert shader_read_u32_le(out[..], 0) == f32_bits(1.5);
+
+  // Verify negative s32 (-4 = 0xFFFFFFFC -> FC FF FF FF)
+  #assert out[4] == 0xFC && out[5] == 0xFF && out[6] == 0xFF && out[7] == 0xFF;
+  #assert shader_read_u32_le(out[..], 4) == 0xFFFFFFFC;
+
+  // Verify bool u32 == 1
+  #assert shader_read_u32_le(out[..], 8) == 1;
+
+  // Verify VEC2 (-2.0, +0.0 with exact 0x00000000 bits, not 0x80000000)
+  #assert shader_read_u32_le(out[..], 16) == f32_bits(-2.0);
+  #assert shader_read_u32_le(out[..], 20) == 0;
+
+  // Verify COLOR_RGBA (0.25, 1.0, 0.625, 0.75) and trailing un-snapped FLOAT (0.375)
+  #assert shader_read_u32_le(out[..], 32) == f32_bits(0.25);
+  #assert shader_read_u32_le(out[..], 36) == f32_bits(1.0);
+  #assert shader_read_u32_le(out[..], 40) == f32_bits(0.625);
+  #assert shader_read_u32_le(out[..], 44) == f32_bits(0.75);
+  #assert shader_read_u32_le(out[..], 48) == f32_bits(0.375);
+
+  // NaN / +/-Inf fallback + bool false branch + out-of-order max_end tracking
+  vals_nan: [10]f32;
+  vals_nan[0] = nan_f;   // -> default 2.0
+  vals_nan[1] = inf_f;   // -> default 3
+  vals_nan[2] = nan_f;   // -> default_val 1.0 >= 0.5 -> 1
+  vals_nan[3] = ninf_f;  // -> default 0.25
+  vals_nan[4] = nan_f;   // -> default 0.25
+  vals_nan[5] = nan_f;   // -> default 0.5
+  vals_nan[6] = inf_f;   // -> default 0.5
+  vals_nan[7] = ninf_f;  // -> default 0.5
+  vals_nan[8] = 0.125;   // -> 0.125
+  vals_nan[9] = nan_f;   // -> default 1.0
+  n2 := shader_pack_params_le(descs[..], vals_nan[..], out[..]);
+  #assert n2 == 52;
+  #assert shader_read_u32_le(out[..], 0) == f32_bits(2.0);
+  #assert shader_read_u32_le(out[..], 4) == 3;
+  #assert shader_read_u32_le(out[..], 8) == 1;
+  #assert shader_read_u32_le(out[..], 16) == f32_bits(0.25);
+  #assert shader_read_u32_le(out[..], 20) == f32_bits(0.25);
+  #assert shader_read_u32_le(out[..], 32) == f32_bits(0.5);
+  #assert shader_read_u32_le(out[..], 36) == f32_bits(0.5);
+  #assert shader_read_u32_le(out[..], 40) == f32_bits(0.5);
+  #assert shader_read_u32_le(out[..], 44) == f32_bits(0.125);
+  #assert shader_read_u32_le(out[..], 48) == f32_bits(1.0);
+
+  // Single-element pack + distinct non-zero bytes in every LE byte lane (0x01020304 = 16909060)
+  // Note: 0x00010305 = 66309 is exactly representable in f32 (<= 2^24) and has odd bits in every byte!
+  single_d := [1]ShaderParamDesc.[
+    ShaderParamDesc.{ kind = PARAM_INT, offset_bytes = 0, min_val = 0.0, max_val = 100000.0, step_val = 1.0, default_val = 0.0, flags = 0 }
+  ];
+  single_v: [1]f32;
+  single_v[0] = 66309.0; // 0x00010305 -> LE bytes: 05 03 01 00
+  single_out: [4]u8;
+  #assert shader_pack_params_le(single_d[..], single_v[..], single_out[..]) == 4;
+  #assert single_out[0] == 0x05 && single_out[1] == 0x03 && single_out[2] == 0x01 && single_out[3] == 0x00;
+
+  // Bool false cases: raw < 0.5 and NaN with default_val < 0.5; also non-snapped float & out-of-order offsets
+  descs_b := [3]ShaderParamDesc.[
+    ShaderParamDesc.{ kind = PARAM_BOOL_U32, offset_bytes = 8, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = SHADER_PARAM_FLAG_NONE },
+    ShaderParamDesc.{ kind = PARAM_BOOL_U32, offset_bytes = 4, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.4, flags = SHADER_PARAM_FLAG_NONE },
+    ShaderParamDesc.{ kind = PARAM_FLOAT,    offset_bytes = 0, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 2.0, flags = SHADER_PARAM_FLAG_SNAP_STEP }
+  ];
+  vals_b: [3]f32;
+  vals_b[0] = 0.49;
+  vals_b[1] = nan_f;
+  vals_b[2] = nan_f;
+  out_b: [12]u8;
+  nb := shader_pack_params_le(descs_b[..], vals_b[..], out_b[..]);
+  #assert nb == 12;
+  #assert shader_read_u32_le(out_b[..], 8) == 0;
+  #assert shader_read_u32_le(out_b[..], 4) == 0;
+  // default_val 2.0 clamped to max_val 1.0; step_val == 0.0 skips snap cleanly
+  #assert shader_read_u32_le(out_b[..], 0) == f32_bits(1.0);
+
+  // Exact positive integer rounding (1.6 -> 2, 0.4 -> 0) and exact bool default_val == 0.5 -> 1
+  descs_c := [2]ShaderParamDesc.[
+    ShaderParamDesc.{ kind = PARAM_INT,      offset_bytes = 0, min_val = 0.0, max_val = 10.0, step_val = 1.0, default_val = 0.0, flags = SHADER_PARAM_FLAG_NONE },
+    ShaderParamDesc.{ kind = PARAM_BOOL_U32, offset_bytes = 4, min_val = 0.0, max_val = 1.0,  step_val = 0.0, default_val = 0.5, flags = SHADER_PARAM_FLAG_NONE }
+  ];
+  vals_c: [2]f32;
+  vals_c[0] = 1.6;
+  vals_c[1] = nan_f;
+  out_c: [8]u8;
+  #assert shader_pack_params_le(descs_c[..], vals_c[..], out_c[..]) == 8;
+  #assert shader_read_u32_le(out_c[..], 0) == 2;
+  #assert shader_read_u32_le(out_c[..], 4) == 1;
+}
+
+#test "shader_pack_params_le refuses misaligned offsets, invalid descriptors, short values, and buffer overflow atomically" #budget(heap_allocs = 0) {
+  nan_f := f32_from_bits(0x7FC00000);
+  ok_d := ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.5, flags = 0 };
+
+  // Empty descs -> 0
+  empty_d: [1]ShaderParamDesc;
+  empty_v: [1]f32;
+  buf: [32]u8;
+  buf[0] = 0xAA;
+  #assert shader_pack_params_le(empty_d[0..<0], empty_v[..], buf[..]) == 0;
+  #assert buf[0] == 0xAA;
+
+  // Alignment checks: FLOAT % 4 != 0 (both odd 1 and 2), VEC2 % 8 != 0, COLOR_RGBA % 16 != 0
+  bad_f_odd   := ShaderParamDesc.{ kind = PARAM_FLOAT,      offset_bytes = 1, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 };
+  bad_f_align := ShaderParamDesc.{ kind = PARAM_FLOAT,      offset_bytes = 2, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 };
+  bad_v_align := ShaderParamDesc.{ kind = PARAM_VEC2,       offset_bytes = 4, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 };
+  bad_c_align := ShaderParamDesc.{ kind = PARAM_COLOR_RGBA, offset_bytes = 8, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 };
+  #assert !shader_param_validate_desc(bad_f_odd, 32);
+  #assert !shader_param_validate_desc(bad_f_align, 32);
+  #assert !shader_param_validate_desc(bad_v_align, 32);
+  #assert !shader_param_validate_desc(bad_c_align, 32);
+
+  // Unknown kind, inverted min > max, negative step, non-finite min/max/default/step
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = 9, offset_bytes = 0, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0, min_val = 2.0, max_val = 1.0, step_val = 0.0, default_val = 1.5, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0, min_val = 0.0, max_val = 1.0, step_val = -0.1, default_val = 0.5, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0, min_val = nan_f, max_val = 1.0, step_val = 0.0, default_val = 0.5, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0, min_val = 0.0, max_val = nan_f, step_val = 0.0, default_val = 0.5, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = nan_f, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0, min_val = 0.0, max_val = 1.0, step_val = nan_f, default_val = 0.5, flags = 0 }, 32);
+  // Exact equal bounds min == max is valid
+  #assert shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0, min_val = 1.0, max_val = 1.0, step_val = 0.0, default_val = 1.0, flags = 0 }, 4);
+
+  // Buffer overflow refusal (exact boundary: offset 28 + 4 == 32 ok; offset 32 or 28 + 8 fails; u32 wraparound fails)
+  #assert shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 28, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 32, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 36, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 }, 32);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_VEC2,  offset_bytes = 24, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 }, 31);
+  #assert !shader_param_validate_desc(ShaderParamDesc.{ kind = PARAM_FLOAT, offset_bytes = 0xFFFFFFFC, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 }, 32);
+
+  // Atomic refusal: valid desc 0 + overflowing desc 1 must NOT mutate buf[0..4]
+  pair := [2]ShaderParamDesc.[
+    ok_d,
+    ShaderParamDesc.{ kind = PARAM_COLOR_RGBA, offset_bytes = 16, min_val = 0.0, max_val = 1.0, step_val = 0.0, default_val = 0.0, flags = 0 }
+  ];
+  vals5 := [5]f32.[0.75, 1.0, 1.0, 1.0, 1.0];
+  small_buf: [28]u8;
+  small_buf[0] = 0x5A;
+  #assert shader_pack_params_le(pair[..], vals5[..], small_buf[..]) == 0;
+  #assert small_buf[0] == 0x5A;
+
+  // Short values slice refusal (needs 5 lanes, given 4) must NOT mutate buf
+  buf[0] = 0xC3;
+  #assert shader_pack_params_le(pair[..], vals5[0..<4], buf[..]) == 0;
+  #assert buf[0] == 0xC3;
+}

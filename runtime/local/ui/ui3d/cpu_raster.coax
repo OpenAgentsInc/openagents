@@ -1,0 +1,514 @@
+// Workstream 9 (#15157): Pure-Coax Bounded-Loop Deterministic CPU Reference Rasterizer
+// (modeled on Blood `pkg/shader/interp.blood` with mandatory `CPU_RASTER_MAX_ITERS :: 256`).
+//
+// Renders canonical Coalesce GPU scenes (`SCENE_PRESENCE_ORB`, `SCENE_VOICE_WAVEFORM`,
+// `SCENE_ROUNDED_SLAB`) into a caller-provided RGBA8 pixel slice with zero heap allocations
+// (`#budget(heap_allocs = 0)`), exact per-pixel iteration cap, and FNV-1a 64-bit pixel digest.
+
+#load "@coax/gpu/shader.coax";
+#authority;
+
+// Mandatory per-pixel loop guard (modeled on Blood `pkg/shader/interp.blood`)
+CPU_RASTER_MAX_ITERS :: 256;
+
+// Canonical Coalesce GPU reference scenes
+SCENE_PRESENCE_ORB   :: 0;
+SCENE_VOICE_WAVEFORM :: 1;
+SCENE_ROUNDED_SLAB   :: 2;
+
+// Theme discriminants (`0=darklit`, `1=arcade`, `2=psionic`)
+CPU_THEME_DARKLIT :: 0;
+CPU_THEME_ARCADE  :: 1;
+CPU_THEME_PSIONIC :: 2;
+
+// Standard 64-bit FNV-1a constants (IETF draft-eastlake-fnv)
+CPU_RASTER_FNV1A_OFFSET :: cast(u64)0xcbf29ce484222325;
+CPU_RASTER_FNV1A_PRIME  :: cast(u64)0x00000100000001b3;
+
+// 32 B exact `@repr(C)` raster configuration (zero `bool` fields)
+CpuRasterConfig :: struct {
+  scene_id: u32;
+  width: u32;
+  height: u32;
+  max_iters: u32;
+  time_s: f32;
+  energy: f32;
+  reduced_motion: u32;
+  theme_code: u32;
+}
+
+// 24 B exact `@repr(C)` deterministic raster receipt (zero `bool` fields)
+CpuRasterReceipt :: struct {
+  width: u32;
+  height: u32;
+  pixels_written: u32;
+  iters_capped: u32;
+  fnv1a_hash: u64;
+}
+
+// Internal per-pixel result carrying premultiplied RGBA + cap flag (`0` or `1`)
+CpuPixelEval :: struct {
+  rgba: V4;
+  capped: u32;
+}
+
+// Internal bounded harmonic result carrying accumulated displacement + cap flag (`0` or `1`)
+CpuHarmonicEval :: struct {
+  val: f32;
+  capped: u32;
+}
+
+cpu_raster_is_finite :: (x: f32) -> bool #pure {
+  return (x - x) == 0.0;
+}
+
+cpu_raster_safe_f32 :: (x: f32, fallback: f32) -> f32 #pure {
+  return ifx cpu_raster_is_finite(x) then x else fallback;
+}
+
+cpu_raster_theme_accent :: (theme_code: u32) -> V3 #pure {
+  if theme_code == CPU_THEME_ARCADE {
+    return v3(0.18, 0.86, 0.94);
+  }
+  if theme_code == CPU_THEME_PSIONIC {
+    return v3(0.42, 0.76, 0.85);
+  }
+  return v3(0.88, 0.90, 0.94);
+}
+
+cpu_raster_theme_ground :: (theme_code: u32) -> V3 #pure {
+  if theme_code == CPU_THEME_ARCADE {
+    return v3(0.05, 0.08, 0.14);
+  }
+  if theme_code == CPU_THEME_PSIONIC {
+    return v3(0.06, 0.08, 0.10);
+  }
+  return v3(0.07, 0.07, 0.08);
+}
+
+cpu_raster_quantize_u8 :: (c: f32) -> u8 #effects(traps) #budget(heap_allocs = 0) {
+  s := saturate_f32(cpu_raster_safe_f32(c, 0.0));
+  return cast(u8)clamp_f32(floor(s * 255.0 + 0.5), 0.0, 255.0);
+}
+
+// Bounded harmonic accumulator enforcing mandatory `CPU_RASTER_MAX_ITERS :: 256` per-pixel guard.
+cpu_raster_harmonic_sum :: (
+  x: f32,
+  y: f32,
+  time_s: f32,
+  amp: f32,
+  req_iters: u32
+) -> CpuHarmonicEval #effects(traps) #budget(heap_allocs = 0) {
+  limit: u32 = ifx req_iters == 0 then 1 else req_iters;
+  acc: f32 = 0.0;
+  capped: u32 = 0;
+  k: u32 = 0;
+  while k < limit {
+    if k >= CPU_RASTER_MAX_ITERS {
+      capped = 1;
+      break;
+    }
+    kf := cast(f32)(k + 1);
+    acc = acc + (amp / kf) * sin(x * 3.0 * kf + time_s * 1.4) * cos(y * 3.0 * kf - time_s * 1.1);
+    k = k + 1;
+  }
+  return CpuHarmonicEval.{ val = acc, capped = capped };
+}
+
+cpu_raster_eval_orb :: (
+  nx: f32,
+  ny: f32,
+  time_s: f32,
+  energy: f32,
+  reduced_motion: u32,
+  theme_code: u32,
+  req_iters: u32
+) -> CpuPixelEval #effects(traps) #budget(heap_allocs = 0) {
+  accent := cpu_raster_theme_accent(theme_code);
+  ground := cpu_raster_theme_ground(theme_code);
+  dist := v2_len(v2(nx, ny));
+
+  if reduced_motion != 0 {
+    ring_sdf := abs(dist - 0.68) - 0.055;
+    ring_cov := 1.0 - smoothstep_f32(-0.04, 0.04, ring_sdf);
+    alpha := saturate_f32(ring_cov * (0.55 + 0.45 * energy));
+    rgb := v3_scale(accent, alpha);
+    return CpuPixelEval.{ rgba = v4(rgb.x, rgb.y, rgb.z, alpha), capped = 0 };
+  }
+
+  hs := cpu_raster_harmonic_sum(nx, ny, time_s, 0.025 + 0.055 * energy, req_iters);
+  radius := clamp_f32(0.72 + hs.val, 0.45, 0.92);
+  sdf := dist - radius;
+  cov := 1.0 - smoothstep_f32(-0.04, 0.04, sdf);
+  norm_r := clamp_f32(dist / radius, 0.0, 1.0);
+  nz := sqrt(max_f32(0.0, 1.0 - norm_r * norm_r));
+  rim := (1.0 - nz) * (1.0 - nz);
+  lit := v3_lerp(ground, accent, saturate_f32(0.22 + 0.72 * rim + 0.20 * energy));
+  rgb := v3_scale(lit, cov);
+  return CpuPixelEval.{ rgba = v4(rgb.x, rgb.y, rgb.z, cov), capped = hs.capped };
+}
+
+cpu_raster_eval_waveform :: (
+  u: f32,
+  v: f32,
+  time_s: f32,
+  energy: f32,
+  reduced_motion: u32,
+  theme_code: u32,
+  req_iters: u32
+) -> CpuPixelEval #effects(traps) #budget(heap_allocs = 0) {
+  accent := cpu_raster_theme_accent(theme_code);
+  ground := cpu_raster_theme_ground(theme_code);
+  bars_f: f32 = 8.0;
+  cell_u := u * bars_f;
+  bar_idx := floor(clamp_f32(cell_u, 0.0, bars_f - 1.0));
+  frac_u := cell_u - bar_idx;
+  norm_pos := bar_idx / (bars_f - 1.0);
+  center_w := 1.0 - 0.45 * abs(norm_pos * 2.0 - 1.0);
+
+  capped_u: u32 = 0;
+  amp: f32 = clamp_f32(0.18 + 0.68 * energy * center_w, 0.12, 0.90);
+  if reduced_motion == 0 {
+    hs := cpu_raster_harmonic_sum(norm_pos, 0.25, time_s, 0.16 * (0.35 + energy), req_iters);
+    amp = clamp_f32(amp + hs.val, 0.12, 0.94);
+    capped_u = hs.capped;
+  }
+
+  local_x := abs(frac_u - 0.5);
+  local_y := abs(v - 0.5) * 2.0;
+  box_sdf := max_f32(local_x - 0.30, local_y - amp);
+  cov := 1.0 - smoothstep_f32(-0.05, 0.05, box_sdf);
+  lit := v3_lerp(ground, accent, saturate_f32(0.35 + 0.65 * amp));
+  rgb := v3_scale(lit, cov);
+  return CpuPixelEval.{ rgba = v4(rgb.x, rgb.y, rgb.z, cov), capped = capped_u };
+}
+
+cpu_raster_eval_rounded_slab :: (
+  nx: f32,
+  ny: f32,
+  time_s: f32,
+  energy: f32,
+  reduced_motion: u32,
+  theme_code: u32,
+  req_iters: u32
+) -> CpuPixelEval #effects(traps) #budget(heap_allocs = 0) {
+  accent := cpu_raster_theme_accent(theme_code);
+  ground := cpu_raster_theme_ground(theme_code);
+
+  // Rounded box SDF: half-extents (0.74, 0.56), corner radius 0.16
+  rx: f32 = 0.16;
+  qx := abs(nx) - (0.74 - rx);
+  qy := abs(ny) - (0.56 - rx);
+  sdf := v2_len(v2(max_f32(qx, 0.0), max_f32(qy, 0.0))) + min_f32(max_f32(qx, qy), 0.0) - rx;
+
+  capped_u: u32 = 0;
+  sheen: f32 = 0.18 + 0.25 * energy;
+  if reduced_motion == 0 {
+    hs := cpu_raster_harmonic_sum(nx * 0.5, ny * 0.5, time_s, 0.08, req_iters);
+    sheen = saturate_f32(sheen + hs.val);
+    capped_u = hs.capped;
+  }
+
+  fill_cov := 1.0 - smoothstep_f32(-0.03, 0.03, sdf);
+  border_cov := 1.0 - smoothstep_f32(0.0, 0.06, abs(sdf));
+  cov := max_f32(fill_cov, border_cov);
+  top_grad := saturate_f32((0.56 - ny) * 0.75);
+  col := v3_lerp(ground, accent, saturate_f32(sheen * top_grad + border_cov * 0.55));
+  rgb := v3_scale(col, cov);
+  return CpuPixelEval.{ rgba = v4(rgb.x, rgb.y, rgb.z, cov), capped = capped_u };
+}
+
+// Deterministic zero-allocation CPU reference rasterizer into a caller-provided RGBA8 slice.
+// Refuses zero dimensions, unknown scene IDs, or undersized buffers without mutating `dst_rgba8`.
+cpu_raster_frame_rgba8 :: (
+  cfg: CpuRasterConfig,
+  dst_rgba8: [] u8
+) -> CpuRasterReceipt #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if cfg.width == 0 || cfg.height == 0 || cfg.scene_id > SCENE_ROUNDED_SLAB {
+    return CpuRasterReceipt.{ width = 0, height = 0, pixels_written = 0, iters_capped = 0, fnv1a_hash = 0 };
+  }
+  total_px_u64 := cast(u64)cfg.width * cast(u64)cfg.height;
+  needed_bytes := total_px_u64 * 4;
+  if needed_bytes > cast(u64)dst_rgba8.count {
+    return CpuRasterReceipt.{ width = 0, height = 0, pixels_written = 0, iters_capped = 0, fnv1a_hash = 0 };
+  }
+
+  safe_time := cpu_raster_safe_f32(cfg.time_s, 0.0);
+  safe_energy := saturate_f32(cpu_raster_safe_f32(cfg.energy, 0.5));
+  wf := cast(f32)cfg.width;
+  hf := cast(f32)cfg.height;
+
+  h := CPU_RASTER_FNV1A_OFFSET;
+  capped_count: u32 = 0;
+  byte_idx: int = 0;
+
+  for py: 0..<cast(int)cfg.height {
+    v := (cast(f32)py + 0.5) / hf;
+    ny := 1.0 - v * 2.0;
+    for px: 0..<cast(int)cfg.width {
+      u := (cast(f32)px + 0.5) / wf;
+      nx := u * 2.0 - 1.0;
+
+      sample: CpuPixelEval;
+      if cfg.scene_id == SCENE_PRESENCE_ORB {
+        sample = cpu_raster_eval_orb(nx, ny, safe_time, safe_energy, cfg.reduced_motion, cfg.theme_code, cfg.max_iters);
+      } else if cfg.scene_id == SCENE_VOICE_WAVEFORM {
+        sample = cpu_raster_eval_waveform(u, v, safe_time, safe_energy, cfg.reduced_motion, cfg.theme_code, cfg.max_iters);
+      } else {
+        sample = cpu_raster_eval_rounded_slab(nx, ny, safe_time, safe_energy, cfg.reduced_motion, cfg.theme_code, cfg.max_iters);
+      }
+
+      capped_count = capped_count + sample.capped;
+      r8 := cpu_raster_quantize_u8(sample.rgba.x);
+      g8 := cpu_raster_quantize_u8(sample.rgba.y);
+      b8 := cpu_raster_quantize_u8(sample.rgba.z);
+      a8 := cpu_raster_quantize_u8(sample.rgba.w);
+
+      dst_rgba8[byte_idx]     = r8;
+      dst_rgba8[byte_idx + 1] = g8;
+      dst_rgba8[byte_idx + 2] = b8;
+      dst_rgba8[byte_idx + 3] = a8;
+
+      h = mul_wrap(h ^ cast(u64)r8, CPU_RASTER_FNV1A_PRIME);
+      h = mul_wrap(h ^ cast(u64)g8, CPU_RASTER_FNV1A_PRIME);
+      h = mul_wrap(h ^ cast(u64)b8, CPU_RASTER_FNV1A_PRIME);
+      h = mul_wrap(h ^ cast(u64)a8, CPU_RASTER_FNV1A_PRIME);
+      byte_idx = byte_idx + 4;
+    }
+  }
+
+  return CpuRasterReceipt.{
+    width = cfg.width,
+    height = cfg.height,
+    pixels_written = cast(u32)total_px_u64,
+    iters_capped = capped_count,
+    fnv1a_hash = h
+  };
+}
+
+#test "cpu_raster ABI sizes, determinism, non-trivial coverage across all three scenes, and theme distinctness" #budget(heap_allocs = 0) {
+  #assert size_of(CpuRasterConfig) == 32;
+  #assert size_of(CpuRasterReceipt) == 24;
+
+  // Test all three scenes at 16x16 (1024 bytes)
+  buf_a: [1024]u8;
+  buf_b: [1024]u8;
+
+  // Scene 0: PresenceOrb (Psionic theme)
+  cfg_orb := CpuRasterConfig.{
+    scene_id = SCENE_PRESENCE_ORB,
+    width = 16,
+    height = 16,
+    max_iters = 4,
+    time_s = 1.25,
+    energy = 0.65,
+    reduced_motion = 0,
+    theme_code = CPU_THEME_PSIONIC
+  };
+  r_orb_1 := cpu_raster_frame_rgba8(cfg_orb, buf_a[..]);
+  r_orb_2 := cpu_raster_frame_rgba8(cfg_orb, buf_b[..]);
+  #assert r_orb_1.width == 16 && r_orb_1.height == 16 && r_orb_1.pixels_written == 256;
+  #assert r_orb_1.iters_capped == 0;
+  #assert r_orb_1.fnv1a_hash == cast(u64)2005584781135862441;
+  #assert r_orb_1.fnv1a_hash == r_orb_2.fnv1a_hash;
+
+  // Independent FNV-1a verification over buf_a proves all R/G/B/A bytes match fnv1a_hash
+  check_h := CPU_RASTER_FNV1A_OFFSET;
+  for bi: 0..<1024 {
+    check_h = mul_wrap(check_h ^ cast(u64)buf_a[bi], CPU_RASTER_FNV1A_PRIME);
+  }
+  #assert check_h == r_orb_1.fnv1a_hash;
+
+  // Non-trivial coverage: both opaque interior pixels and transparent corners exist
+  orb_lit: u32 = 0;
+  orb_empty: u32 = 0;
+  for i: 0..<256 {
+    a := buf_a[i * 4 + 3];
+    if a > 200 { orb_lit = orb_lit + 1; }
+    if a == 0 { orb_empty = orb_empty + 1; }
+  }
+  #assert orb_lit > 60 && orb_empty > 40;
+
+  // Theme distinctness (Darklit vs Arcade vs Psionic) with pinned deterministic digests
+  cfg_orb_dark := cfg_orb;
+  cfg_orb_dark.theme_code = CPU_THEME_DARKLIT;
+  cfg_orb_arc := cfg_orb;
+  cfg_orb_arc.theme_code = CPU_THEME_ARCADE;
+  r_dark := cpu_raster_frame_rgba8(cfg_orb_dark, buf_b[..]);
+  r_arc := cpu_raster_frame_rgba8(cfg_orb_arc, buf_b[..]);
+  #assert r_dark.fnv1a_hash == cast(u64)11429584774364529311;
+  #assert r_arc.fnv1a_hash == cast(u64)11782141475877409510;
+
+  // Scene 1: VoiceWaveform
+  cfg_wave := CpuRasterConfig.{
+    scene_id = SCENE_VOICE_WAVEFORM,
+    width = 16,
+    height = 16,
+    max_iters = 4,
+    time_s = 0.75,
+    energy = 0.80,
+    reduced_motion = 0,
+    theme_code = CPU_THEME_ARCADE
+  };
+  r_wave_1 := cpu_raster_frame_rgba8(cfg_wave, buf_a[..]);
+  r_wave_2 := cpu_raster_frame_rgba8(cfg_wave, buf_b[..]);
+  #assert r_wave_1.pixels_written == 256 && r_wave_1.iters_capped == 0;
+  #assert r_wave_1.fnv1a_hash == cast(u64)8278286484899142445;
+  #assert r_wave_1.fnv1a_hash == r_wave_2.fnv1a_hash;
+
+  wave_lit: u32 = 0;
+  wave_empty: u32 = 0;
+  for i: 0..<256 {
+    a := buf_a[i * 4 + 3];
+    if a > 128 { wave_lit = wave_lit + 1; }
+    if a == 0 { wave_empty = wave_empty + 1; }
+  }
+  #assert wave_lit > 30 && wave_empty > 40;
+
+  // Scene 2: RoundedSlab
+  cfg_slab := CpuRasterConfig.{
+    scene_id = SCENE_ROUNDED_SLAB,
+    width = 16,
+    height = 16,
+    max_iters = 4,
+    time_s = 2.0,
+    energy = 0.50,
+    reduced_motion = 0,
+    theme_code = CPU_THEME_DARKLIT
+  };
+  r_slab_1 := cpu_raster_frame_rgba8(cfg_slab, buf_a[..]);
+  r_slab_2 := cpu_raster_frame_rgba8(cfg_slab, buf_b[..]);
+  #assert r_slab_1.pixels_written == 256 && r_slab_1.iters_capped == 0;
+  #assert r_slab_1.fnv1a_hash == cast(u64)958633656046361210;
+  #assert r_slab_1.fnv1a_hash == r_slab_2.fnv1a_hash;
+
+  slab_lit: u32 = 0;
+  slab_empty: u32 = 0;
+  for i: 0..<256 {
+    a := buf_a[i * 4 + 3];
+    if a > 200 { slab_lit = slab_lit + 1; }
+    if a == 0 { slab_empty = slab_empty + 1; }
+  }
+  #assert slab_lit > 60 && slab_empty > 40;
+}
+
+#test "cpu_raster reduced-motion stability, NaN resilience, loop-budget cap enforcement, and bounds refusal" #budget(heap_allocs = 0) {
+  nan_f := f32_from_bits(0x7FC00000);
+  buf_a: [256]u8;
+  buf_b: [256]u8;
+
+  // Reduced-motion stability across all three scenes: different time_s must yield identical pinned hash
+  rm_expected := [3]u64.[
+    cast(u64)8102280637806647797,
+    cast(u64)17060042324385873357,
+    cast(u64)17208394833742275697
+  ];
+  for sc: 0..<3 {
+    cfg_t0 := CpuRasterConfig.{
+      scene_id = cast(u32)sc,
+      width = 8,
+      height = 8,
+      max_iters = 4,
+      time_s = 0.0,
+      energy = 0.6,
+      reduced_motion = 1,
+      theme_code = CPU_THEME_PSIONIC
+    };
+    cfg_t9 := cfg_t0;
+    cfg_t9.time_s = 9.5;
+    r0 := cpu_raster_frame_rgba8(cfg_t0, buf_a[..]);
+    r9 := cpu_raster_frame_rgba8(cfg_t9, buf_b[..]);
+    #assert r0.pixels_written == 64 && r0.iters_capped == 0;
+    #assert r0.fnv1a_hash == rm_expected[sc] && r0.fnv1a_hash == r9.fnv1a_hash;
+  }
+
+  // Non-reduced motion changes across time_s
+  cfg_m0 := CpuRasterConfig.{
+    scene_id = SCENE_PRESENCE_ORB,
+    width = 8,
+    height = 8,
+    max_iters = 4,
+    time_s = 0.0,
+    energy = 0.8,
+    reduced_motion = 0,
+    theme_code = CPU_THEME_PSIONIC
+  };
+  cfg_m1 := cfg_m0;
+  cfg_m1.time_s = 1.7;
+  #assert cpu_raster_frame_rgba8(cfg_m0, buf_a[..]).fnv1a_hash != cpu_raster_frame_rgba8(cfg_m1, buf_b[..]).fnv1a_hash;
+
+  // NaN time/energy heal cleanly to deterministic fallback (time=0.0, energy=0.5)
+  cfg_nan := CpuRasterConfig.{
+    scene_id = SCENE_PRESENCE_ORB,
+    width = 8,
+    height = 8,
+    max_iters = 0, // tests req_iters == 0 -> 1 fallback
+    time_s = nan_f,
+    energy = nan_f,
+    reduced_motion = 0,
+    theme_code = CPU_THEME_DARKLIT
+  };
+  cfg_clean := cfg_nan;
+  cfg_clean.max_iters = 1;
+  cfg_clean.time_s = 0.0;
+  cfg_clean.energy = 0.5;
+  r_nan := cpu_raster_frame_rgba8(cfg_nan, buf_a[..]);
+  r_clean := cpu_raster_frame_rgba8(cfg_clean, buf_b[..]);
+  #assert r_nan.fnv1a_hash == r_clean.fnv1a_hash && r_nan.iters_capped == 0;
+
+  // Loop-budget cap enforcement at exact boundary:
+  //   max_iters == 256 -> NOT capped (`iters_capped == 0`)
+  //   max_iters == 257 -> CAPPED (`iters_capped == width * height == 16`), and produces identical pixels to 256!
+  small_a: [64]u8;
+  small_b: [64]u8;
+  for sc: 0..<3 {
+    cfg_256 := CpuRasterConfig.{
+      scene_id = cast(u32)sc,
+      width = 4,
+      height = 4,
+      max_iters = CPU_RASTER_MAX_ITERS,
+      time_s = 0.5,
+      energy = 0.7,
+      reduced_motion = 0,
+      theme_code = CPU_THEME_PSIONIC
+    };
+    cfg_257 := cfg_256;
+    cfg_257.max_iters = CPU_RASTER_MAX_ITERS + 1;
+
+    r256 := cpu_raster_frame_rgba8(cfg_256, small_a[..]);
+    r257 := cpu_raster_frame_rgba8(cfg_257, small_b[..]);
+    #assert r256.pixels_written == 16 && r256.iters_capped == 0;
+    #assert r257.pixels_written == 16 && r257.iters_capped == 16;
+    #assert r256.fnv1a_hash == r257.fnv1a_hash;
+  }
+
+  // Exact harmonic sum boundary: 1 iter vs 2 iters differ, 256 vs 257 agree on value & flip cap bit
+  h1 := cpu_raster_harmonic_sum(0.4, 0.3, 0.5, 0.2, 1);
+  h2 := cpu_raster_harmonic_sum(0.4, 0.3, 0.5, 0.2, 2);
+  h256 := cpu_raster_harmonic_sum(0.4, 0.3, 0.5, 0.2, 256);
+  h257 := cpu_raster_harmonic_sum(0.4, 0.3, 0.5, 0.2, 257);
+  #assert h1.val != h2.val && h1.capped == 0 && h2.capped == 0;
+  #assert h256.val == h257.val && h256.capped == 0 && h257.capped == 1;
+
+  // Waveform right-edge u = 1.0 clamps bar_idx to bars_f - 1.0 (7.0), leaving frac_u = 1.0 (gap, alpha == 0)
+  // rather than wrapping to bar_idx = 8.0 (frac_u = 0.0)
+  w_edge := cpu_raster_eval_waveform(1.0, 0.5, 0.0, 0.8, 1, CPU_THEME_PSIONIC, 1);
+  w_in   := cpu_raster_eval_waveform(0.9375, 0.5, 0.0, 0.8, 1, CPU_THEME_PSIONIC, 1);
+  #assert w_edge.rgba.w == 0.0 && w_in.rgba.w > 0.99;
+  w_past := cpu_raster_eval_waveform(1.0625, 0.5, 0.0, 0.8, 1, CPU_THEME_PSIONIC, 1);
+  #assert w_past.rgba.w == 0.0;
+
+  // Invalid dimensions, unknown scene, and undersized buffer refusal (full zero receipt & untouched dst)
+  small_a[0] = 0xEE;
+  e_w := cpu_raster_frame_rgba8(CpuRasterConfig.{ scene_id = 0, width = 0, height = 4, max_iters = 4, time_s = 0.0, energy = 0.5, reduced_motion = 0, theme_code = 0 }, small_a[..]);
+  #assert e_w.width == 0 && e_w.height == 0 && e_w.pixels_written == 0 && e_w.iters_capped == 0 && e_w.fnv1a_hash == 0;
+  e_h := cpu_raster_frame_rgba8(CpuRasterConfig.{ scene_id = 0, width = 4, height = 0, max_iters = 4, time_s = 0.0, energy = 0.5, reduced_motion = 0, theme_code = 0 }, small_a[..]);
+  #assert e_h.width == 0 && e_h.height == 0 && e_h.pixels_written == 0 && e_h.iters_capped == 0 && e_h.fnv1a_hash == 0;
+  e_s := cpu_raster_frame_rgba8(CpuRasterConfig.{ scene_id = 3, width = 4, height = 4, max_iters = 4, time_s = 0.0, energy = 0.5, reduced_motion = 0, theme_code = 0 }, small_a[..]);
+  #assert e_s.width == 0 && e_s.height == 0 && e_s.pixels_written == 0 && e_s.iters_capped == 0 && e_s.fnv1a_hash == 0;
+  // Exact byte boundary: 4x4 needs 64 bytes -> 63 bytes refused, 64 bytes accepted
+  e_b := cpu_raster_frame_rgba8(CpuRasterConfig.{ scene_id = 0, width = 4, height = 4, max_iters = 1, time_s = 0.0, energy = 0.5, reduced_motion = 0, theme_code = 0 }, small_a[0..<63]);
+  #assert e_b.width == 0 && e_b.height == 0 && e_b.pixels_written == 0 && e_b.iters_capped == 0 && e_b.fnv1a_hash == 0;
+  #assert small_a[0] == 0xEE;
+  #assert cpu_raster_frame_rgba8(CpuRasterConfig.{ scene_id = 0, width = 4, height = 4, max_iters = 1, time_s = 0.0, energy = 0.5, reduced_motion = 0, theme_code = 0 }, small_a[0..<64]).pixels_written == 16;
+}
