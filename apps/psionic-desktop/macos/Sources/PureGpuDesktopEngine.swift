@@ -434,11 +434,42 @@ final class PureGpuDesktopEngine {
 
     // Clock & telemetry
     var simClock: Double = 0.0
-    private var smoothedFps: Float = 120.0
+    var displayMaxFps: Float = 120.0
+    var smoothedFps: Float = 120.0
+    var smoothedGpuFrameMs: Float = 0.0
+    var isMetalIdlePaused: Bool = false
+    var lastComposerTextOriginXPt: Float = 0.0
+    var lastComposerScrollOffsetPt: Float = 0.0
     private(set) var lastSlabCount: Int = 0
     private(set) var lastGlyphCount: Int = 0
     private(set) var lastFenwickTotalPt: Int64 = 0
     private(set) var a11yItems: [A11yMirrorItem] = []
+
+    func recordGpuFrameTimeMs(_ gpuMs: Double) {
+        guard gpuMs > 0.005 && gpuMs < 250.0 else { return }
+        let v = Float(gpuMs)
+        smoothedGpuFrameMs = smoothedGpuFrameMs <= 0.001 ? v : (smoothedGpuFrameMs * 0.85 + v * 0.15)
+    }
+
+    func composerUtf16Index(atViewX viewX: Float) -> Int {
+        let nsLen = (composerText as NSString).length
+        guard nsLen > 0 else { return 0 }
+        let localX = viewX - lastComposerTextOriginXPt + lastComposerScrollOffsetPt
+        if localX <= 0 { return 0 }
+        var bestIdx = 0
+        var bestDist = abs(localX)
+        for i in 1...nsLen {
+            let adv = atlas.measureUtf16Prefix(composerText, utf16Count: i, style: .sansBody)
+            let d = abs(adv - localX)
+            if d < bestDist {
+                bestDist = d
+                bestIdx = i
+            } else if adv > localX + 12.0 {
+                break
+            }
+        }
+        return bestIdx
+    }
 
     // Scroll & Fenwick VList state (left stream column)
     var scrollY: Float = 0
@@ -1594,7 +1625,10 @@ final class PureGpuDesktopEngine {
     ) {
         let rawDt = max(min(rawDtInput, 0.05), 0.001)
         simClock += Double(rawDt)
-        smoothedFps = smoothedFps * 0.90 + (1.0 / rawDt) * 0.10
+        if !isMetalIdlePaused {
+            let instFps = min(displayMaxFps, max(1.0, 1.0 / max(rawDt, 1.0 / max(displayMaxFps, 60.0))))
+            smoothedFps = smoothedFps * 0.86 + instFps * 0.14
+        }
 
         let vw = Float(max(viewportPt.width, 320))
         let vh = Float(max(viewportPt.height, 240))

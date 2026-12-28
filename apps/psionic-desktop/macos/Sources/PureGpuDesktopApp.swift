@@ -10,7 +10,19 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class AirlockFieldEditor: NSTextView {
+    var onEditorActivity: (() -> Void)?
     override var shouldDrawInsertionPoint: Bool { false }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        onEditorActivity?()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        onEditorActivity?()
+        super.keyDown(with: event)
+        onEditorActivity?()
+    }
 
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
@@ -118,6 +130,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
 
     func wakeMetalLoop() {
         idleSettledFrames = 0
+        engine.isMetalIdlePaused = false
         if metalView.isPaused {
             lastFrameTimestamp = CACurrentMediaTime()
             metalView.isPaused = false
@@ -139,12 +152,19 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         metalView.framebufferOnly = true
         metalView.enableSetNeedsDisplay = false
         let maxFps = NSScreen.main?.maximumFramesPerSecond ?? 60
-        metalView.preferredFramesPerSecond = maxFps >= 120 ? 120 : 60
+        let targetFps = maxFps >= 120 ? 120 : 60
+        metalView.preferredFramesPerSecond = targetFps
+        eng.displayMaxFps = Float(targetFps)
+        eng.smoothedFps = Float(targetFps)
         metalView.delegate = self
         addSubview(metalView)
 
         let bodyFont = eng.atlas.font(for: .sansBody) as NSFont
         airlockEditor.configureForPureGpu(font: bodyFont)
+        airlockEditor.onEditorActivity = { [weak self] in
+            self?.wakeMetalLoop()
+            self?.pullEditorStateIntoEngine()
+        }
 
         let airlockCell = AirlockTextFieldCell(textCell: "")
         airlockCell.customEditor = airlockEditor
@@ -341,13 +361,8 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
             }
             window?.makeFirstResponder(composerField)
             if let editor = composerField.currentEditor() as? NSTextView {
-                let inner = engine.hitComposerTextInnerRect
-                let endLoc = (editor.string as NSString).length
-                if pt.x <= inner.minX {
-                    editor.setSelectedRange(NSRange(location: 0, length: 0))
-                } else {
-                    editor.setSelectedRange(NSRange(location: endLoc, length: 0))
-                }
+                let clickedLoc = engine.composerUtf16Index(atViewX: Float(pt.x))
+                editor.setSelectedRange(NSRange(location: clickedLoc, length: 0))
             }
             pullEditorStateIntoEngine()
         } else if engine.isComposerFocused && hit != .sendButton {
@@ -832,6 +847,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         engine.reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         pullEditorStateIntoEngine()
 
+        let engRef = engine
+        cmd.addCompletedHandler { cb in
+            let gpuMs = (cb.gpuEndTime - cb.gpuStartTime) * 1000.0
+            if gpuMs > 0 {
+                Task { @MainActor in
+                    engRef.recordGpuFrameTimeMs(gpuMs)
+                }
+            }
+        }
         engine.encodeFrame(
             into: rpd,
             commandBuffer: cmd,
@@ -841,14 +865,18 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         cmd.present(drawable)
         cmd.commit()
         syncAirlockFrame()
-        // 0% idle GPU static-frame pause (`GPU_DIRTY_STATIC_PAUSE_ELIGIBLE`, #15118)
+        // 0% idle GPU static-frame pause (`GPU_DIRTY_STATIC_PAUSE_ELIGIBLE`, #15118):
+        // render 1 final settled frame displaying `0 FPS · IDLE` + solid caret, then pause DisplayLink.
         if engine.lastStaticPauseEligible {
             idleSettledFrames += 1
-            if idleSettledFrames >= 4 {
+            if idleSettledFrames == 4 {
+                engine.isMetalIdlePaused = true
+            } else if idleSettledFrames >= 5 {
                 mtkView.isPaused = true
             }
         } else {
             idleSettledFrames = 0
+            engine.isMetalIdlePaused = false
         }
     }
 }

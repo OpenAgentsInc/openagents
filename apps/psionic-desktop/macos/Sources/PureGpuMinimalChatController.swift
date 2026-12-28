@@ -2116,6 +2116,81 @@ extension PureGpuDesktopEngine {
                 registerHit: registerHit
             )
         }
+
+        // ---- Compact Corner GPU FPS & Frame-Time Micro-HUD Pill ----
+        renderCornerGpuFpsBadge(
+            vw: vw,
+            vh: vh,
+            topH: topH,
+            colRight: canvasCol.col_x + canvasCol.col_w,
+            fadeA: fadeA,
+            fullClip: fullClip,
+            pushSlab: pushSlab,
+            pushText: pushText
+        )
+    }
+
+    /// Renders a subtle compact Metal GPU FPS & GPU frame-time indicator in the bottom-right corner
+    /// (auto-tucking to top-right below the drag bar on very narrow viewports so it never overlaps the composer).
+    func renderCornerGpuFpsBadge(
+        vw: Float,
+        vh: Float,
+        topH: Float,
+        colRight: Float,
+        fadeA: Float,
+        fullClip: SIMD4<Float>,
+        pushSlab: (Float, Float, Float, Float, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, Float, Float, Float, Float, Float, Float, Float, Float) -> Void,
+        pushText: (String, Float, Float, Cui3dGlyphAtlas.Style, SIMD4<Float>, SIMD4<Float>, Float) -> Void
+    ) {
+        let fpsInt = Int(min(displayMaxFps, max(1.0, smoothedFps.rounded())))
+        let label: String
+        let dotCol: SIMD4<Float>
+        let txtCol: SIMD4<Float>
+        if isMetalIdlePaused {
+            label = "0 FPS · IDLE"
+            dotCol = ZeronDark.textTertiary
+            txtCol = ZeronDark.textTertiary
+        } else {
+            if smoothedGpuFrameMs >= 0.05 {
+                label = String(format: "%d FPS · %.1fms", fpsInt, smoothedGpuFrameMs)
+            } else {
+                label = "\(fpsInt) FPS"
+            }
+            if fpsInt >= 90 {
+                dotCol = ZeronDark.success
+                txtCol = ZeronDark.textSecondary
+            } else if fpsInt >= 55 {
+                dotCol = ZeronDark.accent
+                txtCol = ZeronDark.textSecondary
+            } else {
+                dotCol = ZeronDark.warning
+                txtCol = ZeronDark.warning
+            }
+        }
+        let pillH: Float = 20.0
+        let txtW = atlas.measureWidth(label, style: .monoStat)
+        let pillW = ceil(txtW + 24.0)
+        let px = vw - pillW - 12.0
+        // Bottom-right corner when clear of the centered composer; otherwise tuck neatly under the top bar.
+        let fitsBottomRight = (px > colRight + 10.0)
+        let py: Float = fitsBottomRight ? (vh - pillH - 10.0) : (topH + 8.0)
+        let a = fadeA * (windowIsActive ? 0.90 : 0.60)
+        pushSlab(
+            px, py, pillW, pillH,
+            fullClip,
+            ZeronDark.withAlpha(ZeronDark.wellSunken, 0.86 * a),
+            ZeronDark.withAlpha(ZeronDark.borderSubtle, 0.90 * a),
+            6.0, 0, 0, 12, 0, 0, 0.72, 0
+        )
+        // Tiny GPU activity dot
+        pushSlab(
+            px + 7.5, py + (pillH - 5.0) * 0.5, 5.0, 5.0,
+            fullClip,
+            ZeronDark.withAlpha(dotCol, a),
+            .zero,
+            2.5, 0, 0, 6, 0, 0, 0, 0
+        )
+        pushText(label, px + 16.5, py + 13.5, .monoStat, ZeronDark.withAlpha(txtCol, a), fullClip, 0)
     }
 
     // MARK: - Extracted Markdown Layout & Capped Scrollable TBench Brief Helpers (fast swiftc -O)

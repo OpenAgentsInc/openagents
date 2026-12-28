@@ -311,7 +311,7 @@ extension PureGpuDesktopEngine {
             return groups
         }
         var liveItems: [ZeronMockSessionItem] = []
-        for (idx, sess) in recentSessions.prefix(6).enumerated() {
+        for (idx, sess) in recentSessions.prefix(12).enumerated() {
             let sid = "live-\(sess.id)"
             if sidebarErgo.deletedSessionIds.contains(sid) { continue }
             let shortModel = sess.model.replacingOccurrences(of: "openagents/", with: "").replacingOccurrences(of: "psionic/", with: "")
@@ -326,16 +326,29 @@ extension PureGpuDesktopEngine {
                 liveSessionIndex: idx
             ))
         }
-        if !groups.isEmpty {
-            let first = groups[0]
-            groups[0] = ZeronMockRepoGroup(
-                id: first.id,
-                name: first.name,
-                branch: first.branch,
-                items: liveItems + first.items
+        let repoLabel: String = {
+            let r = fenixSandbox.summary.repo
+            if !r.isEmpty && r != "default" && r != "unmounted" {
+                return r.split(separator: "/").last.map(String.init) ?? "openagents"
+            }
+            if !workspaceCwd.isEmpty {
+                return URL(fileURLWithPath: workspaceCwd).lastPathComponent
+            }
+            return "openagents"
+        }()
+        let branchLabel: String = {
+            let b = fenixSandbox.summary.branch
+            return (!b.isEmpty && b != "default") ? b : "main"
+        }()
+        // In live mode with real daemon sessions, render ONLY real sessions (no fake mock demo threads).
+        return [
+            ZeronMockRepoGroup(
+                id: "openagents",
+                name: repoLabel,
+                branch: branchLabel,
+                items: liveItems
             )
-        }
-        return groups
+        ]
     }
 
     private func truncateSidebarLabel(_ text: String, maxWidth: Float, style: Cui3dGlyphAtlas.Style) -> String {

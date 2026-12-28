@@ -503,8 +503,18 @@ extension PureGpuDesktopEngine {
         let selLen = min(max(0, composerSelectionUtf16.length), nsDraftLen - selLoc)
         let caretUtf16 = selLoc + selLen
         let caretAdvancePt = composerText.isEmpty ? 0 : atlas.measureUtf16Prefix(composerText, utf16Count: caretUtf16, style: .sansBody)
+        let selStartAdvancePt = (composerText.isEmpty || selLoc == 0) ? 0 : atlas.measureUtf16Prefix(composerText, utf16Count: selLoc, style: .sansBody)
         let totalDraftW = composerText.isEmpty ? 0 : atlas.measureWidth(composerText, style: .sansBody)
-        let scrollOffset: Float = max(0, totalDraftW - (usableTextW - 6))
+        let maxScrollOffset: Float = max(0, totalDraftW - (usableTextW - 8))
+        var scrollOffset = min(max(0, lastComposerScrollOffsetPt), maxScrollOffset)
+        if caretAdvancePt - scrollOffset > usableTextW - 8 {
+            scrollOffset = min(maxScrollOffset, caretAdvancePt - (usableTextW - 8))
+        } else if caretAdvancePt - scrollOffset < 4 {
+            scrollOffset = max(0, caretAdvancePt - 4)
+        }
+        if composerText.isEmpty { scrollOffset = 0 }
+        lastComposerTextOriginXPt = textOriginX
+        lastComposerScrollOffsetPt = scrollOffset
 
         if composerText.isEmpty {
             let hasGhost = (minimalChat.mode == .live && !composerSuggestion.isEmpty)
@@ -521,13 +531,20 @@ extension PureGpuDesktopEngine {
                 pushText("Tab ⇥", bx + (tabBadgeW - atlas.measureWidth("Tab ⇥", style: .monoStat)) * 0.5, by + 13.5, .monoStat, ZeronDark.withAlpha(ZeronDark.textTertiary, fadeA), fullClip, 0)
             }
         } else {
+            if isComposerFocused && selLen > 0 {
+                let sx0 = max(textOriginX, textOriginX + selStartAdvancePt - scrollOffset)
+                let sx1 = min(textRightEdge, textOriginX + caretAdvancePt - scrollOffset)
+                if sx1 > sx0 + 1.0 {
+                    pushSlab(sx0, caretY, sx1 - sx0, caretH, textClip, ZeronDark.withAlpha(ZeronDark.selectedWash, fadeA), .zero, 3.0, 0, 0, 6, 0, 0, 0, 0)
+                }
+            }
             pushText(composerText, textOriginX - scrollOffset, composerBaselineY, .sansBody, ZeronDark.withAlpha(ZeronDark.textPrimary, fadeA), textClip, 0)
         }
 
         if isComposerFocused && selLen == 0 {
             let caretX = min(max(((textOriginX + caretAdvancePt - scrollOffset) * dpr).rounded() / dpr, textOriginX), textRightEdge - 4)
             lastComposerCaretRectPt = CGRect(x: CGFloat(caretX), y: CGFloat(caretY), width: 1.8, height: CGFloat(caretH))
-            let blinkVisible = reducedMotion || (sin(Float(simClock) * 6.0) >= -0.20)
+            let blinkVisible = reducedMotion || isMetalIdlePaused || lastStaticPauseEligible || (sin(Float(simClock) * 6.0) >= -0.20)
             if blinkVisible {
                 pushSlab(caretX, caretY, 1.8, caretH, textClip, ZeronDark.withAlpha(ZeronDark.accentBright, fadeA), .zero, 0.8, 0, 0, 6, 0, 0, 0, 0)
             }
