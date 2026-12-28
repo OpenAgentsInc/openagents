@@ -6,7 +6,7 @@
  * (`concurrency: 2`) of grants, deductions, duplicate idempotency-key replays, and GitHub
  * starter claims.
  */
-import * as Effect from "effect/Effect"
+import { Effect, Semaphore } from "effect"
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt"
 import { EffectHostScheduler, labelTask } from "@anomaly/tear/host/effect"
 import {
@@ -54,6 +54,7 @@ class CreditLedgerHarness {
   private readonly seenDeductKeys = new Set<string>()
   private readonly starterClaimedByGh: Record<string, number> = {}
   private readonly latestBalances: Record<AccountId, number> = { acct_a: 0, acct_b: 0 }
+  private readonly refreshSem = Semaphore.makeUnsafe(1)
   private duplicateDeductViolations = 0
   private bugKeySeq = 0
 
@@ -72,12 +73,14 @@ class CreditLedgerHarness {
 
   private refreshBalances() {
     const self = this
-    return Effect.gen(function* () {
-      for (const acct of ACCOUNTS) {
-        const s = yield* self.ledger.getAccountSummary(acct, NOW_MS)
-        self.latestBalances[acct] = s.balanceUsdMicros
-      }
-    })
+    return self.refreshSem.withPermits(1)(
+      Effect.gen(function* () {
+        for (const acct of ACCOUNTS) {
+          const s = yield* self.ledger.getAccountSummary(acct, NOW_MS)
+          self.latestBalances[acct] = s.balanceUsdMicros
+        }
+      })
+    )
   }
 
   async act(action: CreditAction): Promise<CreditReply> {

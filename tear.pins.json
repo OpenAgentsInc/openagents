@@ -80,11 +80,39 @@
       "out": "packages/shared/tests/sqliteStorageGate.dst.test.ts"
     },
     {
+      "id": "web-credit-ledger-concurrent-deduct-grant",
+      "kind": "property",
+      "file": "apps/web/src/tests/tear/creditLedger.tear.ts",
+      "token": "tpbt1_VFBCVAEBsxiADk5zZUMEAAAGAAAAAQACAAAABgAAAAIBAgAABgAAAgYAAAABAAIAQAYHAAAAAgECAAAHAAELcnVudGltZTphcHABNAE1AgE1ATY89uu7",
+      "out": "apps/web/src/tests/tear/creditLedger.dst.ts"
+    },
+    {
+      "id": "web-explorer-ledger-cold-boot-concurrent-init",
+      "kind": "property",
+      "file": "apps/web/src/tests/tear/explorerLedger.tear.ts",
+      "token": "tpbt1_VFBCVAEB0uei1dHDZWMBQAAJAAAAAgECAAcJAAELcnVudGltZTphcHABBgEHAgExATK8vIe-",
+      "out": "apps/web/src/tests/tear/explorerLedger-cold-boot.dst.ts"
+    },
+    {
+      "id": "web-explorer-ledger-concurrent-royalty-attest",
+      "kind": "property",
+      "file": "apps/web/src/tests/tear/explorerLedger.tear.ts",
+      "token": "tpbt1_VFBCVAEB1vbgYTnIFL8EAAAJAAAAAgECAAAJAAAACQAAAAIBAgAACQAAAAkAAAACAQIAAAkAQAcJAAAAAgECAAAJAAELcnVudGltZTphcHABAQECAgE3ATjvWrQX",
+      "out": "apps/web/src/tests/tear/explorerLedger.dst.ts"
+    },
+    {
       "id": "web-image-generation-concurrent-idempotency",
       "kind": "property",
       "file": "apps/web/src/tests/tear/imageGenerationBilling.tear.ts",
       "token": "tpbt1_VFBCVAEBnqaWqJWAnGEHAAAGAAAAAQACAAAABgAAAAEAAgAAAAYAAAACAQIAAAYAAAAGAAAAAgECAAAGAAAABgAAAAIBAgAABgAAAAYAAAACAQIAAAYAQAIGAAAAAgECAAIGAAELcnVudGltZTphcHABBQEGAgIxMgIxM31p__g",
       "out": "apps/web/src/tests/tear/imageGenerationBilling.dst.ts"
+    },
+    {
+      "id": "web-image-generation-concurrent-topup-generate",
+      "kind": "property",
+      "file": "apps/web/src/tests/tear/imageGenerationBilling.tear.ts",
+      "token": "tpbt1_VFBCVAEBsxiADk5zZUMKAAAGAAAAAQACAAAABgAAAAEAAgAAAAYAAAABAAIAAAAGAAAAAQACAAAABgAAAAEAAgAAAAYAAAACAQIAAAYAAAAGAAAAAgECAAAGAAAABgAAAAIBAgAABgAAAAYAAAACAQIAAAYAQAEGAAAAAgECAAIGAAELcnVudGltZTphcHABCgELAgIxNQIxNkOe2As",
+      "out": "apps/web/src/tests/tear/imageGenerationBilling-topup-generate.dst.ts"
     }
   ]
 }

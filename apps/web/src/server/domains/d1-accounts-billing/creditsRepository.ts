@@ -79,11 +79,14 @@ export function makeD1CreditsRepository(options: {
       if (!cleanAccount) {
         return emptyAccountCreditSummary(cleanAccount, ctx.maxStarterClaims)
       }
-      const [grants, balanceDoc, starterUsed] = yield* Effect.all([
-        ctx.readAccountGrants(cleanAccount),
-        ctx.readAccountBalance(cleanAccount),
-        ctx.countStarterGrants()
-      ])
+      const [grants, balanceDoc, starterUsed] = yield* db.transaction(
+        Effect.all([
+          ctx.readAccountGrants(cleanAccount),
+          ctx.readAccountBalance(cleanAccount),
+          ctx.countStarterGrants()
+        ]),
+        { readOnly: true }
+      )
       return ctx.buildSummaryFromRows(cleanAccount, grants, balanceDoc, starterUsed, nowMs)
     })
 

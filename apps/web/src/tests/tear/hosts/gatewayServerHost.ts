@@ -158,7 +158,7 @@ const turnRoute = HttpRouter.add(
       accountId: body.accountId,
       amountMicros: TURN_COST_MICROS,
       reason: "gateway_turn",
-      turnId: body.turnId,
+      turnId: svc.doubleBillBug ? idempotencyKey : body.turnId,
       idempotencyKey,
       nowMs: NOW_MS
     })

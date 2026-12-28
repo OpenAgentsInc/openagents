@@ -498,7 +498,10 @@ struct ProbeRunner {
       const jniInc = path.join(javaHome, "include")
       const jniDarwinInc = path.join(jniInc, "darwin")
       const cppDir = path.join(REPO_ROOT, "apps/psionic-mobile/android/app/src/main/cpp")
-      const cppGenDir = path.join(cppDir, "Generated")
+      const androidGenCandidate = path.join(cppDir, "Generated")
+      const cppGenDir = fs.existsSync(path.join(androidGenCandidate, "coalesce_core.c"))
+        ? androidGenCandidate
+        : path.join(REPO_ROOT, "apps/psionic-mobile/ios/Generated")
 
       const ccDefs = COALESCE_CRYPTO_PREFIX_SYMBOLS.map((s) => `-D${s}=cc_${s}`)
       const coalesceObj = path.join(tmpDir, "coalesce_core.o")

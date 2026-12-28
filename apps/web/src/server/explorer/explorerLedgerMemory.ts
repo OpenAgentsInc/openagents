@@ -70,11 +70,16 @@ const initialGenesisSnapshotJson = (seedGenesis: boolean): string =>
       })
     : JSON.stringify({ envelopes: [], royalties: [], cursors: [] })
 
+ensureNodeStripTypesHook()
+const d6ExplorerSqlStorePromise = import(
+  "../domains/d4-d6-fleet-gateway-explorer/d6ExplorerSqlStore.ts"
+)
+
 export const makeExplorerLedgerMemory = (
   options: ExplorerLedgerServiceOptions = {}
 ): ExplorerLedgerServiceApi => {
   let backing: ExplorerLedgerServiceApi | null = null
-  let backingInit: Effect.Effect<ExplorerLedgerServiceApi> | null = null
+  let backingPromise: Promise<ExplorerLedgerServiceApi> | null = null
   const listeners = new Set<(ev: ExplorerSseEvent) => void>()
   const queuedPublicHydrations: Array<{
     readonly tx: ExplorerTransactionV1
@@ -90,26 +95,26 @@ export const makeExplorerLedgerMemory = (
 
   const getBacking: Effect.Effect<ExplorerLedgerServiceApi> = Effect.suspend(() => {
     if (backing !== null) return Effect.succeed(backing)
-    if (backingInit !== null) return backingInit
-    backingInit = Effect.promise(async () => {
-      ensureNodeStripTypesHook()
-      const mod = await import("../domains/d4-d6-fleet-gateway-explorer/d6ExplorerSqlStore.ts")
-      const created = mod.makeExplorerLedgerEffuseDb({ options, mode: "memory" })
-      created.subscribeEvents((ev) => {
-        for (const fn of listeners) fn(ev)
-      })
-      if (queuedSnapshot !== null) {
-        created.hydrateDurableStateSnapshot(queuedSnapshot)
-        queuedSnapshot = null
-      }
-      while (queuedPublicHydrations.length > 0) {
-        const item = queuedPublicHydrations.shift()!
-        created.hydratePublicTransaction(item.tx, item.meta)
-      }
-      backing = created
-      return created
-    })
-    return backingInit
+    if (backingPromise === null) {
+      backingPromise = (async () => {
+        const mod = await d6ExplorerSqlStorePromise
+        const created = mod.makeExplorerLedgerEffuseDb({ options, mode: "memory" })
+        created.subscribeEvents((ev) => {
+          for (const fn of listeners) fn(ev)
+        })
+        if (queuedSnapshot !== null) {
+          created.hydrateDurableStateSnapshot(queuedSnapshot)
+          queuedSnapshot = null
+        }
+        while (queuedPublicHydrations.length > 0) {
+          const item = queuedPublicHydrations.shift()!
+          created.hydratePublicTransaction(item.tx, item.meta)
+        }
+        backing = created
+        return created
+      })()
+    }
+    return Effect.promise(() => backingPromise!)
   })
 
   const withSyncSnapshot = <A, E>(

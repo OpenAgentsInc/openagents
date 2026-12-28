@@ -12,7 +12,7 @@
  *   5. Exact `msat` royalty conservation (`lifetimeSweptSats * 1000 + pendingSweepMsat === lifetimeAccruedMsat`)
  *      and `sweptReplayKeys` idempotency across simulated server restarts (`exportDurableStateSnapshot` / `hydrateDurableStateSnapshot`).
  */
-import * as Effect from "effect/Effect"
+import { Effect, Semaphore } from "effect"
 import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt"
 import { EffectHostScheduler, labelTask } from "@anomaly/tear/host/effect"
 import {
@@ -131,6 +131,9 @@ class ExplorerLedgerHarness {
   private royaltyReceiptSeq = 0
   private sweepSeq = 0
   private expectedAccruedMsat = 0
+  private inFlightActs = 0
+  private readonly quietAuditSem = Semaphore.makeUnsafe(1)
+  private readonly lifecycleGate = Semaphore.makeUnsafe(8)
 
   private leakedSecretTokens = 0
   private unconfirmedInDefaultFeed = 0
@@ -214,27 +217,58 @@ class ExplorerLedgerHarness {
         const r = royaltyRows[0]!
         const accounted = r.lifetimeSweptSats * 1000 + r.pendingSweepMsat
         if (
-          r.lifetimeAccruedMsat !== self.expectedAccruedMsat ||
-          accounted !== self.expectedAccruedMsat ||
+          accounted !== r.lifetimeAccruedMsat ||
           r.heldMsat < 0 ||
           r.heldMsat >= 1000
         ) {
           self.royaltyConservationViolations += 1
         }
-      } else if (self.expectedAccruedMsat !== 0) {
-        self.royaltyConservationViolations += 1
       }
     })
   }
 
+  private auditQuietRoyaltyTotal() {
+    const self = this
+    return self.quietAuditSem.withPermits(1)(
+      Effect.gen(function* () {
+        self.inFlightActs = Math.max(0, self.inFlightActs - 1)
+        if (self.inFlightActs > 0) return
+        const royaltyRows = yield* self.ledger.getRoyaltyLedger(AUTHOR_PK)
+        if (royaltyRows.length > 0) {
+          const r = royaltyRows[0]!
+          const accounted = r.lifetimeSweptSats * 1000 + r.pendingSweepMsat
+          if (
+            r.lifetimeAccruedMsat !== self.expectedAccruedMsat ||
+            accounted !== self.expectedAccruedMsat ||
+            r.heldMsat < 0 ||
+            r.heldMsat >= 1000
+          ) {
+            self.royaltyConservationViolations += 1
+          }
+        } else if (self.expectedAccruedMsat !== 0) {
+          self.royaltyConservationViolations += 1
+        }
+      })
+    )
+  }
+
   async act(action: ExplorerTearAction): Promise<ExplorerTearReply> {
     const self = this
+    const permitsNeeded = action.op === "restartAndSweepRoyalty" ? 8 : 1
     return self.sched.run(
       labelTask(
         `explorer:${action.op}`,
-        Effect.gen(function* () {
-          switch (action.op) {
-            case "senderAttest": {
+        self.lifecycleGate.withPermits(permitsNeeded)(
+          Effect.gen(function* () {
+            yield* self.quietAuditSem.withPermits(1)(
+              Effect.sync(() => {
+                self.inFlightActs += 1
+              })
+            )
+            return yield* Effect.ensuring(
+              Effect.gen(function* () {
+                switch (action.op) {
+                  case "senderAttest": {
               const att = buildAttestation({
                 anchorId: action.anchorId,
                 reporterRole: "sender",
@@ -424,13 +458,13 @@ class ExplorerLedgerHarness {
 
             case "accrueRoyalty": {
               const rcptId = `rcpt_tear_${++self.royaltyReceiptSeq}`
-              self.expectedAccruedMsat += action.deltaMsat
               yield* self.ledger.accrueRoyaltyMsat({
                 authorPubkey: AUTHOR_PK,
                 deltaMsat: action.deltaMsat,
                 receiptId: rcptId,
                 nowMs: self.virtualNowMs
               })
+              self.expectedAccruedMsat += action.deltaMsat
               yield* self.auditPublicSurfaces()
               return { op: action.op, ok: true }
             }
@@ -477,7 +511,11 @@ class ExplorerLedgerHarness {
               return { op: action.op, ok: true }
             }
           }
-        })
+              }),
+              self.auditQuietRoyaltyTotal()
+            )
+          })
+        )
       )
     )
   }

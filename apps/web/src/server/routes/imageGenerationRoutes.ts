@@ -14,7 +14,7 @@
  * - Zero-Data-Retention (`X-OpenAgents-ZDR: true` / `X-Psionic-ZDR: true` / `zdr: true`) isolation
  */
 import crypto from "node:crypto"
-import { Deferred, Duration, Effect, Option } from "effect"
+import { Deferred, Duration, Effect, Option, Semaphore } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import * as Schema from "effect/Schema"
 import {
@@ -354,6 +354,7 @@ export const createMeteredImageGenerationController = (deps: {
     { readonly bytes: Uint8Array; readonly mimeType: string; readonly accountHash: string }
   >()
   const inflightReservedByAccount = new Map<string, number>()
+  const reservationGateSem = Semaphore.makeUnsafe(1)
   const inflightByIdempotencyKey = new Map<
     string,
     Deferred.Deferred<MeteredImageGenerationOutcome>
@@ -536,86 +537,98 @@ export const createMeteredImageGenerationController = (deps: {
         const { creditLedger, gatewayV1 } = deps
         const { billingAccountId, billingTeamId, taskBudgetId } = input
 
-        const acquireCreditReservation = Effect.gen(function* () {
-          if (
-            !(
-              input.meterCredits &&
-              creditLedger &&
-              creditLedger.enforceBalance &&
-              maxCostMicros > 0
-            )
-          ) {
-            return 0
+        let reservationReleasedEarly = false
+        const decrementReservedUnsafe = (reservedMicros: number): void => {
+          if (reservedMicros <= 0 || reservationReleasedEarly) return
+          reservationReleasedEarly = true
+          const current = inflightReservedByAccount.get(billingAccountId) ?? 0
+          const next = current - reservedMicros
+          if (next <= 0) {
+            inflightReservedByAccount.delete(billingAccountId)
+          } else {
+            inflightReservedByAccount.set(billingAccountId, next)
           }
-          const summary = yield* creditLedger.getAccountSummary(billingAccountId)
-          if (billingTeamId) {
-            const capCheck = yield* evaluateCloudPreFlightCreditGate({
-              creditLedger,
-              billingAccountId,
-              billingTeamId,
-              actorAccountId: input.actorAccountId,
-              preloadedSummary: summary,
-              requiredMicros: maxCostMicros
-            })
-            if (capCheck.blocked && capCheck.body["code"] === "member_spend_cap_exceeded") {
+        }
+
+        const acquireCreditReservation = reservationGateSem.withPermits(1)(
+          Effect.gen(function* () {
+            if (
+              !(
+                input.meterCredits &&
+                creditLedger &&
+                creditLedger.enforceBalance &&
+                maxCostMicros > 0
+              )
+            ) {
+              return 0
+            }
+            const summary = yield* creditLedger.getAccountSummary(billingAccountId)
+            if (billingTeamId) {
+              const capCheck = yield* evaluateCloudPreFlightCreditGate({
+                creditLedger,
+                billingAccountId,
+                billingTeamId,
+                actorAccountId: input.actorAccountId,
+                preloadedSummary: summary,
+                requiredMicros: maxCostMicros
+              })
+              if (capCheck.blocked && capCheck.body["code"] === "member_spend_cap_exceeded") {
+                return yield* Effect.fail(
+                  new InsufficientCreditsPrecheckError(
+                    maxCostMicros,
+                    0,
+                    "member_spend_cap_exceeded",
+                    String(capCheck.body["error"] ?? "Monthly member spend cap reached."),
+                    capCheck.body
+                  )
+                )
+              }
+            }
+            const spendable = summary.spendableUsdMicros ?? summary.balanceUsdMicros
+            const reserved = inflightReservedByAccount.get(billingAccountId) ?? 0
+            const unreservedBalance = Math.max(0, spendable - reserved)
+            if (unreservedBalance < maxCostMicros) {
+              const isOverflowGate =
+                summary.balanceUsdMicros >= maxCostMicros &&
+                (summary.pausedReason != null || summary.keepGoingOnCredits === false)
               return yield* Effect.fail(
                 new InsufficientCreditsPrecheckError(
                   maxCostMicros,
-                  0,
-                  "member_spend_cap_exceeded",
-                  String(capCheck.body["error"] ?? "Monthly member spend cap reached."),
-                  capCheck.body
+                  unreservedBalance,
+                  isOverflowGate ? "subscription_credits_exhausted" : undefined,
+                  isOverflowGate
+                    ? summary.pausedReason === "payment_required"
+                      ? "Subscription renewal payment is required and PAYG overflow is off."
+                      : "Monthly subscription credits are exhausted and PAYG overflow is off."
+                    : undefined,
+                  isOverflowGate
+                    ? {
+                        keepGoingOnCredits: false,
+                        pausedReason: summary.pausedReason ?? null,
+                        balance_usd_micros: summary.balanceUsdMicros,
+                        spendable_usd_micros: spendable
+                      }
+                    : undefined
                 )
               )
             }
-          }
-          const spendable = summary.spendableUsdMicros ?? summary.balanceUsdMicros
-          const reserved = inflightReservedByAccount.get(billingAccountId) ?? 0
-          const unreservedBalance = Math.max(0, spendable - reserved)
-          if (unreservedBalance < maxCostMicros) {
-            const isOverflowGate =
-              summary.balanceUsdMicros >= maxCostMicros &&
-              (summary.pausedReason != null || summary.keepGoingOnCredits === false)
-            return yield* Effect.fail(
-              new InsufficientCreditsPrecheckError(
-                maxCostMicros,
-                unreservedBalance,
-                isOverflowGate ? "subscription_credits_exhausted" : undefined,
-                isOverflowGate
-                  ? summary.pausedReason === "payment_required"
-                    ? "Subscription renewal payment is required and PAYG overflow is off."
-                    : "Monthly subscription credits are exhausted and PAYG overflow is off."
-                  : undefined,
-                isOverflowGate
-                  ? {
-                      keepGoingOnCredits: false,
-                      pausedReason: summary.pausedReason ?? null,
-                      balance_usd_micros: summary.balanceUsdMicros,
-                      spendable_usd_micros: spendable
-                    }
-                  : undefined
-              )
-            )
-          }
-          inflightReservedByAccount.set(billingAccountId, reserved + maxCostMicros)
-          return maxCostMicros
-        })
+            inflightReservedByAccount.set(billingAccountId, reserved + maxCostMicros)
+            return maxCostMicros
+          })
+        )
 
         const releaseCreditReservation = (reservedMicros: number) =>
-          Effect.sync(() => {
-            if (reservedMicros <= 0) return
-            const current = inflightReservedByAccount.get(billingAccountId) ?? 0
-            const next = current - reservedMicros
-            if (next <= 0) {
-              inflightReservedByAccount.delete(billingAccountId)
-            } else {
-              inflightReservedByAccount.set(billingAccountId, next)
-            }
-          })
+          reservedMicros <= 0
+            ? Effect.void
+            : reservationGateSem.withPermits(1)(
+                Effect.sync(() => {
+                  decrementReservedUnsafe(reservedMicros)
+                })
+              )
 
         return yield* Effect.acquireUseRelease(
           acquireCreditReservation,
-          (): Effect.Effect<MeteredImageGenerationOutcome> =>
+          (reservedMicros): Effect.Effect<MeteredImageGenerationOutcome> =>
             Effect.gen(function* () {
               let heldTaskBudgetMicros = 0
               if (taskBudgetId && gatewayV1) {
@@ -809,20 +822,26 @@ export const createMeteredImageGenerationController = (deps: {
               let remainingBalanceMicros: number | undefined
               let alreadyDeductedInLedger = false
               if (input.meterCredits && creditLedger && costMicros > 0) {
-                const deductRes = yield* creditLedger.deduct({
-                  accountId: billingAccountId,
-                  teamId: billingTeamId ?? undefined,
-                  actorAccountId: input.actorAccountId,
-                  amountMicros: costMicros,
-                  reason: "image_generation",
-                  model: spec.id,
-                  turnId: settlementKey,
-                  idempotencyKey: settlementKey,
-                  stopReason: "completed",
-                  enforceBalance: creditLedger.enforceBalance,
-                  upstreamCogsMicros: Math.floor(costMicros * 0.6),
-                  revenueKind: "cloud_tool"
-                })
+                const deductRes = yield* reservationGateSem.withPermits(1)(
+                  Effect.gen(function* () {
+                    const out = yield* creditLedger.deduct({
+                      accountId: billingAccountId,
+                      teamId: billingTeamId ?? undefined,
+                      actorAccountId: input.actorAccountId,
+                      amountMicros: costMicros,
+                      reason: "image_generation",
+                      model: spec.id,
+                      turnId: settlementKey,
+                      idempotencyKey: settlementKey,
+                      stopReason: "completed",
+                      enforceBalance: creditLedger.enforceBalance,
+                      upstreamCogsMicros: Math.floor(costMicros * 0.6),
+                      revenueKind: "cloud_tool"
+                    })
+                    decrementReservedUnsafe(reservedMicros)
+                    return out
+                  })
+                )
                 remainingBalanceMicros = deductRes.balanceUsdMicros
                 alreadyDeductedInLedger = deductRes.alreadyDeducted === true
               }

@@ -408,7 +408,7 @@ function createSqliteDriverConnection(
       if (filePath !== ":memory:") {
         fs.mkdirSync(path.dirname(path.resolve(filePath)), { recursive: true })
       }
-      const sqlite = new DatabaseSync(filePath)
+      const sqlite = new DatabaseSync(filePath, { open: true, allowExtension: false })
       sqlite.exec("PRAGMA foreign_keys = ON;")
       const busyMs = config.busyTimeoutMs ?? 5_000
       sqlite.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.trunc(busyMs))};`)
@@ -759,9 +759,9 @@ export function makeDbService(
     const isSqliteMemory =
       dialect === "sqlite" && parseSqliteFilePath(config.writeUrl) === ":memory:"
 
-    const writerSemaphore = Semaphore.makeUnsafe(maxPool)
+    const writerMaxPool = isSqliteMemory ? 1 : maxPool
+    const writerSemaphore = Semaphore.makeUnsafe(writerMaxPool)
     const readerSemaphore = Semaphore.makeUnsafe(maxPool)
-    const sqliteMemoryTxSemaphore = Semaphore.makeUnsafe(1)
 
     const idleWriters: Array<RawDriverConnection> = []
     const idleReaders: Array<RawDriverConnection> = []
@@ -784,7 +784,6 @@ export function makeDbService(
     let severNextQueryOnce = false
 
     let sharedSqliteMemoryConn: RawDriverConnection | null = null
-    const sqliteMemoryPermitQueue: Array<() => Effect.Effect<void>> = []
 
     const acquirePermitWithTimeout = (
       sem: Semaphore.Semaphore,
@@ -927,11 +926,7 @@ export function makeDbService(
           } else {
             activeReaderCount += 1
           }
-          if (isSqliteMemory && conn === sharedSqliteMemoryConn) {
-            sqliteMemoryPermitQueue.push(releasePermit)
-          } else {
-            conn.releasePermit = releasePermit
-          }
+          conn.releasePermit = releasePermit
           return conn
         })
       )
@@ -946,16 +941,15 @@ export function makeDbService(
             activeReaderCount = Math.max(0, activeReaderCount - 1)
           }
 
+          const permitFin = conn.releasePermit
+          conn.releasePermit = undefined
+
           if (isSqliteMemory && conn === sharedSqliteMemoryConn) {
-            const releaseMemPermit = sqliteMemoryPermitQueue.shift()
-            if (releaseMemPermit) {
-              yield* releaseMemPermit()
+            if (permitFin) {
+              yield* permitFin()
             }
             return
           }
-
-          const permitFin = conn.releasePermit
-          conn.releasePermit = undefined
 
           if (!conn.healthy) {
             allKnownConnections.delete(conn)
@@ -1069,12 +1063,14 @@ export function makeDbService(
           return firstAttempt.value
         }
 
-        firstConn.healthy = false
-        const failMs = yield* Clock.currentTimeMillis
-        yield* releaseConnection(firstConn, failMs)
-
         const errOption = Exit.findErrorOption(firstAttempt)
         const dbErr = errOption._tag === "Some" ? errOption.value : undefined
+
+        if (!dbErr || dbErr.code === "connection_lost") {
+          firstConn.healthy = false
+        }
+        const failMs = yield* Clock.currentTimeMillis
+        yield* releaseConnection(firstConn, failMs)
 
         if (!dbErr || dbErr.code !== "connection_lost" || openCursorDepth > 0) {
           return yield* Effect.failCause(firstAttempt.cause)
@@ -1186,25 +1182,15 @@ export function makeDbService(
 
           let attempt = 0
           while (true) {
-            const releaseSqliteTxLock = isSqliteMemory
-              ? yield* acquirePermitWithTimeout(sqliteMemoryTxSemaphore, "sqlite-memory-tx")
-              : undefined
-
             let conn: RawDriverConnection
             const checkoutExit = yield* Effect.exit(checkoutConnection("write"))
             if (Exit.isFailure(checkoutExit)) {
-              if (releaseSqliteTxLock) yield* releaseSqliteTxLock()
               return yield* Effect.failCause(checkoutExit.cause)
             }
             conn = checkoutExit.value
 
             const releaseAttemptHandles = (tsMs: number): Effect.Effect<void> =>
-              Effect.gen(function* () {
-                yield* releaseConnection(conn, tsMs)
-                if (releaseSqliteTxLock) {
-                  yield* releaseSqliteTxLock()
-                }
-              })
+              releaseConnection(conn, tsMs)
 
             if (dialect === "sqlite" && !options?.readOnly) {
               sqliteBeginImmediateCount += 1

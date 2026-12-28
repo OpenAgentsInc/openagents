@@ -2,6 +2,15 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Decommission `oa-convex-1` GCE VM & `convex*.openagents.com` LB Rules After 72h Rollback Window (`#15138`, `#15139`, >= 2026-12-31T22:00Z)
+
+- [ ] **100% of `apps/web` and `openagents.com` cut over from Convex/Confect to `@openagentsinc/effuse` + `@openagentsinc/coalesce` on Cloud SQL PostgreSQL 17 (`khala-sync-pg`) on 2026-12-28 (`#15129`–`#15140`).** Encrypted 35-day retention-locked final Convex exports + `.sha256` manifests are verified in `gs://openagentsgemini-db-backups/convex/{staging,production}/`, and `oa-convex-1` is intentionally left warm and unrouted for the 72-hour rollback safety window (`#15138` §5). After **2026-12-31T22:00Z** (`T + 72h` stability confirmed), run:
+  ```sh
+  CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" gcloud compute instances delete oa-convex-1 --project=openagentsgemini --zone=us-central1-a --quiet && \
+  CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" gcloud compute url-maps describe oa-web-prod-url-map --project=openagentsgemini --global
+  ```
+  (and remove any remaining `convex{,-http}{,-staging}.openagents.com` host rules / backend services on the load balancer).
+
 ## Fireworks AI (`accounts/openagentsinc`) Free Serverless Training `HTTP 412` Billing Limit (2026-12-28)
 
 - [ ] After promoting **6 free `$0` models to `READY`** (`zeratul-glm53-flash-sft-v1`, `zeratul-inkling2-small-sft-v1`, `zeratul-inkling2-small-repoagent-sft-v2`, `zeratul-glm53-flash-dpo-v1`, `zeratul-glm53-flash-repoagent-sft-v2`, and `zeratul-inkling2-small-dpo-v1` @ `75/75` / `91.67%` held-out acc), Fireworks returned `HTTP 412: Account openagentsinc is suspended, possibly due to reaching the monthly spending limit` during DPO v2 runs #5 (`zeratul-glm53-flash-dpo-v2-hard14`, saved resumable checkpoint `openagentsinc/run-72a0ab4cd97c4c73b4235229e97c0476/step-45`, `margin = +90.41`) and #7 (`zeratul-inkling2-small-dpo-v2-hard14`, saved resumable checkpoint `openagentsinc/run-208074c5e66e4e648bdae0079c6150ef/step-30`, `margin = +50.66`). Check `https://fireworks.ai/account/billing` if you want to clear the monthly limit and resume both runs from their saved checkpoints.

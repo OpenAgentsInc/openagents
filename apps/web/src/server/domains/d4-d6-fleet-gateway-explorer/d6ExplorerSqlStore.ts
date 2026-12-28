@@ -23,7 +23,7 @@ import {
 } from "@openagentsinc/shared/explorer.ts"
 import { pubkeyHexToNpub, verifyNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
-import { Clock, Effect } from "effect"
+import { Clock, Effect, Semaphore } from "effect"
 import {
   decodeRowFromSql,
   explorerIngestionCursorsTable,
@@ -105,6 +105,7 @@ export const makeExplorerLedgerEffuseDb = (deps: {
 
   let activeDb: DbApi | null = deps.db ?? null
   let genesisInitialized = false
+  const bootstrapSem = Semaphore.makeUnsafe(1)
 
   const emitEvent = (ev: ExplorerSseEvent): void => {
     for (const fn of listeners) {
@@ -359,8 +360,9 @@ export const makeExplorerLedgerEffuseDb = (deps: {
       }
     })
 
-  const ensureBootstrapReady = Effect.gen(function* () {
-    const db = yield* getDb
+  const ensureBootstrapReady = bootstrapSem.withPermits(1)(
+    Effect.gen(function* () {
+      const db = yield* getDb
     if (!genesisInitialized) {
       genesisInitialized = true
       if (shouldSeedGenesis) {
@@ -449,8 +451,9 @@ export const makeExplorerLedgerEffuseDb = (deps: {
       }).pipe(Effect.ignore)
     }
 
-    return db
-  })
+      return db
+    })
+  )
 
   return {
     mode: deps.mode ?? "memory",

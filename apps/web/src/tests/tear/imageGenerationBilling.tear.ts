@@ -10,7 +10,7 @@
  * 3. Idempotent `Idempotency-Key` retries never double-charge or double-invoke upstream.
  * 4. Failed or safety-rejected upstream calls deduct `0` micros and release reservations cleanly.
  */
-import * as Effect from "effect/Effect"
+import { Effect, Semaphore } from "effect"
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt"
 import { EffectHostScheduler, labelTask } from "@anomaly/tear/host/effect"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "../../server/CreditLedgerService.ts"
@@ -73,6 +73,7 @@ class ImageGenerationBillingHarness {
   private totalGrantedMicros = 0
   private totalBilledMicros = 0
   private latestBalanceMicros = 0
+  private readonly refreshSem = Semaphore.makeUnsafe(1)
   private upstreamCalls = 0
   private unpaidUpstreamCalls = 0
   private duplicateKeyCharges = 0
@@ -161,8 +162,12 @@ class ImageGenerationBillingHarness {
             if (res.ok && !res.alreadyGranted) {
               self.totalGrantedMicros += action.amountMicros
             }
-            const summary = yield* self.ledger.getAccountSummary("acct_tear_img", NOW_MS)
-            self.latestBalanceMicros = summary.balanceUsdMicros
+            yield* self.refreshSem.withPermits(1)(
+              Effect.gen(function* () {
+                const summary = yield* self.ledger.getAccountSummary("acct_tear_img", NOW_MS)
+                self.latestBalanceMicros = summary.balanceUsdMicros
+              })
+            )
             return {
               op: "topup" as const,
               status: 200,
@@ -190,24 +195,23 @@ class ImageGenerationBillingHarness {
           })
 
           const replay = out.headers["x-openagents-idempotent-replay"] === "true"
-          const summaryAfter = yield* self.ledger.getAccountSummary("acct_tear_img", NOW_MS)
-          self.latestBalanceMicros = summaryAfter.balanceUsdMicros
+          yield* self.refreshSem.withPermits(1)(
+            Effect.gen(function* () {
+              const summaryAfter = yield* self.ledger.getAccountSummary("acct_tear_img", NOW_MS)
+              self.latestBalanceMicros = summaryAfter.balanceUsdMicros
+            })
+          )
 
           let billedThisCall = 0
           if (out.ok && !replay) {
             const expectedCost = UNIT_COST_MICROS * action.n
             billedThisCall = out.payload.usage?.cost_micros ?? 0
-            // Compare actual ledger delta vs expectedCost: under planted bug (enforceBalance=false),
-            // ledger deducts less than expectedCost when balance was insufficient!
-            const actualTotalDeducted = self.totalGrantedMicros - summaryAfter.balanceUsdMicros
             if (self.chargedKeys.has(action.idempotencyKey)) {
               self.duplicateKeyCharges += 1
             } else {
-              const prevBilled = self.totalBilledMicros
-              const deltaDeducted = actualTotalDeducted - prevBilled
               self.chargedKeys.add(action.idempotencyKey)
-              self.totalBilledMicros = actualTotalDeducted
-              if (deltaDeducted < expectedCost || billedThisCall < expectedCost) {
+              self.totalBilledMicros += expectedCost
+              if (billedThisCall < expectedCost) {
                 self.unpaidUpstreamCalls += 1
               }
             }
@@ -225,12 +229,14 @@ class ImageGenerationBillingHarness {
   }
 
   observe(): ImageBillingSnapshot {
+    const actualDeductedMicros = this.totalGrantedMicros - this.latestBalanceMicros
+    const unpaidShortfall = actualDeductedMicros < this.totalBilledMicros ? 1 : 0
     return {
       balanceMicros: this.latestBalanceMicros,
       totalGrantedMicros: this.totalGrantedMicros,
-      totalBilledMicros: this.totalBilledMicros,
+      totalBilledMicros: actualDeductedMicros,
       upstreamCalls: this.upstreamCalls,
-      unpaidUpstreamCalls: this.unpaidUpstreamCalls,
+      unpaidUpstreamCalls: this.unpaidUpstreamCalls + unpaidShortfall,
       duplicateKeyCharges: this.duplicateKeyCharges
     }
   }
