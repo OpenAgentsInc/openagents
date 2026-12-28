@@ -64,10 +64,14 @@ flowchart TD
     T4 -. "zeratul.trace.v1 failure attribution -> next Ironwood/DiLoCo wave" .-> T1
 ```
 
-### 2.1 Stackable Orthogonal `ZCT1` Cartridges
-Training each `ZCT1` LoRA cartridge inside the benign nullspace `Null(U_benign)` produces **89°–90° orthogonal weight updates** across cartridge pairs (cosine similarity `-0.0008` to `+0.0169`). Multiple reflex checks — `Route`, `Flag-Sec`, `MetaAttn`, `Verify`, `Evidence` — execute in **superposition inside one `~2 ms` Metal 4 pass** without catastrophic interference, and swap cleanly as `~1.75 MB` verified cartridges.
+### 2.1 Stackable Orthogonal `ZCT1` Cartridges & Zero-SGD Programmable MoE Carving (`Q4C1`)
+- **Orthogonal `ZCT1` System-One Cartridges:** Training each `ZCT1` LoRA cartridge inside the benign nullspace `Null(U_benign)` produces **89°–90° orthogonal weight updates** across cartridge pairs (cosine similarity `-0.0008` to `+0.0169`). Multiple reflex checks — `Route`, `Flag-Sec`, `MetaAttn`, `Verify`, `Evidence` — execute in **superposition inside one `~2 ms` Metal 4 pass** without catastrophic interference, and swap cleanly as `~1.75 MB` verified cartridges.
+- **Zero-SGD Programmable MoE Circuit Carving (`Q4C1`):** Alongside Ironwood-trained `ZCT1` cartridges, carving shared-backbone `4-bit` PLE + hot-swappable `4–6 GB` domain MoE cartridges out of `PQ4A` (`Qwen4-35B-A3B`) unlocks compact `3B–6B` active-parameter reasoning cores on consumer laptops and Apple Silicon without retraining from scratch ([q4c1-cartridges-and-probe0p5-gate.md](../psionic/2026-12-26-q4c1-cartridges-and-probe0p5-gate.md)).
 
-### 2.2 `Fenix × Tassadar` (`FTE-v1.1`): Deterministic Computation Inside the Agent Loop
+### 2.2 Sealed Two-Stage Self-Evolution Discipline
+Every closed-loop update (`zeratul.trace.v1` → Ironwood TPU7x / `W5 DiLoCo` → `ZeratulStackPin`) follows a **sealed two-stage verification protocol** under our Ch. 247 blind firewall: strict Visible / Selection / Confirmation split separation, SHA-256 commitment hashes, pre-freeze leak scans, content-placebo ablation controls, and balanced paired AB/BA confirmation gates so zero hillclimbed gains are task-overfit.
+
+### 2.3 `Fenix × Tassadar` (`FTE-v1.1`): Deterministic Computation Inside the Agent Loop
 `FTE-v1.1` fuses three previously separate subsystems into one cross-platform execution substrate (iOS, macOS/Linux Desktop, OpenTUI CLI, Cloud):
 - **Fenix (`OARP1` + `FenixNS`):** Packs `~2,100` repo files into a `~6.1 MiB` single-frame `zstd -19` snapshot mapped read-only at `~0 MiB` dirty Jetsam RAM, with 1-HTTP GitHub sync, deny-by-default Plan 9 capability mounts (`FenixNS`), `< 1 ms` in-memory `cowfs` `K=8` speculative branching, and Wanix-style `HTTPFS` tar-patch sync.
 - **Tassadar (`/dev/tassadar`):** Single-source Coax C11 `exec-vm-v1` + Class-E `wasm-exec-v1` exact verifier cores bound directly to Fenix files, diff hunks, binary headers, and SQLite pages (`66/66` Swift == C11 == TS bit-exact `vm_commit_sha256` parity, Ch. 234 replay receipts, `loss_mask = 0` on injected `<exec_result>`).

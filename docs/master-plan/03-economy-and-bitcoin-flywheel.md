@@ -15,17 +15,41 @@ OpenAgents deliberately separates **mainstream buyer UX** from **permissionless 
 
 ---
 
-## 2. Mainstream USD Subscriptions & Automated `25%` `L0` Treasury (`#15123` — `M1d`)
+## 2. The 4-Tier Open-Core Commercial Ladder (Convenience Bundling Without Code Lock-In)
 
-Every paid tier includes generous monthly USD credit value, **zero per-seat tax** on teams/enterprise, bounded credit rollover caps, and an explicit `keepGoingOnCredits` overflow toggle so long autonomous runs never stall unexpectedly:
+Psionic Code's local harness, `Zeratul`, `Effuse`, and `Coalesce` stay **100% open source** with full BYOK and unlimited `$0` `--local` support. OpenAgents monetizes through **convenience bundling, managed infrastructure, team intelligence, and sovereign enterprise guarantees** across a clean **4-tier commercial ladder** — while enforcing **Thin Core, Monetized Edges** so core never bloats into an omni-channel monolith:
 
-| Tier | Monthly Price | Included USD Credits | Key Capabilities |
-| :--- | :---: | :---: | :--- |
-| **Free** | **`$0`** | **`+$5.00` Starter** | Full open-source Psionic Code on all 4 surfaces + Mode-1 `--local` unlimited `$0` Zeratul + starter cloud bursts |
-| **Plus** | **`$20/mo`** | **`$22.00`** | Daily hybrid `Zeratul` (`S1` local + `Neon`/`Carbon` escalation via `openagents.com/api/v1`) + Managed Tool Gateway |
-| **Super** | **`$100/mo`** | **`$110.00`** | Heavy multi-worktree engineering, scale-to-zero Cloud Agents, remote GPU `DesktopHostHub` + priority routing |
-| **Ultra** | **`$200/mo`** | **`$220.00`** | Power users & continuous `/goal` / `/teamwork` loops with higher rollover caps & burst concurrency |
-| **PAYG & Enterprise** | Usage / Custom | Exact `usd_micros` | Zero per-seat tax, `GET /api/v1/policy/self` enterprise policy controls, ZDR Confidential TEE (`--zdr`) routing |
+```mermaid
+flowchart LR
+    OSS["100% Open Core<br/>Psionic Code + Zeratul<br/>(CLI · Pure-GPU Desktop · Web · Mobile)"] --> T1["Tier 1: Individual Cloud & Tool Gateway<br/>Free $0 (+$5) · Plus $20 · Super $100 · Ultra $200<br/>+10% Bonus Credits · Zero-Key Hosted Tools"]
+    T1 --> T2["Tier 2: Dedicated Cloud Agents<br/>Always-On / $0-Idle Sleep Containers<br/>Local <-> Cloud Transfer · Multi-Machine Hub"]
+    T2 --> T3["Tier 3: Team Intelligence<br/>Centralized Balance · Zero Per-Seat Tax<br/>Shared Team Skill Library (SHA-256 Vetted)"]
+    T3 --> T4["Tier 4: Sovereign Enterprise<br/>Dedicated Agent Identity · LastHop Proxy<br/>--zdr Confidential H100/Blackwell TEE · CMEK"]
+```
+
+### Tier 1 — Individual USD Subscriptions, Rollover & Zero-Key Tool Gateway (`#15123`, `#15124`)
+Every paid tier includes **`+10%` bonus USD credit value**, explicit rollover caps, Stripe PAYG top-ups (`$10–$200`) with optional `keepGoingOnCredits` / auto-reload overflow, and **zero-key access to the Managed Tool Gateway** (eliminating API-key signup friction for web search, extraction, cloud browser automation, managed sandboxes, real-time voice/STT, and image/media generation):
+
+| Tier | Monthly Price | Included USD Credits | Rollover Cap | Dedicated Cloud Agent Tier | Key Capabilities |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Free** | **`$0`** | **`+$5.00` Starter** | — | Self-hosted or PAYG | Full open-source Psionic Code on all 4 surfaces + unlimited `$0` Mode-1 `--local` Zeratul + starter cloud bursts + free fast web search & default STT |
+| **Plus** | **`$20/mo`** | **`$22.00`** (`+10%`) | **`$10`** | `1` Cloud Agent (`4 GB RAM / 25 GB disk`) | Daily hybrid `Zeratul` (`S1` local + `Neon`/`Carbon` via `openagents.com/api/v1`) + full Zero-Key Tool Gateway |
+| **Super** | **`$100/mo`** | **`$110.00`** (`+10%`) | **`$50`** | `1` Cloud Agent (`4 GB RAM / 100 GB disk`) | Heavy multi-worktree engineering, remote GPU `DesktopHostHub`, priority routing & burst concurrency |
+| **Ultra** | **`$200/mo`** | **`$220.00`** (`+10%`) | **`$100`** | `1` Cloud Agent (`8 GB RAM / 100 GB disk`) | Power users & continuous `/goal` / `/teamwork` autonomous loops with maximum individual tiers |
+| **PAYG & Enterprise** | Usage / Custom | Exact `usd_micros` | Custom | Multi-agent fleet | **Zero per-seat tax**, `GET /api/v1/policy/self`, dedicated agent identity, CMEK, and `--zdr` Confidential TEE |
+
+### Tier 2 — Dedicated Always-On Cloud Agents & Multi-Machine Continuity (`#15124`, `#15127`)
+- **Scale-to-Zero Metering:** Dedicated user containers meter compute + disk only while active and disk-only while sleeping (`$0` idle compute via `x-psionic-background: 1` no-wake header + durable cron triggers).
+- **Non-Destructive Local ↔ Cloud Transfer (`psi cloud transfer`):** Copies local agents **beside** existing cloud agents with clash rename and Undo — intentionally leaving provider OAuth sign-ins behind and arriving with external bots/crons paused for safety.
+- **Uniform Multi-Machine Control Plane:** Desktop, Web, and Mobile manage Local, SSH, Direct URL, Paired Host (`DesktopHostHub`), and Cloud Agents through one unified view with per-agent host-access approval cards.
+
+### Tier 3 — Team Intelligence & Shared Team Skill Library (Zero Per-Seat Tax)
+- Centralized pre-funded team USD balance, per-member spend caps, hosted agents per member, and **zero per-seat tax** (teams pay strictly for compute & credits consumed).
+- **Shared Team Skill Library (External Plugin Architecture):** Turns individual engineers' solved workflows (`SKILL.md`, rules, cartridges) into a vetted, versioned organizational moat — enforcing automated **credential scanning** before sharing, immutable **SHA-256 pre-share & pre-install review gates**, local-edit archival on update, and separate setup-command approval.
+
+### Tier 4 — Sovereign Enterprise ("Coworker, Not Impersonator")
+- **Dedicated Agent Identity:** Enterprise agents receive their own scoped tenant identity (SSO/OIDC/Entra ID + dedicated mailbox/calendar/workspace grants) rather than impersonating a human admin's personal credentials.
+- **Zero-Trust Secret Isolation & Hardware Attestation:** Host-proxy credential injection (`LastHopCredentialProxy` — real keys never enter sandbox containers), customer-managed encryption keys (CMEK), `OA3E v3` post-quantum E2EE, and hardware-attested `--zdr` Confidential H100/Blackwell GPU TEEs.
 
 ### Automated `25%` Gross-Margin `L0` Bitcoin Treasury Allocation
 `25%` of OpenAgents Cloud gross margin is earmarked automatically by `#authority` clearing into **four public `L0` Sovereign Floor pools** (visible live on `openagents.com/explorer`):
