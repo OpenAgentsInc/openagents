@@ -2076,7 +2076,11 @@ cui3d_app_render_kernel :: (
 
   // Step deterministic Coax springs
   want_sb_open: u32 = ifx (st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED || st[0].sidebar_hover_peek != 0) then 1 else 0;
+  sb_target: f32 = ifx want_sb_open != 0 then 1.0 else 0.0;
   st[0].sidebar_open_anim = cui3d_sidebar_open_step(st[0].sidebar_open_anim, want_sb_open, st[0].sidebar_width_pt, safe_dt, st[0].reduced_motion);
+  if abs(st[0].sidebar_open_anim - sb_target) <= 0.005 {
+    st[0].sidebar_open_anim = sb_target;
+  }
   diff_target: f32 = ifx st[0].diff_expanded != 0 then 1.0 else 0.0;
   st[0].diff_anim = motion_exp_step(st[0].diff_anim, diff_target, 18.0, safe_dt, st[0].reduced_motion);
 
@@ -2091,7 +2095,7 @@ cui3d_app_render_kernel :: (
     st[0].onboard_hl[i] = op.highlight_anim;
   }
 
-  animating: u32 = ifx (abs(st[0].diff_anim - diff_target) > 0.01 || abs(st[0].composer_h_pt - cs.target_h_pt) > 0.5) then 1 else 0;
+  animating: u32 = ifx (abs(st[0].sidebar_open_anim - sb_target) > 0.005 || abs(st[0].diff_anim - diff_target) > 0.01 || abs(st[0].composer_h_pt - cs.target_h_pt) > 0.5) then 1 else 0;
   st[0].static_pause_eligible = cui3d_ergo_static_pause_eligible(animating, st[0].turn_running, st[0].voice_live, 0, 0);
   dirty_flags: u32 = ifx st[0].static_pause_eligible != 0 then (GPU_DIRTY_NEEDS_REDRAW | GPU_DIRTY_STATIC_PAUSE_ELIGIBLE) else GPU_DIRTY_NEEDS_REDRAW;
 
@@ -2192,6 +2196,16 @@ cui3d_app_render_kernel :: (
   }
   #assert b0_slabs >= 5 && b1_slabs >= 5 && b1_frost >= 2 && b0_runs >= 2 && b1_runs >= 2;
   st[0].active_modal = UI3D_MODAL_NONE;
+
+  // 1d. Sidebar expand spring keeps rendering (`static_pause_eligible == 0`) until fully open (`sidebar_open_anim == 1.0`)
+  st[0].sidebar_open_mode = SIDEBAR_OPEN_EXPANDED;
+  st[0].sidebar_open_anim = 0.0;
+  cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert st[0].sidebar_open_anim > 0.1 && st[0].sidebar_open_anim < 1.0 && st[0].static_pause_eligible == 0;
+  for step: 0..<40 {
+    cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  }
+  #assert st[0].sidebar_open_anim == 1.0 && st[0].static_pause_eligible == 1;
 
   // 2. Workbench screen (>= 35 slabs, >= 10 a11y nodes)
   st[0].screen = UI3D_APP_SCREEN_WORKBENCH;

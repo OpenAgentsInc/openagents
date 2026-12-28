@@ -825,7 +825,8 @@ cui3d_app_push_input :: (
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if has_cmd && evt.key_code == UI3D_KEY_CMD_BSLSH {
-      st[0].sidebar_open_mode = cui3d_ergo_cycle_open_mode(st[0].sidebar_open_mode);
+      st[0].sidebar_open_mode = ifx st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED then SIDEBAR_OPEN_RAIL else SIDEBAR_OPEN_EXPANDED;
+      st[0].sidebar_hover_peek = 0;
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if has_cmd && evt.key_code == UI3D_KEY_CMD_N {
@@ -943,7 +944,28 @@ cui3d_app_push_input :: (
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if h_kind == UI3D_HIT_SIDEBAR_TOGGLE {
-      st[0].sidebar_open_mode = cui3d_ergo_cycle_open_mode(st[0].sidebar_open_mode);
+      st[0].sidebar_open_mode = ifx st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED then SIDEBAR_OPEN_RAIL else SIDEBAR_OPEN_EXPANDED;
+      st[0].sidebar_hover_peek = 0;
+    } else if h_kind == UI3D_HIT_ERGO_RAIL_BTN {
+      if h_index == 0 {
+        st[0].msg_count = 0;
+        st[0].draft_len = 0;
+        st[0].composer_focused = 1;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      } else if h_index == 1 {
+        st[0].active_modal = UI3D_MODAL_CMD_PALETTE;
+      } else if h_index == 2 {
+        st[0].sidebar_open_mode = SIDEBAR_OPEN_EXPANDED;
+        st[0].sidebar_tab = 1;
+      } else if h_index == 3 {
+        st[0].active_modal = UI3D_MODAL_PLUGINS;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_PLUGINS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      } else if h_index == 4 {
+        st[0].active_modal = UI3D_MODAL_SETTINGS;
+      }
     } else if h_kind == UI3D_HIT_SIDEBAR_THEME_CYCLE {
       st[0].theme_code = (st[0].theme_code + 1) % 3;
     } else if h_kind == UI3D_HIT_APP_THEME_PILL && h_index >= 0 && h_index <= 2 {
@@ -1039,7 +1061,8 @@ cui3d_app_push_input :: (
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       } else if h_index == 2 {
-        st[0].sidebar_open_mode = cui3d_ergo_cycle_open_mode(st[0].sidebar_open_mode);
+        st[0].sidebar_open_mode = ifx st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED then SIDEBAR_OPEN_RAIL else SIDEBAR_OPEN_EXPANDED;
+        st[0].sidebar_hover_peek = 0;
       } else if h_index == 3 {
         st[0].theme_code = (st[0].theme_code + 1) % 3;
       }
@@ -1232,6 +1255,17 @@ cui3d_app_push_input :: (
     event_kind = UI3D_EVT_MOUSE_UP, x_pt = 440.0, y_pt = 210.0
   }, eff[..]);
   #assert (st[0].plugins_mask & UI3D_PLUG_DAYTODAY_SUITE) == UI3D_PLUG_DAYTODAY_SUITE && n_en == 2 && eff[0].arg0 == UI3D_HTTP_DAYTODAY_SET && eff[0].rect.y > 0.5;
+
+  // Sidebar toggle strictly alternates between 2 states: EXPANDED <-> RAIL (never HIDDEN)
+  #assert st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED;
+  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_CMD_BSLSH, modifiers = UI3D_MOD_CMD
+  }, eff[..]);
+  #assert st[0].sidebar_open_mode == SIDEBAR_OPEN_RAIL;
+  _ := cui3d_app_push_input(st[..], Ui3dInputEvent.{
+    event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_CMD_BSLSH, modifiers = UI3D_MOD_CMD
+  }, eff[..]);
+  #assert st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED;
 
   // Plugins Control Center modal routes scroll wheel to `plugins_scroll_y` instead of transcript `scroll_y`
   st[0].active_modal = UI3D_MODAL_PLUGINS;
