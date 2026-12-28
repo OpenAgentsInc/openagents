@@ -134,9 +134,10 @@ Every candidate update to `openagents/issue-closer` is scored on a held-out corp
 2. **Published GA Cost Efficiency:** Valid issues closed per published vendor GA dollar (`↑`, strictly capped inside `$500`).
 3. **Zero False-Closure / Zero Regression Rate:** `0` broken `main` commits, `0` fake closures, `0` leaked secrets (`hard gate`).
 
-### 4.2 All Six Trainable `RsiLeverKind` Levers
-`ATIF-v2.0` trajectories and `zeratul.trace.v1` attribution logs feed all six levers defined in `protocols/proto/coder/rsi-service-v1.json`:
-- **`L-A_prompt_context` & `L-B_skill_tool_recipe`:** Refine planner prompts, `SKILL.md` playbooks, and batched read/test recipes.
+### 4.2 Stage 0 (`$0.00` `ReAnchor` Pre-Pass) + All Six Trainable `RsiLeverKind` Levers
+`ATIF-v2.0` trajectories and `zeratul.trace.v1` attribution logs run a **mandatory `$0.00` numeric optimization pass first** before spending GPU or cloud dollars:
+- **Stage 0 — `$0.00` Native `ReAnchor` + `replayOptimizer.ts` Pre-Pass:** Because `packages/shared/src/decision-settings.ts` separates `decision` thresholds/cuts/weights from `questionSetDigest`, `packages/shared/src/reanchor.ts` + `packages/shared/src/decision-calibration.ts` + `apps/psionic-code/src/systemone/replayOptimizer.ts` refit every S1/Neon/Carbon routing cutoff, stall trigger, and `85%` conserve threshold offline via 5-fold SHA-256 group-CV (`expected_loss` weighted by GA cost vs. resolution speed) at **`$0.00` API spend** — avoiding the `9/9` historical free-text prompt-optimization trap ([docs/research/dspy-jev/README.md](../research/dspy-jev/README.md)).
+- **`L-A_prompt_context` & `L-B_skill_tool_recipe`:** Refine planner prompts, `SKILL.md` playbooks, and batched read/test recipes (only behind blind holdouts).
 - **`L-C_repo_code_harness` & `L-D_operator_policy`:** Tune concurrency, `maxSubagentSpendUsd`, `85%` conserve threshold, and Round-0 proactive `Neon` vs `Carbon` thresholds.
 - **`L-E_exact_authority_core`:** Compile deterministic issue-triage, file-collision, and acceptance-receipt parsers into `#authority` Coax / Tassadar verifiers.
 - **`L-F_sovereign_lora`:** Train **`oa.zealot.route-issue-closer.v1.zct1`** (a `~1.75 MB` orthogonal `Null(U_benign)` 4-way routing cartridge trained in `< 90 s` on Ironwood TPU7x or community `W5 DiLoCo`) predicting from `(issue_body, touched_files, prior_turn_state)` whether to solve locally on `PQ4A` (`$0`), pre-survey + `Neon` (`high`), jump immediately to `Carbon` (`high`), or shard into a multi-worktree epic.
