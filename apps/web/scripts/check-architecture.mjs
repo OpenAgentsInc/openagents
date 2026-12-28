@@ -1075,8 +1075,7 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
       const rel = path.relative(monorepoRoot, abs).replaceAll(path.sep, "/")
       if (
         GENERATED_STANDALONE_BUNDLES.has(rel) ||
-        rel.startsWith("apps/psionic-code/") ||
-        rel.startsWith("apps/storybook/")
+        rel.startsWith("apps/psionic-code/")
       ) {
         continue
       }
