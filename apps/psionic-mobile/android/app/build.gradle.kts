@@ -108,6 +108,7 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val ui3dJniC = File(cppDir, "coalesce-ui3d-jni.c")
     val underlayJniC = File(cppDir, "coalesce-underlay-jni.c")
     val edgeJniC = File(cppDir, "coalesce-edge-jni.c")
+    val zllJniC = File(cppDir, "zeratul-local-loop-jni.c")
     val zstdDir = file("../../native-zstd")
     val zstdC = File(zstdDir, "pmc_zstd.c")
     val zealotDir = file("../../native-zealot")
@@ -124,6 +125,7 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val generatedZealotC = File(cppDir, "Generated/zealot_gym_bundle.c")
     val generatedVoiceC = File(cppDir, "Generated/voice_whisper_bundle.c")
     val generatedVoiceCallC = File(cppDir, "Generated/voice_call_policy.c")
+    val generatedZllC = File(cppDir, "Generated/zeratul_local_loop.c")
     val generatedParakeetC = File(cppDir, "Generated/parakeet_rescore_gen.c")
     val generatedIncrementalC = File(cppDir, "Generated/incremental_runtime_gen.c")
     val javaHome = System.getProperty("java.home")
@@ -140,6 +142,7 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val coalesceCoreObj = File(outDirFile, "coalesce_core.o")
     val edgePolicyObj = File(outDirFile, "edge_decoder_policy.o")
     val ui3dDemoObj = File(outDirFile, "coalesce_ui3d_demo.o")
+    val zllObj = File(outDirFile, "zeratul_local_loop.o")
 
     onlyIf {
         generatedC.isFile &&
@@ -149,12 +152,13 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
             generatedZealotC.isFile &&
             generatedVoiceC.isFile &&
             generatedVoiceCallC.isFile &&
+            generatedZllC.isFile &&
             generatedParakeetC.isFile &&
             generatedIncrementalC.isFile &&
             voiceC.isFile
     }
 
-    inputs.files(jniC, ui3dJniC, underlayJniC, edgeJniC, zstdC, zealotC, parakeetPq8C, incrementalNativeC)
+    inputs.files(jniC, ui3dJniC, underlayJniC, edgeJniC, zllJniC, zstdC, zealotC, parakeetPq8C, incrementalNativeC)
     if (voiceC.isFile) inputs.file(voiceC)
     if (generatedC.isFile) inputs.file(generatedC)
     if (generatedCoalesceC.isFile) inputs.file(generatedCoalesceC)
@@ -163,6 +167,7 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     if (generatedZealotC.isFile) inputs.file(generatedZealotC)
     if (generatedVoiceC.isFile) inputs.file(generatedVoiceC)
     if (generatedVoiceCallC.isFile) inputs.file(generatedVoiceCallC)
+    if (generatedZllC.isFile) inputs.file(generatedZllC)
     if (generatedParakeetC.isFile) inputs.file(generatedParakeetC)
     if (generatedIncrementalC.isFile) inputs.file(generatedIncrementalC)
     outputs.file(outLib)
@@ -236,9 +241,10 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
             "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $ccDefines -c '${generatedCoalesceC.absolutePath}' -o '${coalesceCoreObj.absolutePath}' && " +
             "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $edpDefines -c '${generatedEdgeC.absolutePath}' -o '${edgePolicyObj.absolutePath}' && " +
             "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than -c '${generatedUi3dC.absolutePath}' -o '${ui3dDemoObj.absolutePath}' && " +
+            "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than -c '${generatedZllC.absolutePath}' -o '${zllObj.absolutePath}' && " +
             "$cc $sharedFlag -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -Wno-unknown-pragmas -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Werror=frame-larger-than " +
             "-I '$javaHome/include' -I '$javaHome/include/$osInclude' -I '$genInc' -I '${zstdDir.absolutePath}' -I '${zealotDir.absolutePath}' -I '${voiceDir.absolutePath}' -I '${psionicPlatformDir.absolutePath}' " +
-            "'${jniC.absolutePath}' '${ui3dJniC.absolutePath}' '${underlayJniC.absolutePath}' '${edgeJniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${voiceC.absolutePath}' '${parakeetPq8C.absolutePath}' '${incrementalNativeC.absolutePath}' '${generatedC.absolutePath}' '${coalesceCoreObj.absolutePath}' '${edgePolicyObj.absolutePath}' '${ui3dDemoObj.absolutePath}' '${zealotBundleObj.absolutePath}' '${voiceBundleObj.absolutePath}' '${voiceCallObj.absolutePath}' '${parakeetObj.absolutePath}' '${incrementalObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
+            "'${jniC.absolutePath}' '${ui3dJniC.absolutePath}' '${underlayJniC.absolutePath}' '${edgeJniC.absolutePath}' '${zllJniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${voiceC.absolutePath}' '${parakeetPq8C.absolutePath}' '${incrementalNativeC.absolutePath}' '${generatedC.absolutePath}' '${coalesceCoreObj.absolutePath}' '${edgePolicyObj.absolutePath}' '${ui3dDemoObj.absolutePath}' '${zllObj.absolutePath}' '${zealotBundleObj.absolutePath}' '${voiceBundleObj.absolutePath}' '${voiceCallObj.absolutePath}' '${parakeetObj.absolutePath}' '${incrementalObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
     )
 }
 

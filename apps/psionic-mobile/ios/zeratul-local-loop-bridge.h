@@ -20,6 +20,14 @@ extern "C" {
 #define ZLL_BRIDGE_ADMIT_DUP_FORCE    0
 #define ZLL_BRIDGE_ADMIT_OK           1
 
+#define ZLL_BRIDGE_STAGE_SELECT_ACTION 0
+#define ZLL_BRIDGE_STAGE_TOOL_ARGS     1
+#define ZLL_BRIDGE_STAGE_FORCE_ANSWER  2
+#define ZLL_BRIDGE_STAGE_VERIFY_DIGEST 3
+
+#define ZLL_BRIDGE_WM_MAX_PROMPT_TOKENS 4096
+#define ZLL_BRIDGE_WM_MAX_PROMPT_BYTES  12288
+
 typedef struct {
     int32_t  mode;
     uint32_t allowed_tool_mask;
@@ -79,6 +87,45 @@ size_t zll_bridge_build_grounded_schema_json(
     char *out,
     size_t cap
 );
+
+// #authority External Working Memory + Evidence Ring + Micro-Context Compiler (#15167)
+int32_t zll_bridge_wm_estimate_tokens(int32_t byte_len);
+int32_t zll_bridge_wm_set_goal(
+    zll_bridge_state_t *st,
+    const char *goal,
+    const char *repo_ctx,
+    int32_t round_idx,
+    int32_t max_rounds
+);
+int32_t zll_bridge_wm_upsert_file_slot(
+    zll_bridge_state_t *st,
+    const char *path,
+    int32_t start_line,
+    int32_t end_line,
+    int32_t relevance_q15,
+    const char *excerpt
+);
+int32_t zll_bridge_wm_record_tool_digest(
+    zll_bridge_state_t *st,
+    int32_t tool_id,
+    int32_t round_idx,
+    bool ok,
+    const char *label,
+    const char *digest
+);
+size_t zll_bridge_wm_compile_prompt(
+    zll_bridge_state_t *st,
+    int32_t stage,
+    uint32_t allowed_mask,
+    int32_t target_tool_id,
+    const char *extra_note,
+    int32_t max_prompt_bytes,
+    char *out,
+    size_t cap
+);
+int32_t zll_bridge_wm_evidence_count(const zll_bridge_state_t *st);
+int32_t zll_bridge_wm_evidence_evicted(const zll_bridge_state_t *st);
+int32_t zll_bridge_wm_file_count(const zll_bridge_state_t *st);
 
 #ifdef __cplusplus
 }

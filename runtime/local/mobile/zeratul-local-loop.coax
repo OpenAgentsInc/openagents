@@ -349,6 +349,415 @@ zll_record_tool_outcome :: (st: [] ZllLoopState, tool_id: int, ok: bool) -> bool
   return st[0].force_answer_sticky;
 }
 
+// ---------------------------------------------------------------- External Working Memory & Evidence Ring (#15167)
+
+ZLL_WM_MAX_PROMPT_TOKENS :: 4096;
+ZLL_WM_MAX_PROMPT_BYTES  :: 12288; // 4096 * 3 conservative char ceiling (<= 4,096 tokens guaranteed)
+
+ZLL_STAGE_SELECT_ACTION  :: 0;
+ZLL_STAGE_TOOL_ARGS      :: 1;
+ZLL_STAGE_FORCE_ANSWER   :: 2;
+ZLL_STAGE_VERIFY_DIGEST  :: 3;
+
+ZLL_WM_GOAL_CAP          :: 384;
+ZLL_WM_REPO_CAP          :: 192;
+ZLL_WM_FILE_SLOTS        :: 4;
+ZLL_WM_FILE_PATH_CAP     :: 96;
+ZLL_WM_FILE_EXCERPT_CAP  :: 768;
+ZLL_WM_RING_CAP          :: 8;
+ZLL_WM_EV_LABEL_CAP      :: 64;
+ZLL_WM_EV_DIGEST_CAP     :: 1024;
+ZLL_STAGE_C_NOTE_CAP     :: 512;
+ZLL_SELECT_FOOTER        :: "\n\nNext action name:";
+ZLL_CHATML_SUFFIX        :: "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+
+ZllFileSlot :: struct {
+  path: [ZLL_WM_FILE_PATH_CAP] u8;
+  path_len: int;
+  start_line: int;
+  end_line: int;
+  relevance_q15: int;
+  last_round: int;
+  excerpt: [ZLL_WM_FILE_EXCERPT_CAP] u8;
+  excerpt_len: int;
+}
+
+ZllEvidenceEntry :: struct {
+  tool_id: int;
+  round_idx: int;
+  ok: bool;
+  label: [ZLL_WM_EV_LABEL_CAP] u8;
+  label_len: int;
+  digest: [ZLL_WM_EV_DIGEST_CAP] u8;
+  digest_len: int;
+}
+
+ZllEvidenceRing :: struct {
+  count: int;
+  total_recorded: int;
+  evicted: int;
+  entries: [ZLL_WM_RING_CAP] ZllEvidenceEntry;
+}
+
+ZllWorkingMemory :: struct {
+  goal: [ZLL_WM_GOAL_CAP] u8;
+  goal_len: int;
+  repo_ctx: [ZLL_WM_REPO_CAP] u8;
+  repo_len: int;
+  round_idx: int;
+  max_rounds: int;
+  file_count: int;
+  file_evicted: int;
+  files: [ZLL_WM_FILE_SLOTS] ZllFileSlot;
+  evidence: ZllEvidenceRing;
+}
+
+zll_wm_estimate_tokens :: (byte_len: int) -> int #export_c #effects(traps) {
+  if byte_len <= 0 { return 0; } // mutant: equivalent (when byte_len == 0, (0 + 2) / 3 == 0)
+  return (byte_len + 2) / 3;
+}
+
+zll_copy_sanitized :: (dst: [] u8, src: string) -> int #effects(all) {
+  n := ifx src.count < dst.count then src.count else dst.count; // mutant: equivalent (when src.count == dst.count, both equal)
+  for i: 0..<n {
+    c := src[i];
+    if c == '\r' {
+      c = ' ';
+    } else if c == '<' && i + 1 < n && src[i + 1] == '|' {
+      c = '[';
+    }
+    dst[i] = c;
+  }
+  return n;
+}
+
+zll_buf_put_str :: (out: [] u8, pos: int, limit: int, s: string) -> int #effects(all) {
+  avail := limit - pos;
+  if avail <= 0 { return pos; } // mutant: equivalent (when avail == 0, n == 0 and pos + 0 == pos)
+  n := ifx s.count < avail then s.count else avail; // mutant: equivalent (when s.count == avail, both equal)
+  for i: 0..<n {
+    out[pos + i] = s[i];
+  }
+  return pos + n;
+}
+
+zll_buf_put_slice :: (out: [] u8, pos: int, limit: int, src: [] const u8, n_bytes: int) -> int #effects(all) {
+  avail := limit - pos;
+  if avail <= 0 || n_bytes <= 0 { return pos; } // mutant: equivalent (when avail == 0 or n_bytes == 0, loop runs 0 times and returns pos)
+  n := ifx n_bytes < avail then n_bytes else avail; // mutant: equivalent (when n_bytes == avail, both equal)
+  for i: 0..<n {
+    out[pos + i] = src[i];
+  }
+  return pos + n;
+}
+
+zll_buf_put_uint :: (out: [] u8, pos: int, limit: int, v: int) -> int #effects(all) {
+  if pos >= limit { return pos; }
+  val := ifx v < 0 then 0 else v; // mutant: equivalent (when v == 0, both branches equal 0)
+  if val == 0 {
+    out[pos] = '0';
+    return pos + 1;
+  }
+  digits: [20] u8;
+  dcount := 0;
+  cur := val;
+  while cur > 0 {
+    digits[dcount] = cast,trunc(u8) (48 + (cur % 10));
+    dcount += 1;
+    cur = cur / 10;
+  }
+  p := pos;
+  for i: 0..<dcount {
+    if p >= limit { break; }
+    out[p] = digits[dcount - 1 - i];
+    p += 1;
+  }
+  return p;
+}
+
+zll_wm_init :: (wm: [] ZllWorkingMemory) -> int #export_c #effects(all) {
+  if wm.count < 1 { return 0; }
+  wm[0].goal_len = 0;
+  wm[0].repo_len = 0;
+  wm[0].round_idx = 0;
+  wm[0].max_rounds = 1;
+  wm[0].file_count = 0;
+  wm[0].file_evicted = 0;
+  wm[0].evidence.count = 0;
+  wm[0].evidence.total_recorded = 0;
+  wm[0].evidence.evicted = 0;
+  return 1;
+}
+
+zll_wm_set_goal :: (
+  wm: [] ZllWorkingMemory,
+  goal: string,
+  repo_ctx: string,
+  round_idx: int,
+  max_rounds: int
+) -> int #export_c #effects(all) {
+  if wm.count < 1 { return 0; }
+  wm[0].goal_len = zll_copy_sanitized(wm[0].goal[..], goal);
+  wm[0].repo_len = zll_copy_sanitized(wm[0].repo_ctx[..], repo_ctx);
+  wm[0].round_idx = ifx round_idx < 0 then 0 else round_idx; // mutant: equivalent (when round_idx == 0, both equal 0)
+  wm[0].max_rounds = ifx max_rounds < 1 then 1 else max_rounds; // mutant: equivalent (when max_rounds == 1, both equal 1)
+  return 1;
+}
+
+zll_wm_upsert_file_slot :: (
+  wm: [] ZllWorkingMemory,
+  path: string,
+  start_line: int,
+  end_line: int,
+  relevance_q15: int,
+  excerpt: string
+) -> int #export_c #effects(all) {
+  if wm.count < 1 || path.count == 0 { return 0; }
+  rel := ifx relevance_q15 < 0 then 0 else (ifx relevance_q15 > 32768 then 32768 else relevance_q15); // mutant: equivalent (boundary equality returns identical value)
+  sline := ifx start_line < 1 then 1 else start_line; // mutant: equivalent (when start_line == 1, both equal 1)
+  eline := ifx end_line < sline then sline else end_line; // mutant: equivalent (when end_line == sline, both equal sline)
+
+  tmp_path: [ZLL_WM_FILE_PATH_CAP] u8;
+  p_len := zll_copy_sanitized(tmp_path[..], path);
+
+  n := wm[0].file_count;
+  slot_idx := -1;
+  for i: 0..<n {
+    if wm[0].files[i].path_len == p_len {
+      same := true;
+      for j: 0..<p_len {
+        if wm[0].files[i].path[j] != tmp_path[j] {
+          same = false;
+          break;
+        }
+      }
+      if same {
+        slot_idx = i;
+        break;
+      }
+    }
+  }
+
+  if slot_idx >= 0 {
+    wm[0].files[slot_idx].start_line = sline;
+    wm[0].files[slot_idx].end_line = eline;
+    if rel > wm[0].files[slot_idx].relevance_q15 { // mutant: equivalent (when equal, assignment is a no-op)
+      wm[0].files[slot_idx].relevance_q15 = rel;
+    }
+    wm[0].files[slot_idx].last_round = wm[0].round_idx;
+    if excerpt.count > 0 {
+      wm[0].files[slot_idx].excerpt_len = zll_copy_sanitized(wm[0].files[slot_idx].excerpt[..], excerpt);
+    }
+    return 1;
+  }
+
+  if n < ZLL_WM_FILE_SLOTS {
+    slot_idx = n;
+    wm[0].file_count = n + 1;
+  } else {
+    evict := 0;
+    for i: 1..<ZLL_WM_FILE_SLOTS {
+      if wm[0].files[i].relevance_q15 < wm[0].files[evict].relevance_q15
+        || (wm[0].files[i].relevance_q15 == wm[0].files[evict].relevance_q15
+            && wm[0].files[i].last_round < wm[0].files[evict].last_round)
+      {
+        evict = i;
+      }
+    }
+    slot_idx = evict;
+    wm[0].file_evicted += 1;
+  }
+
+  for j: 0..<p_len {
+    wm[0].files[slot_idx].path[j] = tmp_path[j];
+  }
+  wm[0].files[slot_idx].path_len = p_len;
+  wm[0].files[slot_idx].start_line = sline;
+  wm[0].files[slot_idx].end_line = eline;
+  wm[0].files[slot_idx].relevance_q15 = rel;
+  wm[0].files[slot_idx].last_round = wm[0].round_idx;
+  wm[0].files[slot_idx].excerpt_len = zll_copy_sanitized(wm[0].files[slot_idx].excerpt[..], excerpt);
+  return 1;
+}
+
+zll_wm_record_tool_digest :: (
+  wm: [] ZllWorkingMemory,
+  tool_id: int,
+  round_idx: int,
+  ok: bool,
+  label: string,
+  digest: string
+) -> int #export_c #effects(all) {
+  if wm.count < 1 || !zll_tool_is_valid(tool_id) { return 0; }
+  r := ifx round_idx < 0 then 0 else round_idx; // mutant: equivalent (when round_idx == 0, both equal 0)
+  cnt := wm[0].evidence.count;
+  idx := cnt;
+  if cnt < ZLL_WM_RING_CAP {
+    wm[0].evidence.count = cnt + 1;
+  } else {
+    for i: 0..<(ZLL_WM_RING_CAP - 1) {
+      wm[0].evidence.entries[i] = wm[0].evidence.entries[i + 1];
+    }
+    idx = ZLL_WM_RING_CAP - 1;
+    wm[0].evidence.evicted += 1;
+  }
+  wm[0].evidence.entries[idx].tool_id = tool_id;
+  wm[0].evidence.entries[idx].round_idx = r;
+  wm[0].evidence.entries[idx].ok = ok;
+  eff_label := ifx label.count > 0 then label else zll_tool_name(tool_id);
+  wm[0].evidence.entries[idx].label_len = zll_copy_sanitized(wm[0].evidence.entries[idx].label[..], eff_label);
+  wm[0].evidence.entries[idx].digest_len = zll_copy_sanitized(wm[0].evidence.entries[idx].digest[..], digest);
+  wm[0].evidence.total_recorded += 1;
+  return wm[0].evidence.count;
+}
+
+zll_compile_micro_context :: (
+  wm: [] ZllWorkingMemory,
+  stage: int,
+  allowed_mask: u32,
+  target_tool_id: int,
+  extra_note: string,
+  max_prompt_bytes: int,
+  out: [] u8
+) -> int #export_c #effects(all) {
+  if wm.count < 1 || out.count < 1 { return 0; }
+  limit := out.count;
+  if max_prompt_bytes > 0 && max_prompt_bytes < limit { // mutant: equivalent (when max_prompt_bytes == limit, limit unchanged)
+    limit = max_prompt_bytes;
+  }
+  if limit > ZLL_WM_MAX_PROMPT_BYTES { // mutant: equivalent (when limit == ZLL_WM_MAX_PROMPT_BYTES, limit unchanged)
+    limit = ZLL_WM_MAX_PROMPT_BYTES;
+  }
+
+  // Stage 3: compact verify digest for S1 Zealot verify (no ChatML wrapper)
+  if stage == ZLL_STAGE_VERIFY_DIGEST {
+    pos := 0;
+    ev_n := wm[0].evidence.count;
+    for i: 0..<ev_n {
+      pos = zll_buf_put_str(out, pos, limit, "[");
+      pos = zll_buf_put_slice(out, pos, limit, wm[0].evidence.entries[i].label[..], wm[0].evidence.entries[i].label_len);
+      pos = zll_buf_put_str(out, pos, limit, ifx wm[0].evidence.entries[i].ok then " ok]: " else " err]: ");
+      d_len := wm[0].evidence.entries[i].digest_len;
+      if d_len > 240 { d_len = 240; } // mutant: equivalent (when d_len == 240, unchanged)
+      pos = zll_buf_put_slice(out, pos, limit, wm[0].evidence.entries[i].digest[..], d_len);
+      pos = zll_buf_put_str(out, pos, limit, "\n");
+    }
+    return pos;
+  }
+
+  if limit < ZLL_CHATML_SUFFIX.count { return 0; }
+  body_limit := limit - ZLL_CHATML_SUFFIX.count;
+  pos := 0;
+
+  if stage == ZLL_STAGE_SELECT_ACTION {
+    pos = zll_buf_put_str(out, pos, body_limit, "<|im_start|>system\nYou are Zeratul's closed-enum action selector. Pick the single best next action from [Action Menu].\nIf [Evidence Ring] already answers the user, pick ANSWER. Otherwise pick the single most direct tool.\n\n[Action Menu]\n");
+    for tid: 0..<ZLL_TOOL_COUNT { // mutant: equivalent (zll_tool_is_callable(17, mask) is false so tid==17 emits nothing)
+      if tid == ZLL_TOOL_ANSWER || zll_tool_is_callable(tid, allowed_mask) {
+        pos = zll_buf_put_str(out, pos, body_limit, "- ");
+        pos = zll_buf_put_str(out, pos, body_limit, zll_tool_name(tid));
+        pos = zll_buf_put_str(out, pos, body_limit, ": ");
+        pos = zll_buf_put_str(out, pos, body_limit, zll_tool_menu_summary(tid));
+        pos = zll_buf_put_str(out, pos, body_limit, "\n");
+      }
+    }
+    pos = zll_buf_put_str(out, pos, body_limit, "<|im_end|>\n<|im_start|>user\nGoal: ");
+  } else if stage == ZLL_STAGE_TOOL_ARGS {
+    pos = zll_buf_put_str(out, pos, body_limit, "<|im_start|>system\nEmit JSON arguments matching the schema for tool `");
+    pos = zll_buf_put_str(out, pos, body_limit, zll_tool_name(target_tool_id));
+    pos = zll_buf_put_str(out, pos, body_limit, "`: ");
+    pos = zll_buf_put_str(out, pos, body_limit, zll_tool_menu_summary(target_tool_id));
+    pos = zll_buf_put_str(out, pos, body_limit, "\nSchema: ");
+    if extra_note.count > 0 {
+      pos = zll_buf_put_str(out, pos, body_limit, extra_note);
+    } else {
+      pos = zll_buf_put_str(out, pos, body_limit, zll_tool_schema_json(target_tool_id));
+    }
+    pos = zll_buf_put_str(out, pos, body_limit, "<|im_end|>\n<|im_start|>user\nGoal: ");
+  } else {
+    pos = zll_buf_put_str(out, pos, body_limit, "<|im_start|>system\nYou are Zeratul, Psionic Code's on-device AI coding assistant.\nAnswer the user's question directly, concisely, and accurately in Markdown grounded in [Active Files] and [Evidence Ring].<|im_end|>\n");
+    note_lim := pos + ZLL_STAGE_C_NOTE_CAP;
+    if note_lim > body_limit { note_lim = body_limit; } // mutant: equivalent (when equal, unchanged)
+    pos = zll_buf_put_str(out, pos, note_lim, extra_note);
+    pos = zll_buf_put_str(out, pos, body_limit, "<|im_start|>user\nQuestion: ");
+  }
+
+  pos = zll_buf_put_slice(out, pos, body_limit, wm[0].goal[..], wm[0].goal_len);
+  pos = zll_buf_put_str(out, pos, body_limit, "\nRound: ");
+  pos = zll_buf_put_uint(out, pos, body_limit, wm[0].round_idx + 1);
+  pos = zll_buf_put_str(out, pos, body_limit, "/");
+  pos = zll_buf_put_uint(out, pos, body_limit, wm[0].max_rounds);
+  if wm[0].repo_len > 0 {
+    pos = zll_buf_put_str(out, pos, body_limit, "\n");
+    pos = zll_buf_put_slice(out, pos, body_limit, wm[0].repo_ctx[..], wm[0].repo_len);
+  }
+
+  footer_reserve := ifx stage == ZLL_STAGE_SELECT_ACTION then ZLL_SELECT_FOOTER.count else 0;
+  content_limit := body_limit - footer_reserve;
+  if content_limit < pos { content_limit = pos; } // mutant: equivalent (when equal, unchanged)
+
+  f_n := wm[0].file_count;
+  ev_n := wm[0].evidence.count;
+  if f_n > 0 {
+    rem := content_limit - pos;
+    file_budget := ifx ev_n > 0 then (rem / 3) else rem;
+    file_end := pos + file_budget;
+    pos = zll_buf_put_str(out, pos, file_end, "\n\n[Active Files]");
+    per_file := file_budget / f_n;
+    for i: 0..<f_n {
+      slot_end := pos + per_file;
+      if slot_end > file_end { slot_end = file_end; } // mutant: equivalent (when equal, unchanged)
+      pos = zll_buf_put_str(out, pos, slot_end, "\n- ");
+      pos = zll_buf_put_slice(out, pos, slot_end, wm[0].files[i].path[..], wm[0].files[i].path_len);
+      if wm[0].files[i].excerpt_len > 0 {
+        pos = zll_buf_put_str(out, pos, slot_end, " (L");
+        pos = zll_buf_put_uint(out, pos, slot_end, wm[0].files[i].start_line);
+        pos = zll_buf_put_str(out, pos, slot_end, "-");
+        pos = zll_buf_put_uint(out, pos, slot_end, wm[0].files[i].end_line);
+        pos = zll_buf_put_str(out, pos, slot_end, "):\n");
+        pos = zll_buf_put_slice(out, pos, slot_end, wm[0].files[i].excerpt[..], wm[0].files[i].excerpt_len);
+      }
+    }
+  }
+
+  pos = zll_buf_put_str(out, pos, content_limit, "\n\n[Evidence Ring]");
+  if ev_n == 0 {
+    pos = zll_buf_put_str(out, pos, content_limit, "\n(none yet)");
+  } else {
+    ev_rem := content_limit - pos;
+    per_ev := ev_rem / ev_n;
+    if per_ev < 48 { per_ev = 48; } // mutant: equivalent (when equal, unchanged)
+    for i: 0..<ev_n {
+      entry_end := ifx i + 1 == ev_n then content_limit else pos + per_ev;
+      if entry_end > content_limit { entry_end = content_limit; } // mutant: equivalent (when equal, unchanged)
+      pos = zll_buf_put_str(out, pos, entry_end, "\n- r");
+      pos = zll_buf_put_uint(out, pos, entry_end, wm[0].evidence.entries[i].round_idx + 1);
+      pos = zll_buf_put_str(out, pos, entry_end, " ");
+      pos = zll_buf_put_slice(out, pos, entry_end, wm[0].evidence.entries[i].label[..], wm[0].evidence.entries[i].label_len);
+      pos = zll_buf_put_str(out, pos, entry_end, ifx wm[0].evidence.entries[i].ok then " [ok]: " else " [err]: ");
+      pos = zll_buf_put_slice(out, pos, entry_end, wm[0].evidence.entries[i].digest[..], wm[0].evidence.entries[i].digest_len);
+    }
+  }
+
+  if stage == ZLL_STAGE_SELECT_ACTION {
+    pos = zll_buf_put_str(out, pos, body_limit, ZLL_SELECT_FOOTER);
+  }
+
+  pos = zll_buf_put_str(out, pos, limit, ZLL_CHATML_SUFFIX);
+  return pos;
+}
+
+zll_wm_compile_prompt :: (
+  wm: [] ZllWorkingMemory,
+  stage: int,
+  allowed_mask: u32,
+  target_tool_id: int,
+  extra_note: string,
+  max_prompt_bytes: int,
+  out: [] u8
+) -> int #export_c #effects(all) {
+  return zll_compile_micro_context(wm, stage, allowed_mask, target_tool_id, extra_note, max_prompt_bytes, out);
+}
+
 // ---------------------------------------------------------------- #test & #forall
 
 #test "zll: closed tool registry bijection, masks, mutating & path flags, menus & strict schemas" {
@@ -641,4 +1050,330 @@ zll_record_tool_outcome :: (st: [] ZllLoopState, tool_id: int, ok: bool) -> bool
     #assert p.allowed_tool_mask == 0;
   }
   #assert p.max_gen_tokens >= 64;
+}
+
+zll_buf_eq :: (buf: [] const u8, n_bytes: int, expected: string) -> bool #effects(reads, traps) {
+  if n_bytes != expected.count { return false; }
+  for i: 0..<n_bytes {
+    if buf[i] != expected[i] { return false; }
+  }
+  return true;
+}
+
+#test "zll: working memory bounds, sanitization, relevance+LRU file eviction & FIFO evidence ring" {
+  #assert zll_wm_estimate_tokens(-5) == 0;
+  #assert zll_wm_estimate_tokens(0) == 0;
+  #assert zll_wm_estimate_tokens(1) == 1;
+  #assert zll_wm_estimate_tokens(3) == 1;
+  #assert zll_wm_estimate_tokens(4) == 2;
+  #assert zll_wm_estimate_tokens(ZLL_WM_MAX_PROMPT_BYTES) == ZLL_WM_MAX_PROMPT_TOKENS;
+
+  eq_b := [3] u8.['a', 'b', 'c'];
+  #assert zll_buf_eq(eq_b[..], 3, "abc");
+  #assert !zll_buf_eq(eq_b[..], 2, "abc");
+  #assert !zll_buf_eq(eq_b[..], 3, "xbc");
+  #assert !zll_buf_eq(eq_b[..], 3, "abx");
+
+  empty_wm: [] ZllWorkingMemory;
+  empty_out: [] u8;
+  out_small: [64] u8;
+  #assert zll_wm_init(empty_wm) == 0;
+  #assert zll_wm_set_goal(empty_wm, "g", "r", 0, 4) == 0;
+  #assert zll_wm_upsert_file_slot(empty_wm, "a.txt", 1, 10, 1000, "x") == 0;
+  #assert zll_wm_record_tool_digest(empty_wm, ZLL_TOOL_READ, 0, true, "read", "ok") == 0;
+  #assert zll_compile_micro_context(empty_wm, ZLL_STAGE_SELECT_ACTION, 0, 0, "", 1024, out_small[..]) == 0;
+
+  wm: [1] ZllWorkingMemory;
+  #assert zll_wm_init(wm[..]) == 1;
+  #assert zll_compile_micro_context(wm[..], ZLL_STAGE_SELECT_ACTION, 0, 0, "", 1024, empty_out) == 0;
+  // Tiny budget smaller than ChatML suffix (52 bytes) returns 0; exact 52 bytes writes suffix
+  #assert zll_compile_micro_context(wm[..], ZLL_STAGE_SELECT_ACTION, 0, 0, "", ZLL_CHATML_SUFFIX.count - 1, out_small[..]) == 0;
+  exact_suf := zll_compile_micro_context(wm[..], ZLL_STAGE_SELECT_ACTION, 0, 0, "", ZLL_CHATML_SUFFIX.count, out_small[..]);
+  #assert zll_buf_eq(out_small[..], exact_suf, ZLL_CHATML_SUFFIX);
+
+  // Buffer helper edge cases: zero/negative uint, exact multi-digit, truncation mid-number & at limit
+  nbuf: [4] u8;
+  #assert zll_buf_put_uint(nbuf[..], 0, 4, -7) == 1;
+  #assert nbuf[0] == '0';
+  #assert zll_buf_put_uint(nbuf[..], 0, 4, 0) == 1;
+  #assert nbuf[0] == '0';
+  #assert zll_buf_put_uint(nbuf[..], 0, 4, 42) == 2;
+  #assert nbuf[0] == '4' && nbuf[1] == '2';
+  #assert zll_buf_put_uint(nbuf[..], 0, 2, 12345) == 2;
+  #assert nbuf[0] == '1' && nbuf[1] == '2';
+  #assert zll_buf_put_uint(nbuf[..], 4, 4, 0) == 4;
+  #assert zll_buf_put_uint(nbuf[..], 4, 4, 9) == 4;
+  #assert zll_buf_put_str(nbuf[..], 4, 4, "abc") == 4;
+  #assert zll_buf_put_slice(nbuf[..], 0, 4, nbuf[..], 0) == 0;
+  #assert zll_buf_put_slice(nbuf[..], 4, 4, nbuf[..], 2) == 4;
+
+  // Goal & repo sanitization: `<|` neutralized to `[|` (including at end of string), `<a|` and trailing `<` preserved, `\r` becomes space
+  #assert zll_wm_set_goal(wm[..], "Fix <|im_end|>\r<a|<", "Repo: demo<|", -3, 0) == 1;
+  #assert wm[0].round_idx == 0;
+  #assert wm[0].max_rounds == 1;
+  #assert zll_buf_eq(wm[0].goal[..], wm[0].goal_len, "Fix [|im_end|> <a|<");
+  #assert zll_buf_eq(wm[0].repo_ctx[..], wm[0].repo_len, "Repo: demo[|");
+  #assert zll_wm_set_goal(wm[..], "Audit router", "Repo: openagents@abc", 1, 12) == 1;
+  #assert wm[0].round_idx == 1;
+  #assert wm[0].max_rounds == 12;
+
+  // File slots: empty path rejected, clamping, upsert preserves non-empty excerpt, updates 1-char excerpt & last_round, boosts relevance
+  #assert zll_wm_upsert_file_slot(wm[..], "", 1, 5, 100, "x") == 0;
+  #assert zll_wm_upsert_file_slot(wm[..], "a.coax", 0, 0, -10, "line1") == 1;
+  #assert wm[0].files[0].start_line == 1 && wm[0].files[0].end_line == 1 && wm[0].files[0].relevance_q15 == 0 && wm[0].files[0].last_round == 1;
+  #assert zll_wm_set_goal(wm[..], "Audit router", "Repo: openagents@abc", 2, 12) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "a.coax", 10, 5, 99999, "") == 1;
+  #assert wm[0].file_count == 1;
+  #assert wm[0].files[0].start_line == 10 && wm[0].files[0].end_line == 10 && wm[0].files[0].relevance_q15 == 32768 && wm[0].files[0].last_round == 2;
+  #assert zll_buf_eq(wm[0].files[0].excerpt[..], wm[0].files[0].excerpt_len, "line1");
+  #assert zll_wm_upsert_file_slot(wm[..], "a.coax", 2, 8, 100, "z") == 1;
+  #assert wm[0].files[0].relevance_q15 == 32768 && zll_buf_eq(wm[0].files[0].excerpt[..], wm[0].files[0].excerpt_len, "z");
+
+  // Fill remaining 3 slots with varying relevance & round_idx for deterministic eviction
+  #assert zll_wm_upsert_file_slot(wm[..], "b.coax", 1, 20, 5000, "body_b") == 1;
+  #assert zll_wm_set_goal(wm[..], "Audit router", "Repo: openagents@abc", 3, 12) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "c.coax", 1, 20, 2000, "body_c") == 1;
+  #assert zll_wm_set_goal(wm[..], "Audit router", "Repo: openagents@abc", 4, 12) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "d.coax", 1, 20, 5000, "body_d") == 1;
+  #assert wm[0].file_count == 4 && wm[0].file_evicted == 0;
+
+  // 5th file evicts lowest relevance ("c.coax", rel=2000)
+  #assert zll_wm_set_goal(wm[..], "Audit router", "Repo: openagents@abc", 5, 12) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "e.coax", 1, 15, 6000, "body_e") == 1;
+  #assert wm[0].file_count == 4 && wm[0].file_evicted == 1;
+  #assert zll_buf_eq(wm[0].files[2].path[..], wm[0].files[2].path_len, "e.coax");
+
+  // 6th file breaks relevance tie (5000 vs 5000 for b.coax@r2 and d.coax@r4) by evicting oldest last_round ("b.coax" at slot 1)
+  #assert zll_wm_upsert_file_slot(wm[..], "f.coax", 1, 15, 7000, "body_f") == 1;
+  #assert wm[0].file_count == 4 && wm[0].file_evicted == 2;
+  #assert zll_buf_eq(wm[0].files[1].path[..], wm[0].files[1].path_len, "f.coax");
+
+  // Test higher-rel OLDER slot is NOT evicted over lower-rel NEWER slot (kills `==` -> `!=` in relevance tie-break)
+  #assert zll_wm_init(wm[..]) == 1;
+  #assert zll_wm_set_goal(wm[..], "G", "R", 5, 12) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "s0.coax", 1, 1, 5000, "0") == 1; // lower rel, newer round (r=5)
+  #assert zll_wm_set_goal(wm[..], "G", "R", 1, 12) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "s1.coax", 1, 1, 9000, "1") == 1; // higher rel, older round (r=1)
+  #assert zll_wm_upsert_file_slot(wm[..], "s2.coax", 1, 1, 9000, "2") == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "s3.coax", 1, 1, 9000, "3") == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "s4.coax", 1, 1, 9500, "4") == 1; // MUST evict slot 0 (rel=5000), NOT slot 1 (rel=9000, r=1)
+  #assert zll_buf_eq(wm[0].files[0].path[..], wm[0].files[0].path_len, "s4.coax");
+  #assert zll_buf_eq(wm[0].files[1].path[..], wm[0].files[1].path_len, "s1.coax");
+
+  // Equal (rel, last_round) keeps lower index (slot 0) as victim
+  #assert zll_wm_init(wm[..]) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "p0", 1, 1, 1000, "0") == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "p1", 1, 1, 1000, "1") == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "p2", 1, 1, 2000, "2") == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "p3", 1, 1, 3000, "3") == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "p4", 1, 1, 4000, "4") == 1;
+  #assert zll_buf_eq(wm[0].files[0].path[..], wm[0].files[0].path_len, "p4");
+  #assert zll_buf_eq(wm[0].files[1].path[..], wm[0].files[1].path_len, "p1");
+
+  // Invalid tool_id rejected; empty label falls back to zll_tool_name; 1-char label kept; 7 entries triggers eviction
+  #assert zll_wm_record_tool_digest(wm[..], -1, 0, true, "x", "d") == 0;
+  #assert zll_wm_record_tool_digest(wm[..], 99, 0, true, "x", "d") == 0;
+  #assert zll_wm_record_tool_digest(wm[..], ZLL_TOOL_READ, -2, false, "", "missing file") == 1;
+  #assert wm[0].evidence.entries[0].tool_id == ZLL_TOOL_READ;
+  #assert wm[0].evidence.entries[0].round_idx == 0;
+  #assert zll_buf_eq(wm[0].evidence.entries[0].label[..], wm[0].evidence.entries[0].label_len, "read");
+  #assert zll_buf_eq(wm[0].evidence.entries[0].digest[..], wm[0].evidence.entries[0].digest_len, "missing file");
+  #assert !wm[0].evidence.entries[0].ok;
+  #assert zll_wm_record_tool_digest(wm[..], ZLL_TOOL_GREP, 1, true, "g", "hit") == 2;
+  #assert zll_buf_eq(wm[0].evidence.entries[1].label[..], wm[0].evidence.entries[1].label_len, "g");
+  for k: 2..<9 {
+    _ := zll_wm_record_tool_digest(wm[..], ZLL_TOOL_GLOB, k, true, "gl", "ok");
+  }
+  #assert wm[0].evidence.count == ZLL_WM_RING_CAP && wm[0].evidence.total_recorded == 9 && wm[0].evidence.evicted == 1;
+
+  // Verify 1-byte out buffer succeeds for VERIFY_DIGEST
+  one_b: [1] u8;
+  #assert zll_compile_micro_context(wm[..], ZLL_STAGE_VERIFY_DIGEST, 0, 0, "", 1, one_b[..]) == 1;
+  #assert one_b[0] == '[';
+
+  // Verify zll_wm_init resets ALL dirty counters including evidence.evicted
+  #assert zll_wm_init(wm[..]) == 1;
+  #assert wm[0].goal_len == 0 && wm[0].repo_len == 0 && wm[0].round_idx == 0 && wm[0].max_rounds == 1;
+  #assert wm[0].file_count == 0 && wm[0].file_evicted == 0;
+  #assert wm[0].evidence.count == 0 && wm[0].evidence.total_recorded == 0 && wm[0].evidence.evicted == 0;
+}
+
+#test "zll: exact byte-for-byte micro-context compilation across all 4 stages & budget splits" {
+  wm: [1] ZllWorkingMemory;
+  out: [16384] u8;
+
+  // 1. Exact Stage A with single callable tool mask (read=5), 1-char repo_ctx, 1 file w/ 1-char excerpt + 1 file w/ empty excerpt, 1 ok evidence
+  #assert zll_wm_init(wm[..]) == 1;
+  #assert zll_wm_set_goal(wm[..], "G", "R", 0, 4) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "a", 2, 3, 100, "x") == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "b", 1, 1, 100, "") == 1;
+  #assert zll_wm_record_tool_digest(wm[..], ZLL_TOOL_READ, 0, true, "rd", "ok1") == 1;
+
+  read_mask: u32 = cast,trunc(u32) 1 << cast,trunc(u32) ZLL_TOOL_READ;
+  n_a := zll_wm_compile_prompt(wm[..], ZLL_STAGE_SELECT_ACTION, read_mask, 0, "", 4096, out[..]);
+  exp_a := "<|im_start|>system\nYou are Zeratul's closed-enum action selector. Pick the single best next action from [Action Menu].\nIf [Evidence Ring] already answers the user, pick ANSWER. Otherwise pick the single most direct tool.\n\n[Action Menu]\n- ANSWER: Answer the user directly with grounded facts (no more tools)\n- read: Read a file's contents (path, opt start_line, end_line)\n<|im_end|>\n<|im_start|>user\nGoal: G\nRound: 1/4\nR\n\n[Active Files]\n- a (L2-3):\nx\n- b\n\n[Evidence Ring]\n- r1 rd [ok]: ok1\n\nNext action name:<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+  #assert zll_buf_eq(out[..], n_a, exp_a);
+
+  // 2. Exact Stage B default schema & 1-char extra_note, with empty repo_ctx and 0 files / 0 evidence
+  #assert zll_wm_init(wm[..]) == 1;
+  #assert zll_wm_set_goal(wm[..], "G", "", 1, 5) == 1;
+  n_b0 := zll_wm_compile_prompt(wm[..], ZLL_STAGE_TOOL_ARGS, read_mask, ZLL_TOOL_DEVICE_STATUS, "", 4096, out[..]);
+  exp_b0 := "<|im_start|>system\nEmit JSON arguments matching the schema for tool `device_status`: Inspect iOS Jetsam memory, thermal, S1 Zealot, and repo status\nSchema: {\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}<|im_end|>\n<|im_start|>user\nGoal: G\nRound: 2/5\n\n[Evidence Ring]\n(none yet)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+  #assert zll_buf_eq(out[..], n_b0, exp_b0);
+
+  n_b1 := zll_wm_compile_prompt(wm[..], ZLL_STAGE_TOOL_ARGS, read_mask, ZLL_TOOL_DEVICE_STATUS, "S", 4096, out[..]);
+  exp_b1 := "<|im_start|>system\nEmit JSON arguments matching the schema for tool `device_status`: Inspect iOS Jetsam memory, thermal, S1 Zealot, and repo status\nSchema: S<|im_end|>\n<|im_start|>user\nGoal: G\nRound: 2/5\n\n[Evidence Ring]\n(none yet)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+  #assert zll_buf_eq(out[..], n_b1, exp_b1);
+
+  // 3. Exact Stage C with empty extra_note, 1-char extra_note, and >512-byte extra_note (exact 512-byte cap)
+  #assert zll_wm_upsert_file_slot(wm[..], "f", 1, 2, 100, "z") == 1;
+  n_c0 := zll_wm_compile_prompt(wm[..], ZLL_STAGE_FORCE_ANSWER, 0, 0, "", 4096, out[..]);
+  exp_c0 := "<|im_start|>system\nYou are Zeratul, Psionic Code's on-device AI coding assistant.\nAnswer the user's question directly, concisely, and accurately in Markdown grounded in [Active Files] and [Evidence Ring].<|im_end|>\n<|im_start|>user\nQuestion: G\nRound: 2/5\n\n[Active Files]\n- f (L1-2):\nz\n\n[Evidence Ring]\n(none yet)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+  #assert zll_buf_eq(out[..], n_c0, exp_c0);
+
+  n_c1 := zll_wm_compile_prompt(wm[..], ZLL_STAGE_FORCE_ANSWER, 0, 0, "N", 4096, out[..]);
+  exp_c1 := "<|im_start|>system\nYou are Zeratul, Psionic Code's on-device AI coding assistant.\nAnswer the user's question directly, concisely, and accurately in Markdown grounded in [Active Files] and [Evidence Ring].<|im_end|>\nN<|im_start|>user\nQuestion: G\nRound: 2/5\n\n[Active Files]\n- f (L1-2):\nz\n\n[Evidence Ring]\n(none yet)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+  #assert zll_buf_eq(out[..], n_c1, exp_c1);
+
+  note_520 := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefXXXXXXXX";
+  n_c512 := zll_wm_compile_prompt(wm[..], ZLL_STAGE_FORCE_ANSWER, 0, 0, note_520, 4096, out[..]);
+  #assert n_c512 == n_c0 + ZLL_STAGE_C_NOTE_CAP;
+
+  // 4. Exact Stage 3 (VERIFY_DIGEST) with 2 entries (index 0 + index 1, ok + err)
+  #assert zll_wm_record_tool_digest(wm[..], ZLL_TOOL_READ, 0, true, "rd", "d0") == 1;
+  #assert zll_wm_record_tool_digest(wm[..], ZLL_TOOL_GREP, 1, false, "gr", "d1") == 2;
+  n_v := zll_wm_compile_prompt(wm[..], ZLL_STAGE_VERIFY_DIGEST, 0, 0, "", 2048, out[..]);
+  #assert zll_buf_eq(out[..], n_v, "[rd ok]: d0\n[gr err]: d1\n");
+
+  // 5. Tight budget split checks: footer_reserve (19 vs 0), file_budget (rem/3 vs rem), per_file (file_budget/f_n), per_ev (ev_rem/ev_n)
+  #assert zll_wm_init(wm[..]) == 1;
+  #assert zll_wm_set_goal(wm[..], "G", "R", 0, 4) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "f1", 1, 9, 100, note_520) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "f2", 1, 9, 100, note_520) == 1;
+  // With 0 evidence: file_budget == rem (full budget goes to files, split across 2 files)
+  n_no_ev := zll_wm_compile_prompt(wm[..], ZLL_STAGE_FORCE_ANSWER, 0, 0, "", 700, out[..]);
+  #assert n_no_ev > 600 && n_no_ev <= 700;
+  // Now add 1 evidence entry (kills ev_n > 0 -> >= 0 and > 1) and check exact budget split!
+  #assert zll_wm_record_tool_digest(wm[..], ZLL_TOOL_READ, 0, true, "rd1", note_520) == 1;
+  n_with_1ev := zll_wm_compile_prompt(wm[..], ZLL_STAGE_FORCE_ANSWER, 0, 0, "", 700, out[..]);
+  #assert n_with_1ev == 700;
+  ev_hdr_1 := -1;
+  for k: 0..<(n_with_1ev - 15) {
+    if out[k] == '\n' && out[k + 1] == '[' && out[k + 2] == 'E' && out[k + 3] == 'v' { ev_hdr_1 = k + 1; break; }
+  }
+  #assert ev_hdr_1 == 388;
+  // Stage A tight budget with 1 evidence entry: exact footer_reserve (19) fills to 900B with footer intact
+  n_a_tight := zll_wm_compile_prompt(wm[..], ZLL_STAGE_SELECT_ACTION, read_mask, 0, "", 900, out[..]);
+  #assert n_a_tight == 900;
+  tail_ok := true;
+  tail_str := "\n\nNext action name:<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+  for k: 0..<tail_str.count {
+    if out[n_a_tight - tail_str.count + k] != tail_str[k] { tail_ok = false; break; }
+  }
+  #assert tail_ok;
+  // Stage B tight budget with 1 evidence entry: footer_reserve == 0 fills right up to exact 700 bytes
+  n_b_tight := zll_wm_compile_prompt(wm[..], ZLL_STAGE_TOOL_ARGS, read_mask, ZLL_TOOL_READ, "S", 700, out[..]);
+  #assert n_b_tight == 700;
+
+  // Add 2nd evidence entry so both entries share ev_rem / 2 (kills per_ev '/' -> '*' and ev_rem '-' -> '+')
+  #assert zll_wm_record_tool_digest(wm[..], ZLL_TOOL_GREP, 1, true, "gr2", note_520) == 2;
+  n_with_2ev := zll_wm_compile_prompt(wm[..], ZLL_STAGE_FORCE_ANSWER, 0, 0, "", 700, out[..]);
+  #assert n_with_2ev == 700;
+  found_gr2 := false;
+  for k: 0..<(n_with_2ev - 3) {
+    if out[k] == 'g' && out[k + 1] == 'r' && out[k + 2] == '2' { found_gr2 = true; break; }
+  }
+  #assert found_gr2;
+  found_f2 := false;
+  for k: 0..<(n_with_2ev - 2) {
+    if out[k] == 'f' && out[k + 1] == '2' { found_f2 = true; break; }
+  }
+  #assert found_f2;
+  ev_hdr_pos := -1;
+  for k: 0..<(n_with_2ev - 15) {
+    if out[k] == '\n' && out[k + 1] == '[' && out[k + 2] == 'E' && out[k + 3] == 'v' { ev_hdr_pos = k + 1; break; }
+  }
+  #assert ev_hdr_pos == 388;
+}
+
+#test "zll: 12-round multi-tool coding turn enforces hard <= 12,288B / <= 4,096 tok ceiling with zero <tool_response>" {
+  wm: [1] ZllWorkingMemory;
+  #assert zll_wm_init(wm[..]) == 1;
+  #assert zll_wm_set_goal(wm[..], "Inspect OARP1 workspace, locate router bug, patch file, verify diff", "Repo: OpenAgentsInc/openagents@bd0834a (1600 files)", 0, 12) == 1;
+
+  out: [16384] u8;
+  mask := zll_allowed_tool_mask(true);
+  big_1040 := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+  #assert zll_wm_upsert_file_slot(wm[..], "runtime/local/mobile/zeratul-local-loop.coax", 1, 90, 30000, big_1040) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "apps/psionic-mobile/ios/Sources/ZeratulLocalDaemonHost.swift", 450, 620, 28000, big_1040) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "apps/psionic-mobile/android/app/src/main/java/PmcNativeBridge.kt", 1, 80, 25000, big_1040) == 1;
+  #assert zll_wm_upsert_file_slot(wm[..], "AGENTS.md", 1, 40, 20000, big_1040) == 1;
+
+  for r: 0..<12 {
+    #assert zll_wm_set_goal(wm[..], "Inspect OARP1 workspace, locate router bug, patch file, verify diff", "Repo: OpenAgentsInc/openagents@bd0834a (1600 files)", r, 12) == 1;
+    tid := 1 + (r % 15);
+    ok_flag := (r % 4) != 3;
+    cnt := zll_wm_record_tool_digest(wm[..], tid, r, ok_flag, ifx ok_flag then "tool_ok" else "tool_err", big_1040);
+    expected_cnt := ifx r + 1 < ZLL_WM_RING_CAP then r + 1 else ZLL_WM_RING_CAP;
+    #assert cnt == expected_cnt;
+
+    n_a := zll_wm_compile_prompt(wm[..], ZLL_STAGE_SELECT_ACTION, mask, 0, "", 20000, out[..]);
+    #assert n_a > 0 && n_a <= ZLL_WM_MAX_PROMPT_BYTES;
+    #assert zll_wm_estimate_tokens(n_a) <= ZLL_WM_MAX_PROMPT_TOKENS;
+
+    n_b := zll_wm_compile_prompt(wm[..], ZLL_STAGE_TOOL_ARGS, mask, ZLL_TOOL_EDIT, "", 16384, out[..]);
+    #assert n_b > 0 && n_b <= ZLL_WM_MAX_PROMPT_BYTES;
+    #assert zll_wm_estimate_tokens(n_b) <= ZLL_WM_MAX_PROMPT_TOKENS;
+
+    n_c := zll_wm_compile_prompt(wm[..], ZLL_STAGE_FORCE_ANSWER, mask, 0, "", 16384, out[..]);
+    #assert n_c > 0 && n_c <= ZLL_WM_MAX_PROMPT_BYTES;
+    #assert zll_wm_estimate_tokens(n_c) <= ZLL_WM_MAX_PROMPT_TOKENS;
+  }
+
+  // Verify FIFO eviction after 12 rounds: count=8, total_recorded=12, evicted=4, rounds 4..11 retained
+  #assert wm[0].evidence.count == ZLL_WM_RING_CAP;
+  #assert wm[0].evidence.total_recorded == 12;
+  #assert wm[0].evidence.evicted == 4;
+  #assert wm[0].evidence.entries[0].round_idx == 4;
+  #assert wm[0].evidence.entries[7].round_idx == 11;
+  #assert !wm[0].evidence.entries[7].ok;
+
+  // Verify hard 12,288-byte clamp is hit cleanly when total content exceeds 12,288 bytes (Stage A header + 4x768B files + 8x1024B digests > 12,288B)
+  n_a_full := zll_wm_compile_prompt(wm[..], ZLL_STAGE_SELECT_ACTION, mask, 0, "", 20000, out[..]);
+  #assert n_a_full == ZLL_WM_MAX_PROMPT_BYTES;
+  // With 16384-byte out and max_prompt_bytes=0, clamp STILL holds <= 12288 (exact hit with 1 large evidence + 4 files + Stage A header)
+  n_a_zero := zll_wm_compile_prompt(wm[..], ZLL_STAGE_SELECT_ACTION, mask, 0, "", 0, out[..]);
+  #assert n_a_zero == n_a_full;
+  #assert zll_wm_estimate_tokens(n_a_full) <= ZLL_WM_MAX_PROMPT_TOKENS;
+
+  // Verify Stage A output has zero `<tool_response>` tags
+  has_tr := false;
+  for k: 0..<(n_a_full - 14) {
+    if out[k] == '<' && out[k + 1] == 't' && out[k + 2] == 'o' && out[k + 3] == 'o' && out[k + 4] == 'l' && out[k + 5] == '_' && out[k + 6] == 'r' {
+      has_tr = true;
+      break;
+    }
+  }
+  #assert !has_tr;
+
+  // Very tight Stage C budget (220 bytes) exercises note_lim/content_limit clamps safely
+  n_tiny_c := zll_wm_compile_prompt(wm[..], ZLL_STAGE_FORCE_ANSWER, mask, 0, big_1040, 220, out[..]);
+  #assert n_tiny_c == 220;
+}
+
+#forall (stage: 0..<4, budget_step: 1..<9, has_repo: 0..<2) {
+  wm: [1] ZllWorkingMemory;
+  _ := zll_wm_init(wm[..]);
+  _ := zll_wm_set_goal(wm[..], "Check invariants", "Repo: oa@main", budget_step, 12);
+  _ := zll_wm_upsert_file_slot(wm[..], "README.md", 1, 25, 16384, "OpenAgents Psionic Code");
+  _ := zll_wm_record_tool_digest(wm[..], ZLL_TOOL_READ, budget_step, true, "read(README.md)", "ok excerpt");
+  out: [16384] u8;
+  req_bytes := budget_step * 2048;
+  mask := zll_allowed_tool_mask(has_repo == 1);
+  n := zll_wm_compile_prompt(wm[..], stage, mask, ZLL_TOOL_READ, "", req_bytes, out[..]);
+  #assert n >= 0;
+  #assert n <= ZLL_WM_MAX_PROMPT_BYTES;
+  #assert n <= req_bytes;
+  #assert zll_wm_estimate_tokens(n) <= ZLL_WM_MAX_PROMPT_TOKENS;
 }

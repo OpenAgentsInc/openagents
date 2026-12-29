@@ -525,4 +525,102 @@ final class ZeratulPureGpuTests: XCTestCase {
         XCTAssertTrue(emptyReplies.isEmpty, "Expected 0 empty / '(No output generated)' replies across 20 prompts, saw: \(emptyReplies)")
         XCTAssertGreaterThan(totalToolCalls, 0, "Expected real constrained on-device tool calls across the 20-prompt OARP1 suite")
     }
+
+    func testExternalWorkingMemory12RoundTokenCeilingAndCrossPlatformParity() {
+        // Identical 12-round multi-tool trajectory as Android ZeratulLocalLoopParityTest.kt (#15167)
+        guard let st = zll_bridge_state_new() else {
+            XCTFail("Expected zll_bridge_state_new() to succeed")
+            return
+        }
+        defer { zll_bridge_state_free(st) }
+
+        func compile(_ stage: Int32, mask: UInt32 = 0, toolId: Int32 = 0, extra: String = "", maxBytes: Int32 = ZLL_BRIDGE_WM_MAX_PROMPT_BYTES) -> String {
+            var buf = [CChar](repeating: 0, count: Int(maxBytes) + 1)
+            _ = extra.withCString { zll_bridge_wm_compile_prompt(st, stage, mask, toolId, $0, maxBytes, &buf, buf.count) }
+            return String(cString: buf)
+        }
+
+        let goal = "Inspect OARP1 workspace, locate router bug, patch file, and verify clean diff"
+        let repoCtx = "Repo: OpenAgentsInc/openagents@bd0834a (1600 files, CoW 0M 0A 0D)"
+        let repeatChunk = String(repeating: "payload_line_0123456789abcdef\n", count: 80)
+
+        let slots: [(String, Int32, Int32, Int32, String)] = [
+            ("runtime/local/mobile/zeratul-local-loop.coax", 1, 90, 30_000, "zll_compile_micro_context"),
+            ("apps/psionic-mobile/ios/Sources/ZeratulLocalDaemonHost.swift", 450, 620, 28_000, "runBundledZeratul3TierAgentLoop"),
+            ("apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PmcNativeBridge.kt", 1, 80, 25_000, "nativeZllWmCompilePrompt"),
+            ("AGENTS.md", 1, 40, 20_000, "Cross-Platform Stack Law")
+        ]
+        for (p, sl, el, rel, ex) in slots {
+            let res = p.withCString { cp in ex.withCString { cex in zll_bridge_wm_upsert_file_slot(st, cp, sl, el, rel, cex) } }
+            XCTAssertEqual(res, 1)
+        }
+
+        var appendOnlyRawBytes = goal.utf8.count + repoCtx.utf8.count
+        var trace = ""
+        var estPromptTok: Int32 = 300
+
+        for r in Int32(0)..<12 {
+            let setRes = goal.withCString { cg in repoCtx.withCString { cr in zll_bridge_wm_set_goal(st, cg, cr, r, 12) } }
+            XCTAssertEqual(setRes, 1)
+            let plan = zll_bridge_plan_round(st, r, 12, 4096, estPromptTok, true, r % 3 == 0 ? 2 : 0, ZLL_BRIDGE_TOOL_ANSWER, 0)
+            if r == 11 {
+                XCTAssertEqual(plan.mode, ZLL_BRIDGE_MODE_FORCE_ANSWER)
+                XCTAssertEqual(plan.allowed_tool_mask, 0)
+            } else {
+                XCTAssertEqual(plan.mode, ZLL_BRIDGE_MODE_SELECT_ACTION)
+                XCTAssertEqual(plan.allowed_tool_mask, 0x1FFFE)
+            }
+
+            let compileMask: UInt32 = plan.allowed_tool_mask != 0 ? plan.allowed_tool_mask : 0x1FFFE
+            let stageA = compile(ZLL_BRIDGE_STAGE_SELECT_ACTION, mask: compileMask)
+            let toolId: Int32 = 1 + (r % 15)
+            let stageB = compile(ZLL_BRIDGE_STAGE_TOOL_ARGS, mask: compileMask, toolId: toolId)
+
+            XCTAssertLessThanOrEqual(Int32(stageA.utf8.count), ZLL_BRIDGE_WM_MAX_PROMPT_BYTES)
+            XCTAssertLessThanOrEqual(Int32(stageB.utf8.count), ZLL_BRIDGE_WM_MAX_PROMPT_BYTES)
+            XCTAssertLessThanOrEqual(zll_bridge_wm_estimate_tokens(Int32(stageA.utf8.count)), ZLL_BRIDGE_WM_MAX_PROMPT_TOKENS)
+            XCTAssertLessThanOrEqual(zll_bridge_wm_estimate_tokens(Int32(stageB.utf8.count)), ZLL_BRIDGE_WM_MAX_PROMPT_TOKENS)
+            XCTAssertFalse(stageA.contains("<tool_response>"))
+            XCTAssertFalse(stageB.contains("<tool_response>"))
+
+            let admit: Int32 = (plan.mode == ZLL_BRIDGE_MODE_FORCE_ANSWER)
+                ? ZLL_BRIDGE_ADMIT_OK
+                : "{\"round\":\(r)}".withCString { zll_bridge_admit_tool_call(st, toolId, $0, plan.allowed_tool_mask) }
+            XCTAssertEqual(admit, ZLL_BRIDGE_ADMIT_OK)
+
+            let ok = (r % 5) != 4
+            XCTAssertFalse(zll_bridge_record_tool_outcome(st, toolId, ok))
+            let rawPayload = "round=\(r) tool=\(toolId) \(repeatChunk)"
+            appendOnlyRawBytes += "<|im_start|>user\n<tool_response>\n\(rawPayload)\n</tool_response><|im_end|>\n".utf8.count
+            let ringCount = "tool_\(r)".withCString { cl in rawPayload.withCString { cd in zll_bridge_wm_record_tool_digest(st, toolId, r, ok, cl, cd) } }
+            XCTAssertEqual(ringCount, min(r + 1, 8))
+
+            estPromptTok = min(zll_bridge_wm_estimate_tokens(Int32(stageA.utf8.count)), 2048)
+            let aHash = String(stageA.withCString { zll_bridge_fnv1a64($0) }, radix: 16)
+            let bHash = String(stageB.withCString { zll_bridge_fnv1a64($0) }, radix: 16)
+            trace += "\(r):\(plan.mode):\(plan.allowed_tool_mask):\(plan.max_gen_tokens):\(admit):\(aHash):\(bHash)\n"
+        }
+
+        let stageC = compile(ZLL_BRIDGE_STAGE_FORCE_ANSWER)
+        let verifyDigest = compile(ZLL_BRIDGE_STAGE_VERIFY_DIGEST, maxBytes: 2560)
+        XCTAssertEqual(zll_bridge_wm_file_count(st), 4)
+        XCTAssertEqual(zll_bridge_wm_evidence_count(st), 8)
+        XCTAssertEqual(zll_bridge_wm_evidence_evicted(st), 4)
+
+        let cTokens = zll_bridge_wm_estimate_tokens(Int32(stageC.utf8.count))
+        let baselineTokens = zll_bridge_wm_estimate_tokens(Int32(appendOnlyRawBytes))
+        XCTAssertLessThanOrEqual(cTokens, ZLL_BRIDGE_WM_MAX_PROMPT_TOKENS)
+        XCTAssertGreaterThan(baselineTokens, 9000)
+        XCTAssertLessThan(cTokens * 100, baselineTokens * 40, "Working Memory must cut tokens >60% vs append-only baseline (\(cTokens) vs \(baselineTokens))")
+        XCTAssertFalse(stageC.contains("<tool_response>"))
+        XCTAssertTrue(verifyDigest.contains("[tool_11 ok]:"))
+
+        // Bit-identical FNV-1a-64 parity vs Android ZeratulLocalLoopParityTest.kt!
+        let traceHash = String(trace.withCString { zll_bridge_fnv1a64($0) }, radix: 16)
+        let stageCHash = String(stageC.withCString { zll_bridge_fnv1a64($0) }, radix: 16)
+        let verifyHash = String(verifyDigest.withCString { zll_bridge_fnv1a64($0) }, radix: 16)
+        XCTAssertEqual(traceHash, "10ed0b88e2382dc8", "iOS <-> Android 12-round round-plan & Stage A/B trace must be bit-identical")
+        XCTAssertEqual(stageCHash, "1a63256c511dea1b", "iOS <-> Android compiled Stage C micro-context must be bit-identical")
+        XCTAssertEqual(verifyHash, "354bda852eb86829", "iOS <-> Android compiled S1 verify digest must be bit-identical")
+    }
 }

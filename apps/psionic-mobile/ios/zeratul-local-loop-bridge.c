@@ -8,6 +8,7 @@
 
 struct zll_bridge_state {
     coax_t_ZllLoopState inner;
+    coax_t_ZllWorkingMemory wm;
 };
 
 static size_t copy_coax_str(coax_string s, char *out, size_t cap) {
@@ -28,6 +29,8 @@ zll_bridge_state_t *zll_bridge_state_new(void) {
     if (!st) return NULL;
     coax_v_t_ZllLoopState v = { &st->inner, 1 };
     zll_state_init(v);
+    coax_v_t_ZllWorkingMemory wv = { &st->wm, 1 };
+    zll_wm_init(wv);
     return st;
 }
 
@@ -261,4 +264,105 @@ size_t zll_bridge_build_grounded_schema_json(
     memcpy(out, tmp, pos + 1);
     free(tmp);
     return pos;
+}
+
+static coax_string cstr_to_coax(const char *s) {
+    if (!s) return (coax_string){ "", 0 };
+    return (coax_string){ s, (int64_t)strlen(s) };
+}
+
+int32_t zll_bridge_wm_estimate_tokens(int32_t byte_len) {
+    return (int32_t)zll_wm_estimate_tokens((int64_t)byte_len);
+}
+
+int32_t zll_bridge_wm_set_goal(
+    zll_bridge_state_t *st,
+    const char *goal,
+    const char *repo_ctx,
+    int32_t round_idx,
+    int32_t max_rounds
+) {
+    if (!st) return 0;
+    coax_v_t_ZllWorkingMemory wv = { &st->wm, 1 };
+    return (int32_t)zll_wm_set_goal(wv, cstr_to_coax(goal), cstr_to_coax(repo_ctx), (int64_t)round_idx, (int64_t)max_rounds);
+}
+
+int32_t zll_bridge_wm_upsert_file_slot(
+    zll_bridge_state_t *st,
+    const char *path,
+    int32_t start_line,
+    int32_t end_line,
+    int32_t relevance_q15,
+    const char *excerpt
+) {
+    if (!st) return 0;
+    coax_v_t_ZllWorkingMemory wv = { &st->wm, 1 };
+    return (int32_t)zll_wm_upsert_file_slot(
+        wv,
+        cstr_to_coax(path),
+        (int64_t)start_line,
+        (int64_t)end_line,
+        (int64_t)relevance_q15,
+        cstr_to_coax(excerpt)
+    );
+}
+
+int32_t zll_bridge_wm_record_tool_digest(
+    zll_bridge_state_t *st,
+    int32_t tool_id,
+    int32_t round_idx,
+    bool ok,
+    const char *label,
+    const char *digest
+) {
+    if (!st) return 0;
+    coax_v_t_ZllWorkingMemory wv = { &st->wm, 1 };
+    return (int32_t)zll_wm_record_tool_digest(
+        wv,
+        (int64_t)tool_id,
+        (int64_t)round_idx,
+        ok,
+        cstr_to_coax(label),
+        cstr_to_coax(digest)
+    );
+}
+
+size_t zll_bridge_wm_compile_prompt(
+    zll_bridge_state_t *st,
+    int32_t stage,
+    uint32_t allowed_mask,
+    int32_t target_tool_id,
+    const char *extra_note,
+    int32_t max_prompt_bytes,
+    char *out,
+    size_t cap
+) {
+    if (!st || !out || cap <= 1) return 0;
+    coax_v_t_ZllWorkingMemory wv = { &st->wm, 1 };
+    coax_v_u8 ov = { (uint8_t *)out, (int64_t)(cap - 1) };
+    int64_t n = zll_wm_compile_prompt(
+        wv,
+        (int64_t)stage,
+        allowed_mask,
+        (int64_t)target_tool_id,
+        cstr_to_coax(extra_note),
+        (int64_t)max_prompt_bytes,
+        ov
+    );
+    if (n < 0) n = 0;
+    if ((size_t)n >= cap) n = (int64_t)(cap - 1);
+    out[n] = '\0';
+    return (size_t)n;
+}
+
+int32_t zll_bridge_wm_evidence_count(const zll_bridge_state_t *st) {
+    return st ? (int32_t)st->wm.evidence.count : 0;
+}
+
+int32_t zll_bridge_wm_evidence_evicted(const zll_bridge_state_t *st) {
+    return st ? (int32_t)st->wm.evidence.evicted : 0;
+}
+
+int32_t zll_bridge_wm_file_count(const zll_bridge_state_t *st) {
+    return st ? (int32_t)st->wm.file_count : 0;
 }

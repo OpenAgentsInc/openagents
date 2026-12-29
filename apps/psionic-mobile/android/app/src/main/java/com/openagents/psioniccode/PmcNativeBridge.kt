@@ -406,6 +406,70 @@ object PmcNativeBridge {
     ): ByteArray?
     private external fun nativeClearShmSlots()
 
+    // #authority zeratul-local-loop.coax JNI bindings (#15167)
+    private external fun nativeZllCreateState(): Long
+    private external fun nativeZllDestroyState(handle: Long)
+    private external fun nativeZllToolCount(): Int
+    private external fun nativeZllAllowedToolMask(hasRepoPack: Boolean): Int
+    private external fun nativeZllToolIsCallable(toolId: Int, allowedMask: Int): Boolean
+    private external fun nativeZllToolAcceptsRepoPath(toolId: Int): Boolean
+    private external fun nativeZllToolName(toolId: Int): ByteArray
+    private external fun nativeZllToolIdFromName(nameUtf8: ByteArray): Int
+    private external fun nativeZllToolMenuSummary(toolId: Int): ByteArray
+    private external fun nativeZllToolSchemaJson(toolId: Int): ByteArray
+    private external fun nativeZllFnv1a64(textUtf8: ByteArray): Long
+    private external fun nativeZllPlanRound(
+        handle: Long,
+        roundIdx: Int,
+        maxRounds: Int,
+        maxCtx: Int,
+        promptEstTokens: Int,
+        hasRepoPack: Boolean,
+        s1RouteClass: Int,
+        s1ActionId: Int,
+        s1ActionConfQ15: Int
+    ): IntArray
+    private external fun nativeZllAdmitToolCall(
+        handle: Long,
+        toolId: Int,
+        argsJsonUtf8: ByteArray,
+        allowedMask: Int
+    ): Int
+    private external fun nativeZllRecordToolOutcome(handle: Long, toolId: Int, ok: Boolean): Boolean
+    private external fun nativeZllWmEstimateTokens(byteLen: Int): Int
+    private external fun nativeZllWmSetGoal(
+        handle: Long,
+        goalUtf8: ByteArray,
+        repoCtxUtf8: ByteArray,
+        roundIdx: Int,
+        maxRounds: Int
+    ): Int
+    private external fun nativeZllWmUpsertFileSlot(
+        handle: Long,
+        pathUtf8: ByteArray,
+        startLine: Int,
+        endLine: Int,
+        relevanceQ15: Int,
+        excerptUtf8: ByteArray
+    ): Int
+    private external fun nativeZllWmRecordToolDigest(
+        handle: Long,
+        toolId: Int,
+        roundIdx: Int,
+        ok: Boolean,
+        labelUtf8: ByteArray,
+        digestUtf8: ByteArray
+    ): Int
+    private external fun nativeZllWmCompilePrompt(
+        handle: Long,
+        stage: Int,
+        allowedMask: Int,
+        targetToolId: Int,
+        extraNoteUtf8: ByteArray,
+        maxPromptBytes: Int
+    ): ByteArray
+    private external fun nativeZllWmStats(handle: Long): IntArray
+
     fun schemaId(): String =
         if (nativeLoaded) nativeSchemaId().toString(Charsets.UTF_8) else "oa.psionic.mobile.v1"
 
@@ -2863,4 +2927,98 @@ object PmcNativeBridge {
     }
 
     fun clearShmSlots() = nativeClearShmSlots()
+
+    const val ZLL_TOOL_ANSWER = 0
+    const val ZLL_MODE_SELECT_ACTION = 0
+    const val ZLL_MODE_FORCED_TOOL = 1
+    const val ZLL_MODE_FORCE_ANSWER = 2
+    const val ZLL_ADMIT_INVALID = -1
+    const val ZLL_ADMIT_DUP_FORCE = 0
+    const val ZLL_ADMIT_OK = 1
+    const val ZLL_STAGE_SELECT_ACTION = 0
+    const val ZLL_STAGE_TOOL_ARGS = 1
+    const val ZLL_STAGE_FORCE_ANSWER = 2
+    const val ZLL_STAGE_VERIFY_DIGEST = 3
+    const val ZLL_WM_MAX_PROMPT_TOKENS = 4096
+    const val ZLL_WM_MAX_PROMPT_BYTES = 12288
+
+    data class ZllRoundPlan(
+        val mode: Int,
+        val allowedToolMask: Int,
+        val forcedToolId: Int,
+        val maxGenTokens: Int,
+        val compactBudgetChars: Int
+    )
+
+    data class ZllWmStats(
+        val fileCount: Int,
+        val fileEvicted: Int,
+        val evidenceCount: Int,
+        val evidenceEvicted: Int
+    )
+
+    fun zllCreateState(): Long = nativeZllCreateState()
+    fun zllDestroyState(handle: Long) = nativeZllDestroyState(handle)
+    fun zllToolCount(): Int = nativeZllToolCount()
+    fun zllAllowedToolMask(hasRepoPack: Boolean): Int = nativeZllAllowedToolMask(hasRepoPack)
+    fun zllToolIsCallable(toolId: Int, allowedMask: Int): Boolean = nativeZllToolIsCallable(toolId, allowedMask)
+    fun zllToolAcceptsRepoPath(toolId: Int): Boolean = nativeZllToolAcceptsRepoPath(toolId)
+    fun zllToolName(toolId: Int): String = nativeZllToolName(toolId).toString(Charsets.UTF_8)
+    fun zllToolIdFromName(name: String): Int = nativeZllToolIdFromName(name.toByteArray(Charsets.UTF_8))
+    fun zllToolMenuSummary(toolId: Int): String = nativeZllToolMenuSummary(toolId).toString(Charsets.UTF_8)
+    fun zllToolSchemaJson(toolId: Int): String = nativeZllToolSchemaJson(toolId).toString(Charsets.UTF_8)
+    fun zllFnv1a64(text: String): Long = nativeZllFnv1a64(text.toByteArray(Charsets.UTF_8))
+
+    fun zllPlanRound(
+        handle: Long,
+        roundIdx: Int,
+        maxRounds: Int,
+        maxCtx: Int,
+        promptEstTokens: Int,
+        hasRepoPack: Boolean,
+        s1RouteClass: Int = 0,
+        s1ActionId: Int = ZLL_TOOL_ANSWER,
+        s1ActionConfQ15: Int = 0
+    ): ZllRoundPlan {
+        val v = nativeZllPlanRound(handle, roundIdx, maxRounds, maxCtx, promptEstTokens, hasRepoPack, s1RouteClass, s1ActionId, s1ActionConfQ15)
+        return ZllRoundPlan(v[0], v[1], v[2], v[3], v[4])
+    }
+
+    fun zllAdmitToolCall(handle: Long, toolId: Int, argsJson: String, allowedMask: Int): Int =
+        nativeZllAdmitToolCall(handle, toolId, argsJson.toByteArray(Charsets.UTF_8), allowedMask)
+
+    fun zllRecordToolOutcome(handle: Long, toolId: Int, ok: Boolean): Boolean =
+        nativeZllRecordToolOutcome(handle, toolId, ok)
+
+    fun zllWmEstimateTokens(byteLen: Int): Int = nativeZllWmEstimateTokens(byteLen)
+
+    fun zllWmSetGoal(handle: Long, goal: String, repoCtx: String, roundIdx: Int, maxRounds: Int): Int =
+        nativeZllWmSetGoal(handle, goal.toByteArray(Charsets.UTF_8), repoCtx.toByteArray(Charsets.UTF_8), roundIdx, maxRounds)
+
+    fun zllWmUpsertFileSlot(handle: Long, path: String, startLine: Int, endLine: Int, relevanceQ15: Int, excerpt: String): Int =
+        nativeZllWmUpsertFileSlot(handle, path.toByteArray(Charsets.UTF_8), startLine, endLine, relevanceQ15, excerpt.toByteArray(Charsets.UTF_8))
+
+    fun zllWmRecordToolDigest(handle: Long, toolId: Int, roundIdx: Int, ok: Boolean, label: String, digest: String): Int =
+        nativeZllWmRecordToolDigest(handle, toolId, roundIdx, ok, label.toByteArray(Charsets.UTF_8), digest.toByteArray(Charsets.UTF_8))
+
+    fun zllWmCompilePrompt(
+        handle: Long,
+        stage: Int,
+        allowedMask: Int = 0,
+        targetToolId: Int = 0,
+        extraNote: String = "",
+        maxPromptBytes: Int = ZLL_WM_MAX_PROMPT_BYTES
+    ): String = nativeZllWmCompilePrompt(
+        handle,
+        stage,
+        allowedMask,
+        targetToolId,
+        extraNote.toByteArray(Charsets.UTF_8),
+        maxPromptBytes
+    ).toString(Charsets.UTF_8)
+
+    fun zllWmStats(handle: Long): ZllWmStats {
+        val v = nativeZllWmStats(handle)
+        return ZllWmStats(v[0], v[1], v[2], v[3])
+    }
 }

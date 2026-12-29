@@ -47,6 +47,10 @@ mkdir -p "$android_dir/app/src/main/cpp/Generated"
   --release --library \
   --header "$android_dir/app/src/main/cpp/Generated/voice_call_policy.h" \
   > "$android_dir/app/src/main/cpp/Generated/voice_call_policy.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/zeratul-local-loop.coax" \
+  --release --library \
+  --header "$android_dir/app/src/main/cpp/Generated/zeratul_local_loop.h" \
+  > "$android_dir/app/src/main/cpp/Generated/zeratul_local_loop.c"
 (
   cd "$repo_dir/vendor/psionic"
   "$coax_bin" c psionic/lib/parakeet/rescore.coax \

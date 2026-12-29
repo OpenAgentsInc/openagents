@@ -44,24 +44,13 @@ final class ZeratulLocalDaemonHost {
     /// multi-step prompts execute the full 3-tier S1 + S1.5 + S2 `<tool_call>` Zeratul agent loop.
     static func isExplicitLocalToolPrompt(_ prompt: String) -> Bool {
         let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower.hasPrefix("js:")
-            || lower == "ls"
-            || lower == "status"
-            || lower == "device status"
-            || lower == "show device status"
-            || lower == "commits"
-            || lower == "log"
-            || lower == "git log"
-            || lower == "repo log"
-            || lower == "diff"
-            || lower == "git diff"
-            || lower == "repo diff"
-            || lower == "map"
-            || lower == "repo map"
-            || lower == "reset repo"
-            || lower == "repo reset"
-            || lower.hasPrefix("sync ")
+        if lower.hasPrefix("js:") || lower.hasPrefix("sync ") { return true }
+        return Self.explicitLocalShortcutCommands.contains(lower)
     }
+    private static let explicitLocalShortcutCommands: Set<String> = [
+        "ls", "status", "device status", "show device status", "commits", "log", "git log", "repo log",
+        "diff", "git diff", "repo diff", "map", "repo map", "reset repo", "repo reset"
+    ]
 
     var isCloudLoggedIn: Bool {
         if let vault = KeychainHostVault.shared.loadCloudVault(), !vault.accessToken.isEmpty {
@@ -451,8 +440,10 @@ final class ZeratulLocalDaemonHost {
         var b = [CChar](repeating: 0, count: 64); _ = zll_bridge_tool_name(id, &b, b.count); return String(cString: b)
     }
 
-    private static func cToolSummary(_ id: Int32) -> String {
-        var b = [CChar](repeating: 0, count: 192); _ = zll_bridge_tool_menu_summary(id, &b, b.count); return String(cString: b)
+    private static func cCompilePrompt(_ st: OpaquePointer, stage: Int32, mask: UInt32 = 0, toolId: Int32 = 0, extra: String = "", maxBytes: Int32) -> String {
+        var buf = [CChar](repeating: 0, count: Int(min(max(maxBytes + 1, 256), ZLL_BRIDGE_WM_MAX_PROMPT_BYTES + 1)))
+        _ = extra.withCString { zll_bridge_wm_compile_prompt(st, stage, mask, toolId, $0, maxBytes, &buf, buf.count) }
+        return String(cString: buf)
     }
 
     private static func cGroundedSchema(toolId: Int32, candidatePaths: [String]) -> String {
@@ -485,28 +476,26 @@ final class ZeratulLocalDaemonHost {
         let hasRepoPack = toolRuntime.repoWorkspace.hasMountedPack
         let repoContext = toolRuntime.compactWorkspaceContextSummary()
         let routeClass: Int32 = s1Pre.routeVerdict.uppercased() == "DEEP_FRONTIER" ? 2 : (s1Pre.routeVerdict.uppercased() == "MEDIUM_EDIT" ? 1 : 0)
-        let selectedStr = s1Pre.selectedFiles.isEmpty ? "(none)" : s1Pre.selectedFiles.prefix(8).joined(separator: ", ")
+        let effectiveMaxRounds = max(1, maxRounds)
 
-        var totalPromptTok = 0, totalGenTok = 0, dragoonCompactCount = 0
+        for (idx, path) in s1Pre.selectedFiles.prefix(4).enumerated() {
+            _ = path.withCString { p in zll_bridge_wm_upsert_file_slot(zllState, p, 1, 1, Int32(24_000 - idx * 1_000), "") }
+        }
+
+        var totalPromptTok = 0, totalGenTok = 0, dragoonCompactCount = 0, lastPromptBytes: Int32 = 1_500
         var firstTtftMs: Double?
-        var toolTranscript = "", lastModelName = "Qwen3-1.7B-Q4_0", finalAssistantText = ""
-        var workingMemory: [(label: String, preview: String)] = []
+        var lastModelName = "Qwen3-1.7B-Q4_0", finalAssistantText = ""
         var observedPaths: [String] = []
 
         func failMetal(_ err: Error) {
             emitHonestReply(threadId: threadId, text: "On-device S2 Qwen3-1.7B Metal runtime error: `\(err.localizedDescription)`.", model: "Zeratul 3-Tier (Metal Error)", startMs: startMs, prompt: prompt, emit: emit)
         }
+        func ceilingBytes(_ maxCtx: Int32) -> Int32 { min(Int32(max(1_024, (Int(maxCtx) - 384) * 3)), ZLL_BRIDGE_WM_MAX_PROMPT_BYTES) }
 
-        func formatWorkingMemory(budgetChars: Int) -> String {
-            guard !workingMemory.isEmpty else { return "(none yet)" }
-            let perItem = max(240, budgetChars / max(1, min(workingMemory.count, 4)))
-            return workingMemory.suffix(4).map { "[\($0.label)]\n\(String($0.preview.prefix(perItem)))" }.joined(separator: "\n\n")
-        }
-
-        func runStageCForceAnswer(maxTokens: Int32, budgetChars: Int) async -> Bool {
+        func runStageCForceAnswer(maxTokens: Int32, maxCtx: Int32) async -> Bool {
             emitTransientStatus("S2 Qwen3-1.7B Metal · Synthesizing answer...", emit: emit)
-            let historyStr = priorHistory.suffix(4).map { "<|im_start|>\($0.role)\n\(String($0.content.prefix(360)))<|im_end|>\n" }.joined()
-            let stageCChatML = "<|im_start|>system\nYou are Zeratul, Psionic Code's on-device AI coding assistant.\nAnswer the user's question directly, concisely, and accurately in Markdown grounded in the workspace evidence below.<|im_end|>\n\(historyStr)<|im_start|>user\nQuestion: \(prompt)\nWorkspace: \(repoContext)\nEvidence:\n\(formatWorkingMemory(budgetChars: budgetChars * 2))<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            let historyStr = priorHistory.suffix(2).map { "<|im_start|>\($0.role)\n\(String($0.content.prefix(200)))<|im_end|>\n" }.joined()
+            let stageCChatML = Self.cCompilePrompt(zllState, stage: ZLL_BRIDGE_STAGE_FORCE_ANSWER, extra: historyStr, maxBytes: ceilingBytes(maxCtx))
             let res = await onDeviceModel.generateConstrained(
                 chatml: stageCChatML, forbidToolOpen: true, maxTokens: maxTokens, temperature: 0.25,
                 onLoadProgress: { stage, pct in Task { @MainActor in self.emitTransientStatus("S2 \(stage) (\(pct)%)", emit: emit) } },
@@ -526,16 +515,16 @@ final class ZeratulLocalDaemonHost {
             }
         }
 
-        let effectiveMaxRounds = max(1, maxRounds)
         for round in 0..<effectiveMaxRounds {
             if Task.isCancelled { emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"])); return }
 
             let maxCtx = onDeviceModel.info?.maxCtx ?? 2048
-            let estMemChars = workingMemory.suffix(4).reduce(0) { $0 + min($1.preview.count, 900) }
-            let plan = zll_bridge_plan_round(zllState, Int32(round), Int32(effectiveMaxRounds), maxCtx, Int32(220 + (prompt.utf8.count + estMemChars) / 3), hasRepoPack, routeClass, ZLL_BRIDGE_TOOL_ANSWER, 0)
+            let maxBytes = ceilingBytes(maxCtx)
+            _ = prompt.withCString { g in repoContext.withCString { r in zll_bridge_wm_set_goal(zllState, g, r, Int32(round), Int32(effectiveMaxRounds)) } }
+            let plan = zll_bridge_plan_round(zllState, Int32(round), Int32(effectiveMaxRounds), maxCtx, zll_bridge_wm_estimate_tokens(lastPromptBytes), hasRepoPack, routeClass, ZLL_BRIDGE_TOOL_ANSWER, 0)
 
             if plan.mode == ZLL_BRIDGE_MODE_FORCE_ANSWER {
-                if !(await runStageCForceAnswer(maxTokens: plan.max_gen_tokens, budgetChars: Int(plan.compact_budget_chars))) { return }
+                if !(await runStageCForceAnswer(maxTokens: plan.max_gen_tokens, maxCtx: maxCtx)) { return }
                 break
             }
 
@@ -545,8 +534,8 @@ final class ZeratulLocalDaemonHost {
             } else {
                 var legalIds: [Int32] = [ZLL_BRIDGE_TOOL_ANSWER]
                 for tid in Int32(1)..<zll_bridge_tool_count() where zll_bridge_tool_is_callable(tid, plan.allowed_tool_mask) { legalIds.append(tid) }
-                let menuLines = legalIds.map { "- \(Self.cToolName($0)): \(Self.cToolSummary($0))" }.joined(separator: "\n")
-                let stageAChatML = "<|im_start|>system\nYou are Zeratul's closed-enum action selector. Pick the single best next action from [Action Menu].\nIf [WorkingMemory] already answers the user, pick ANSWER. Otherwise pick the single most direct tool.\n\n[Action Menu]\n\(menuLines)<|im_end|>\n<|im_start|>user\nGoal: \(String(prompt.prefix(240)))\n\(repoContext) (S1 selected: \(selectedStr))\n\n[WorkingMemory]\n\(formatWorkingMemory(budgetChars: Int(plan.compact_budget_chars)))\n\nNext action name:<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+                let stageAChatML = Self.cCompilePrompt(zllState, stage: ZLL_BRIDGE_STAGE_SELECT_ACTION, mask: plan.allowed_tool_mask, maxBytes: maxBytes)
+                lastPromptBytes = Int32(stageAChatML.utf8.count)
                 emitTransientStatus(onDeviceModel.isLoaded ? "S2 Qwen3-1.7B Metal · Selecting action (round \(round + 1))..." : "Loading S2 Qwen3-1.7B (1.01 GB)...", emit: emit)
                 switch await onDeviceModel.scoreChoices(chatml: stageAChatML, choices: legalIds.map { Self.cToolName($0) }, onLoadProgress: { stage, pct in Task { @MainActor in self.emitTransientStatus("S2 \(stage) (\(pct)%)", emit: emit) } }) {
                 case .failure(let err): failMetal(err); return
@@ -555,7 +544,7 @@ final class ZeratulLocalDaemonHost {
             }
 
             if chosenToolId == ZLL_BRIDGE_TOOL_ANSWER {
-                if !(await runStageCForceAnswer(maxTokens: plan.max_gen_tokens, budgetChars: Int(plan.compact_budget_chars))) { return }
+                if !(await runStageCForceAnswer(maxTokens: plan.max_gen_tokens, maxCtx: maxCtx)) { return }
                 break
             }
 
@@ -565,8 +554,9 @@ final class ZeratulLocalDaemonHost {
             let schemaJson = Self.cGroundedSchema(toolId: chosenToolId, candidatePaths: groundedPaths)
             let forcedPrefix = "<tool_call>\n{\"name\":\"\(toolName)\",\"arguments\":"
             let stopSuffix = "}\n</tool_call>"
-            let pathsNote = groundedPaths.isEmpty ? "" : "\nKnown paths: \(groundedPaths.prefix(12).joined(separator: ", "))"
-            let stageBChatML = "<|im_start|>system\nEmit JSON arguments matching the schema for tool `\(toolName)`: \(Self.cToolSummary(chosenToolId))\nSchema: \(schemaJson)<|im_end|>\n<|im_start|>user\nGoal: \(String(prompt.prefix(240)))\n\(repoContext)\(pathsNote)\n\n[WorkingMemory]\n\(formatWorkingMemory(budgetChars: Int(plan.compact_budget_chars)))<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            let stageBExtra = groundedPaths.isEmpty ? schemaJson : "\(schemaJson)\nKnown paths: \(groundedPaths.prefix(12).joined(separator: ", "))"
+            let stageBChatML = Self.cCompilePrompt(zllState, stage: ZLL_BRIDGE_STAGE_TOOL_ARGS, mask: plan.allowed_tool_mask, toolId: chosenToolId, extra: stageBExtra, maxBytes: maxBytes)
+            lastPromptBytes = Int32(stageBChatML.utf8.count)
 
             let argsJson: String
             switch await onDeviceModel.generateConstrained(chatml: stageBChatML, forcedPrefix: forcedPrefix, jsonSchema: schemaJson, stopSuffix: stopSuffix, forbidToolOpen: false, maxTokens: min(plan.max_gen_tokens, 192), temperature: 0.0, onToken: { _, _ in }) {
@@ -580,7 +570,7 @@ final class ZeratulLocalDaemonHost {
             }
 
             if argsJson.withCString({ zll_bridge_admit_tool_call(zllState, chosenToolId, $0, plan.allowed_tool_mask) }) != ZLL_BRIDGE_ADMIT_OK {
-                if !(await runStageCForceAnswer(maxTokens: plan.max_gen_tokens, budgetChars: Int(plan.compact_budget_chars))) { return }
+                if !(await runStageCForceAnswer(maxTokens: plan.max_gen_tokens, maxCtx: maxCtx)) { return }
                 break
             }
 
@@ -610,16 +600,21 @@ final class ZeratulLocalDaemonHost {
                 }
             }
 
+            if toolRes.ok, let fp = (toolRes.filePath ?? (parsedArgs["path"] as? String)), !fp.isEmpty, toolName == "read" || toolName == "edit" || toolName == "write" {
+                let sLine = Int32((parsedArgs["start_line"] as? Int) ?? 1)
+                let eLine = Int32((parsedArgs["end_line"] as? Int) ?? max(Int(sLine), modelPayload.components(separatedBy: "\n").count))
+                _ = fp.withCString { p in modelPayload.withCString { ex in zll_bridge_wm_upsert_file_slot(zllState, p, sLine, eLine, 30_000, ex) } }
+            }
             let argSummary = Self.summarizeToolArgs(name: toolName, args: parsedArgs)
-            let clipped = String(modelPayload.prefix(Int(plan.compact_budget_chars)))
-            toolTranscript += "[\(toolName) ok=\(toolRes.ok)]: \(String(clipped.prefix(300)))\n"
-            workingMemory.append((label: argSummary.isEmpty ? toolName : "\(toolName)(\(argSummary))", preview: clipped))
+            let label = argSummary.isEmpty ? toolName : "\(toolName)(\(argSummary))"
+            _ = label.withCString { lb in modelPayload.withCString { dg in zll_bridge_wm_record_tool_digest(zllState, chosenToolId, Int32(round), toolRes.ok, lb, dg) } }
         }
 
         var s1VerifyTag = ""
         if zealotLoaded || pmc_zealot_is_loaded() {
             emitTransientStatus("S1 Zealot 96M · Verifying...", emit: emit)
-            let vRes = await s1Zealot.runS1Verify(goal: prompt, transcript: toolTranscript, reply: finalAssistantText)
+            let verifyDigest = Self.cCompilePrompt(zllState, stage: ZLL_BRIDGE_STAGE_VERIFY_DIGEST, maxBytes: 2_560)
+            let vRes = await s1Zealot.runS1Verify(goal: prompt, transcript: verifyDigest, reply: finalAssistantText)
             if vRes.loaded { s1VerifyTag = String(format: " · S1=%@ (%.0fms)", vRes.verdict, vRes.latencyMs) }
         }
 

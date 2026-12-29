@@ -8,13 +8,14 @@ set(GENERATED_UI3D_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/coalesce_ui3d_demo.c
 set(GENERATED_ZEALOT_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/zealot_gym_bundle.c")
 set(GENERATED_VOICE_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/voice_whisper_bundle.c")
 set(GENERATED_VOICE_CALL_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/voice_call_policy.c")
+set(GENERATED_ZLL_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/zeratul_local_loop.c")
 set(GENERATED_PARAKEET_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/parakeet_rescore_gen.c")
 set(GENERATED_INCREMENTAL_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/incremental_runtime_gen.c")
 set(NATIVE_ZSTD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native-zstd")
 set(NATIVE_ZEALOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native-zealot")
 set(NATIVE_VOICE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native-voice")
 set(PSIONIC_PLATFORM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../../vendor/psionic/psionic/platform")
-if(NOT EXISTS "${GENERATED_COAX_C}" OR NOT EXISTS "${GENERATED_COALESCE_C}" OR NOT EXISTS "${GENERATED_EDGE_C}" OR NOT EXISTS "${GENERATED_UI3D_C}" OR NOT EXISTS "${GENERATED_ZEALOT_C}" OR NOT EXISTS "${GENERATED_VOICE_C}" OR NOT EXISTS "${GENERATED_VOICE_CALL_C}" OR NOT EXISTS "${GENERATED_PARAKEET_C}" OR NOT EXISTS "${GENERATED_INCREMENTAL_C}")
+if(NOT EXISTS "${GENERATED_COAX_C}" OR NOT EXISTS "${GENERATED_COALESCE_C}" OR NOT EXISTS "${GENERATED_EDGE_C}" OR NOT EXISTS "${GENERATED_UI3D_C}" OR NOT EXISTS "${GENERATED_ZEALOT_C}" OR NOT EXISTS "${GENERATED_VOICE_C}" OR NOT EXISTS "${GENERATED_VOICE_CALL_C}" OR NOT EXISTS "${GENERATED_ZLL_C}" OR NOT EXISTS "${GENERATED_PARAKEET_C}" OR NOT EXISTS "${GENERATED_INCREMENTAL_C}")
     message(FATAL_ERROR "Missing Generated Coax C11 sources. Run apps/psionic-mobile/android/build.sh to generate #authority Coax C11 sources.")
 endif()
 
@@ -25,6 +26,7 @@ add_library(
     coalesce-ui3d-jni.c
     coalesce-underlay-jni.c
     coalesce-edge-jni.c
+    zeratul-local-loop-jni.c
     "${NATIVE_ZSTD_DIR}/pmc_zstd.c"
     "${NATIVE_ZEALOT_DIR}/pmc_zealot.c"
     "${NATIVE_VOICE_DIR}/pmc_voice.c"
@@ -37,6 +39,7 @@ add_library(
     "${GENERATED_ZEALOT_C}"
     "${GENERATED_VOICE_C}"
     "${GENERATED_VOICE_CALL_C}"
+    "${GENERATED_ZLL_C}"
     "${GENERATED_PARAKEET_C}"
     "${GENERATED_INCREMENTAL_C}"
 )
@@ -44,6 +47,7 @@ add_library(
 set_source_files_properties(
     "${GENERATED_COAX_C}"
     "${GENERATED_UI3D_C}"
+    "${GENERATED_ZLL_C}"
     PROPERTIES
     COMPILE_OPTIONS "-Wno-unused-function;-Wno-unused-variable;-Wno-unknown-attributes;-ffp-contract=off;-fno-fast-math"
 )

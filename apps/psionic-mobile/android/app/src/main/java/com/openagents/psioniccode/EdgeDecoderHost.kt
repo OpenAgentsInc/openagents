@@ -267,6 +267,62 @@ class EdgeDecoderHost(
 
     fun statsSnapshot(): EdgeDecoderStatsModel? = synchronized(lock) { readStatsLocked() }
 
+    /**
+     * Opens a thin `#authority` `zeratul-local-loop.coax` C11 session sharing bit-identical
+     * S1-first round planning, External Working Memory, Evidence Ring eviction, and
+     * `<= 4,096`-token micro-context compilation with iOS (`#15167`).
+     */
+    fun openZeratulLocalLoopSession(): ZeratulLocalLoopSession = ZeratulLocalLoopSession()
+
+    class ZeratulLocalLoopSession : AutoCloseable {
+        private var handle: Long = PmcNativeBridge.zllCreateState()
+
+        fun setGoal(goal: String, repoCtx: String, roundIdx: Int, maxRounds: Int): Int =
+            PmcNativeBridge.zllWmSetGoal(handle, goal, repoCtx, roundIdx, maxRounds)
+
+        fun upsertFileSlot(path: String, startLine: Int, endLine: Int, relevanceQ15: Int, excerpt: String): Int =
+            PmcNativeBridge.zllWmUpsertFileSlot(handle, path, startLine, endLine, relevanceQ15, excerpt)
+
+        fun recordToolDigest(toolId: Int, roundIdx: Int, ok: Boolean, label: String, digest: String): Int =
+            PmcNativeBridge.zllWmRecordToolDigest(handle, toolId, roundIdx, ok, label, digest)
+
+        fun planRound(
+            roundIdx: Int,
+            maxRounds: Int,
+            maxCtx: Int,
+            promptEstTokens: Int,
+            hasRepoPack: Boolean,
+            s1RouteClass: Int = 0,
+            s1ActionId: Int = PmcNativeBridge.ZLL_TOOL_ANSWER,
+            s1ActionConfQ15: Int = 0
+        ): PmcNativeBridge.ZllRoundPlan = PmcNativeBridge.zllPlanRound(
+            handle, roundIdx, maxRounds, maxCtx, promptEstTokens, hasRepoPack, s1RouteClass, s1ActionId, s1ActionConfQ15
+        )
+
+        fun admitToolCall(toolId: Int, argsJson: String, allowedMask: Int): Int =
+            PmcNativeBridge.zllAdmitToolCall(handle, toolId, argsJson, allowedMask)
+
+        fun recordToolOutcome(toolId: Int, ok: Boolean): Boolean =
+            PmcNativeBridge.zllRecordToolOutcome(handle, toolId, ok)
+
+        fun compilePrompt(
+            stage: Int,
+            allowedMask: Int = 0,
+            targetToolId: Int = 0,
+            extraNote: String = "",
+            maxPromptBytes: Int = PmcNativeBridge.ZLL_WM_MAX_PROMPT_BYTES
+        ): String = PmcNativeBridge.zllWmCompilePrompt(handle, stage, allowedMask, targetToolId, extraNote, maxPromptBytes)
+
+        fun stats(): PmcNativeBridge.ZllWmStats = PmcNativeBridge.zllWmStats(handle)
+
+        override fun close() {
+            if (handle != 0L) {
+                PmcNativeBridge.zllDestroyState(handle)
+                handle = 0L
+            }
+        }
+    }
+
     private fun readStatsLocked(): EdgeDecoderStatsModel? {
         if (activeHandle <= 0L) return null
         val raw = CoalesceEdgeNative.getDecoderStatsJson(activeHandle) ?: return null
