@@ -305,6 +305,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
     const decision = yield* controller.evaluateProactiveSystem2EscalationEffect({
       roundIndex: round,
       routeDecision: zeratulRound.prep.routeDecision,
+      actionGateZone: zeratulRound.prep.actionGate?.zone,
       elapsedFraction: input.roundElapsedFraction,
       maxEscalationsPerTurn,
       dayToDayHybridMode: true,

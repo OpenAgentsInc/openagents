@@ -26,10 +26,8 @@ Expected active Ironwood champion SHA-256s under `~/.openagents/models/`:
 | Port | Sidecar | Champion Artifact | Exact SHA-256 |
 |---|---|---|---|
 | `:8093` | `psionic-qwen4-serve` + `DFlash2` (`draft_k=7`) | `qwen4-35b-a3b/psionic-surgical-lora-v72-orth-a070/adapter_model.safetensors` | `5514d891e254be94636ee9e5b9cf81e65feeb600605adc5cb75916821681fcf3` |
-| `:8094` | `psionic-zealot-gate-serve` (`metal-w8a8`, 9 cartridges) | `oa.zealot.route-agy.v2.zct1` + `oa.zealot.verify.v3.8.zct1` | `c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e` / `48f77291ba2b1cb498b8f65434894d8d20e41aea8ee3fe0be55ad3eda621ef69` |
-| `:8095` | `psionic-dragoon-serve` (`metal4-w8a8-mpp`, `ffnWidth=1408`) | `Compact v6.4` / `Apply v4.7-cleanshort`* / `Tassadar v6.8-full40` | `2926d056f1056634...` / `71d05225f75226aa...` / `48f31875e1017f2a...` |
-
-*\*Note: `dragoonStack.ts` prefers `Apply v4.8-r22` automatically once archived to GCS and staged under `~/.openagents/models/dragoon-apply-300m-v4.8-r22-2048ctx/`; until then it mounts `Apply v4.7-cleanshort-2048ctx`.*
+| `:8094` | `psionic-zealot-gate-serve` (`metal-w8a8`, 10 cartridges) | `oa.zealot.action.v1.zct1` (`2.504 ms` p50) + `oa.zealot.route-agy.v2.zct1` (`2.193 ms` p50) + `oa.zealot.verify.v3.8.zct1` (`2.174 ms` p50) | `f7dda6d6d58ccb5365ab08339804393f6f98e0b8e51190b62bb054fc069d5419` / `c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e` / `48f77291ba2b1cb498b8f65434894d8d20e41aea8ee3fe0be55ad3eda621ef69` |
+| `:8095` | `psionic-dragoon-serve` (`metal4-w8a8-mpp`, `ffnWidth=1408`) | `Compact v6.4` / `Apply v4.8-r22` / `Tassadar v7.0-full48` | `2926d056f1056634...` / `c81bea808c15bf92...` / `402dd8493f06b737...` |
 
 ### 1.2 Booting Any Missing Sidecar Cleanly
 
@@ -46,11 +44,11 @@ nohup ~/.openagents/bin/psionic-qwen4-serve \
   --auto-prefix-cache \
   > ~/.openagents/psionic-code/logs/qwen4-8093.log 2>&1 < /dev/null &
 
-# :8095 Dragoon-300M Metal 4 (Compact v6.4 + Apply v4.7 + Tassadar v6.8)
+# :8095 Dragoon-300M Metal 4 (Compact v6.4 + Apply v4.8-r22 + Tassadar v7.0-full48)
 nohup ~/.openagents/bin/psionic-dragoon-serve \
   --compact-model ~/.openagents/models/dragoon-compact-300m-v6.4-servealigned-2048ctx/oa.dragoon.compact-300m.v6.4-servealigned-2048ctx.q8.dq8 \
-  --apply-model ~/.openagents/models/dragoon-apply-300m-v4.7-cleanshort-2048ctx/oa.dragoon.apply-300m.v4.7-cleanshort-2048ctx.q8.dq8 \
-  --tassadar-model ~/.openagents/models/dragoon-tassadar-300m-v6.8-full40/oa.dragoon.tassadar-300m.v6.8-full40.q8.dq8 \
+  --apply-model ~/.openagents/models/dragoon-apply-300m-v4.8-r22-2048ctx/oa.dragoon.apply-300m.v4.8-r22-2048ctx.q8.dq8 \
+  --tassadar-model ~/.openagents/models/dragoon-tassadar-300m-v7.0-full48/oa.dragoon.tassadar-300m.v7.0-full48.q8.dq8 \
   --zbpe ~/.openagents/models/zealot-gate-96m-q8-v1/zealot-bpe-32k.zbpe \
   --host 127.0.0.1 --port 8095 --ffn-width 1408 \
   > ~/.openagents/psionic-code/logs/dragoon-8095.log 2>&1 < /dev/null &

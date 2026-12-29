@@ -573,12 +573,13 @@ export function triageRoundRouteEffect(input: {
       prompt: input.prompt,
       workingMemorySummary: input.workingMemorySummary
     })
+    const cartridgePromptText = formatDayToDayAgyRouteText(input.prompt, 1_500)
 
     const cartHit = yield* Effect.promise(() =>
       invokeCartridgeEndpointIfSupported(
         input.endpoint,
         "oa.zealot.route.v2",
-        { text: stateText },
+        { text: cartridgePromptText.length > 0 ? cartridgePromptText : stateText, superpose: false },
         fetchImpl,
         500
       )

@@ -815,6 +815,10 @@ export function buildZealotGateSpawnArgs(opts: {
     !opts.disk.cartridges.some((c) => c.id === opts.disk.routeAgyCartridge?.id)
       ? [opts.disk.routeAgyCartridge]
       : []),
+    ...(opts.disk.actionCartridge?.verified &&
+    !opts.disk.cartridges.some((c) => c.id === opts.disk.actionCartridge?.id)
+      ? [opts.disk.actionCartridge]
+      : []),
   ];
   const explicitCartridgeArgs = explicitCartridges.flatMap((c) => ["--cartridge", c.path]);
 

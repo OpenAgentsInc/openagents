@@ -1,0 +1,139 @@
+{
+  "evalFormat": "daytoday24_eval_receipt_v1",
+  "generatedAt": "2026-12-29T19:27:54.616Z",
+  "model": "psionic/zeratul",
+  "effort": "default",
+  "daytodayProfile": "balanced",
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "passed": 2,
+  "total": 2,
+  "passRate": 1,
+  "checksPassed": 2,
+  "checksTotal": 2,
+  "totalElapsedSec": 307.29,
+  "meanElapsedSec": 153.65,
+  "totalGaApiCostUsd": 0.177572,
+  "s2EscalatedTasks": 2,
+  "actionZoneTotals": {
+    "zone1_answer": 0,
+    "zone2_locked_tool": 0,
+    "zone3_pruned_menu": 14,
+    "fallback_phase": 0
+  },
+  "overallKvCacheHitPct": 0,
+  "routeAlignmentRate": 0,
+  "byTrack": {
+    "F": {
+      "passed": 2,
+      "total": 2,
+      "sec": 307.29,
+      "gaCostUsd": 0.177572
+    }
+  },
+  "results": [
+    {
+      "id": "fix-fenix-path-confinement",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix ro:-by-default Mount Parsing Regression in fenixPolicy.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 253.84,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 14,
+        "nativeReadLike": 10,
+        "bashCalls": 3,
+        "nativeRatio": 0.714,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 1,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.09649,
+        "promptTokens": 24633,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 6737,
+        "gaApiCostUsd": 0.09649,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 7,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "exitCode": 0,
+          "tail": "`node --trace-warnings ...` to show where the warning was created)\n(node:79574) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:79574) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)",
+          "passed": true
+        }
+      ],
+      "responsePreview": "## Summary\n\n**Fix:** `packages/agent/src/fenix/fenixPolicy.ts` — `fenixNsParseMountMode` returned `FENIX_MOUNT_RW` for bare, unprefixed mount specs. Restored the `EXT-A2` default so an unprefixed spec resolves to `FENIX_MOUNT_RO` (and `FENIX_MOUNT_DENY` when the path is not safe):\n\n```ts\nreturn fenixNsPathSafe(spec) === \"ok\" ? FENIX_MOUNT_RO : FENIX_MOUNT_DENY\n```\n\n**Verification (as reported by t",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Speculative Branch All-Fail Rollback Regression",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 53.45,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 19,
+        "nativeReadLike": 6,
+        "bashCalls": 12,
+        "nativeRatio": 0.316,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 1,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.081082,
+        "promptTokens": 30568,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 1521,
+        "gaApiCostUsd": 0.081082,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 7,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-speculative-prm-\n      tiebreak-1798572418508/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "## Summary\n\n**Fixed:** `packages/agent/src/fenix/speculativeBranch.ts`\n\n**Root cause:** In `runSpeculativeFenixBranches`, the winner-selection step filtered candidate evaluations with a no-op predicate (`.filter(() => true)`) instead of gating on verification status. This let a failing candidate be chosen as the winner and committed, so speculative branching was not clean on all-fail runs.\n\n**Fix:",
+      "stderrTail": ""
+    }
+  ]
+}

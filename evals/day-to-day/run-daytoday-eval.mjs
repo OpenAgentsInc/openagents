@@ -150,7 +150,8 @@ function extractMetrics(events, defaultModel) {
   let bashCalls = 0
   let tassadarReceipts = 0
   let tassadarCommitHashes = []
-  let s2Escalations = 0
+  let s2AgentToolStarts = 0
+  let s2NoticeCount = 0
   let s2Models = []
   let s2UsdTotal = 0
   let rounds = 0
@@ -159,6 +160,13 @@ function extractMetrics(events, defaultModel) {
   let outputTokens = 0
   let gaApiCostUsd = 0
   let sawExplicitCost = false
+  const actionZoneCounts = {
+    zone1_answer: 0,
+    zone2_locked_tool: 0,
+    zone3_pruned_menu: 0,
+    fallback_phase: 0
+  }
+  const lockedTools = []
 
   for (const ev of events) {
     const tag = String(ev._tag ?? ev.type ?? "")
@@ -179,7 +187,7 @@ function extractMetrics(events, defaultModel) {
         if (name === "agent") {
           const desc = String(ev.summary ?? ev.rawArgs ?? "").toLowerCase()
           if (desc.includes("system-two") || desc.includes("escalate")) {
-            s2Escalations += 1
+            s2AgentToolStarts += 1
           }
         }
       }
@@ -187,8 +195,15 @@ function extractMetrics(events, defaultModel) {
     if (tag === "SystemOneNotice" || tag === "system_one_notice") {
       const comp = String(ev.component ?? "")
       const sum = String(ev.summary ?? "")
-      if (comp === "zeratul:escalate") {
-        s2Escalations = Math.max(s2Escalations, 1)
+      if (comp === "zeratul:action_gate") {
+        const mZone = /\bzone=([a-z0-9_]+)/.exec(sum)
+        if (mZone && mZone[1] && mZone[1] in actionZoneCounts) {
+          actionZoneCounts[mZone[1]] += 1
+        }
+        const mTool = /\btool=([^\s]+)/.exec(sum)
+        if (mTool && mTool[1]) lockedTools.push(mTool[1])
+      } else if (comp === "zeratul:escalate") {
+        s2NoticeCount += 1
       } else if (comp === "zeratul:escalate_done") {
         const mModel = /\bmodel=([^\s]+)/.exec(sum)
         if (mModel && mModel[1]) s2Models.push(mModel[1])
@@ -200,7 +215,7 @@ function extractMetrics(events, defaultModel) {
           }
         }
       } else if (comp.includes("escalate")) {
-        s2Escalations = Math.max(s2Escalations, 1)
+        s2NoticeCount += 1
       }
     }
     if (tag === "SubagentCompleted" || tag === "subagent_completed") {
@@ -240,8 +255,11 @@ function extractMetrics(events, defaultModel) {
     gaApiCostUsd = computeGaCostUsd(defaultModel, promptTokens, cachedTokens, outputTokens) + s2UsdTotal
   }
 
+  const s2Escalations = Math.max(s2AgentToolStarts, s2NoticeCount)
   const totalTools = toolCalls.length
   const nativeRatio = totalTools > 0 ? Number((nativeReadLike / totalTools).toFixed(3)) : 0
+  const kvCacheHitPct =
+    promptTokens > 0 ? Number(((cachedTokens / promptTokens) * 100).toFixed(1)) : 0
   return {
     rounds: Math.max(1, rounds),
     toolCalls: totalTools,
@@ -255,8 +273,11 @@ function extractMetrics(events, defaultModel) {
     s2UsdTotal: Number(s2UsdTotal.toFixed(6)),
     promptTokens,
     cachedTokens,
+    kvCacheHitPct,
     outputTokens,
-    gaApiCostUsd: Number(gaApiCostUsd.toFixed(6))
+    gaApiCostUsd: Number(gaApiCostUsd.toFixed(6)),
+    actionZoneCounts,
+    lockedTools
   }
 }
 
@@ -380,6 +401,7 @@ function runOneTask(task, opts) {
       task.prompt,
       "--model",
       opts.model,
+      ...(opts.hybrid ? ["--mode", "auto"] : !isCloudDirect ? ["--mode", "local"] : []),
       "--cwd",
       wtDir,
       "--json",
@@ -453,6 +475,28 @@ function summarize(results, opts) {
     )
   }
 
+  const actionZoneTotals = {
+    zone1_answer: 0,
+    zone2_locked_tool: 0,
+    zone3_pruned_menu: 0,
+    fallback_phase: 0
+  }
+  let totalPromptTokens = 0
+  let totalCachedTokens = 0
+  for (const r of results) {
+    const az = r.metrics?.actionZoneCounts
+    if (az) {
+      actionZoneTotals.zone1_answer += az.zone1_answer ?? 0
+      actionZoneTotals.zone2_locked_tool += az.zone2_locked_tool ?? 0
+      actionZoneTotals.zone3_pruned_menu += az.zone3_pruned_menu ?? 0
+      actionZoneTotals.fallback_phase += az.fallback_phase ?? 0
+    }
+    totalPromptTokens += r.metrics?.promptTokens ?? 0
+    totalCachedTokens += r.metrics?.cachedTokens ?? 0
+  }
+  const overallKvCacheHitPct =
+    totalPromptTokens > 0 ? Number(((totalCachedTokens / totalPromptTokens) * 100).toFixed(1)) : 0
+
   return {
     evalFormat: "daytoday24_eval_receipt_v1",
     generatedAt: new Date().toISOString(),
@@ -469,6 +513,8 @@ function summarize(results, opts) {
     meanElapsedSec: total > 0 ? Number((totalSec / total).toFixed(2)) : 0,
     totalGaApiCostUsd: totalGaCostUsd,
     s2EscalatedTasks: s2Count,
+    actionZoneTotals,
+    overallKvCacheHitPct,
     routeAlignmentRate:
       alignedTotal > 0 ? Number((aligned / alignedTotal).toFixed(4)) : null,
     byTrack,

@@ -1292,6 +1292,7 @@ export class ZeratulTurnController {
   evaluateProactiveSystem2EscalationEffect(input: {
     readonly roundIndex: number
     readonly routeDecision: ZeratulRouteDecision
+    readonly actionGateZone?: ZeratulActionZone | undefined
     readonly elapsedFraction?: number | undefined
     readonly maxEscalationsPerTurn?: number | undefined
     readonly dayToDayHybridMode?: boolean | undefined
@@ -1453,44 +1454,41 @@ export class ZeratulTurnController {
           : dayToDayGate.escalationClass
       let recommendedTier: "neon" | "carbon" = dayToDayClass === "carbon_deep" ? "carbon" : "neon"
       let recommendedEffort: "low" | "medium" | "high" = "high"
-
-      if (budgetBand === "HARD_100_STOP") {
+      if (budgetBand === "HARD_100_STOP") return undefined
+      // Calibrated S1 Zone-1 ANSWER short-circuit (0.00% held-out false-ANSWER): synthesize locally for $0.
+      if (
+        self.system2Escalations === 0 && input.actionGateZone === "zone1_answer" &&
+        input.roundIndex >= 1 && self.memory.getRecentToolDigest().length >= 1 &&
+        failedVerifies === 0 && !self.memory.hasUnverifiedEdits() &&
+        self.memory.getPendingVerifyDirective() === undefined
+      ) {
         return undefined
       }
-
-      if (
-        !trigger &&
-        input.dayToDayHybridMode &&
-        dayToDayGate.shouldEscalateS2 &&
-        self.system2Escalations === 0 &&
-        !hasCleanPostEditVerify
-      ) {
+      if (!trigger && input.dayToDayHybridMode && dayToDayGate.shouldEscalateS2 && self.system2Escalations === 0 && !hasCleanPostEditVerify) {
         const localStepsDone = self.memory.getRecentToolDigest().length
         const isMaxSpeed = dayToDayGate.effectiveProfile === "max-speed"
         const profileTag = `profile=${dayToDayGate.effectiveProfile}${dayToDayGate.autoConserved ? "(auto-conserved@85%)" : ""}`
         if (dayToDayClass === "carbon_deep") {
-          // Balanced & Max-Speed escalate carbon_deep immediately at Round 0 so Carbon gets the full turn window
-          // without burning 40-60s on a redundant S1 pre-survey; Frugal still surveys 1 round locally first.
-          if (
-            isMaxSpeed ||
-            dayToDayGate.effectiveProfile === "balanced" ||
-            (input.roundIndex === 0 &&
-              input.routeDecision.route === "DEEP_FRONTIER" &&
-              input.routeDecision.confidence >= 0.85) ||
-            input.roundIndex >= 1
-          ) {
+          if (isMaxSpeed || dayToDayGate.effectiveProfile === "balanced" || (input.roundIndex === 0 && input.routeDecision.route === "DEEP_FRONTIER" && input.routeDecision.confidence >= 0.85) || input.roundIndex >= 1) {
             trigger = "proactive_daytoday_carbon"
             recommendedTier = "carbon"
             recommendedEffort = "high"
             reason = `Day-to-day deep epic/coupled task routed to Carbon (${profileTag}, src=${dayToDayGate.source}, pS2=${dayToDayGate.pS2}) after ${localStepsDone} S1 pre-survey step(s)`
           }
         } else if (dayToDayClass === "neon_standard") {
-          // Max-Speed escalates at Round 0/1; Balanced runs 1-2 S1 pre-survey steps first.
-          if (
-            isMaxSpeed ||
-            (input.roundIndex >= 1 && localStepsDone >= 1) ||
-            input.roundIndex >= 2
-          ) {
+          // Dual-cartridge S1-First law: on `balanced`, when `oa.zealot.route.v3.4c` scores
+          // `FAST_LOCAL` (>= 0.55), let local S1 (`PQ4A` + `Apply` + `Tassadar`) solve for $0
+          // across 3 rounds before proactive Neon rescue.
+          const balancedFastLocal =
+            dayToDayGate.effectiveProfile === "balanced" &&
+            dayToDayGate.source === "zealot_neural" &&
+            input.routeDecision.source === "cartridge" &&
+            input.routeDecision.route === "FAST_LOCAL" &&
+            input.routeDecision.confidence >= 0.55
+          const shouldTriggerNeon = balancedFastLocal
+            ? input.roundIndex >= 5 || failedVerifies >= 2 || self.verifyRejects >= 1
+            : isMaxSpeed || (input.roundIndex >= 1 && localStepsDone >= 1) || input.roundIndex >= 2
+          if (shouldTriggerNeon) {
             trigger = "proactive_daytoday_neon"
             recommendedTier = "neon"
             recommendedEffort = "high"

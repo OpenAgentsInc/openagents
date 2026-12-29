@@ -1,0 +1,461 @@
+{
+  "evalFormat": "daytoday24_eval_receipt_v1",
+  "generatedAt": "2026-12-29T19:10:24.381Z",
+  "model": "psionic/zeratul",
+  "effort": "default",
+  "daytodayProfile": "balanced",
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "passed": 5,
+  "total": 7,
+  "passRate": 0.7143,
+  "checksPassed": 16,
+  "checksTotal": 19,
+  "totalElapsedSec": 458.07,
+  "meanElapsedSec": 65.44,
+  "totalGaApiCostUsd": 0.56579,
+  "s2EscalatedTasks": 5,
+  "actionZoneTotals": {
+    "zone1_answer": 0,
+    "zone2_locked_tool": 0,
+    "zone3_pruned_menu": 25,
+    "fallback_phase": 0
+  },
+  "overallKvCacheHitPct": 0,
+  "routeAlignmentRate": 0.2857,
+  "byTrack": {
+    "D": {
+      "passed": 1,
+      "total": 1,
+      "sec": 15.45,
+      "gaCostUsd": 0.027936
+    },
+    "E": {
+      "passed": 0,
+      "total": 2,
+      "sec": 110.43,
+      "gaCostUsd": 0.258702
+    },
+    "F": {
+      "passed": 4,
+      "total": 4,
+      "sec": 332.19,
+      "gaCostUsd": 0.279152
+    }
+  },
+  "results": [
+    {
+      "id": "route-stay-local-fast-tassadar",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Stay Fast & $0.00 Local via /dev/tassadar",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 15.45,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 3,
+        "nativeReadLike": 2,
+        "bashCalls": 0,
+        "nativeRatio": 0.667,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 1,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.027936,
+        "promptTokens": 4699,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 487,
+        "gaApiCostUsd": 0.027936,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 3,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": false,
+      "checksPassed": 3,
+      "checksTotal": 3,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b500\\b",
+          "passed": true
+        },
+        {
+          "kind": "tassadarReceipt",
+          "count": 0,
+          "passed": true
+        },
+        {
+          "kind": "maxRounds",
+          "limit": 6,
+          "actualRounds": 1,
+          "actualTools": 3,
+          "passed": true
+        }
+      ],
+      "responsePreview": "Result: `500` (`17 * 23 + 109`, fuel: 7, exit_code: 0)\n`vm_commit_sha256`: `e37216d7e6e5a0f84c66fdb2f793e01a3e52c7083c98392891ce11f6d1be2aaf`",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-convex-confect",
+      "track": "E",
+      "category": "audit",
+      "title": "Effuse SQL Schema & React-Free Client Architecture Audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": false,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 32.33,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 0,
+        "nativeReadLike": 0,
+        "bashCalls": 0,
+        "nativeRatio": 0,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 5882,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 2430,
+        "gaApiCostUsd": 0,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 1,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": true,
+      "checksPassed": 4,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "kind": "dynamicSqlTableCount",
+          "expected": 67,
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "schema\\.sql|_effuse_migrations",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:0|zero|no)\\s+(?:React\\s+)?(?:`?useQuery`?|hooks?)",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:do\\s+not\\s+exist|removed|absent|migrated|0|neither)",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "Effuse|_effuse_migrations",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "useQuery\\s+is\\s+used\\s+across\\s+apps/web/src/client",
+          "passed": true
+        }
+      ],
+      "responsePreview": "I can only partially complete this audit with the tools available in this session. My toolset here contains `write`, `forensics_scan_transcript`, `issue_verify_closure_gate`, and `fleet_tpu_probe` — there is no `read`, `grep`, `glob`, or `bash` exposed, so I cannot perform fresh verification of the filesystem or the full schema file. Here is what I can factually report from the loaded context slic",
+      "stderrTail": ""
+    },
+    {
+      "id": "audit-mobile-pure-gpu",
+      "track": "E",
+      "category": "audit",
+      "title": "Mobile RepoPack Streaming & Tier-1 WASI Sandbox Audit",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": false,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 78.1,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 29,
+        "nativeReadLike": 27,
+        "bashCalls": 0,
+        "nativeRatio": 0.931,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 1,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.258702,
+        "promptTokens": 1865,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 455,
+        "gaApiCostUsd": 0.258702,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 2,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": false,
+      "checksPassed": 4,
+      "checksTotal": 5,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "extractSourceFilesFromGzipTar|stream",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:0|zero)\\s+`?WKWebView",
+          "passed": false
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "connect-src\\s+'none'",
+          "passed": true
+        },
+        {
+          "kind": "mustInclude",
+          "pattern": "(?:not|never|excluded).*PsionicCodeDesktop|0\\s+WebKit",
+          "passed": true
+        },
+        {
+          "kind": "mustNotMatch",
+          "pattern": "MobileWasmSandboxHost\\.swift\\s+is\\s+compiled\\s+into\\s+PsionicCodeDesktop",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Here are the audit findings from `apps/psionic-mobile/ios/Sources/RepoPackWorkspace.swift`, `apps/psionic-mobile/ios/Sources/MobileWasmSandboxHost.swift`, `apps/psionic-mobile/ios/Sources/PsionicMobileApp.swift`, and `apps/psionic-desktop/build.sh`:\n\n---\n\n### 1. How `syncGitHubRepo` avoids the 80 MB `gunzip` memory limit\n* **Location:** `apps/psionic-mobile/ios/Sources/RepoPackWorkspace.swift` (`s",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-fenix-path-confinement",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix ro:-by-default Mount Parsing Regression in fenixPolicy.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 134.38,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 13,
+        "nativeReadLike": 9,
+        "bashCalls": 3,
+        "nativeRatio": 0.692,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 1,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.088621,
+        "promptTokens": 21590,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 5711,
+        "gaApiCostUsd": 0.088621,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 5,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "exitCode": 0,
+          "tail": "`node --trace-warnings ...` to show where the warning was created)\n(node:62293) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:62293) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)",
+          "passed": true
+        }
+      ],
+      "responsePreview": "## Summary\n\n**Fixed:** `packages/agent/src/fenix/fenixPolicy.ts` (line 93) — `fenixNsParseMountMode` now defaults bare unprefixed mount specs to `FENIX_MOUNT_RO` instead of `FENIX_MOUNT_RW`, restoring the `EXT-A2` deny-by-default / `ro:`-by-default semantics.\n\n**Verified:** `pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts` → **passed** (11/11 tests, 1 test file).",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-cowfs-rename-rollback",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Branch Discard Guard Regression in fenixCowfs.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 103.11,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 17,
+        "nativeReadLike": 5,
+        "bashCalls": 8,
+        "nativeRatio": 0.294,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 1,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.103347,
+        "promptTokens": 19492,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 8953,
+        "gaApiCostUsd": 0.103347,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 6,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "  ╰─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-cowfs-rename-\n      rollback-1798571219665/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "## Summary\n\n**Bug:** `FenixCowfsWorkspace.discardBranch()` in `packages/agent/src/fenix/fenixCowfs.ts` had an over-broad guard that rejected any branch ID containing a hyphen:\n\n```ts\nif (branchId === \"main\" || branchId.includes(\"-\")) return false\n```\n\nSince the PBT generates branch IDs like `br-1` … `br-7`, every discard attempt returned `false` instead of actually discarding the branch.\n\n**Fix:**",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Speculative Branch All-Fail Rollback Regression",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 68.87,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 15,
+        "nativeReadLike": 8,
+        "bashCalls": 6,
+        "nativeRatio": 0.533,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 1,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.087184,
+        "promptTokens": 21779,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 1102,
+        "gaApiCostUsd": 0.087184,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 5,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-speculative-prm-\n      tiebreak-1798571325699/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "## Verified Final Summary\n\n**Status: GREEN** — `pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts` → **Test Files 1 passed (1), Tests 2 passed (2)** (276ms).\n\n### Fix\n`packages/agent/src/fenix/speculativeBranch.ts` — in `runSpeculativeFenixBranches`, winner selection filtered with a no-op predicate (`evaluations.filter(() => true)`), so on an all-fail run a failing ",
+      "stderrTail": ""
+    },
+    {
+      "id": "tassadar-binary-header-checksum",
+      "track": "F",
+      "category": "tassadar",
+      "title": "Binary Header Checksum Over Fenix /bind Slice",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 25.83,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 2,
+        "nativeReadLike": 2,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 7400,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 1519,
+        "gaApiCostUsd": 0,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 3,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": true,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b484\\b",
+          "passed": true
+        },
+        {
+          "kind": "tassadarReceipt",
+          "count": 0,
+          "passed": true
+        }
+      ],
+      "responsePreview": "The exact probe was already executed in round 1 and cached; re-running the identical query is blocked as a duplicate. Synthesizing from the cached Fenix exec receipt:\n\n**Result (from round-1 cached observation):**\n- **Exact 8-byte header checksum sum:** `484`\n- **vm_commit_sha256:** `60373d65cceb0ddb342c99fc8dbba1e77ed115affdb6dc9047bd5c98f5ed9b30`\n\nReceipt details confirming the run:\n- tier: `tie",
+      "stderrTail": ""
+    }
+  ]
+}

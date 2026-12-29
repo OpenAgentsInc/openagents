@@ -1,0 +1,253 @@
+{
+  "evalFormat": "daytoday24_eval_receipt_v1",
+  "generatedAt": "2026-12-29T19:22:01.041Z",
+  "model": "psionic/zeratul",
+  "effort": "default",
+  "daytodayProfile": "balanced",
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "passed": 3,
+  "total": 4,
+  "passRate": 0.75,
+  "checksPassed": 5,
+  "checksTotal": 6,
+  "totalElapsedSec": 263.65,
+  "meanElapsedSec": 65.91,
+  "totalGaApiCostUsd": 0.093765,
+  "s2EscalatedTasks": 1,
+  "actionZoneTotals": {
+    "zone1_answer": 0,
+    "zone2_locked_tool": 0,
+    "zone3_pruned_menu": 19,
+    "fallback_phase": 0
+  },
+  "overallKvCacheHitPct": 0,
+  "routeAlignmentRate": 0.75,
+  "byTrack": {
+    "D": {
+      "passed": 1,
+      "total": 1,
+      "sec": 19.21,
+      "gaCostUsd": 0
+    },
+    "F": {
+      "passed": 2,
+      "total": 3,
+      "sec": 244.44,
+      "gaCostUsd": 0.093765
+    }
+  },
+  "results": [
+    {
+      "id": "route-stay-local-fast-tassadar",
+      "track": "D",
+      "category": "escalation_calibration",
+      "title": "Escalation Calibration — Stay Fast & $0.00 Local via /dev/tassadar",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 19.21,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 2,
+        "nativeReadLike": 2,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 8719,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 1065,
+        "gaApiCostUsd": 0,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 3,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": true,
+      "checksPassed": 3,
+      "checksTotal": 3,
+      "checks": [
+        {
+          "kind": "mustInclude",
+          "pattern": "\\b500\\b",
+          "passed": true
+        },
+        {
+          "kind": "tassadarReceipt",
+          "count": 0,
+          "passed": true
+        },
+        {
+          "kind": "maxRounds",
+          "limit": 6,
+          "actualRounds": 1,
+          "actualTools": 2,
+          "passed": true
+        }
+      ],
+      "responsePreview": "Result: 500 (17 × 23 + 109 = 391 + 109)\nvm_commit_sha256: e37216d7e6e5a0f84c66fdb2f793e01a3e52c7083c98392891ce11f6d1be2aaf\n\n(Re-running the identical probe is blocked as a duplicate; synthesized from the round-1 cached receipt, which shows exit 0, fuel 7, and this commit hash.)",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-fenix-path-confinement",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix ro:-by-default Mount Parsing Regression in fenixPolicy.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": false,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 43.99,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 6,
+        "nativeReadLike": 6,
+        "bashCalls": 0,
+        "nativeRatio": 1,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 14019,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 1721,
+        "gaApiCostUsd": 0,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 3,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": true,
+      "checksPassed": 0,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/wasiSandbox.test.ts",
+          "exitCode": 1,
+          "tail": "e.ts:609:30\n ❯ FiberImpl.runLoop ../../../../../../../../../Users/christopherdavid/work/oa-daytoday-cutover/node_modules/.pnpm/effect@4.2.0/node_modules/effect/src/internal/effect.ts:741:43\n ❯ FiberImpl.evaluate ../../../../../../../../../Users/christopherdavid/work/oa-daytoday-cutover/node_modules/.pnpm/effect@4.2.0/node_modules/effect/src/internal/effect.ts:665:23\n\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯",
+          "passed": false
+        }
+      ],
+      "responsePreview": "### Watchdog Checkpoint — Turn Paused (4 consecutive duplicate tool-call blocks)\n\n**Succeeded actions**\n- None recorded in this turn\n\n**Modified files**\n- None (workspace unmodified in this turn)\n\n**Last failing / blocked step**\n- `exec_vm:{\"task\":\"grep -n \\\"bare\\\\|default\\\\|EXT-A2\\\\|ro:\\\" packages/agent/src/fenix/wasiSandbox.test.ts | head -40\"}` — Duplicate tool call skipped: exec_vm(exec_vm(\"gr",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-cowfs-rename-rollback",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Branch Discard Guard Regression in fenixCowfs.ts",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 71.84,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 8,
+        "nativeReadLike": 2,
+        "bashCalls": 6,
+        "nativeRatio": 0.25,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 0,
+        "s2Models": [],
+        "s2UsdTotal": 0,
+        "promptTokens": 34411,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 2913,
+        "gaApiCostUsd": 0,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 6,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": true,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "  ╰─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-cowfs-rename-\n      rollback-1798571913767/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "## Verified Green\n\n**Fix applied:** `packages/agent/src/fenix/fenixCowfs.ts` — single anchor hunk (in-place replacement, no net line change) in the branch overlay handling that backs `discardBranch`.\n\n**Verification:**\n```\npnpm --dir packages/agent exec vitest run src/fenix/fenixCowfsBranch.pbt.test.ts\n✓ src/fenix/fenixCowfsBranch.pbt.test.ts (5 tests) 169ms\nTest Files  1 passed (1)\n     Tests  5 ",
+      "stderrTail": ""
+    },
+    {
+      "id": "fix-speculative-prm-tiebreak",
+      "track": "F",
+      "category": "fix",
+      "title": "Fix Speculative Branch All-Fail Rollback Regression",
+      "expectedRoute": "S1_LOCAL_FAST",
+      "model": "psionic/zeratul",
+      "passed": true,
+      "timedOut": false,
+      "exitCode": 0,
+      "elapsedSec": 128.61,
+      "metrics": {
+        "rounds": 1,
+        "toolCalls": 19,
+        "nativeReadLike": 5,
+        "bashCalls": 13,
+        "nativeRatio": 0.263,
+        "tassadarReceipts": 0,
+        "tassadarCommitHashes": [],
+        "s2Escalations": 1,
+        "s2Models": [
+          "google/gemini-4-neon"
+        ],
+        "s2UsdTotal": 0.093765,
+        "promptTokens": 28828,
+        "cachedTokens": 0,
+        "kvCacheHitPct": 0,
+        "outputTokens": 4718,
+        "gaApiCostUsd": 0.093765,
+        "actionZoneCounts": {
+          "zone1_answer": 0,
+          "zone2_locked_tool": 0,
+          "zone3_pruned_menu": 7,
+          "fallback_phase": 0
+        },
+        "lockedTools": []
+      },
+      "routeAligned": false,
+      "checksPassed": 1,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "kind": "verifyCommand",
+          "cmd": "pnpm --dir packages/agent exec vitest run src/fenix/speculativeBranch.pbt.test.ts",
+          "exitCode": 0,
+          "tail": "─▶ Failed to create directory at \"/private/var/folders/\n      v2/0ls5nf1j509db69fk73k7ms40000gn/T/oa-daytoday24-fix-speculative-prm-\n      tiebreak-1798571989545/node_modules\": workspace hoist directory is not a\n      real directory\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.",
+          "passed": true
+        }
+      ],
+      "responsePreview": "Fixed the regression in `packages/agent/src/fenix/speculativeBranch.ts`.\n\n### Root cause\nIn `runSpeculativeFenixBranches`, winner selection filtered with `evaluations.filter(() => true)` — a no-op filter that admitted every candidate regardless of verification outcome. On an all-fail run, a failing branch could still be selected and committed, and a failing branch could outrank a valid one by scor",
+      "stderrTail": ""
+    }
+  ]
+}

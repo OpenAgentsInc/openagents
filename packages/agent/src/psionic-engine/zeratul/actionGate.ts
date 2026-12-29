@@ -169,6 +169,19 @@ export interface ConformalActionGateDecision {
 const PATH_GROUNDABLE_TOOLS = new Set(["read", "read_file", "edit", "edit_file"])
 const PATH_PROPERTY_KEYS = ["filePath", "file_path", "path"] as const
 const OBSERVED_PATH_TOOLS = new Set(["glob", "grep", "rg", "list", "ls", "read", "read_file", "edit", "edit_file", "write", "write_file"])
+/**
+ * Core workspace tool vocabulary that `oa.zealot.action.v1` was trained on.
+ * Unseen companion/MCP plugin tools (`forensics_*`, `issue_*`, `fleet_*`, etc.) can receive
+ * uncalibrated OOD logits; prioritizing in-distribution core workspace tools prevents OOD plugin
+ * tools from crowding out `read`/`edit`/`grep`/`bash` in Zone-3 conformal abstention menus.
+ */
+const ACTION_GATE_PRIMARY_WORKSPACE_TOOLS = new Set([
+  "read", "read_file", "edit", "edit_file", "grep", "rg", "bash", "shell", "glob", "write", "write_file"
+])
+const ACTION_GATE_IN_DISTRIBUTION_CORE_TOOLS = new Set([
+  ...ACTION_GATE_PRIMARY_WORKSPACE_TOOLS,
+  "exec_vm", "list", "ls", "list_dir", "delete", "repo_map", "repo_log", "repo_diff", "js_eval"
+])
 
 const ActionCartridgeListJson = Schema.fromJsonString(
   Schema.Struct({
@@ -590,18 +603,47 @@ export function evaluateConformalActionGate(
     }
   }
 
-  // Zone 3: Conformal abstention — prune to top-k (2..4) S1-ranked legal tools with strict: true
+  // Zone 3: Conformal abstention — prune to top-k (2..4) S1-ranked legal tools with strict: true.
+  // Prioritize phase-legal core tools (`selectToolsForZeratulPhase`) so auxiliary tools cannot crowd
+  // out `read`/`edit`/`bash`/`grep`, and when `topScore < tauHigh` (low-confidence abstention),
+  // fill up to `effectiveMax` so core edit/read/verify tools stay reachable.
   const effectiveMin = Math.min(zone3Min, input.availableTools.length)
   const effectiveMax = Math.min(zone3Max, input.availableTools.length)
+  const phaseCoreTools = selectToolsForZeratulPhase(input.availableTools, {
+    route: input.route,
+    ...(input.fallbackMaxTools !== undefined ? { maxTools: input.fallbackMaxTools } : {})
+  })
+  const phaseCoreNames = new Set(phaseCoreTools.map((t) => t.name))
   const pickedNames = new Set<string>()
   const pickedTools: Array<WireToolDefinition> = []
 
   const topScore = top1?.score ?? 0
+  const lowConfidenceAbstention = topScore < tauHigh
   const bandFloor = Math.max(0.15, topScore - marginDelta)
+  const isPrimaryWorkspace = (name: string): boolean =>
+    ACTION_GATE_PRIMARY_WORKSPACE_TOOLS.has(name.trim().toLowerCase())
+  const isInDistCore = (name: string): boolean =>
+    ACTION_GATE_IN_DISTRIBUTION_CORE_TOOLS.has(name.trim().toLowerCase())
+  const hasAnyInDistCore = input.availableTools.some((t) => isInDistCore(t.name))
+  const orderedZone3Scores = hasAnyInDistCore
+    ? [
+        // High-confidence (>= 0.35) in-distribution core tools (including exec_vm when requested) stay first;
+        // under low-confidence abstention, prioritize primary file/shell tools (read/edit/grep/bash)
+        // so OOD plugins or unrequested exec_vm cannot crowd out editing or verification.
+        ...rankedToolScores.filter((s) => phaseCoreNames.has(s.action) && isInDistCore(s.action) && (!lowConfidenceAbstention || isPrimaryWorkspace(s.action) || s.score >= 0.35)),
+        ...rankedToolScores.filter((s) => phaseCoreNames.has(s.action) && isInDistCore(s.action)),
+        ...rankedToolScores.filter((s) => !phaseCoreNames.has(s.action) && isInDistCore(s.action)),
+        ...rankedToolScores.filter((s) => phaseCoreNames.has(s.action) && !isInDistCore(s.action)),
+        ...rankedToolScores.filter((s) => !phaseCoreNames.has(s.action) && !isInDistCore(s.action))
+      ]
+    : [
+        ...rankedToolScores.filter((s) => phaseCoreNames.has(s.action)),
+        ...rankedToolScores.filter((s) => !phaseCoreNames.has(s.action))
+      ]
 
-  for (const scored of rankedToolScores) {
+  for (const scored of orderedZone3Scores) {
     if (pickedTools.length >= effectiveMax) break
-    if (pickedTools.length >= effectiveMin && scored.score < bandFloor) {
+    if (!lowConfidenceAbstention && pickedTools.length >= effectiveMin && scored.score < bandFloor) {
       break
     }
     const entry = toolByName.get(scored.action)
@@ -611,16 +653,33 @@ export function evaluateConformalActionGate(
     }
   }
 
-  // Fill up to effectiveMin from remaining legal tools if cartridge scored fewer than effectiveMin
-  if (pickedTools.length < effectiveMin) {
-    for (const tool of input.availableTools) {
-      if (pickedTools.length >= effectiveMin) break
+  // Fill up to target count (`effectiveMax` on low-confidence abstention, else `effectiveMin`)
+  // from in-distribution core phase tools first, then remaining legal tools.
+  const fillTarget = lowConfidenceAbstention ? effectiveMax : effectiveMin
+  if (pickedTools.length < fillTarget) {
+    const coreFirst = hasAnyInDistCore
+      ? [
+          ...phaseCoreTools.filter((t) => isInDistCore(t.name)),
+          ...input.availableTools.filter((t) => isInDistCore(t.name)),
+          ...phaseCoreTools,
+          ...input.availableTools
+        ]
+      : [...phaseCoreTools, ...input.availableTools]
+    for (const tool of coreFirst) {
+      if (pickedTools.length >= fillTarget) break
       if (!pickedNames.has(tool.name)) {
         pickedNames.add(tool.name)
         pickedTools.push(withStrictEligibility(tool))
       }
     }
   }
+
+  // Preserve canonical `availableTools` declaration order for KV-prefix cache stability across rounds.
+  pickedTools.sort(
+    (a, b) =>
+      (toolByName.get(a.name)?.order ?? Number.MAX_SAFE_INTEGER) -
+      (toolByName.get(b.name)?.order ?? Number.MAX_SAFE_INTEGER)
+  )
 
   return {
     zone: "zone3_pruned_menu",
@@ -791,6 +850,15 @@ export function scoreActionsWithZealotCartridgeEffect(input: {
   })
 }
 
+let cachedDefaultActionThresholds: ConformalActionGateThresholds | undefined
+
+export function getDefaultZealotActionThresholds(): ConformalActionGateThresholds {
+  if (!cachedDefaultActionThresholds) {
+    cachedDefaultActionThresholds = loadZealotActionThresholds()
+  }
+  return cachedDefaultActionThresholds
+}
+
 export function runConformalActionGateForRoundEffect(input: {
   readonly endpoint: DecisionEndpoint | undefined
   readonly memory: ZeratulWorkingMemory
@@ -825,12 +893,13 @@ export function runConformalActionGateForRoundEffect(input: {
     const candidateFilePaths = input.allowPathEnumGrounding
       ? collectVerifiedWorkspacePathsFromMemory(input.memory)
       : undefined
+    const effectiveThresholds = input.thresholds ?? getDefaultZealotActionThresholds()
 
     return evaluateConformalActionGate({
       availableTools: input.availableTools,
       route: input.route,
       scores: scored?.scores,
-      thresholds: input.thresholds,
+      thresholds: effectiveThresholds,
       latencyMs: scored?.latencyMs ?? 0,
       source: scored ? "cartridge" : "fallback",
       allowZone1Answer: !hasPendingVerifyDirective,

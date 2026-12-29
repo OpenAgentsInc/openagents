@@ -996,6 +996,24 @@ export function createChatSessionTurnDriver(
                     appendEquivalentMessages: turnMessages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content : "" }))
                   })
                 : undefined
+              if (zeratulRound?.prep.actionGate) {
+                const ag = zeratulRound.prep.actionGate
+                emitChat(ChatTurnEvent.cases.SystemOneNotice.make({
+                  component: "zeratul:action_gate",
+                  summary: [
+                    `zone=${ag.zone}`,
+                    ...(ag.lockedToolName ? [`tool=${ag.lockedToolName}`] : []),
+                    `tools=${ag.tools.length}`,
+                    `src=${ag.source}`,
+                    ...(ag.answerScore !== undefined ? [`pAns=${ag.answerScore.toFixed(3)}`] : []),
+                    ...(ag.topToolScore !== undefined ? [`pTop=${ag.topToolScore.toFixed(3)}`] : []),
+                    ...(ag.margin !== undefined ? [`margin=${ag.margin.toFixed(3)}`] : []),
+                    ...(ag.pathEnumGrounded ? ["pathEnum=1"] : [])
+                  ].join(" "),
+                  latencyMs: ag.latencyMs,
+                  fallback: ag.source !== "cartridge"
+                }))
+              }
               if (zeratulRound && zeratulHooks?.controller && canExecuteToolsThisRound) {
                 const escalatedRound = yield* maybeRunZeratulProactiveEscalationEffect({
                   host, controller: zeratulHooks.controller, zeratulHooks, zeratulRound, round, turnNumber, turnId,

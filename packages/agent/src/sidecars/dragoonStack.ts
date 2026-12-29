@@ -46,6 +46,8 @@ export const DRAGOON_APPLY_300M_V4_FILE = "oa.dragoon.apply-300m.v4-2048ctx.q8.d
 export const DRAGOON_APPLY_300M_DIR = "dragoon-apply-300m-q8-v2";
 export const DRAGOON_APPLY_300M_FILE = "oa.dragoon.apply-300m.v2.q8.dq8";
 
+export const DRAGOON_TASSADAR_300M_V70_DIR = "dragoon-tassadar-300m-v7.0-full48";
+export const DRAGOON_TASSADAR_300M_V70_FILE = "oa.dragoon.tassadar-300m.v7.0-full48.q8.dq8";
 export const DRAGOON_TASSADAR_300M_V68_DIR = "dragoon-tassadar-300m-v6.8-full40";
 export const DRAGOON_TASSADAR_300M_V68_FILE = "oa.dragoon.tassadar-300m.v6.8-full40.q8.dq8";
 export const DRAGOON_TASSADAR_300M_V66_DIR = "dragoon-tassadar-300m-v6.6-full32";
@@ -181,6 +183,9 @@ export function inspectDragoonStackOnDisk(opts: {
       path.join(modelsRootDir, DRAGOON_APPLY_300M_DIR, DRAGOON_APPLY_300M_FILE),
     );
   const tassadarModelPath =
+    existingFilePath(
+      path.join(modelsRootDir, DRAGOON_TASSADAR_300M_V70_DIR, DRAGOON_TASSADAR_300M_V70_FILE),
+    ) ??
     existingFilePath(
       path.join(modelsRootDir, DRAGOON_TASSADAR_300M_V68_DIR, DRAGOON_TASSADAR_300M_V68_FILE),
     ) ??
