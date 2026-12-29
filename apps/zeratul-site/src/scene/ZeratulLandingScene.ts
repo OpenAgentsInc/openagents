@@ -50,7 +50,7 @@ import {
   type ZeratulRoutePreviewReceipt,
   type ZeratulRuntimeId
 } from "../shared/pageSchema.ts"
-import { renderGoPsionicHeroVariant } from "./heroVariations.ts"
+import { renderGoPsionicHero } from "./heroVariations.ts"
 
 export type HeroVariantId = "horizon" | "pylon" | "bento" | "split"
 
@@ -270,7 +270,7 @@ export function renderZeratulLandingFrame(
   const benchDocY = runtimeDocY + 608
   const accessDocY = benchDocY + 392
 
-  renderGoPsionicHeroVariant(ctx, state, actions, heroTop, heroH, runtimeDocY - 18)
+  renderGoPsionicHero(ctx, state, actions, heroTop, heroH, runtimeDocY - 18)
 
   // =========================================================================
   // BELOW-THE-FOLD (UNN THEME): INTERACTIVE RUNTIME, BENCHMARKS & COMPOSER
