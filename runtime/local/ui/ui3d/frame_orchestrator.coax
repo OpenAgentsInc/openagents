@@ -1262,7 +1262,7 @@ fo_emit_sidebar :: (
       fb_w: f32 = ifx is_on then cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, s_live[..]) else 0.0;
       ry = cui3d_sidebar_emit_session_row(
         cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom, ry, 0, 1001,
-        ifx is_on then UI3D_URGENCY_WORKING else UI3D_URGENCY_IDLE, 1, 0, 1.0, fb_w,
+        ifx st[0].turn_running != 0 then UI3D_URGENCY_WORKING else UI3D_URGENCY_IDLE, 1, 0, 1.0, fb_w,
         s_t[..], empty_u8[0..<0], fb_sl
       );
     }

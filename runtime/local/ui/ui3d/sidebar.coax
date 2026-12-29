@@ -597,7 +597,8 @@ cui3d_sidebar_emit_session_row :: (
       });
     }
 
-    // Status indicator: Kind 13 elastic spinner for working, Kind 3 RingGlyph otherwise
+    // Status indicator: live elastic spinner ONLY while actively working (zero partial-ring clutter on idle chats)
+    text_x := rx + 10.0;
     if urgency == UI3D_URGENCY_WORKING {
       sp_y := ifx compact then (ry + 8.5) else (ry + 12.0);
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
@@ -608,25 +609,14 @@ cui3d_sidebar_emit_session_row :: (
         params = v4(0.0, 0.0, 0.0, 13.0),
         extra = v4(0.0, 0.0, 0.0, 0.0)
       });
-    } else {
-      ring_col := ui3d_urgency_color(urgency, m.vis_alpha);
-      ring_prog: f32 = ifx urgency == UI3D_URGENCY_IDLE then 0.75 else 1.0;
-      rg_y := ifx compact then (ry + 9.5) else (ry + 13.0);
-      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-        rect = v4(rx + 9.0, rg_y, 11.0, 11.0),
-        clip_rect = group_clip,
-        fill_color = pal.well_sunken,
-        accent_color = ring_col,
-        params = v4(0.0, 0.0, 0.0, 3.0),
-        extra = v4(0.0, 0.0, 0.0, ring_prog)
-      });
+      text_x = rx + 27.0;
     }
 
     title_y := ifx compact then (ry + 19.5) else (ry + 16.5);
     title_col := ifx selected != 0 || hovered != 0 then pal.text_primary else pal.text_secondary;
     _ := cui3d_emit_text_run(
       cur, runs, utf8_buf,
-      rx + 27.0, title_y, group_clip,
+      text_x, title_y, group_clip,
       ui3d_with_alpha(title_col, m.vis_alpha),
       UI3D_STYLE_SANS_SMALL, 0, title
     );
@@ -634,7 +624,7 @@ cui3d_sidebar_emit_session_row :: (
     if subtitle.count > 0 {
       _ := cui3d_emit_text_run(
         cur, runs, utf8_buf,
-        rx + 27.0, ry + 31.0, group_clip,
+        text_x, ry + 31.0, group_clip,
         ui3d_with_alpha(pal.text_tertiary, m.vis_alpha),
         UI3D_STYLE_MONO_STAT, 0, subtitle
       );
@@ -1048,45 +1038,53 @@ cui3d_sidebar_emit_footer_and_sash :: (
   #assert runs[r_sr + 2].x_pt == 216.0 && runs[r_sr + 2].baseline_y_pt == rh_y + 16.5 && runs[r_sr + 2].style_id == UI3D_STYLE_MONO_STAT && runs[r_sr + 2].flags == 0 && abs(runs[r_sr + 2].color.w - 0.45) < 0.002;
   #assert hits[h_sr].target_kind == UI3D_HIT_SIDEBAR_SESSION_ROW && hits[h_sr].cursor_kind == UI3D_CURSOR_POINTER && hits[h_sr].a11y_role == GPU_A11Y_ROLE_BUTTON;
 
-  // Hovered=1, selected=0, review row
+  // Hovered=1, selected=0, review row (no partial-ring slab; text starts cleanly at rx + 10 == 34)
   s_sr2 := cur[0].slab_count;
   r_sr2 := cur[0].text_run_count;
   sy = cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 0, 101, UI3D_URGENCY_REVIEW, 0, 1, 1.0, 20.0, s_title[..], s_sub[..], s_bdg[..]);
+  #assert cur[0].slab_count == s_sr2 + 1;
   #assert abs(slabs[s_sr2].fill_color.w - pal.hover_wash.w * 0.5) < 0.002 && abs(slabs[s_sr2].accent_color.w - pal.border_subtle.w * 0.5) < 0.002 && slabs[s_sr2].extra.x == 0.0 && slabs[s_sr2].extra.y == 0.0 && slabs[s_sr2].extra.z == 0.40;
-  #assert slabs[s_sr2 + 1].rect.x == 33.0 && slabs[s_sr2 + 1].rect.y == rh_y + 40.0 + 13.0 && slabs[s_sr2 + 1].extra.w == 1.0;
-  #assert runs[r_sr2].color.x == pal.text_primary.x;
+  #assert runs[r_sr2].x_pt == 34.0 && runs[r_sr2].color.x == pal.text_primary.x && runs[r_sr2 + 1].x_pt == 34.0;
 
-  // Selected=0, hovered=0, idle row with badge (verify exact alpha 0.90 * 0.5 * pal.text_tertiary.w)
+  // Selected=0, hovered=0, idle row with badge (zero slabs emitted; verify exact alpha 0.90 * 0.5 * pal.text_tertiary.w)
   s_sr3 := cur[0].slab_count;
   r_sr3 := cur[0].text_run_count;
   sy = cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 1, 102, UI3D_URGENCY_IDLE, 0, 0, 1.0, 18.0, s_title[..], s_sub[..], s_bdg[..]);
-  #assert slabs[s_sr3].extra.w == 0.75 && runs[r_sr3].color.x == pal.text_secondary.x && runs[r_sr3 + 2].color.x == pal.text_tertiary.x && abs(runs[r_sr3 + 2].color.w - (pal.text_tertiary.w * 0.45)) < 0.002;
+  #assert cur[0].slab_count == s_sr3 && runs[r_sr3].x_pt == 34.0 && runs[r_sr3].color.x == pal.text_secondary.x && runs[r_sr3 + 2].color.x == pal.text_tertiary.x && abs(runs[r_sr3 + 2].color.w - (pal.text_tertiary.w * 0.45)) < 0.002;
   // Selected=1, hovered=0 row (press == 0.0) & expand_anim == 0.75 does not register hit & badge_w_pt==0 skips badge
   h_before_75 := cur[0].hit_count;
   s_sr4 := cur[0].slab_count;
   r_sr4 := cur[0].text_run_count;
   _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 2, 103, UI3D_URGENCY_READY, 1, 0, 0.75, 0.0, s_title[..], s_sub[..], s_bdg[..]);
-  #assert slabs[s_sr4].params.z == 0.0 && cur[0].text_run_count == r_sr4 + 2 && cur[0].hit_count == h_before_75;
+  #assert cur[0].slab_count == s_sr4 + 1 && slabs[s_sr4].params.z == 0.0 && cur[0].text_run_count == r_sr4 + 2 && cur[0].hit_count == h_before_75;
   // Empty badge with positive badge_w_pt also skips badge
   r_sr4b := cur[0].text_run_count;
   _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 2, 103, UI3D_URGENCY_READY, 0, 0, 0.5, 16.0, s_title[..], s_sub[..], s_bdg[0..<0]);
   #assert cur[0].text_run_count == r_sr4b + 2;
+  // Compact (0-byte subtitle) working row vs 1-byte subtitle non-compact row
+  s_cmp := cur[0].slab_count;
+  r_cmp := cur[0].text_run_count;
+  sy_cmp := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 2, 105, UI3D_URGENCY_WORKING, 0, 0, 1.0, 0.0, s_title[..], s_sub[0..<0], s_bdg[0..<0]);
+  #assert sy_cmp == sy + 32.0 && cur[0].slab_count == s_cmp + 1 && slabs[s_cmp].rect.y == sy + 8.5 && cur[0].text_run_count == r_cmp + 1 && runs[r_cmp].baseline_y_pt == sy + 19.5;
+  r_sub1 := cur[0].text_run_count;
+  sy_sub1 := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, sy, 2, 106, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[0..<1], s_bdg[0..<0]);
+  #assert sy_sub1 == sy + 40.0 && cur[0].text_run_count == r_sub1 + 2;
   // Exact session visual & hit clip boundaries:
   // 1) ry == gclip.y - 40.0 -> ry+38 == gclip.y - 2.0 (emits visuals, no hit); ry == gclip.y - 41.0 emits nothing
-  s_sb_t0 := cur[0].slab_count;
+  r_sb_t0 := cur[0].text_run_count;
   h_sb_t0 := cur[0].hit_count;
   _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, gclip.y - 40.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
-  #assert cur[0].slab_count == s_sb_t0 + 1 && cur[0].hit_count == h_sb_t0;
-  s_sb_t1 := cur[0].slab_count;
+  #assert cur[0].text_run_count == r_sb_t0 + 2 && cur[0].hit_count == h_sb_t0;
+  r_sb_t1 := cur[0].text_run_count;
   _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, gclip.y - 41.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
-  #assert cur[0].slab_count == s_sb_t1;
+  #assert cur[0].text_run_count == r_sb_t1;
   // 2) ry == gclip.w + 2.0 emits visuals (no hit); ry == gclip.w + 3.0 emits nothing
-  s_sb_b0 := cur[0].slab_count;
+  r_sb_b0 := cur[0].text_run_count;
   _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, gclip.w + 2.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
-  #assert cur[0].slab_count == s_sb_b0 + 1 && cur[0].hit_count == h_sb_t0;
-  s_sb_b1 := cur[0].slab_count;
+  #assert cur[0].text_run_count == r_sb_b0 + 2 && cur[0].hit_count == h_sb_t0;
+  r_sb_b1 := cur[0].text_run_count;
   _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, gclip.w + 3.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
-  #assert cur[0].slab_count == s_sb_b1;
+  #assert cur[0].text_run_count == r_sb_b1;
   // 3) Exact hit edges: ry == list_top - 2.0 registers hit; ry == list_bottom - 36.0 (ry+38 == list_bottom+2) registers hit; ry == list_bottom - 35.0 does NOT
   _ := cui3d_sidebar_emit_session_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, gclip, m.list_bottom, m.list_top - 2.0, 3, 104, UI3D_URGENCY_IDLE, 0, 0, 1.0, 0.0, s_title[..], s_sub[..], s_bdg[0..<0]);
   #assert cur[0].hit_count == h_sb_t0 + 1;
