@@ -1414,6 +1414,17 @@ dw_reduce_setup_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads
 }
 
 dw_reduce_draft_utf8 :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st[0].active_modal == UI3D_MODAL_CMD_PALETTE {
+    q := ifx bytes.count > 64 then 64 else bytes.count;
+    for i: 0..<q {
+      st[0].cmd_palette_query[i] = bytes[i];
+    }
+    st[0].cmd_palette_query_len = cast(u32)q;
+    st[0].cmd_palette_selected = 0;
+    app_cmd_palette_rebuild_matches(st);
+    st[0].needs_redraw = 1;
+    return;
+  }
   if st[0].active_modal == UI3D_MODAL_SETUP && st[0].setup_view == UI3D_SETUP_VIEW_INLINE && st[0].setup_input_focused != 0 {
     m := ifx bytes.count > 256 then 256 else bytes.count;
     for i: 0..<m {

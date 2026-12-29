@@ -19,6 +19,7 @@
 #load "composer_chrome.coax";
 #load "app_policy.coax";
 #load "odometer.coax";
+#load "command_palette.coax";
 
 // ---- Screens ----
 UI3D_APP_SCREEN_MINIMAL_CHAT :: 0;
@@ -182,6 +183,15 @@ UI3D_HIT_SETUP_INLINE_SUBMIT          :: 89;
 UI3D_HIT_SETUP_CONFIRM_HYBRID         :: 90;
 UI3D_HIT_SETUP_CONFIRM_CHAT           :: 91;
 UI3D_HIT_SETUP_BANNER_OPEN            :: 92;
+UI3D_HIT_APP_MSG_COPY                 :: 95;
+UI3D_HIT_APP_MSG_INFO                 :: 96;
+UI3D_HIT_APP_CODE_WRAP                :: 97;
+UI3D_HIT_APP_PROMPT_RAIL_JUMP         :: 98;
+UI3D_HIT_APP_CONTEXT_CHIP             :: 99;
+UI3D_HIT_APP_SETTINGS_TOGGLE          :: 100;
+UI3D_HIT_APP_SIDEBAR_OVERFLOW         :: 101;
+UI3D_HIT_APP_CMD_SCOPE                :: 102;
+UI3D_HIT_APP_TOAST_DISMISS            :: 103;
 
 // ---- Keyboard Key Codes (cross-platform normalized) ----
 UI3D_KEY_ESCAPE    :: 27;
@@ -554,6 +564,30 @@ Ui3dAppState :: struct {
   pending_suggest_effect: u32;
   last_suggest_msg_count: u32;
   platform_os: u32; // 0 = macOS (⌘/⇧⌘), 1 = Linux/Windows (Ctrl)
+  // Zeron ZGX UX Polish State (code wrap, copy feedback, smooth glide, toasts, searchable ⌘K palette, prompt rail, sidebar scroll/overflow)
+  code_wrap_enabled: u32;
+  copied_msg_idx: s32;
+  copied_code_hash: u64;
+  copied_until_sim: f32;
+  scroll_glide_from: f32;
+  scroll_glide_to: f32;
+  scroll_glide_t: f32;
+  sidebar_max_scroll_y: f32;
+  row_menu_session_idx: s32;
+  cmd_palette_scope: u32;
+  cmd_palette_query_len: u32;
+  cmd_palette_match_count: u32;
+  cmd_palette_query: [64] u8;
+  cmd_palette_match_ids: [16] s32;
+  toast_len: u32;
+  toast_kind: u32;
+  toast_ttl: f32;
+  toast_text: [96] u8;
+  prompt_rail_count: u32;
+  composer_expanded_latch: u32;
+  prompt_rail_y: [32] f32;
+  prompt_rail_msg_idx: [32] u32;
+  msg_expand_anim: [1024] f32;
   draft: [1024] u8;
   arena: [524288] u8;
 }
@@ -813,10 +847,28 @@ cui3d_app_init :: (
   st[0].prompt_hist_count = 0;
   st[0].prompt_hist_cursor = -1;
   st[0].pad_w6 = 0;
+  st[0].code_wrap_enabled = 1;
+  st[0].copied_msg_idx = -1;
+  st[0].copied_code_hash = 0;
+  st[0].copied_until_sim = 0.0;
+  st[0].scroll_glide_from = 0.0;
+  st[0].scroll_glide_to = 0.0;
+  st[0].scroll_glide_t = 1.0;
+  st[0].sidebar_max_scroll_y = 0.0;
+  st[0].row_menu_session_idx = -1;
+  st[0].cmd_palette_scope = 0;
+  st[0].cmd_palette_query_len = 0;
+  st[0].cmd_palette_match_count = 0;
+  st[0].toast_len = 0;
+  st[0].toast_kind = 0;
+  st[0].toast_ttl = 0.0;
+  st[0].prompt_rail_count = 0;
+  st[0].composer_expanded_latch = 0;
   for mi: 0..<UI3D_APP_MAX_MSGS {
     st[0].msg_cached_h[mi] = 0.0;
     st[0].msg_cached_w[mi] = 0.0;
     st[0].msg_cached_sig[mi] = 0;
+    st[0].msg_expand_anim[mi] = 0.0;
   }
 
   // M1c (#15122) + #15119 Zero-flash initial setup state:
@@ -964,11 +1016,13 @@ app_ensure_msg_slot :: (st: [] Ui3dAppState) -> int #effects(reads, writes, trap
       st[0].msg_cached_h[i] = st[0].msg_cached_h[i + drop];
       st[0].msg_cached_w[i] = st[0].msg_cached_w[i + drop];
       st[0].msg_cached_sig[i] = st[0].msg_cached_sig[i + drop];
+      st[0].msg_expand_anim[i] = st[0].msg_expand_anim[i + drop];
     }
     for j: keep..<UI3D_APP_MAX_MSGS {
       st[0].msg_cached_h[j] = 0.0;
       st[0].msg_cached_w[j] = 0.0;
       st[0].msg_cached_sig[j] = 0;
+      st[0].msg_expand_anim[j] = 0.0;
     }
     st[0].msg_count = cast(u32)keep;
     st[0].msg_evicted_total = st[0].msg_evicted_total + cast(u32)drop;
@@ -977,6 +1031,7 @@ app_ensure_msg_slot :: (st: [] Ui3dAppState) -> int #effects(reads, writes, trap
   st[0].msg_cached_h[idx] = 0.0;
   st[0].msg_cached_w[idx] = 0.0;
   st[0].msg_cached_sig[idx] = 0;
+  st[0].msg_expand_anim[idx] = 0.0;
   return idx;
 }
 
@@ -1135,6 +1190,246 @@ app_prefill_draft_str :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, e
   return app_push_effect(out_effects, c, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
 }
 
+// Pushes a short frosted toast notification (Zeron `toast.luau` parity, 2.2s auto-dismiss).
+app_push_toast :: (st: [] Ui3dAppState, kind: u32, msg: string) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 { return; }
+  n := ifx msg.count > 96 then 96 else msg.count;
+  for i: 0..<n {
+    st[0].toast_text[i] = msg[i];
+  }
+  st[0].toast_len = cast(u32)n;
+  st[0].toast_kind = kind;
+  st[0].toast_ttl = 2.2;
+  st[0].needs_redraw = 1;
+}
+
+app_theme_toast_label :: (code: u32) -> string #pure {
+  if code == UI3D_THEME_DARKLIT { return "Theme: Darklit"; }
+  if code == UI3D_THEME_ARCADE { return "Theme: Arcade"; }
+  if code == UI3D_THEME_PSIONIC { return "Theme: Psionic"; }
+  return "Theme: Psionic UNN";
+}
+
+app_restore_draft_airlock :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u32) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  dlen := cast(int)st[0].draft_len;
+  c := ec;
+  if dlen > 0 {
+    d_off := app_arena_push(st, st[0].draft[0..<dlen]);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, d_off, cast(u32)dlen, app_airlock_v4(st[0].last_airlock), 0);
+  } else {
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+  }
+  return app_push_effect(out_effects, c, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+}
+
+// Rebuilds `cmd_palette_match_ids` + `cmd_palette_match_count` using `#authority` `cmd_fuzzy_score`.
+app_cmd_palette_rebuild_matches :: (st: [] Ui3dAppState) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 { return; }
+  qlen := cast(int)st[0].cmd_palette_query_len;
+  if qlen > 64 { qlen = 64; }
+  q := st[0].cmd_palette_query[0..<qlen];
+  scope := st[0].cmd_palette_scope; // 0=All, 1=Actions, 2=Themes, 3=Sessions
+
+  // Fixed catalog: actions (0..11) + themes (20..23)
+  act_ids := [12]s32.[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  act_lbls := [12]string.[
+    "Model setup",
+    "Plugins Control Center",
+    "New Session",
+    "Toggle Sidebar",
+    "Find in Transcript",
+    "Settings",
+    "Toggle Code Line Wrap",
+    "Toggle Workspace Diff",
+    "Toggle Split Panes",
+    "Jump to Latest Message",
+    "Copy Last Response",
+    "Toggle Reduced Motion"
+  ];
+  thm_ids := [4]s32.[20, 21, 22, 23];
+  thm_lbls := [4]string.[
+    "Theme: Psionic (OLED)",
+    "Theme: Psionic UNN (Blue Glass)",
+    "Theme: Darklit (Monochrome)",
+    "Theme: Arcade (Cyan HUD)"
+  ];
+
+  scores: [16]s32;
+  ids: [16]s32;
+  cnt := 0;
+
+  if scope == 0 || scope == 1 {
+    for i: 0..<12 {
+      if cnt >= 16 { break; }
+      s_lbl := act_lbls[i];
+      lb: [48]u8;
+      ln := ifx s_lbl.count > 48 then 48 else s_lbl.count;
+      for k: 0..<ln { lb[k] = s_lbl[k]; }
+      sc := cmd_fuzzy_score(q, lb[0..<ln]);
+      if sc >= 0 {
+        ids[cnt] = act_ids[i];
+        scores[cnt] = sc;
+        cnt = cnt + 1;
+      }
+    }
+  }
+  if scope == 0 || scope == 2 {
+    for i: 0..<4 {
+      if cnt >= 16 { break; }
+      s_lbl := thm_lbls[i];
+      lb: [48]u8;
+      ln := ifx s_lbl.count > 48 then 48 else s_lbl.count;
+      for k: 0..<ln { lb[k] = s_lbl[k]; }
+      sc := cmd_fuzzy_score(q, lb[0..<ln]);
+      if sc >= 0 {
+        ids[cnt] = thm_ids[i];
+        scores[cnt] = sc;
+        cnt = cnt + 1;
+      }
+    }
+  }
+  if (scope == 0 || scope == 3) && st[0].session_count > 0 {
+    for si: 0..<cast(int)st[0].session_count {
+      if cnt >= 16 { break; }
+      sess := st[0].sessions[si];
+      if sess.title_len > 0 && cast(int)(sess.title_off + sess.title_len) <= UI3D_APP_ARENA_CAP {
+        sc := cmd_fuzzy_score(q, st[0].arena[cast(int)sess.title_off..<cast(int)(sess.title_off + sess.title_len)]);
+        if sc >= 0 {
+          ids[cnt] = cast(s32)(1000 + si);
+          scores[cnt] = sc;
+          cnt = cnt + 1;
+        }
+      }
+    }
+  }
+
+  // Insertion sort descending by fuzzy score (stable for equal scores, <= 16 items)
+  for a: 1..<cnt {
+    cur_sc := scores[a];
+    cur_id := ids[a];
+    b := a;
+    for g: 0..<16 {
+      if b <= 0 || scores[b - 1] >= cur_sc { break; }
+      scores[b] = scores[b - 1];
+      ids[b] = ids[b - 1];
+      b = b - 1;
+    }
+    scores[b] = cur_sc;
+    ids[b] = cur_id;
+  }
+
+  st[0].cmd_palette_match_count = cast(u32)cnt;
+  for k: 0..<cnt {
+    st[0].cmd_palette_match_ids[k] = ids[k];
+  }
+  if cnt == 0 {
+    st[0].cmd_palette_selected = 0;
+  } else if cast(int)st[0].cmd_palette_selected >= cnt {
+    st[0].cmd_palette_selected = cast(u32)(cnt - 1);
+  }
+}
+
+app_execute_cmd_palette_action :: (
+  st: [] Ui3dAppState,
+  action_id: s32,
+  out_effects: [] Ui3dHostEffect,
+  ec: u32
+) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  st[0].active_modal = UI3D_MODAL_NONE;
+  st[0].cmd_palette_query_len = 0;
+  st[0].cmd_palette_selected = 0;
+  st[0].composer_focused = 1;
+  c := app_restore_draft_airlock(st, out_effects, ec);
+
+  if action_id == 0 {
+    return app_open_setup_sheet(st, out_effects, c);
+  } else if action_id == 1 {
+    st[0].active_modal = UI3D_MODAL_PLUGINS;
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_PLUGINS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  } else if action_id == 2 {
+    st[0].msg_count = 0;
+    st[0].draft_len = 0;
+    st[0].turn_running = 0;
+    st[0].composer_suggestion_len = 0;
+    st[0].pending_suggest_effect = 0;
+    st[0].last_suggest_msg_count = 0;
+    st[0].composer_focused = 1;
+    app_push_toast(st, 0, "New session");
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  } else if action_id == 3 {
+    st[0].sidebar_open_mode = ifx st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED then SIDEBAR_OPEN_RAIL else SIDEBAR_OPEN_EXPANDED;
+    st[0].sidebar_hover_peek = 0;
+  } else if action_id == 4 {
+    st[0].find_open = 1;
+  } else if action_id == 5 {
+    st[0].active_modal = UI3D_MODAL_SETTINGS;
+  } else if action_id == 6 {
+    st[0].code_wrap_enabled = ifx st[0].code_wrap_enabled != 0 then 0 else 1;
+    for mi: 0..<cast(int)st[0].msg_count { st[0].msg_cached_sig[mi] = 0; }
+    app_push_toast(st, 0, ifx st[0].code_wrap_enabled != 0 then "Code wrap: On" else "Code wrap: Off");
+  } else if action_id == 7 {
+    st[0].diff_open = ifx st[0].diff_open != 0 then 0 else 1;
+    if st[0].diff_open != 0 { st[0].split_enabled = 0; }
+    app_push_toast(st, 0, ifx st[0].diff_open != 0 then "Workspace diff open" else "Returned to chat");
+  } else if action_id == 8 {
+    st[0].split_enabled = ifx st[0].split_enabled != 0 then 0 else 1;
+    if st[0].split_enabled != 0 { st[0].diff_open = 0; }
+    app_push_toast(st, 0, ifx st[0].split_enabled != 0 then "Split panes enabled" else "Single pane");
+  } else if action_id == 9 {
+    st[0].scroll_glide_from = st[0].scroll_y;
+    st[0].scroll_glide_to = st[0].max_scroll_y;
+    st[0].scroll_glide_t = 0.0;
+    st[0].is_following_tail = 1;
+  } else if action_id == 10 {
+    // Copy last completed assistant response
+    found_idx := -1;
+    mi := cast(int)st[0].msg_count - 1;
+    for g: 0..<UI3D_APP_MAX_MSGS {
+      if mi < 0 { break; }
+      if st[0].msgs[mi].kind == UI3D_MSG_ASSISTANT && st[0].msgs[mi].text_len > 0 {
+        found_idx = mi;
+        break;
+      }
+      mi = mi - 1;
+    }
+    if found_idx >= 0 {
+      m := st[0].msgs[found_idx];
+      st[0].copied_msg_idx = cast(s32)found_idx;
+      st[0].copied_until_sim = st[0].sim_time + 1.8;
+      app_push_toast(st, 1, "Copied last response");
+      c = app_push_effect(out_effects, c, UI3D_EFFECT_COPY_CLIPBOARD, m.text_off, m.text_len, v4(0.0, 0.0, 0.0, 0.0), cast(u64)found_idx);
+    } else {
+      app_push_toast(st, 2, "No assistant response to copy");
+    }
+  } else if action_id == 11 {
+    st[0].reduced_motion = ifx st[0].reduced_motion != 0 then 0 else 1;
+    app_push_toast(st, 0, ifx st[0].reduced_motion != 0 then "Reduced motion: On" else "Reduced motion: Off");
+  } else if action_id == 20 {
+    st[0].theme_code = UI3D_THEME_PSIONIC;
+    app_push_toast(st, 0, "Theme: Psionic");
+  } else if action_id == 21 {
+    st[0].theme_code = UI3D_THEME_PSIONIC_UNN;
+    app_push_toast(st, 0, "Theme: Psionic UNN");
+  } else if action_id == 22 {
+    st[0].theme_code = UI3D_THEME_DARKLIT;
+    app_push_toast(st, 0, "Theme: Darklit");
+  } else if action_id == 23 {
+    st[0].theme_code = UI3D_THEME_ARCADE;
+    app_push_toast(st, 0, "Theme: Arcade");
+  } else if action_id >= 1000 {
+    si := cast(int)(action_id - 1000);
+    if si >= 0 && cast(u32)si < st[0].session_count {
+      st[0].active_session_idx = cast(u32)si;
+      sid_off := st[0].session_id_off[si];
+      sid_len := st[0].session_id_len[si];
+      c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_SESSION_LOAD, sid_off, v4(cast(f32)sid_len, cast(f32)si, 0.0, 0.0), st[0].sessions[si].id_hash);
+    }
+  }
+  return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+}
+
 // Submits current composer draft as a user message and emits `UI3D_EFFECT_HTTP_POST (SEND_PROMPT)`.
 app_submit_draft :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u32) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   n := cast(int)st[0].draft_len;
@@ -1202,6 +1497,9 @@ app_submit_draft :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u3
   st[0].composer_suggestion_len = 0;
   st[0].pending_suggest_effect = 0;
   st[0].turn_running = 1;
+  st[0].scroll_glide_from = st[0].scroll_y;
+  st[0].scroll_glide_to = st[0].max_scroll_y;
+  st[0].scroll_glide_t = 0.0;
   st[0].is_following_tail = 1;
   st[0].needs_redraw = 1;
   c := app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
@@ -1418,11 +1716,18 @@ cui3d_app_push_input :: (
       if st[0].active_modal == UI3D_MODAL_SETUP {
         return app_dismiss_setup_sheet(st, out_effects, ec);
       }
+      was_palette := st[0].active_modal == UI3D_MODAL_CMD_PALETTE;
       st[0].active_modal = UI3D_MODAL_NONE;
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
       st[0].row_menu_open = 0;
+      st[0].row_menu_session_idx = -1;
       st[0].find_open = 0;
       st[0].composer_suggestion_len = 0;
+      if was_palette {
+        st[0].cmd_palette_query_len = 0;
+        st[0].composer_focused = 1;
+        ec = app_restore_draft_airlock(st, out_effects, ec);
+      }
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if has_cmd && !has_shift && evt.key_code == UI3D_KEY_CMD_F {
@@ -1438,8 +1743,21 @@ cui3d_app_push_input :: (
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if has_cmd && evt.key_code == UI3D_KEY_CMD_K {
-      st[0].active_modal = ifx st[0].active_modal == UI3D_MODAL_CMD_PALETTE then UI3D_MODAL_NONE else UI3D_MODAL_CMD_PALETTE;
-      st[0].active_popover = UI3D_APP_POPOVER_NONE;
+      if st[0].active_modal == UI3D_MODAL_CMD_PALETTE {
+        st[0].active_modal = UI3D_MODAL_NONE;
+        st[0].cmd_palette_query_len = 0;
+        st[0].composer_focused = 1;
+        ec = app_restore_draft_airlock(st, out_effects, ec);
+      } else {
+        st[0].active_modal = UI3D_MODAL_CMD_PALETTE;
+        st[0].active_popover = UI3D_APP_POPOVER_NONE;
+        st[0].cmd_palette_query_len = 0;
+        st[0].cmd_palette_scope = 0;
+        st[0].cmd_palette_selected = 0;
+        app_cmd_palette_rebuild_matches(st);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+      }
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if has_cmd && evt.key_code == UI3D_KEY_CMD_BSLSH {
@@ -1483,6 +1801,28 @@ cui3d_app_push_input :: (
       ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, s_off, cast(u32)slen, app_airlock_v4(st[0].last_airlock), 0);
       ec = app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    if st[0].active_modal == UI3D_MODAL_CMD_PALETTE {
+      if evt.key_code == UI3D_KEY_DOWN {
+        if st[0].cmd_palette_match_count == 0 { app_cmd_palette_rebuild_matches(st); }
+        if st[0].cmd_palette_match_count > 0 {
+          st[0].cmd_palette_selected = cast(u32)cmd_palette_step_selection(cast(s32)st[0].cmd_palette_selected, cast(s32)st[0].cmd_palette_match_count, 1);
+        }
+        return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      }
+      if evt.key_code == UI3D_KEY_UP {
+        if st[0].cmd_palette_match_count == 0 { app_cmd_palette_rebuild_matches(st); }
+        if st[0].cmd_palette_match_count > 0 {
+          st[0].cmd_palette_selected = cast(u32)cmd_palette_step_selection(cast(s32)st[0].cmd_palette_selected, cast(s32)st[0].cmd_palette_match_count, -1);
+        }
+        return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      }
+      if evt.key_code == UI3D_KEY_TAB {
+        st[0].cmd_palette_scope = (st[0].cmd_palette_scope + 1) % 4;
+        st[0].cmd_palette_selected = 0;
+        app_cmd_palette_rebuild_matches(st);
+        return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      }
     }
     if evt.key_code == UI3D_KEY_DOWN && st[0].active_popover == UI3D_APP_POPOVER_SLASH && st[0].cmd_count > 0 {
       st[0].slash_selected = (st[0].slash_selected + 1) % st[0].cmd_count;
@@ -1541,8 +1881,15 @@ cui3d_app_push_input :: (
       if st[0].active_modal == UI3D_MODAL_SETUP && st[0].setup_view == UI3D_SETUP_VIEW_INLINE {
         return app_submit_setup_inline(st, out_effects, ec);
       }
-      if st[0].active_modal == UI3D_MODAL_CMD_PALETTE && st[0].cmd_palette_selected == 0 {
-        return app_open_setup_sheet(st, out_effects, ec);
+      if st[0].active_modal == UI3D_MODAL_CMD_PALETTE {
+        if st[0].cmd_palette_match_count == 0 { app_cmd_palette_rebuild_matches(st); }
+        if st[0].cmd_palette_match_count > 0 {
+          sel_i := ifx st[0].cmd_palette_selected < st[0].cmd_palette_match_count then cast(int)st[0].cmd_palette_selected else 0;
+          return app_execute_cmd_palette_action(st, st[0].cmd_palette_match_ids[sel_i], out_effects, ec);
+        }
+        st[0].active_modal = UI3D_MODAL_NONE;
+        ec = app_restore_draft_airlock(st, out_effects, ec);
+        return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       }
       return app_submit_draft(st, out_effects, ec);
     }
@@ -1561,6 +1908,13 @@ cui3d_app_push_input :: (
       st[0].needs_redraw = 1;
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
+    if st[0].active_modal == UI3D_MODAL_NONE && st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED && st[0].sidebar_open_anim > 0.5 && evt.x_pt <= st[0].sidebar_width_pt + 16.0 && st[0].sidebar_max_scroll_y > 0.5 {
+      ssb := cui3d_scroll_bubble_step(0.0, 0.0, st[0].sidebar_scroll_y, st[0].sidebar_max_scroll_y, 0.0 - dy);
+      st[0].sidebar_scroll_y = ssb.y;
+      st[0].needs_redraw = 1;
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    st[0].scroll_glide_t = 1.0;
     sb := cui3d_scroll_bubble_step(0.0, 0.0, st[0].scroll_y, st[0].max_scroll_y, 0.0 - dy);
     st[0].scroll_y = sb.y;
     if dy > 2.0 {
@@ -1614,6 +1968,11 @@ cui3d_app_push_input :: (
     if h_kind == UI3D_HIT_SIDEBAR_RESIZE_SASH {
       st[0].sidebar_dragging_sash = 1;
     }
+    // ZRN-A6: Pointer down in transcript immediately stops auto-follow/glide so streaming never tears selection
+    if h_kind == UI3D_HIT_NONE && st[0].active_modal == UI3D_MODAL_NONE && st[0].turn_running != 0 && st[0].max_scroll_y > 20.0 && evt.y_pt < st[0].viewport_h - 104.0 {
+      st[0].is_following_tail = 0;
+      st[0].scroll_glide_t = 1.0;
+    }
     st[0].needs_redraw = 1;
     return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
   }
@@ -1628,8 +1987,15 @@ cui3d_app_push_input :: (
       if st[0].active_modal == UI3D_MODAL_SETUP {
         return app_dismiss_setup_sheet(st, out_effects, ec);
       }
+      if st[0].active_modal == UI3D_MODAL_CMD_PALETTE {
+        st[0].active_modal = UI3D_MODAL_NONE;
+        st[0].cmd_palette_query_len = 0;
+        st[0].composer_focused = 1;
+        ec = app_restore_draft_airlock(st, out_effects, ec);
+      }
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
       st[0].row_menu_open = 0;
+      st[0].row_menu_session_idx = -1;
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if h_kind >= UI3D_HIT_SETUP_OPEN && h_kind <= UI3D_HIT_SETUP_BANNER_OPEN {
@@ -1648,6 +2014,12 @@ cui3d_app_push_input :: (
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       } else if h_index == 1 {
         st[0].active_modal = UI3D_MODAL_CMD_PALETTE;
+        st[0].cmd_palette_query_len = 0;
+        st[0].cmd_palette_scope = 0;
+        st[0].cmd_palette_selected = 0;
+        app_cmd_palette_rebuild_matches(st);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
       } else if h_index == 2 {
         st[0].sidebar_open_mode = SIDEBAR_OPEN_EXPANDED;
         st[0].sidebar_tab = 1;
@@ -1659,11 +2031,17 @@ cui3d_app_push_input :: (
         st[0].active_modal = UI3D_MODAL_SETTINGS;
       }
     } else if h_kind == UI3D_HIT_SIDEBAR_THEME_CYCLE {
-      st[0].theme_code = (st[0].theme_code + 1) % 3;
-    } else if h_kind == UI3D_HIT_APP_THEME_PILL && h_index >= 0 && h_index <= 2 {
+      st[0].theme_code = (st[0].theme_code + 1) % 4;
+      app_push_toast(st, 0, app_theme_toast_label(st[0].theme_code));
+    } else if h_kind == UI3D_HIT_APP_THEME_PILL && h_index >= 0 && h_index <= 3 {
       st[0].theme_code = cast(u32)h_index;
+      app_push_toast(st, 0, app_theme_toast_label(st[0].theme_code));
     } else if h_kind == UI3D_HIT_APP_PERM_CYCLE {
       st[0].permission_mode = cui3d_policy_next_permission(st[0].permission_mode);
+      if st[0].permission_mode == UI3D_PERM_BYPASS { app_push_toast(st, 0, "Permission: Allow all"); }
+      else if st[0].permission_mode == UI3D_PERM_AUTO_EDIT { app_push_toast(st, 0, "Permission: Auto-edit"); }
+      else if st[0].permission_mode == UI3D_PERM_PLAN { app_push_toast(st, 0, "Permission: Plan"); }
+      else { app_push_toast(st, 0, "Permission: Ask"); }
       ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SET_PERMISSION, st[0].permission_mode, v4(0.0, 0.0, 0.0, 0.0), 0);
     } else if h_kind == UI3D_HIT_APP_PROFILE_CYCLE {
       st[0].profile_code = cui3d_daytoday_cycle_profile(st[0].profile_code);
@@ -1685,8 +2063,101 @@ cui3d_app_push_input :: (
       body_off := cast(u32)(h_hash >> 32);
       body_len := cast(u32)(h_hash & 0xFFFFFFFF);
       if body_len > 0 && cast(int)body_off + cast(int)body_len <= UI3D_APP_ARENA_CAP {
+        st[0].copied_code_hash = h_hash;
+        st[0].copied_until_sim = st[0].sim_time + 1.8;
+        app_push_toast(st, 1, "Copied code to clipboard");
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_COPY_CLIPBOARD, body_off, body_len, v4(0.0, 0.0, 0.0, 0.0), h_hash);
       }
+    } else if h_kind == UI3D_HIT_APP_MSG_COPY && h_index >= 0 && cast(u32)h_index < st[0].msg_count {
+      m := st[0].msgs[cast(int)h_index];
+      if m.text_len > 0 && cast(int)m.text_off + cast(int)m.text_len <= UI3D_APP_ARENA_CAP {
+        st[0].copied_msg_idx = h_index;
+        st[0].copied_until_sim = st[0].sim_time + 1.8;
+        app_push_toast(st, 1, "Copied response");
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_COPY_CLIPBOARD, m.text_off, m.text_len, v4(0.0, 0.0, 0.0, 0.0), cast(u64)h_index);
+      }
+    } else if h_kind == UI3D_HIT_APP_MSG_INFO && h_index >= 0 && cast(u32)h_index < st[0].msg_count {
+      mi := cast(int)h_index;
+      st[0].msgs[mi].flags = st[0].msgs[mi].flags ^ 16; // bit 4 = Info telemetry drawer expanded
+      st[0].msg_cached_sig[mi] = 0;
+    } else if h_kind == UI3D_HIT_APP_CODE_WRAP {
+      st[0].code_wrap_enabled = ifx st[0].code_wrap_enabled != 0 then 0 else 1;
+      for mi: 0..<cast(int)st[0].msg_count { st[0].msg_cached_sig[mi] = 0; }
+      app_push_toast(st, 0, ifx st[0].code_wrap_enabled != 0 then "Code wrap: On" else "Code wrap: Off");
+    } else if h_kind == UI3D_HIT_APP_PROMPT_RAIL_JUMP && h_index >= 0 && cast(u32)h_index < st[0].prompt_rail_count {
+      target_y := clamp_f32(st[0].prompt_rail_y[cast(int)h_index] - 12.0, 0.0, st[0].max_scroll_y);
+      st[0].scroll_glide_from = st[0].scroll_y;
+      st[0].scroll_glide_to = target_y;
+      st[0].scroll_glide_t = 0.0;
+      st[0].is_following_tail = 0;
+    } else if h_kind == UI3D_HIT_APP_CONTEXT_CHIP {
+      st[0].active_popover = ifx st[0].active_popover == UI3D_APP_POPOVER_CONTEXT then UI3D_APP_POPOVER_NONE else UI3D_APP_POPOVER_CONTEXT;
+    } else if h_kind == UI3D_HIT_APP_SIDEBAR_OVERFLOW && h_index >= 0 && cast(u32)h_index < st[0].session_count {
+      if st[0].row_menu_open != 0 && st[0].row_menu_session_idx == h_index {
+        st[0].row_menu_open = 0;
+        st[0].row_menu_session_idx = -1;
+      } else {
+        st[0].row_menu_open = 1;
+        st[0].row_menu_session_idx = h_index;
+        st[0].row_menu_anchor_x = evt.x_pt + 6.0;
+        st[0].row_menu_anchor_y = evt.y_pt + 4.0;
+      }
+    } else if h_kind == UI3D_HIT_ERGO_ROW_MENU_ACT {
+      si := cast(int)st[0].row_menu_session_idx;
+      st[0].row_menu_open = 0;
+      st[0].row_menu_session_idx = -1;
+      if si >= 0 && cast(u32)si < st[0].session_count {
+        if h_index == 0 {
+          ec = app_prefill_draft_str(st, out_effects, ec, "/rename ");
+        } else if h_index == 1 {
+          next_pin: u32 = ifx st[0].sessions[si].pinned != 0 then 0 else 1;
+          st[0].sessions[si].pinned = next_pin;
+          app_push_toast(st, 0, ifx next_pin != 0 then "Pinned session" else "Unpinned session");
+        } else if h_index == 2 {
+          next_arc: u32 = ifx st[0].sessions[si].archived != 0 then 0 else 1;
+          st[0].sessions[si].archived = next_arc;
+          app_push_toast(st, 0, ifx next_arc != 0 then "Archived session" else "Restored session");
+        } else if h_index == 3 {
+          // Remove locally from sidebar list
+          last := cast(int)st[0].session_count - 1;
+          for k: si..<last {
+            st[0].sessions[k] = st[0].sessions[k + 1];
+            st[0].session_id_off[k] = st[0].session_id_off[k + 1];
+            st[0].session_id_len[k] = st[0].session_id_len[k + 1];
+          }
+          if st[0].session_count > 0 { st[0].session_count = st[0].session_count - 1; }
+          if st[0].active_session_idx >= st[0].session_count && st[0].session_count > 0 {
+            st[0].active_session_idx = st[0].session_count - 1;
+          }
+          app_push_toast(st, 2, "Removed session from list");
+        }
+      }
+    } else if h_kind == UI3D_HIT_APP_CMD_SCOPE && h_index >= 0 && h_index < 4 {
+      st[0].cmd_palette_scope = cast(u32)h_index;
+      st[0].cmd_palette_selected = 0;
+      app_cmd_palette_rebuild_matches(st);
+    } else if h_kind == UI3D_HIT_APP_SETTINGS_TOGGLE {
+      if h_index == 0 {
+        st[0].theme_code = (st[0].theme_code + 1) % 4;
+        app_push_toast(st, 0, app_theme_toast_label(st[0].theme_code));
+      } else if h_index == 1 {
+        st[0].code_wrap_enabled = ifx st[0].code_wrap_enabled != 0 then 0 else 1;
+        for mi: 0..<cast(int)st[0].msg_count { st[0].msg_cached_sig[mi] = 0; }
+        app_push_toast(st, 0, ifx st[0].code_wrap_enabled != 0 then "Code wrap: On" else "Code wrap: Off");
+      } else if h_index == 2 {
+        st[0].reduced_motion = ifx st[0].reduced_motion != 0 then 0 else 1;
+        app_push_toast(st, 0, ifx st[0].reduced_motion != 0 then "Reduced motion: On" else "Reduced motion: Off");
+      } else if h_index == 3 {
+        st[0].permission_mode = cui3d_policy_next_permission(st[0].permission_mode);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SET_PERMISSION, st[0].permission_mode, v4(0.0, 0.0, 0.0, 0.0), 0);
+      } else if h_index == 4 {
+        st[0].sidebar_open_mode = ifx st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED then SIDEBAR_OPEN_RAIL else SIDEBAR_OPEN_EXPANDED;
+      } else if h_index == 5 {
+        return app_open_setup_sheet(st, out_effects, ec);
+      }
+    } else if h_kind == UI3D_HIT_APP_TOAST_DISMISS {
+      st[0].toast_ttl = 0.0;
+      st[0].toast_len = 0;
     } else if h_kind == UI3D_HIT_APP_FIND_PREV {
       if st[0].find_match_count > 0 {
         st[0].find_active_idx = (st[0].find_active_idx + st[0].find_match_count - 1) % st[0].find_match_count;
@@ -1853,25 +2324,7 @@ cui3d_app_push_input :: (
       st[0].active_backend = ifx h_index == 1 then 1 else 0;
       ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SET_MODEL, st[0].active_backend, v4(0.0, 0.0, 0.0, 0.0), 0);
     } else if h_kind == UI3D_HIT_CMD_PALETTE_ROW {
-      st[0].active_modal = UI3D_MODAL_NONE;
-      if h_index == 0 {
-        return app_open_setup_sheet(st, out_effects, ec);
-      } else if h_index == 1 {
-        st[0].active_modal = UI3D_MODAL_PLUGINS;
-        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_PLUGINS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
-        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_DAYTODAY_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
-      } else if h_index == 2 {
-        st[0].msg_count = 0;
-        st[0].draft_len = 0;
-        st[0].composer_focused = 1;
-        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
-        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
-      } else if h_index == 3 {
-        st[0].sidebar_open_mode = ifx st[0].sidebar_open_mode == SIDEBAR_OPEN_EXPANDED then SIDEBAR_OPEN_RAIL else SIDEBAR_OPEN_EXPANDED;
-        st[0].sidebar_hover_peek = 0;
-      } else if h_index == 4 {
-        st[0].theme_code = (st[0].theme_code + 1) % 3;
-      }
+      return app_execute_cmd_palette_action(st, h_index, out_effects, ec);
     } else if h_kind == UI3D_HIT_APP_ADD_MENU {
       st[0].active_popover = ifx st[0].active_popover == UI3D_APP_POPOVER_ADD then UI3D_APP_POPOVER_NONE else UI3D_APP_POPOVER_ADD;
     } else if h_kind == UI3D_HIT_APP_TBENCH_CHIP {
@@ -1890,8 +2343,10 @@ cui3d_app_push_input :: (
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SETTLE_APPROVAL, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       }
     } else if h_kind == UI3D_HIT_APP_JUMP_LATEST {
+      st[0].scroll_glide_from = st[0].scroll_y;
+      st[0].scroll_glide_to = st[0].max_scroll_y;
+      st[0].scroll_glide_t = 0.0;
       st[0].is_following_tail = 1;
-      st[0].scroll_y = st[0].max_scroll_y;
     } else if h_kind == UI3D_HIT_APP_ONBOARD_STEP {
       _ := cui3d_app_step_onboarding(st);
     } else if h_kind == UI3D_HIT_APP_ONBOARD_ENTER {
