@@ -1,0 +1,28 @@
+{
+  "name": "@openagentsinc/peon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Peon — the tiny coding agent in the browser (#authority Coax WASM reactor, OARP1 + Fenix CoW repo sandbox, 16-tool engine, OPFS journal, and progressive WebGPU runtime).",
+  "exports": {
+    ".": "./src/index.ts",
+    "./core": "./src/core/index.ts",
+    "./repo": "./src/repo/index.ts",
+    "./tools": "./src/tools/index.ts",
+    "./worker": "./src/worker/index.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --maxWorkers=4",
+    "build:wasm": "../../runtime/local/peon/build-peon-wasm.sh ./src/wasm/peon-core.wasm"
+  },
+  "dependencies": {
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

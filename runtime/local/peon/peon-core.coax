@@ -1,0 +1,9 @@
+// Unified #authority Coax reactor root compiled into packages/peon/src/wasm/peon-core.wasm (M1).
+// Zero WASI imports, zero JSPI, zero float — 100% Chrome / Safari / Firefox compatible.
+#load "../mobile/zeratul-local-loop.coax";
+#load "peon-steering.coax";
+#load "peon-recovery.coax";
+#load "peon-tool-repair.coax";
+#load "../kernels/secret-scrub.coax";
+#load "../kernels/fuzzy-kernel.coax";
+#load "../kernels/gguf-header.coax";

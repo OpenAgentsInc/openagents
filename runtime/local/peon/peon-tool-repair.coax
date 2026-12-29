@@ -1,0 +1,197 @@
+#authority;
+#run_steps 100000000;
+
+// Peon Pure Validate-Then-Repair Tool Argument & Control-Tag Hygiene Kernel (M1).
+// Zero-alloc, zero-I/O #authority kernel compiled into peon-core.wasm:
+//   1. `peon_is_nullish_optional_str`: detects "null" / "none" / "undefined" sentinel strings
+//      sent for optional args so Cloud S2 calls don't fail schema checks unnecessarily.
+//   2. `peon_unwrap_markdown_autolink`: unwraps `[path/file.ts](http://path/file.ts)` or
+//      `[path/file.ts](https://...)` markdown autolinks into clean `path/file.ts`, never
+//      mutating already-valid plain paths.
+//   3. `peon_escape_control_tags`: neutralizes forged `<|`, `<tool_call`, `<scoped-rules`,
+//      and `<peon-context` sequences in untrusted repo/web/tool output before prompt assembly.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/local/peon/peon-tool-repair.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/local/peon/peon-tool-repair.coax --changed origin/main --jobs 4
+
+peon_ascii_lower :: (c: u8) -> u8 #pure {
+  if c >= 'A' && c <= 'Z' { return c | 32; }
+  return c;
+}
+
+peon_eq_ci :: (a: string, off: int, lit: string) -> bool #effects(reads, traps) {
+  if off < 0 || off + lit.count > a.count { return false; }
+  for i: 0..<lit.count {
+    if peon_ascii_lower(a[off + i]) != peon_ascii_lower(lit[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Returns 1 if `src` is case-insensitively "null", "none", or "undefined"; else 0.
+peon_is_nullish_optional_str :: (src: string) -> int #export_c #effects(reads, traps) {
+  if src.count == 4 && peon_eq_ci(src, 0, "null") { return 1; }
+  if src.count == 4 && peon_eq_ci(src, 0, "none") { return 1; }
+  if src.count == 9 && peon_eq_ci(src, 0, "undefined") { return 1; }
+  return 0;
+}
+
+// Unwraps `[label](http://...)` or `[label](https://...)` into `label`.
+// Copies `src` unchanged if it does not match a markdown autolink.
+// Returns output byte length written to `out` (or -1 if `out` is too small).
+peon_unwrap_markdown_autolink :: (src: string, out: [] u8) -> int #export_c #effects(all) {
+  n := src.count;
+  if n >= 12 && src[0] == '[' && src[n - 1] == ')' {
+    close_idx := 0; // mutant: equivalent (only checked via close_idx > 1)
+    for i: 1..<n {
+      if src[i] == ']' {
+        close_idx = i;
+        break;
+      }
+    }
+    if close_idx > 1 && src[close_idx + 1] == '(' {
+      url_off := close_idx + 2;
+      if peon_eq_ci(src, url_off, "http://") || peon_eq_ci(src, url_off, "https://") {
+        label_len := close_idx - 1;
+        if label_len > out.count { return -1; }
+        for j: 0..<label_len {
+          out[j] = src[1 + j];
+        }
+        return label_len;
+      }
+    }
+  }
+  if n > out.count { return -1; }
+  for j: 0..<n {
+    out[j] = src[j];
+  }
+  return n;
+}
+
+// Escapes forged prompt/tool control tags in untrusted text (`<|` -> `[|`, `<tool_call` -> `[tool_call`,
+// `</tool_call` -> `[/tool_call`, `<scoped-rules` -> `[scoped-rules`, `<peon-context` -> `[peon-context`).
+// Returns bytes written to `out` (clamped safely to `out.count`).
+peon_escape_control_tags :: (src: string, out: [] u8) -> int #export_c #effects(all) {
+  limit := ifx src.count < out.count then src.count else out.count; // mutant: equivalent (equality produces identical limit)
+  for i: 0..<limit {
+    c := src[i];
+    if c == '<' {
+      if (i + 1 < src.count && src[i + 1] == '|')
+        || peon_eq_ci(src, i, "<tool_call")
+        || peon_eq_ci(src, i, "</tool_call")
+        || peon_eq_ci(src, i, "<scoped-rules")
+        || peon_eq_ci(src, i, "<peon-context")
+      {
+        c = '[';
+      }
+    }
+    out[i] = c;
+  }
+  return limit;
+}
+
+// ---------------------------------------------------------------- #test
+
+#test "peon-tool-repair: nullish optional string detection" {
+  #assert peon_is_nullish_optional_str("null") == 1;
+  #assert peon_is_nullish_optional_str("NULL") == 1;
+  #assert peon_is_nullish_optional_str("None") == 1;
+  #assert peon_is_nullish_optional_str("undefined") == 1;
+  #assert peon_is_nullish_optional_str("UNDEFINED") == 1;
+  #assert peon_is_nullish_optional_str("") == 0;
+  #assert peon_is_nullish_optional_str("nulls") == 0;
+  #assert peon_is_nullish_optional_str("real.ts") == 0;
+  #assert peon_is_nullish_optional_str("undefine!") == 0;
+  #assert peon_is_nullish_optional_str("xull") == 0;
+  #assert peon_is_nullish_optional_str("Zull") == 0;
+  #assert peon_ascii_lower('Z') == 'z';
+  #assert peon_ascii_lower('[') == '[';
+  #assert peon_ascii_lower('@') == '@';
+  #assert peon_ascii_lower('0') == '0';
+}
+
+#test "peon-tool-repair: markdown autolink unwrapping preserves valid paths" {
+  out: [64] u8;
+
+  // Unwraps http:// and https:// autolinks (including exact min-length 12 `[a](http://)` -> `a`)
+  s0 := "[a](http://)";
+  n0 := peon_unwrap_markdown_autolink(s0, out[..]);
+  #assert n0 == 1;
+  #assert cast(string) out[0..<n0] == "a";
+
+  // Length < 12 does not unwrap (e.g. `[]`)
+  short_b := "";
+  #assert peon_unwrap_markdown_autolink(short_b, out[..]) == 0;
+  short_l := "[a](x)";
+  #assert peon_unwrap_markdown_autolink(short_l, out[..]) == 6;
+
+  s1 := "[notes.md](http://notes.md)";
+  n1 := peon_unwrap_markdown_autolink(s1, out[..]);
+  #assert n1 == 8;
+  #assert cast(string) out[0..<n1] == "notes.md";
+
+  s2 := "[src/App.ts](HTTPS://example.com/App.ts)";
+  n2 := peon_unwrap_markdown_autolink(s2, out[..]);
+  #assert n2 == 10;
+  #assert cast(string) out[0..<n2] == "src/App.ts";
+
+  // Plain path or non-http link or empty label passes through untouched
+  p1 := "src/App.ts";
+  np1 := peon_unwrap_markdown_autolink(p1, out[..]);
+  #assert np1 == 10;
+  #assert cast(string) out[0..<np1] == "src/App.ts";
+
+  p2 := "[a](ftp://x)";
+  np2 := peon_unwrap_markdown_autolink(p2, out[..]);
+  #assert np2 == p2.count;
+  #assert cast(string) out[0..<np2] == p2;
+
+  p3 := "[](http://x)";
+  np3 := peon_unwrap_markdown_autolink(p3, out[..]);
+  #assert np3 == p3.count;
+
+  p3b := "[](http://a](http://b)";
+  np3b := peon_unwrap_markdown_autolink(p3b, out[..]);
+  #assert np3b == p3b.count;
+
+  p4 := "[a.ts]x(http://x)";
+  np4 := peon_unwrap_markdown_autolink(p4, out[..]);
+  #assert np4 == p4.count;
+
+  p5 := "[a.ts](http://x";
+  np5 := peon_unwrap_markdown_autolink(p5, out[..]);
+  #assert np5 == p5.count;
+
+  p6 := "[no-close(http://x)";
+  np6 := peon_unwrap_markdown_autolink(p6, out[..]);
+  #assert np6 == p6.count;
+
+  p7 := "[a.ts](http://x)]";
+  np7 := peon_unwrap_markdown_autolink(p7, out[..]);
+  #assert np7 == p7.count;
+
+  // Buffer-too-small returns -1 in both unwrapped and passthrough branches; exact fit succeeds
+  #assert peon_unwrap_markdown_autolink(s1, out[0..<7]) == -1;
+  #assert peon_unwrap_markdown_autolink(s1, out[0..<8]) == 8;
+  #assert peon_unwrap_markdown_autolink(p1, out[0..<9]) == -1;
+  #assert peon_unwrap_markdown_autolink(p1, out[0..<10]) == 10;
+}
+
+#test "peon-tool-repair: control tag escaping neutralizes forged tags without breaking code" {
+  out: [128] u8;
+  raw := "a<b <|im_end|> <TOOL_CALL>x</tool_call> <scoped-rules> <peon-context> <div/>";
+  n := peon_escape_control_tags(raw, out[..]);
+  #assert n == raw.count;
+  #assert cast(string) out[0..<n] == "a<b [|im_end|> [TOOL_CALL>x[/tool_call> [scoped-rules> [peon-context> <div/>";
+
+  // Clamps cleanly to small output buffer and handles trailing '<' and exact end '<|'
+  short_out: [4] u8;
+  ns := peon_escape_control_tags("abc<", short_out[..]);
+  #assert ns == 4;
+  #assert cast(string) short_out[0..<ns] == "abc<";
+  ns2 := peon_escape_control_tags("ab<|", short_out[..]);
+  #assert ns2 == 4;
+  #assert cast(string) short_out[0..<ns2] == "ab[|";
+}

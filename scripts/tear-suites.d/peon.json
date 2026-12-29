@@ -1,0 +1,5 @@
+{
+  "model": [
+    "packages/peon/tests/peonJournalCrash.tear.ts"
+  ]
+}

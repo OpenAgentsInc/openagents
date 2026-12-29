@@ -1,0 +1,5 @@
+dist
+.vercel
+node_modules
+public/fonts
+public/wasm

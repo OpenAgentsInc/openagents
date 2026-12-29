@@ -1,0 +1,228 @@
+#authority;
+#run_steps 100000000;
+
+// Peon Mid-Turn Live Steering FIFO State Machine (M1).
+// Zero-alloc, zero-I/O #authority kernel compiled into peon-core.wasm:
+//   - Accepts up to PEON_STEER_MAX_SLOTS (16) queued steering inputs while a turn runs
+//     (total queued bytes capped at PEON_STEER_MAX_BYTES = 65,536).
+//   - Strictly FIFO admission at step boundaries: push -> queued -> taken -> confirmed.
+//   - Unconfirmed inputs survive withdrawal/reload without loss or reordering.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/local/peon/peon-steering.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/local/peon/peon-steering.coax --changed origin/main --jobs 4
+
+PEON_STEER_MAX_SLOTS :: 16;
+PEON_STEER_MAX_BYTES :: 65536;
+
+PEON_STEER_OK          :: 0;
+PEON_STEER_ERR_EMPTY   :: -1;
+PEON_STEER_ERR_FULL    :: -2;
+PEON_STEER_ERR_BUDGET  :: -3;
+PEON_STEER_ERR_INFLIGHT :: -4;
+
+PEON_STEER_PHASE_QUEUED :: 1;
+PEON_STEER_PHASE_TAKEN  :: 2;
+
+PeonSteerSlot :: struct {
+  id: u64;
+  byte_len: int;
+  phase: int;
+}
+
+PeonSteerQueue :: struct {
+  count: int;
+  queued_bytes: int;
+  next_id: u64;
+  in_flight_id: u64;
+  slots: [PEON_STEER_MAX_SLOTS] PeonSteerSlot;
+}
+
+peon_steer_init :: (q: [] PeonSteerQueue) -> int #export_c #effects(all) {
+  if q.count < 1 { return 0; }
+  q[0] = PeonSteerQueue.{};
+  q[0].next_id = 1;
+  return 1;
+}
+
+peon_steer_pending_count :: (q: [] const PeonSteerQueue) -> int #export_c #effects(reads, traps) {
+  if q.count < 1 { return 0; }
+  return q[0].count;
+}
+
+peon_steer_queued_bytes :: (q: [] const PeonSteerQueue) -> int #export_c #effects(reads, traps) {
+  if q.count < 1 { return 0; }
+  return q[0].queued_bytes;
+}
+
+peon_steer_in_flight_id :: (q: [] const PeonSteerQueue) -> u64 #export_c #effects(reads, traps) {
+  if q.count < 1 { return 0; }
+  return q[0].in_flight_id;
+}
+
+peon_steer_push :: (q: [] PeonSteerQueue, byte_len: int) -> s64 #export_c #effects(all) {
+  if q.count < 1 || byte_len <= 0 { return cast(s64) PEON_STEER_ERR_EMPTY; }
+  if q[0].count >= PEON_STEER_MAX_SLOTS { return cast(s64) PEON_STEER_ERR_FULL; }
+  if q[0].queued_bytes + byte_len > PEON_STEER_MAX_BYTES {
+    return cast(s64) PEON_STEER_ERR_BUDGET;
+  }
+  idx := q[0].count;
+  id := q[0].next_id;
+  q[0].next_id = id + 1;
+  q[0].slots[idx] = PeonSteerSlot.{
+    id = id,
+    byte_len = byte_len,
+    phase = PEON_STEER_PHASE_QUEUED
+  };
+  q[0].count = idx + 1;
+  q[0].queued_bytes += byte_len;
+  return cast(s64) id;
+}
+
+// Admits the oldest queued steering item at a step boundary (strict FIFO).
+// Returns the admitted id (>0), 0 if none queued, or PEON_STEER_ERR_INFLIGHT if one is already taken.
+peon_steer_take_at_boundary :: (q: [] PeonSteerQueue) -> s64 #export_c #effects(all) {
+  if q.count < 1 { return 0; }
+  if q[0].in_flight_id != 0 { return cast(s64) PEON_STEER_ERR_INFLIGHT; }
+  if q[0].count < 1 { return 0; }
+  if q[0].slots[0].phase != PEON_STEER_PHASE_QUEUED { return 0; }
+  q[0].slots[0].phase = PEON_STEER_PHASE_TAKEN;
+  q[0].in_flight_id = q[0].slots[0].id;
+  return cast(s64) q[0].in_flight_id;
+}
+
+// Confirms the in-flight steering item was consumed by the model request and removes it.
+peon_steer_confirm :: (q: [] PeonSteerQueue, id: u64) -> int #export_c #effects(all) {
+  if q.count < 1 || id == 0 || q[0].in_flight_id != id || q[0].count < 1 {
+    return 0;
+  }
+  if q[0].slots[0].id != id { return 0; }
+  removed_bytes := q[0].slots[0].byte_len;
+  n := q[0].count;
+  for i: 0..<(n - 1) {
+    q[0].slots[i] = q[0].slots[i + 1];
+  }
+  q[0].slots[n - 1] = PeonSteerSlot.{};
+  q[0].count = n - 1;
+  q[0].queued_bytes -= removed_bytes;
+  q[0].in_flight_id = 0;
+  return 1;
+}
+
+// Withdraws an unconfirmed in-flight steering item back to QUEUED (e.g. on transient abort/reload).
+peon_steer_withdraw :: (q: [] PeonSteerQueue, id: u64) -> int #export_c #effects(all) {
+  if q.count < 1 || id == 0 || q[0].in_flight_id != id || q[0].count < 1 {
+    return 0;
+  }
+  if q[0].slots[0].id != id { return 0; }
+  q[0].slots[0].phase = PEON_STEER_PHASE_QUEUED;
+  q[0].in_flight_id = 0;
+  return 1;
+}
+
+// ---------------------------------------------------------------- #test & #forall
+
+#test "peon-steering: FIFO lifecycle, boundary admission, withdraw, and confirm" {
+  buf: [1] PeonSteerQueue;
+  #assert peon_steer_init(buf[0..<0]) == 0;
+  #assert peon_steer_init(buf[..]) == 1;
+  #assert peon_steer_pending_count(buf[0..<0]) == 0;
+  #assert peon_steer_queued_bytes(buf[0..<0]) == 0;
+  #assert peon_steer_in_flight_id(buf[0..<0]) == 0;
+  #assert peon_steer_pending_count(buf[..]) == 0;
+  #assert peon_steer_take_at_boundary(buf[0..<0]) == 0;
+  #assert peon_steer_take_at_boundary(buf[..]) == 0;
+
+  // Reject empty/non-positive push
+  #assert peon_steer_push(buf[0..<0], 10) == cast(s64) PEON_STEER_ERR_EMPTY;
+  #assert peon_steer_push(buf[..], 0) == cast(s64) PEON_STEER_ERR_EMPTY;
+  #assert peon_steer_push(buf[..], -5) == cast(s64) PEON_STEER_ERR_EMPTY;
+
+  // Push 2 items -> FIFO order
+  id1 := peon_steer_push(buf[..], 100);
+  id2 := peon_steer_push(buf[..], 250);
+  #assert id1 == 1;
+  #assert id2 == 2;
+  #assert peon_steer_pending_count(buf[..]) == 2;
+  #assert peon_steer_queued_bytes(buf[..]) == 350;
+
+  // Take first at boundary; second take while in-flight is rejected
+  #assert peon_steer_take_at_boundary(buf[..]) == 1;
+  #assert peon_steer_in_flight_id(buf[..]) == 1;
+  #assert buf[0].slots[0].phase == PEON_STEER_PHASE_TAKEN;
+  #assert peon_steer_take_at_boundary(buf[..]) == cast(s64) PEON_STEER_ERR_INFLIGHT;
+
+  // Wrong id confirm/withdraw fails closed
+  #assert peon_steer_confirm(buf[0..<0], 1) == 0;
+  #assert peon_steer_confirm(buf[..], 0) == 0;
+  #assert peon_steer_confirm(buf[..], 2) == 0;
+  #assert peon_steer_withdraw(buf[0..<0], 1) == 0;
+  #assert peon_steer_withdraw(buf[..], 0) == 0;
+  #assert peon_steer_withdraw(buf[..], 2) == 0;
+
+  // Withdraw puts id1 back at head of queue
+  #assert peon_steer_withdraw(buf[..], 1) == 1;
+  #assert peon_steer_in_flight_id(buf[..]) == 0;
+  #assert buf[0].slots[0].phase == PEON_STEER_PHASE_QUEUED;
+  #assert peon_steer_pending_count(buf[..]) == 2;
+  #assert peon_steer_queued_bytes(buf[..]) == 350;
+
+  // Re-take and confirm id1 -> id2 becomes head, vacated slot zeroed
+  #assert peon_steer_take_at_boundary(buf[..]) == 1;
+  #assert peon_steer_confirm(buf[..], 1) == 1;
+  #assert peon_steer_in_flight_id(buf[..]) == 0;
+  #assert peon_steer_pending_count(buf[..]) == 1;
+  #assert peon_steer_queued_bytes(buf[..]) == 250;
+  #assert buf[0].slots[1].id == 0;
+
+  // Withdraw & confirm when count == 1
+  #assert peon_steer_take_at_boundary(buf[..]) == 2;
+  #assert peon_steer_withdraw(buf[..], 2) == 1;
+  #assert peon_steer_take_at_boundary(buf[..]) == 2;
+  #assert peon_steer_confirm(buf[..], 2) == 1;
+  #assert buf[0].slots[0].id == 0;
+  #assert peon_steer_pending_count(buf[..]) == 0;
+  #assert peon_steer_queued_bytes(buf[..]) == 0;
+  #assert peon_steer_take_at_boundary(buf[..]) == 0;
+
+  // Full 16-slot confirm shifts cleanly without OOB
+  _ = peon_steer_init(buf[..]);
+  for k: 0..<PEON_STEER_MAX_SLOTS {
+    _ = peon_steer_push(buf[..], 10);
+  }
+  #assert peon_steer_take_at_boundary(buf[..]) == 1;
+  #assert peon_steer_confirm(buf[..], 1) == 1;
+  #assert peon_steer_pending_count(buf[..]) == 15;
+  #assert buf[0].slots[15].id == 0;
+
+  // Corrupted head-slot phase/id checks fail closed
+  buf[0].count = 1;
+  buf[0].slots[0] = PeonSteerSlot.{ id = 9, byte_len = 10, phase = 0 };
+  #assert peon_steer_take_at_boundary(buf[..]) == 0;
+  buf[0].in_flight_id = 7;
+  #assert peon_steer_confirm(buf[..], 7) == 0;
+  #assert peon_steer_withdraw(buf[..], 7) == 0;
+  buf[0].count = 0;
+  #assert peon_steer_confirm(buf[..], 7) == 0;
+  #assert peon_steer_withdraw(buf[..], 7) == 0;
+}
+
+#test "peon-steering: enforces max slots (16) and max byte budget (65536)" {
+  buf: [1] PeonSteerQueue;
+  _ = peon_steer_init(buf[..]);
+  for i: 0..<PEON_STEER_MAX_SLOTS {
+    id := peon_steer_push(buf[..], 100);
+    #assert id == cast(s64) (i + 1);
+  }
+  #assert peon_steer_pending_count(buf[..]) == PEON_STEER_MAX_SLOTS;
+  #assert peon_steer_push(buf[..], 1) == cast(s64) PEON_STEER_ERR_FULL;
+
+  // Byte budget exact boundary
+  _ = peon_steer_init(buf[..]);
+  #assert peon_steer_push(buf[..], PEON_STEER_MAX_BYTES) == 1;
+  #assert peon_steer_queued_bytes(buf[..]) == PEON_STEER_MAX_BYTES;
+  #assert peon_steer_push(buf[..], 1) == cast(s64) PEON_STEER_ERR_BUDGET;
+
+  _ = peon_steer_init(buf[..]);
+  #assert peon_steer_push(buf[..], PEON_STEER_MAX_BYTES + 1) == cast(s64) PEON_STEER_ERR_BUDGET;
+}

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "oa.peon.models.manifest.v1",
+  "title": "Peon Browser Models Manifest v1",
+  "type": "object",
+  "required": ["schema", "milestone", "tiers"],
+  "properties": {
+    "schema": { "const": "oa.peon.models.manifest.v1" },
+    "milestone": { "type": "string" },
+    "tiers": {
+      "type": "object",
+      "required": ["tier0", "tier1", "tier2"],
+      "properties": {
+        "tier0": {
+          "type": "object",
+          "required": ["id", "url", "demoPackUrl", "status"],
+          "properties": {
+            "id": { "type": "string" },
+            "url": { "type": "string" },
+            "demoPackUrl": { "type": "string" },
+            "status": { "type": "string" }
+          }
+        },
+        "tier1": {
+          "type": "object",
+          "required": ["id", "expectedBytes", "zq8Sha256", "status"],
+          "properties": {
+            "id": { "type": "string" },
+            "expectedBytes": { "type": "integer", "minimum": 0 },
+            "zq8Sha256": { "type": "string" },
+            "status": { "type": "string" }
+          }
+        },
+        "tier2": {
+          "type": "object",
+          "required": ["id", "expectedBytes", "status"],
+          "properties": {
+            "id": { "type": "string" },
+            "expectedBytes": { "type": "integer", "minimum": 0 },
+            "status": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

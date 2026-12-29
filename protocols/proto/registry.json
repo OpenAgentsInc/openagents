@@ -3803,6 +3803,23 @@
         "scripts/zeratul-hillclimb/__tests__/hillclimbCore.test.ts"
       ],
       "note": "Verified Mira-only baseline & paired-ABBA hillclimber receipt persisted under evals/golden-traces/receipts/ (#15170)."
+    },
+    {
+      "id": "oa.peon.models.manifest.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/peon/models-manifest-v1.json",
+      "codec": "protocols/proto/peon/models-manifest-v1.json",
+      "check": "test -f protocols/proto/peon/models-manifest-v1.json",
+      "step": "new",
+      "files": [
+        "apps/peon-site/bootstrap/app.ts",
+        "apps/peon-site/scripts/build-vercel.mjs"
+      ],
+      "tests": [
+        "packages/peon/tests/peonCoreAndTools.test.ts"
+      ],
+      "note": "Peon browser progressive tier manifest served at /api/peon/models/manifest.json (M1)."
     }
   ]
 }

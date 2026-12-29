@@ -1,0 +1,220 @@
+#authority;
+#run_steps 100000000;
+
+// Peon Pure Recovery, Stream Runaway & Crash-Loop Guard FSM (M1).
+// Zero-alloc, zero-I/O #authority kernel compiled into peon-core.wasm:
+//   - Bounded transient retry backoff table {1000, 2000, 4000, 8000, 16000, 30000} ms
+//     with deterministic 80..100% jitter floor and Retry-After clamping (<= 30,000 ms).
+//   - Stream runaway guard: 8 KiB soft cut -> relaxes once to 64 KiB after 2 identical
+//     hash cuts -> hard ceiling at 64 MiB.
+//   - Crash-loop breaker: 3 abrupt crashes trips PEON_REC_ACTION_CRASH_LOOP; clean yield
+//     or completion resets crash streak to 0.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/local/peon/peon-recovery.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/local/peon/peon-recovery.coax --changed origin/main --jobs 4
+
+PEON_REC_MAX_BACKOFF_MS     :: 30000;
+PEON_REC_JITTER_FLOOR_PCT   :: 80;
+PEON_REC_CRASH_LOOP_AFTER   :: 3;
+
+PEON_REC_SOFT_CUT_BYTES     :: 8192;
+PEON_REC_RELAXED_CUT_BYTES  :: 65536;
+PEON_REC_HARD_STREAM_BYTES  :: 67108864; // 64 MiB
+
+PEON_REC_RUNAWAY_OK         :: 0;
+PEON_REC_RUNAWAY_SOFT_CUT   :: 1;
+PEON_REC_RUNAWAY_HARD_ABORT :: 2;
+
+PEON_REC_ACTION_RETRY       :: 1;
+PEON_REC_ACTION_NEED_USER   :: 2;
+PEON_REC_ACTION_CRASH_LOOP  :: 3;
+
+PeonRecoveryState :: struct {
+  attempt: int;
+  crash_count: int;
+  identical_cut_count: int;
+  last_cut_hash: u64;
+  relaxed_cut: bool;
+}
+
+peon_rec_init :: (st: [] PeonRecoveryState) -> int #export_c #effects(all) {
+  if st.count < 1 { return 0; }
+  st[0] = PeonRecoveryState.{};
+  return 1;
+}
+
+peon_rec_base_backoff_ms :: (attempt: int) -> int #export_c #pure {
+  if attempt <= 0 { return 1000; }
+  if attempt == 1 { return 2000; }
+  if attempt == 2 { return 4000; }
+  if attempt == 3 { return 8000; }
+  if attempt == 4 { return 16000; }
+  return PEON_REC_MAX_BACKOFF_MS;
+}
+
+// Deterministic jitter in [80%, 100%] of base backoff, overridden by retry_after_ms when > 0 (clamped <= 30,000 ms).
+peon_rec_next_delay_ms :: (attempt: int, retry_after_ms: int, jitter_seed: u64) -> int #export_c #effects(traps) {
+  if retry_after_ms > 0 {
+    return ifx retry_after_ms > PEON_REC_MAX_BACKOFF_MS then PEON_REC_MAX_BACKOFF_MS else retry_after_ms; // mutant: equivalent (equality returns identical 30000)
+  }
+  base := peon_rec_base_backoff_ms(attempt);
+  pct := PEON_REC_JITTER_FLOOR_PCT + cast(int) (jitter_seed % 21);
+  return (base * pct) / 100;
+}
+
+peon_rec_record_clean_stop :: (st: [] PeonRecoveryState) -> int #export_c #effects(all) {
+  if st.count < 1 { return 0; }
+  st[0].attempt = 0;
+  st[0].crash_count = 0;
+  return 1;
+}
+
+// Records an abrupt crash (tab killed mid-turn). Returns PEON_REC_ACTION_CRASH_LOOP once >= 3.
+peon_rec_record_crash :: (st: [] PeonRecoveryState) -> int #export_c #effects(all) {
+  if st.count < 1 { return PEON_REC_ACTION_CRASH_LOOP; }
+  st[0].crash_count += 1;
+  if st[0].crash_count >= PEON_REC_CRASH_LOOP_AFTER {
+    return PEON_REC_ACTION_CRASH_LOOP;
+  }
+  return PEON_REC_ACTION_RETRY;
+}
+
+// Records a transient vs permanent transport/provider failure.
+peon_rec_on_error :: (st: [] PeonRecoveryState, is_transient: bool) -> int #export_c #effects(all) {
+  if st.count < 1 { return PEON_REC_ACTION_NEED_USER; }
+  if !is_transient {
+    return PEON_REC_ACTION_NEED_USER;
+  }
+  st[0].attempt += 1;
+  return PEON_REC_ACTION_RETRY;
+}
+
+// Checks streaming output length & repeated chunk hash for runaway generation.
+peon_rec_check_runaway :: (
+  st: [] PeonRecoveryState,
+  stream_bytes: int,
+  chunk_hash: u64,
+  is_repeat_chunk: bool
+) -> int #export_c #effects(all) {
+  if st.count < 1 { return PEON_REC_RUNAWAY_HARD_ABORT; }
+  if stream_bytes >= PEON_REC_HARD_STREAM_BYTES {
+    return PEON_REC_RUNAWAY_HARD_ABORT;
+  }
+  if !is_repeat_chunk {
+    return PEON_REC_RUNAWAY_OK;
+  }
+  cut_limit := ifx st[0].relaxed_cut then PEON_REC_RELAXED_CUT_BYTES else PEON_REC_SOFT_CUT_BYTES;
+  if stream_bytes < cut_limit {
+    return PEON_REC_RUNAWAY_OK;
+  }
+  if !st[0].relaxed_cut {
+    if st[0].last_cut_hash == chunk_hash {
+      st[0].identical_cut_count += 1;
+    } else {
+      st[0].last_cut_hash = chunk_hash;
+      st[0].identical_cut_count = 1;
+    }
+    if st[0].identical_cut_count >= 2 {
+      st[0].relaxed_cut = true;
+    }
+    return PEON_REC_RUNAWAY_SOFT_CUT;
+  }
+  return PEON_REC_RUNAWAY_HARD_ABORT;
+}
+
+// ---------------------------------------------------------------- #test & #forall
+
+#test "peon-recovery: backoff schedule, jitter bounds, and Retry-After clamping" {
+  #assert peon_rec_base_backoff_ms(-1) == 1000;
+  #assert peon_rec_base_backoff_ms(0) == 1000;
+  #assert peon_rec_base_backoff_ms(1) == 2000;
+  #assert peon_rec_base_backoff_ms(2) == 4000;
+  #assert peon_rec_base_backoff_ms(3) == 8000;
+  #assert peon_rec_base_backoff_ms(4) == 16000;
+  #assert peon_rec_base_backoff_ms(5) == 30000;
+  #assert peon_rec_base_backoff_ms(99) == 30000;
+
+  // Retry-After overrides (including exact boundary 1 ms) and clamps at 30,000 ms
+  #assert peon_rec_next_delay_ms(0, 1, 0) == 1;
+  #assert peon_rec_next_delay_ms(0, 5000, 0) == 5000;
+  #assert peon_rec_next_delay_ms(0, 30000, 0) == 30000;
+  #assert peon_rec_next_delay_ms(0, 99999, 0) == 30000;
+
+  // Re-init clears dirty state completely
+  dirty: [1] PeonRecoveryState;
+  dirty[0].attempt = 7;
+  dirty[0].crash_count = 2;
+  dirty[0].relaxed_cut = true;
+  #assert peon_rec_init(dirty[..]) == 1;
+  #assert dirty[0].attempt == 0 && dirty[0].crash_count == 0 && !dirty[0].relaxed_cut;
+
+  // Jitter spans exactly [80%, 100%]
+  #assert peon_rec_next_delay_ms(0, 0, 0) == 800;
+  #assert peon_rec_next_delay_ms(0, 0, 20) == 1000;
+  #assert peon_rec_next_delay_ms(0, 0, 21) == 800;
+  #assert peon_rec_next_delay_ms(2, 0, 10) == 3600;
+}
+
+#test "peon-recovery: crash loop breaker, clean reset, and transient vs permanent errors" {
+  st: [1] PeonRecoveryState;
+  #assert peon_rec_init(st[0..<0]) == 0;
+  #assert peon_rec_init(st[..]) == 1;
+  #assert peon_rec_record_crash(st[0..<0]) == PEON_REC_ACTION_CRASH_LOOP;
+  #assert peon_rec_record_clean_stop(st[0..<0]) == 0;
+  #assert peon_rec_on_error(st[0..<0], true) == PEON_REC_ACTION_NEED_USER;
+
+  // 2 crashes retry; 3rd trips crash_loop
+  #assert peon_rec_record_crash(st[..]) == PEON_REC_ACTION_RETRY;
+  #assert peon_rec_record_crash(st[..]) == PEON_REC_ACTION_RETRY;
+  #assert peon_rec_record_crash(st[..]) == PEON_REC_ACTION_CRASH_LOOP;
+
+  // Clean stop resets attempt & crash_count
+  #assert peon_rec_on_error(st[..], true) == PEON_REC_ACTION_RETRY;
+  #assert st[0].attempt == 1;
+  #assert peon_rec_record_clean_stop(st[..]) == 1;
+  #assert st[0].attempt == 0;
+  #assert st[0].crash_count == 0;
+  #assert peon_rec_record_crash(st[..]) == PEON_REC_ACTION_RETRY;
+
+  // Permanent error goes straight to NEED_USER without incrementing attempt
+  #assert peon_rec_on_error(st[..], false) == PEON_REC_ACTION_NEED_USER;
+  #assert st[0].attempt == 0;
+}
+
+#test "peon-recovery: stream runaway 8 KiB soft cut -> 64 KiB relax -> hard abort" {
+  st: [1] PeonRecoveryState;
+  _ = peon_rec_init(st[..]);
+  #assert peon_rec_check_runaway(st[0..<0], 0, 1, false) == PEON_REC_RUNAWAY_HARD_ABORT;
+
+  // Hard 64 MiB ceiling always aborts even when not repeating
+  #assert peon_rec_check_runaway(st[..], PEON_REC_HARD_STREAM_BYTES, 1, false) == PEON_REC_RUNAWAY_HARD_ABORT;
+  #assert peon_rec_check_runaway(st[..], PEON_REC_HARD_STREAM_BYTES - 1, 1, false) == PEON_REC_RUNAWAY_OK;
+
+  // Below 8 KiB repeat is ok
+  #assert peon_rec_check_runaway(st[..], PEON_REC_SOFT_CUT_BYTES - 1, 42, true) == PEON_REC_RUNAWAY_OK;
+
+  // First cut on hash=42 -> soft cut (count=1, not relaxed)
+  #assert peon_rec_check_runaway(st[..], PEON_REC_SOFT_CUT_BYTES, 42, true) == PEON_REC_RUNAWAY_SOFT_CUT;
+  #assert !st[0].relaxed_cut;
+  #assert st[0].identical_cut_count == 1;
+
+  // Different hash=99 resets streak to 1
+  #assert peon_rec_check_runaway(st[..], PEON_REC_SOFT_CUT_BYTES, 99, true) == PEON_REC_RUNAWAY_SOFT_CUT;
+  #assert !st[0].relaxed_cut;
+  #assert st[0].identical_cut_count == 1;
+
+  // Second identical cut on hash=99 relaxes threshold to 64 KiB
+  #assert peon_rec_check_runaway(st[..], PEON_REC_SOFT_CUT_BYTES, 99, true) == PEON_REC_RUNAWAY_SOFT_CUT;
+  #assert st[0].relaxed_cut;
+  #assert st[0].identical_cut_count == 2;
+
+  // Relaxed threshold: below 64 KiB ok, at 64 KiB hard abort
+  #assert peon_rec_check_runaway(st[..], PEON_REC_RELAXED_CUT_BYTES - 1, 99, true) == PEON_REC_RUNAWAY_OK;
+  #assert peon_rec_check_runaway(st[..], PEON_REC_RELAXED_CUT_BYTES, 99, true) == PEON_REC_RUNAWAY_HARD_ABORT;
+}
+
+#forall "peon_rec_next_delay_ms always stays in [80%, 100%] of base backoff when retry_after==0" seed: 0..<64 {
+  d := peon_rec_next_delay_ms(3, 0, cast(u64) seed);
+  #assert d >= 6400 && d <= 8000;
+}
