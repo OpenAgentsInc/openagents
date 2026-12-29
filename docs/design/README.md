@@ -24,4 +24,4 @@ Start with the bible. It states every rule once and links to the rest.
 ## Reference
 
 - **[REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md)**: frame-by-frame study of 13 interface concept videos: what each shows, 20 repeating patterns, and what we adopt, adapt or decline.
-- **[Episode Video Production Runbook](../video/episode-production-runbook.md)**: end-to-end runbook for recording and shipping Darklit v2 episode videos (Loom trim + `30×` time-lapse, live mainnet Sovereign Agent consultation, Storybook & WebGL Psionic Code TUI capture, Sarah/multi-voice TTS, 4-worker parallel compositing, and QA gates).
+- **[Episode Video Production Runbook](../video/episode-production-runbook.md)**: end-to-end runbook for recording and shipping Darklit v2 / Zeron Psionic episode videos (Loom trim + `30×` time-lapse, live mainnet Sovereign Agent consultation, Zeron/Storybook & WebGL Psionic Code TUI capture, **`gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts` ONLY** Sarah/multi-voice TTS on Vertex `locations/global`, 4-worker parallel compositing, and QA gates).
