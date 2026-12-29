@@ -1788,6 +1788,22 @@ private func runSelfTest(args: [String]) -> Int32 {
     r.selectionState = cui3d_selection_state_t()
     let selectionAndFindOk = copyCodeEffectOk && selExtractOk && findSteppedOk
 
+    // Optional Zeron-Psionic screenshot capture (`--out-chat-dir`) for visual pixel verification
+    let chatDir = argVal("--out-chat-dir")
+    if !chatDir.isEmpty {
+        try? FileManager.default.createDirectory(atPath: chatDir, withIntermediateDirectories: true)
+        cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
+        if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: "\(chatDir)/chat.png") }
+        clickTarget(32) // Open ModelPicker popover (UI3D_HIT_APP_MODEL_MENU)
+        if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: "\(chatDir)/model-picker.png") }
+        cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_PLUGINS, 0, 0, 0, 0, 0, 0)
+        if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: "\(chatDir)/plugins.png") }
+        cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_CMD_PALETTE, 0, 0, 0, 0, 0, 0)
+        if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: "\(chatDir)/cmd-palette.png") }
+        cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_SETTINGS, 0, 0, 0, 0, 0, 0)
+        if let s = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) { writeBGRA8Png(s.rawBGRA, w: s.wPx, h: s.hPx, path: "\(chatDir)/settings.png") }
+    }
+
     // Restore Workbench frame so receipt telemetry reflects full Workbench counts
     cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_WORKBENCH, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)

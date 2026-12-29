@@ -521,11 +521,52 @@ hs_eval_kind11_subsys :: (lp: V2, half_sz: V2, fill_col: V3, accent_col: V3, acc
   return hs_premul(rgb, out_a);
 }
 
-// ---- Kind 12: Psionic x UNN Switchglass Deck ----
+// ---- Kind 12: Zeron v0.3.39 Pure-GPU Psionic Surface & Widget Shaders ----
+// Modes (`inst.extra.x`):
+//   0 / 1 / 2 : Crisp circular rounded Zeron surface (`params.x = r`, `params.y = shadow_blur`, `extra.z = border_a`)
+//   3         : Zeron ProgressBar (smooth rounded track + fill `extra.y = frac`)
+//   4         : Zeron Switch (`40x24` pill track + `18px` thumb, `extra.y = on_t 0..1`)
+//   5         : Zeron AgentLoader (5x3 squircle-flip animated grid, `accent_color` ink)
+//   6         : Zeron EffortSlider (12fps procedural 5x7 glyph-field bar, `extra.y = density 0.24..0.96`)
+//   7         : Zeron Kbd keycap (crisp 1px rim + subtle bottom keycap lip)
+//   8         : Zeron Avatar WAVES (rotated dual-sine circular emblem, `extra.y = seed`)
 
-hs_eval_kind12_switchglass :: (pt: V2, lp: V2, half_sz: V2, radius: f32, d_round: f32, aa_base: f32, fill_col: V3, fill_a: f32, accent_col: V3, accent_a: f32, ink_col: V3, ground_col: V3, inst: Ui3dInstance) -> V4 #pure {
+hs_over :: (dst: V4, src_rgb: V3, src_a: f32) -> V4 #pure {
+  sa := saturate_f32(src_a);
+  if sa <= 0.0005 {
+    return dst;
+  }
+  inv := 1.0 - sa;
+  return v4(
+    src_rgb.x * sa + dst.x * inv,
+    src_rgb.y * sa + dst.y * inv,
+    src_rgb.z * sa + dst.z * inv,
+    saturate_f32(sa + dst.w * inv)
+  );
+}
+
+hs_hash2 :: (p: V2) -> f32 #pure {
+  return hs_fract(sin(dot2(p, v2(127.1, 311.7))) * 43758.5453);
+}
+
+hs_glyph_5x7 :: (gid: f32, gx: f32, gy: f32) -> f32 #pure {
+  if gx < 0.0 || gx > 4.0 || gy < 0.0 || gy > 6.0 {
+    return 0.0;
+  }
+  if gid < 1.5 { return ifx abs(gx - 2.0) < 0.5 && abs(gy - 3.0) < 0.5 then 1.0 else 0.0; }
+  if gid < 2.5 { return ifx abs(gx - 2.0) < 0.5 && (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5) then 1.0 else 0.0; }
+  if gid < 3.5 { return ifx abs(gy - 3.0) < 0.5 && gx >= 1.0 && gx <= 3.0 then 1.0 else 0.0; }
+  if gid < 4.5 { return ifx (abs(gx - 2.0) < 0.5 && gy >= 1.0 && gy <= 5.0) || (abs(gy - 3.0) < 0.5 && gx >= 0.0 && gx <= 4.0) then 1.0 else 0.0; }
+  if gid < 5.5 { return ifx abs(gx - 2.0) <= 1.0 && (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5) then 1.0 else 0.0; }
+  if gid < 6.5 { return ifx abs((gx - 2.0) - (gy - 3.0) * 0.5) < 0.65 || abs((gx - 2.0) + (gy - 3.0) * 0.5) < 0.65 then 1.0 else 0.0; }
+  if gid < 7.5 { return ifx (abs(gx - 1.0) < 0.5 || abs(gx - 3.0) < 0.5) && gy >= 1.0 && gy <= 5.0 then 1.0 else 0.0; }
+  if gid < 8.5 { return ifx (abs(gx - 1.0) < 0.5 || abs(gx - 3.0) < 0.5) || (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5) then 1.0 else 0.0; }
+  return ifx gx >= 0.5 && gx <= 3.5 && gy >= 1.0 && gy <= 5.0 then 1.0 else 0.0;
+}
+
+hs_eval_kind12_switchglass :: (pt: V2, lp: V2, half_sz: V2, radius: f32, d_round: f32, aa_base: f32, fill_col: V3, fill_a: f32, accent_col: V3, accent_a: f32, ink_col: V3, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
   // Optional vertical scroll fade scrim: extra.w in [0.5, 2.5) (1.0 = top-to-bottom, 2.0 = bottom-to-top)
-  // Band-1 overlay tags (>= 128.0) pass straight through to Switchglass rendering (#15159 Wave A).
+  // Band-1 overlay tags (>= 128.0) pass straight through to surface rendering (#15159 Wave A).
   if inst.extra.w >= 0.5 && inst.extra.w < 2.5 {
     uv_y := saturate_f32((pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0));
     grad: f32 = ifx inst.extra.w > 1.5 then uv_y else (1.0 - uv_y);
@@ -537,134 +578,192 @@ hs_eval_kind12_switchglass :: (pt: V2, lp: V2, half_sz: V2, radius: f32, d_round
   }
 
   hud_mode := inst.extra.x;
+  aa_s := max_f32(gpu_fwidth(d_round), aa_base);
 
-  // Mode 3: Segmented Tick-Bar Meter (extra.y = fill fraction 0..1)
+  // Mode 8: Zeron Avatar WAVES (rotated dual-sine 3-color interference)
+  if hud_mode >= 7.5 {
+    r_av := min_f32(half_sz.x, half_sz.y);
+    d_circ := v2_len(lp) - r_av;
+    cov := 1.0 - smoothstep_f32(-aa_base, aa_base, d_circ);
+    if cov <= 0.002 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    seed := inst.extra.y;
+    ang := seed * 1.7 + 0.6;
+    ca := cos(ang);
+    sa := sin(ang);
+    uv := v2((lp.x * ca - lp.y * sa) / max_f32(r_av, 1.0), (lp.x * sa + lp.y * ca) / max_f32(r_av, 1.0));
+    k := 2.2 + hs_fract(seed * 0.37) * 2.4;
+    w1 := 0.5 + 0.5 * sin(uv.x * k + sin(uv.y * 1.9 + seed) * 1.4);
+    w2 := 0.5 + 0.5 * sin(uv.y * (k * 0.85) - cos(uv.x * 2.1 - seed) * 1.2);
+    c_c := v3_lerp(fill_col, v3(1.0, 1.0, 1.0), 0.38);
+    rgb := v3_lerp(fill_col, accent_col, smoothstep_f32(0.15, 0.85, w1));
+    rgb = v3_lerp(rgb, c_c, 0.62 * smoothstep_f32(0.30, 0.95, w2));
+    return hs_premul(rgb, cov * max_f32(fill_a, accent_a));
+  }
+
+  // Mode 7: Zeron Kbd Keycap (subtle bottom lip + 1px hairline)
+  if hud_mode >= 6.5 {
+    fill_cov := 1.0 - smoothstep_f32(-aa_s, aa_s, d_round);
+    lip_d := hs_sd_round_box(v2(lp.x, lp.y - 1.0), v2(max_f32(half_sz.x - radius, 0.0), max_f32(half_sz.y - radius, 0.0)), radius);
+    lip_cov := (1.0 - smoothstep_f32(-aa_s, aa_s, lip_d)) * (1.0 - fill_cov);
+    out := hs_premul(v3(0.0, 0.0, 0.0), lip_cov * 0.45 * fill_a);
+    out = hs_over(out, fill_col, fill_cov * fill_a);
+    border_p := saturate_f32(inst.extra.z);
+    if border_p > 0.005 {
+      inner_cov := 1.0 - smoothstep_f32(-aa_s, aa_s, d_round + 1.0);
+      out = hs_over(out, accent_col, saturate_f32(fill_cov - inner_cov) * border_p * accent_a);
+    }
+    return out;
+  }
+
+  // Mode 6: Zeron EffortSlider 12fps 5x7 Glyph-Field Bar (`extra.y` = density 0.24..0.96)
+  if hud_mode >= 5.5 {
+    mask := 1.0 - smoothstep_f32(-aa_s, aa_s, d_round);
+    if mask <= 0.002 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    out := hs_premul(accent_col, mask * 0.16 * accent_a);
+    lx := pt.x - inst.rect.x;
+    ly := pt.y - inst.rect.y;
+    u_x := saturate_f32(lx / max_f32(inst.rect.z, 1.0));
+    cell_x := floor(lx / 6.0);
+    cell_y := floor(ly / 8.0);
+    gx := floor(lx - cell_x * 6.0);
+    gy := floor(ly - cell_y * 8.0);
+    t_raw := ifx g.viewport_and_dpr.w >= 0.5 then 0.5 else max_f32(g.timing_and_theme.x, 0.0);
+    t12 := floor(t_raw * 12.0) * 0.13;
+    n_val := hs_hash2(v2(cell_x + floor(t12 * 3.0), cell_y * 7.0 + floor(t12)));
+    dens := lerp_f32(0.06, clamp_f32(inst.extra.y, 0.18, 0.96), pow(max_f32(u_x, 0.001), 1.35));
+    if n_val < dens {
+      gid := clamp_f32(floor((n_val / max_f32(dens, 0.01)) * 9.0) + 1.0, 1.0, 9.0);
+      if hs_glyph_5x7(gid, gx, gy) > 0.5 {
+        out = hs_over(out, accent_col, mask * (0.40 + 0.52 * u_x) * accent_a);
+      }
+    }
+    inner_cov := 1.0 - smoothstep_f32(-aa_s, aa_s, d_round + 1.0);
+    out = hs_over(out, accent_col, saturate_f32(mask - inner_cov) * 0.36 * accent_a);
+    return out;
+  }
+
+  // Mode 5: Zeron AgentLoader 5x3 Squircle-Flip Grid (`"###.# / ##.## / #.###"`)
+  if hud_mode >= 4.5 {
+    cols: f32 = 5.0;
+    rows: f32 = 3.0;
+    u := saturate_f32((pt.x - inst.rect.x) / max_f32(inst.rect.z, 1.0)) * cols;
+    v := saturate_f32((pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0)) * rows;
+    ci := clamp_f32(floor(u), 0.0, cols - 1.0);
+    ri := clamp_f32(floor(v), 0.0, rows - 1.0);
+    on: f32 = 0.0;
+    if ri < 0.5 { on = ifx abs(ci - 3.0) < 0.5 then 0.0 else 1.0; }
+    else if ri < 1.5 { on = ifx abs(ci - 2.0) < 0.5 then 0.0 else 1.0; }
+    else { on = ifx abs(ci - 1.0) < 0.5 then 0.0 else 1.0; }
+    if on < 0.5 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    t := ifx g.viewport_and_dpr.w >= 0.5 then 0.45 else max_f32(g.timing_and_theme.x, 0.0);
+    stagger := (ri + ci) / (cols + rows);
+    ph := hs_fract(t / 1.05 + stagger);
+    ang: f32 = ifx ph < 0.09 then (ph / 0.09) * HS_PI else (ifx ph < 0.55 then HS_PI + ((ph - 0.09) / 0.46) * HS_PI else 0.0);
+    cs := cos(ang);
+    hw := max_f32(0.08, 0.42 * abs(cs));
+    qx := abs((u - ci) - 0.5) / hw;
+    qy := abs((v - ri) - 0.5) / 0.40;
+    sq := pow(max_f32(qx, 0.0001), 4.0) + pow(max_f32(qy, 0.0001), 4.0);
+    cov := 1.0 - smoothstep_f32(0.72, 1.15, sq);
+    face_a: f32 = ifx cs >= 0.0 then 0.88 else 0.28;
+    return hs_premul(accent_col, cov * face_a * accent_a);
+  }
+
+  // Mode 4: Zeron Switch (`40x24` pill track + `18px` thumb, `extra.y` = on_t 0..1)
+  if hud_mode >= 3.5 {
+    on_t := saturate_f32(inst.extra.y);
+    pill_r := min_f32(half_sz.x, half_sz.y);
+    d_pill := hs_sd_round_box(lp, v2(max_f32(half_sz.x - pill_r, 0.0), max_f32(half_sz.y - pill_r, 0.0)), pill_r);
+    aa_p := max_f32(gpu_fwidth(d_pill), aa_base);
+    tr_cov := 1.0 - smoothstep_f32(-aa_p, aa_p, d_pill);
+    tr_col := v3_lerp(fill_col, accent_col, on_t);
+    tr_a := lerp_f32(fill_a, accent_a, on_t);
+    out := hs_premul(tr_col, tr_cov * tr_a);
+    // Subtle 1px rim when off
+    if on_t < 0.98 {
+      in_cov := 1.0 - smoothstep_f32(-aa_p, aa_p, d_pill + 1.0);
+      out = hs_over(out, ink_col, saturate_f32(tr_cov - in_cov) * 0.14 * (1.0 - on_t));
+    }
+    // Circular thumb with soft drop shadow
+    knob_r := max_f32(pill_r - 3.0, 2.0);
+    travel := max_f32(half_sz.x - pill_r, 0.0);
+    knob_x := lerp_f32(-travel, travel, on_t);
+    d_knob := v2_len(v2(lp.x - knob_x, lp.y)) - knob_r;
+    d_ksh := v2_len(v2(lp.x - knob_x, lp.y - 1.0)) - knob_r;
+    k_sh := (1.0 - smoothstep_f32(-1.0, 2.2, d_ksh)) * 0.28 * tr_cov;
+    out = hs_over(out, v3(0.0, 0.0, 0.0), k_sh);
+    k_cov := 1.0 - smoothstep_f32(-aa_base, aa_base, d_knob);
+    knob_rgb := v3_lerp(v3(0.86, 0.86, 0.90), v3(0.98, 0.99, 1.0), on_t);
+    out = hs_over(out, knob_rgb, k_cov);
+    return out;
+  }
+
+  // Mode 3: Zeron ProgressBar (smooth rounded track + fill, `extra.y` = fill fraction 0..1)
   if hud_mode >= 2.5 {
-    uv_x := (pt.x - inst.rect.x) / max_f32(inst.rect.z, 1.0);
-    uv_y := (pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0);
-    if uv_x < 0.0 || uv_x > 1.0 || uv_y < 0.0 || uv_y > 1.0 {
+    tr_cov := 1.0 - smoothstep_f32(-aa_s, aa_s, d_round);
+    if tr_cov <= 0.002 {
       return v4(0.0, 0.0, 0.0, 0.0);
     }
-    seg_count := clamp_f32(floor(inst.rect.z / 6.5), 8.0, 20.0);
-    sx := uv_x * seg_count;
-    idx := floor(sx);
-    fx := hs_fract(sx);
+    out := hs_premul(fill_col, tr_cov * max_f32(fill_a, 0.35));
     fill_frac := saturate_f32(inst.extra.y);
-    seg_mask := smoothstep_f32(0.11, 0.17, fx) * (1.0 - smoothstep_f32(0.83, 0.89, fx))
-              * smoothstep_f32(0.14, 0.22, uv_y) * (1.0 - smoothstep_f32(0.78, 0.86, uv_y));
-    is_lit := hs_step((idx + 0.35) / seg_count, fill_frac);
-    box_edge := 1.0 - smoothstep_f32(0.0, 1.1, abs(d_round + 0.5));
-    track_bg := v3_lerp(ground_col, accent_col, 0.05);
-    lit_col := v3_lerp(accent_col, ink_col, 0.22);
-    rgb := v3_lerp(track_bg, v3_lerp(fill_col, lit_col, is_lit), seg_mask);
-    rgb = v3_add(rgb, v3_scale(accent_col, box_edge * 0.26));
-    out_a := max_f32(0.82, max_f32(seg_mask, box_edge * 0.6)) * accent_a;
-    if out_a < 0.003 {
-      return v4(0.0, 0.0, 0.0, 0.0);
+    fill_w := max_f32(inst.rect.z * fill_frac, radius * 2.0);
+    if fill_frac > 0.005 {
+      f_half := v2(min_f32(fill_w * 0.5, half_sz.x), half_sz.y);
+      f_cx := -half_sz.x + f_half.x;
+      f_rad := min_f32(radius, min_f32(f_half.x, f_half.y));
+      d_bar := hs_sd_round_box(v2(lp.x - f_cx, lp.y), v2(max_f32(f_half.x - f_rad, 0.0), max_f32(f_half.y - f_rad, 0.0)), f_rad);
+      bar_cov := (1.0 - smoothstep_f32(-aa_s, aa_s, d_bar)) * tr_cov;
+      out = hs_over(out, accent_col, bar_cov * accent_a);
     }
-    return hs_premul(rgb, out_a);
+    return out;
   }
 
-  // Shape SDF: Mode 0 rounded, Mode 1 crisp tactical bracket box, Mode 2 45-deg chamfered deck
-  d_shape := d_round;
-  chamfer_cut: f32 = 0.0;
-  min_half := min_f32(half_sz.x, half_sz.y);
-  if hud_mode >= 1.5 {
-    chamfer_cut = clamp_f32(radius * 0.78, 3.0, min_f32(11.0, min_half * 0.42));
-    d_shape = hs_sd_chamfer_box(lp, half_sz, chamfer_cut);
-  } else if hud_mode >= 0.5 {
-    sharp_r := min_f32(2.0, min_half);
-    d_shape = hs_sd_round_box(lp, v2(half_sz.x - sharp_r, half_sz.y - sharp_r), sharp_r);
-  }
-  aa_s := max_f32(gpu_fwidth(d_shape), aa_base);
-  fill_mask := 1.0 - smoothstep_f32(-aa_s, aa_s, d_shape);
+  // Modes 0 / 1 / 2: Authentic Zeron Pure-GPU Circular Rounded Surface
+  // Pure circular SDF (0 chamfers, 0 tactical corner brackets, 0 harsh cyan catchlight glare)
+  d_shape := hs_sd_round_box(lp, v2(max_f32(half_sz.x - radius, 0.0), max_f32(half_sz.y - radius, 0.0)), radius);
+  aa_r := max_f32(gpu_fwidth(d_shape), aa_base);
+  fill_mask := 1.0 - smoothstep_f32(-aa_r, aa_r, d_shape);
 
+  // Soft analytical Wallace drop shadow (neutral dark, never cyan bloom)
   shadow_blur := max_f32(inst.params.y, 0.0);
-  shadow_a: f32 = 0.0;
+  out := v4(0.0, 0.0, 0.0, 0.0);
   if shadow_blur > 0.5 {
-    // Analytical Wallace poly_erf + 3-point Gauss-Hermite rounded drop shadow (#15159 Wave A)
-    sp := v2(lp.x, lp.y - shadow_blur * 0.24);
+    sp := v2(lp.x, lp.y - shadow_blur * 0.22);
     sigma := max_f32(shadow_blur * 0.45, 1.0);
-    sharp_flag: u32 = ifx hud_mode >= 0.5 && hud_mode < 1.5 then 1 else 0;
-    sh_rad: f32 = ifx chamfer_cut > 0.5 then chamfer_cut else radius;
-    shadow_a = sdf_shadow_rounded_box(sp, half_sz, sh_rad, sigma, sharp_flag) * (1.0 - fill_mask) * 0.52 * fill_a;
+    shadow_a := sdf_shadow_rounded_box(sp, half_sz, radius, sigma, 0) * (1.0 - fill_mask) * 0.44 * fill_a;
+    out = hs_premul(v3(0.0, 0.0, 0.0), shadow_a);
   }
 
-  // Z-elevation outer cyan bloom
   press := saturate_f32(inst.params.z);
+  rgb := v3_lerp(fill_col, v3(1.0, 1.0, 1.0), press * 0.04);
+  out = hs_over(out, rgb, fill_mask * fill_a);
+
+  // Uniform 1px crisp structural hairline border
   border_param := saturate_f32(inst.extra.z);
-  bloom_strength: f32 = ifx hud_mode >= 0.5
-    then (0.08 + 0.14 * press + 0.07 * smoothstep_f32(0.84, 1.0, border_param))
-    else (0.06 * press);
-  outer_glow := exp(-max_f32(d_shape, 0.0) * 0.24) * (1.0 - fill_mask) * bloom_strength * accent_a;
-
-  // Top-to-bottom electrochromic glass sheen inside the card
-  top_grad := 1.0 - smoothstep_f32(-half_sz.y, half_sz.y, lp.y);
-  rgb := v3_add(v3_scale(fill_col, 0.94 + 0.10 * top_grad), v3_scale(accent_col, press * 0.08));
-  body_a := fill_mask * fill_a;
-
-  // Uniform 1px structural hairline border
-  border_a: f32 = 0.0;
   if border_param > 0.005 {
-    inner_edge := 1.0 - smoothstep_f32(0.0, 0.95, abs(d_shape + 0.5));
-    border_a = inner_edge * border_param * accent_a;
+    inner_cov := 1.0 - smoothstep_f32(-aa_r, aa_r, d_shape + 1.0);
+    ring_cov := saturate_f32(fill_mask - inner_cov);
+    out = hs_over(out, accent_col, ring_cov * border_param * accent_a);
   }
 
-  // Ice-cyan top specular catchlight rim
-  if border_param > 0.08 && half_sz.x > 16.0 && half_sz.y > 10.0 {
-    edge_inset := max_f32(chamfer_cut + 1.5, radius * 0.65);
-    top_rim := (1.0 - smoothstep_f32(0.0, 1.25, abs(lp.y + half_sz.y - 0.85)))
-             * (1.0 - smoothstep_f32(half_sz.x - edge_inset - 4.0, half_sz.x - edge_inset + 3.0, abs(lp.x)))
-             * fill_mask;
-    spec_ice := v3_lerp(accent_col, ink_col, 0.55);
-    rim_gain: f32 = ifx hud_mode >= 0.5 then 0.34 else 0.16;
-    rgb = v3_add(rgb, v3_scale(spec_ice, top_rim * rim_gain));
+  // Optional subtle rounded 2px active left indicator pill (when mode == 2 and extra.y == 1)
+  if hud_mode >= 1.5 && inst.extra.y > 0.5 && inst.extra.y < 1.5 && half_sz.y > 10.0 {
+    pill_hh := max_f32(half_sz.y - 6.0, 3.0);
+    d_ind := hs_sd_round_box(v2(lp.x + half_sz.x - 1.5, lp.y), v2(0.0, max_f32(pill_hh - 1.0, 0.0)), 1.0);
+    ind_cov := (1.0 - smoothstep_f32(-aa_base, aa_base, d_ind)) * fill_mask;
+    out = hs_over(out, accent_col, ind_cov * 0.85 * accent_a);
   }
 
-  // Mode 1: Luminous L-shaped corner brackets (arm <= 10pt)
-  if hud_mode >= 0.5 && hud_mode < 1.5 && half_sz.x > 26.0 && half_sz.y > 16.0 {
-    arm := min_f32(10.0, min_half * 0.42);
-    br := hs_corner_brackets(lp, half_sz, arm, 1.35) * fill_mask;
-    br_col := v3_lerp(accent_col, ink_col, 0.35);
-    rgb = v3_lerp(rgb, br_col, br * 0.78);
-  }
-
-  // Mode 2: Optional 3px active left (extra.y == 1) or right (extra.y == 2) cyan edge bar + corner focus ticks
-  if hud_mode >= 1.5 && half_sz.y > 12.0 {
-    bar_tint := v3_lerp(accent_col, ink_col, 0.30);
-    in_bar_y := hs_step(abs(lp.y), max_f32(half_sz.y - chamfer_cut - 1.5, 0.0));
-    if inst.extra.y > 0.5 && inst.extra.y < 1.5 {
-      left_bar := (1.0 - smoothstep_f32(0.8, 2.6, lp.x + half_sz.x)) * in_bar_y * fill_mask;
-      rgb = v3_lerp(rgb, bar_tint, left_bar * 0.92);
-    } else if inst.extra.y >= 1.5 {
-      right_bar := (1.0 - smoothstep_f32(0.8, 2.6, half_sz.x - lp.x)) * in_bar_y * fill_mask;
-      rgb = v3_lerp(rgb, bar_tint, right_bar * 0.88);
-    }
-    if border_param >= 0.88 && half_sz.x > 80.0 && half_sz.y > 18.0 {
-      arm2 := min_f32(9.0, half_sz.y * 0.36);
-      br2 := hs_corner_brackets(lp, half_sz, arm2, 1.25) * fill_mask;
-      rgb = v3_lerp(rgb, v3_lerp(accent_col, ink_col, 0.42), br2 * 0.55);
-    }
-  }
-
-  // Alpha-over composite: shadow/glow behind body, border over body
-  bg_a := max_f32(shadow_a, outer_glow);
-  bg_rgb := ifx outer_glow > shadow_a * 0.35
-    then v3_scale(accent_col, outer_glow / max_f32(bg_a, 0.001))
-    else v3(0.0, 0.0, 0.0);
-  out_a := saturate_f32(body_a + bg_a * (1.0 - body_a));
-  out_rgb := ifx out_a > 0.001
-    then v3_scale(v3_add(v3_scale(rgb, body_a), v3_scale(bg_rgb, bg_a * (1.0 - body_a))), 1.0 / out_a)
-    else v3(0.0, 0.0, 0.0);
-  if border_a > 0.002 {
-    next_a := saturate_f32(border_a + out_a * (1.0 - border_a));
-    out_rgb = v3_scale(v3_add(v3_scale(accent_col, border_a), v3_scale(out_rgb, out_a * (1.0 - border_a))), 1.0 / max_f32(next_a, 0.001));
-    out_a = next_a;
-  }
-  if out_a < 0.002 {
+  if out.w < 0.002 {
     return v4(0.0, 0.0, 0.0, 0.0);
   }
-  return hs_premul(out_rgb, out_a);
+  return out;
 }
 
 // ---- Kind 13: Psionic Entity-Core + 8-Dash Elastic Working Spinner (unrolled) ----
@@ -730,24 +829,22 @@ hs_eval_kind13_spinner :: (lp: V2, half_sz: V2, aa: f32, accent_col: V3, accent_
     max_f32(max_f32(d4.y, d5.y), max_f32(d6.y, d7.y))
   );
 
-  // Glowing Entity AI core dot at center (static when reducedMotion >= 0.5)
-  d_core := lp_len - 2.35 * u_scale;
-  core_pulse: f32 = ifx reduced >= 0.5 then 0.85 else (0.76 + 0.24 * sin(raw_time * 4.2));
-  core_a := (1.0 - smoothstep_f32(-aa, aa, d_core)) * 0.92 * core_pulse;
-  core_glow := exp(-max_f32(d_core, 0.0) * 0.65) * 0.34 * core_pulse;
+  // Subtle crisp center core dot (0 muddy bloom; preserves Kind 13 center anchor)
+  d_core := lp_len - 1.55 * u_scale;
+  core_a := (1.0 - smoothstep_f32(-aa, aa, d_core)) * 0.72;
 
-  out_a := saturate_f32(max_f32(a, core_a) + core_glow) * accent_a;
+  out_a := saturate_f32(max_f32(a, core_a)) * accent_a;
   if out_a < 0.003 {
     return v4(0.0, 0.0, 0.0, 0.0);
   }
-  lift_t := saturate_f32((0.6 * lit / max_f32(a, 0.001)) + core_a * 0.55);
+  lift_t := saturate_f32((0.6 * lit / max_f32(a, 0.001)) + core_a * 0.35);
   rgb := v3_lerp(accent_col, ink_col, lift_t);
   return hs_premul(rgb, out_a);
 }
 
-// ---- Kind 14: Circuit-Node Activity Tree Branch Connector ----
+// ---- Kind 14: Zeron Hairline Activity Tree Branch Connector ----
 
-hs_eval_kind14_tree :: (pt: V2, accent_col: V3, accent_a: f32, ink_col: V3, inst: Ui3dInstance) -> V4 #pure {
+hs_eval_kind14_tree :: (pt: V2, accent_col: V3, accent_a: f32, inst: Ui3dInstance) -> V4 #pure {
   p_local := v2(pt.x - inst.rect.x, pt.y - inst.rect.y);
   mode := inst.extra.x; // 0 = L-bend (last), 1 = T-branch (continuing), 2 = vertical trunk
   trunk_x: f32 = 8.5;
@@ -755,7 +852,6 @@ hs_eval_kind14_tree :: (pt: V2, accent_col: V3, accent_a: f32, ink_col: V3, inst
   bend: f32 = 6.0;
   tip_x := min_f32(inst.rect.z, 20.0);
   d_line: f32 = 1000000.0;
-  d_pip: f32 = 1000000.0;
 
   if mode > 1.5 {
     // Pure vertical trunk
@@ -774,9 +870,8 @@ hs_eval_kind14_tree :: (pt: V2, accent_col: V3, accent_a: f32, ink_col: V3, inst
       d_line = min_f32(d_line, v2_len(v2_sub(p_local, v2(trunk_x + bend, mid_y))));
     }
 
-    // Horizontal tip + glowing terminal pip
-    d_line = min_f32(d_line, hs_sd_seg(p_local, v2(trunk_x + bend, mid_y), v2(tip_x - 1.2, mid_y)));
-    d_pip = v2_len(v2_sub(p_local, v2(tip_x - 1.0, mid_y))) - 1.35;
+    // Clean Zeron hairline horizontal tip (0 glowing terminal pip)
+    d_line = min_f32(d_line, hs_sd_seg(p_local, v2(trunk_x + bend, mid_y), v2(tip_x, mid_y)));
 
     if mode > 0.5 {
       // Continuing lower vertical trunk
@@ -784,14 +879,11 @@ hs_eval_kind14_tree :: (pt: V2, accent_col: V3, accent_a: f32, ink_col: V3, inst
     }
   }
 
-  stroke_a := (1.0 - smoothstep_f32(0.15, 0.95, d_line)) * accent_a;
-  pip_a := (1.0 - smoothstep_f32(-0.15, 0.75, d_pip)) * min_f32(1.0, accent_a * 1.9);
-  out_a := max_f32(stroke_a, pip_a);
-  if out_a < 0.003 {
+  stroke_a := (1.0 - smoothstep_f32(0.15, 0.92, d_line)) * accent_a;
+  if stroke_a < 0.003 {
     return v4(0.0, 0.0, 0.0, 0.0);
   }
-  rgb := v3_lerp(accent_col, ink_col, pip_a * 0.65);
-  return hs_premul(rgb, out_a);
+  return hs_premul(accent_col, stroke_a);
 }
 
 // ---- Kind 15: ALL 21 Crisp Retina SDF Vector Icons (iconId 0..20) ----
@@ -936,11 +1028,44 @@ hs_icon_sdf_11_to_20 :: (np: V2, icon_id: f32) -> f32 #pure {
     r2 := hs_sd_seg(np, v2(-0.23, 0.01), v2(-0.17, 0.01)) - 0.028;
     return min_f32(min_f32(frame, rail), min_f32(r1, r2));
   }
-  // 20: Folder (Repo/Project group)
-  body := abs(hs_sd_round_box(v2_sub(np, v2(0.0, 0.05)), v2(0.32, 0.21), 0.06)) - 0.036;
-  tab := hs_sd_seg(np, v2(-0.28, -0.17), v2(-0.04, -0.17)) - 0.036;
-  tab_step := hs_sd_seg(np, v2(-0.04, -0.17), v2(0.04, -0.10)) - 0.034;
-  return min_f32(body, min_f32(tab, tab_step));
+  if icon_id < 20.5 {
+    // 20: Classic Folder (symmetric raised left tab)
+    body := abs(hs_sd_round_box(v2_sub(np, v2(0.0, 0.06)), v2(0.32, 0.21), 0.05)) - 0.036;
+    t_left := hs_sd_seg(np, v2(-0.32, -0.13), v2(-0.32, -0.24)) - 0.036;
+    t_top  := hs_sd_seg(np, v2(-0.32, -0.24), v2(-0.07, -0.24)) - 0.036;
+    t_diag := hs_sd_seg(np, v2(-0.07, -0.24), v2(0.02, -0.15)) - 0.036;
+    return min_f32(body, min_f32(t_left, min_f32(t_top, t_diag)));
+  }
+  if icon_id < 21.5 {
+    // 21: Checkmark
+    return min_f32(hs_sd_seg(np, v2(-0.27, 0.02), v2(-0.07, 0.22)), hs_sd_seg(np, v2(-0.07, 0.22), v2(0.29, -0.20))) - 0.044;
+  }
+  if icon_id < 22.5 {
+    // 22: Settings gear
+    o := abs(v2_len(np) - 0.23) - 0.036;
+    inn := abs(v2_len(np) - 0.09) - 0.036;
+    q := v2(abs(np.x), abs(np.y));
+    t1 := hs_sd_seg(q, v2(0.23, 0.0), v2(0.32, 0.0)) - 0.036;
+    t2 := hs_sd_seg(q, v2(0.0, 0.23), v2(0.0, 0.32)) - 0.036;
+    t3 := hs_sd_seg(q, v2(0.16, 0.16), v2(0.23, 0.23)) - 0.036;
+    return min_f32(min_f32(o, inn), min_f32(t1, min_f32(t2, t3)));
+  }
+  if icon_id < 23.5 {
+    // 23: Plugins blocks (2x2 grid with active top-right block)
+    b1 := abs(hs_sd_round_box(v2_sub(np, v2(-0.16, -0.16)), v2(0.11, 0.11), 0.03)) - 0.032;
+    b2 := abs(hs_sd_round_box(v2_sub(np, v2(0.16, 0.16)), v2(0.11, 0.11), 0.03)) - 0.032;
+    b3 := abs(hs_sd_round_box(v2_sub(np, v2(-0.16, 0.16)), v2(0.11, 0.11), 0.03)) - 0.032;
+    b4 := hs_sd_round_box(v2_sub(np, v2(0.16, -0.16)), v2(0.10, 0.10), 0.03);
+    return min_f32(min_f32(b1, b2), min_f32(b3, b4));
+  }
+  if icon_id < 24.5 {
+    // 24: Chevron down (dropdown indicator)
+    return min_f32(hs_sd_seg(np, v2(-0.22, -0.09), v2(0.0, 0.13)), hs_sd_seg(np, v2(0.0, 0.13), v2(0.22, -0.09))) - 0.044;
+  }
+  // 25: Copy (two overlapping rounded squares)
+  b1 := abs(hs_sd_round_box(v2_sub(np, v2(-0.09, -0.09)), v2(0.17, 0.17), 0.04)) - 0.034;
+  b2 := abs(hs_sd_round_box(v2_sub(np, v2(0.09, 0.09)), v2(0.17, 0.17), 0.04)) - 0.034;
+  return min_f32(b1, b2);
 }
 
 hs_eval_kind15_icon :: (lp: V2, half_sz: V2, fill_col: V3, fill_a: f32, accent_col: V3, accent_a: f32, inst: Ui3dInstance) -> V4 #pure {
@@ -1152,13 +1277,13 @@ hs_eval_fragment :: (pt: V2, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure
     return hs_eval_kind15_icon(lp, half_sz, fill_col, fill_a, accent_col, accent_a, inst);
   }
   if kind > 13.5 && kind < 14.5 {
-    return hs_eval_kind14_tree(pt, accent_col, accent_a, ink_col, inst);
+    return hs_eval_kind14_tree(pt, accent_col, accent_a, inst);
   }
   if kind > 12.5 && kind < 13.5 {
     return hs_eval_kind13_spinner(lp, half_sz, aa, accent_col, accent_a, ink_col, g);
   }
   if kind > 11.5 && kind < 12.5 {
-    return hs_eval_kind12_switchglass(pt, lp, half_sz, radius, d_round, aa_dpr, fill_col, fill_a, accent_col, accent_a, ink_col, ground_col, inst);
+    return hs_eval_kind12_switchglass(pt, lp, half_sz, radius, d_round, aa_dpr, fill_col, fill_a, accent_col, accent_a, ink_col, g, inst);
   }
   if kind > 10.5 && kind < 11.5 {
     return hs_eval_kind11_subsys(lp, half_sz, fill_col, accent_col, accent_a, g, inst);
@@ -1393,22 +1518,32 @@ hud_slab_fs :: (
   #assert c.x >= 0.0 && c.x <= c.w && c.y >= 0.0 && c.y <= c.w && c.z >= 0.0 && c.z <= c.w;
 }
 
-#forall "Kind 15 evaluates all 21 Retina SDF Vector Icons (0..20) cleanly without NaN" icon_i: 0..<21, param_i: 0..<3, pt_i: 0..<3 {
-  g := gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 0.5, 0.016, 0, 0.0);
-  param := cast(f32)param_i * 0.5;
-  inst := Ui3dInstance.{
+#forall "Kind 12 Zeron modes 0..8 and Kind 15 icons 0..25 stay NaN-free and premultiplied" icon_i: 0..<26, mode_i: 0..<9 {
+  g := gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 0.75, 0.016, 0, 0.0);
+  inst_k12 := Ui3dInstance.{
+    rect = v4(20.0, 20.0, 120.0, 24.0),
+    clip_rect = v4(0.0, 0.0, 800.0, 500.0),
+    fill_color = v4(0.08, 0.08, 0.10, 0.96),
+    accent_color = g.accent_tint,
+    params = v4(8.0, 12.0, 0.0, 12.0),
+    extra = v4(cast(f32)mode_i, 0.65, 0.85, 0.0)
+  };
+  c12 := hs_eval_fragment(v2(60.0, 32.0), g, inst_k12);
+  #assert c12.x == c12.x && c12.y == c12.y && c12.z == c12.z && c12.w == c12.w;
+  #assert c12.w >= 0.0 && c12.w <= 1.0;
+  #assert c12.x >= 0.0 && c12.x <= c12.w && c12.y >= 0.0 && c12.y <= c12.w && c12.z >= 0.0 && c12.z <= c12.w;
+  inst_k15 := Ui3dInstance.{
     rect = v4(20.0, 20.0, 24.0, 24.0),
     clip_rect = v4(0.0, 0.0, 800.0, 500.0),
     fill_color = g.ink_muted,
     accent_color = g.accent_tint,
     params = v4(0.0, 0.0, 0.0, 15.0),
-    extra = v4(cast(f32)icon_i, param, 0.0, 0.0)
+    extra = v4(cast(f32)icon_i, 0.5, 0.0, 0.0)
   };
-  pt := v2(24.0 + cast(f32)pt_i * 8.0, 24.0 + cast(f32)pt_i * 8.0);
-  c := hs_eval_fragment(pt, g, inst);
-  #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
-  #assert c.w >= 0.0 && c.w <= 1.0;
-  #assert c.x >= 0.0 && c.x <= c.w && c.y >= 0.0 && c.y <= c.w && c.z >= 0.0 && c.z <= c.w;
+  c15 := hs_eval_fragment(v2(32.0, 32.0), g, inst_k15);
+  #assert c15.x == c15.x && c15.y == c15.y && c15.z == c15.z && c15.w == c15.w;
+  #assert c15.w >= 0.0 && c15.w <= 1.0;
+  #assert c15.x >= 0.0 && c15.x <= c15.w && c15.y >= 0.0 && c15.y <= c15.w && c15.z >= 0.0 && c15.z <= c15.w;
 }
 
 #forall "Degenerate zero-size rects return transparent zero without NaN across all kinds 0..15" kind_i: 0..<16, deg_i: 0..<3 {

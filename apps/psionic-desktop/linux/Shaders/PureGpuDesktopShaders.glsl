@@ -483,10 +483,62 @@ float cuiIconSdf11To20(vec2 np, float iconId) {
         float r2 = cuiSdSeg(np, vec2(-0.23, 0.01), vec2(-0.17, 0.01)) - 0.028;
         return min(min(frame, rail), min(r1, r2));
     }
-    float body = abs(cuiSdRoundBox(np - vec2(0.0, 0.05), vec2(0.32, 0.21), 0.06)) - 0.036;
-    float tab = cuiSdSeg(np, vec2(-0.28, -0.17), vec2(-0.04, -0.17)) - 0.036;
-    float tabStep = cuiSdSeg(np, vec2(-0.04, -0.17), vec2(0.04, -0.10)) - 0.034;
-    return min(body, min(tab, tabStep));
+    if (iconId < 20.5) {
+        float body = abs(cuiSdRoundBox(np - vec2(0.0, 0.06), vec2(0.32, 0.21), 0.05)) - 0.036;
+        float tLeft = cuiSdSeg(np, vec2(-0.32, -0.13), vec2(-0.32, -0.24)) - 0.036;
+        float tTop = cuiSdSeg(np, vec2(-0.32, -0.24), vec2(-0.07, -0.24)) - 0.036;
+        float tDiag = cuiSdSeg(np, vec2(-0.07, -0.24), vec2(0.02, -0.15)) - 0.036;
+        return min(body, min(tLeft, min(tTop, tDiag)));
+    }
+    if (iconId < 21.5) {
+        return min(cuiSdSeg(np, vec2(-0.27, 0.02), vec2(-0.07, 0.22)), cuiSdSeg(np, vec2(-0.07, 0.22), vec2(0.29, -0.20))) - 0.044;
+    }
+    if (iconId < 22.5) {
+        float o = abs(length(np) - 0.23) - 0.036;
+        float inn = abs(length(np) - 0.09) - 0.036;
+        vec2 q = abs(np);
+        float t1 = cuiSdSeg(q, vec2(0.23, 0.0), vec2(0.32, 0.0)) - 0.036;
+        float t2 = cuiSdSeg(q, vec2(0.0, 0.23), vec2(0.0, 0.32)) - 0.036;
+        float t3 = cuiSdSeg(q, vec2(0.16, 0.16), vec2(0.23, 0.23)) - 0.036;
+        return min(min(o, inn), min(t1, min(t2, t3)));
+    }
+    if (iconId < 23.5) {
+        float b1 = abs(cuiSdRoundBox(np - vec2(-0.16, -0.16), vec2(0.11, 0.11), 0.03)) - 0.032;
+        float b2 = abs(cuiSdRoundBox(np - vec2(0.16, 0.16), vec2(0.11, 0.11), 0.03)) - 0.032;
+        float b3 = abs(cuiSdRoundBox(np - vec2(-0.16, 0.16), vec2(0.11, 0.11), 0.03)) - 0.032;
+        float b4 = cuiSdRoundBox(np - vec2(0.16, -0.16), vec2(0.10, 0.10), 0.03);
+        return min(min(b1, b2), min(b3, b4));
+    }
+    if (iconId < 24.5) {
+        return min(cuiSdSeg(np, vec2(-0.22, -0.09), vec2(0.0, 0.13)), cuiSdSeg(np, vec2(0.0, 0.13), vec2(0.22, -0.09))) - 0.044;
+    }
+    float b1 = abs(cuiSdRoundBox(np - vec2(-0.09, -0.09), vec2(0.17, 0.17), 0.04)) - 0.034;
+    float b2 = abs(cuiSdRoundBox(np - vec2(0.09, 0.09), vec2(0.17, 0.17), 0.04)) - 0.034;
+    return min(b1, b2);
+}
+
+vec4 cuiOver(vec4 dst, vec3 srcRgb, float srcA) {
+    float sa = clamp(srcA, 0.0, 1.0);
+    if (sa <= 0.0005) return dst;
+    float inv = 1.0 - sa;
+    return vec4(srcRgb * sa + dst.rgb * inv, clamp(sa + dst.a * inv, 0.0, 1.0));
+}
+
+float cuiHash2(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float cuiGlyph5x7(float gid, float gx, float gy) {
+    if (gx < 0.0 || gx > 4.0 || gy < 0.0 || gy > 6.0) return 0.0;
+    if (gid < 1.5) return (abs(gx - 2.0) < 0.5 && abs(gy - 3.0) < 0.5) ? 1.0 : 0.0;
+    if (gid < 2.5) return (abs(gx - 2.0) < 0.5 && (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5)) ? 1.0 : 0.0;
+    if (gid < 3.5) return (abs(gy - 3.0) < 0.5 && gx >= 1.0 && gx <= 3.0) ? 1.0 : 0.0;
+    if (gid < 4.5) return ((abs(gx - 2.0) < 0.5 && gy >= 1.0 && gy <= 5.0) || (abs(gy - 3.0) < 0.5 && gx >= 0.0 && gx <= 4.0)) ? 1.0 : 0.0;
+    if (gid < 5.5) return (abs(gx - 2.0) <= 1.0 && (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5)) ? 1.0 : 0.0;
+    if (gid < 6.5) return (abs((gx - 2.0) - (gy - 3.0) * 0.5) < 0.65 || abs((gx - 2.0) + (gy - 3.0) * 0.5) < 0.65) ? 1.0 : 0.0;
+    if (gid < 7.5) return ((abs(gx - 1.0) < 0.5 || abs(gx - 3.0) < 0.5) && gy >= 1.0 && gy <= 5.0) ? 1.0 : 0.0;
+    if (gid < 8.5) return ((abs(gx - 1.0) < 0.5 || abs(gx - 3.0) < 0.5) || (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5)) ? 1.0 : 0.0;
+    return (gx >= 0.5 && gx <= 3.5 && gy >= 1.0 && gy <= 5.0) ? 1.0 : 0.0;
 }
 
 void main() {
@@ -887,10 +939,9 @@ void main() {
         return;
     }
 
-    // Kind 12: Psionic x UNN Switchglass Deck (1:1 parity with Coax hud_slab.coax)
+    // Kind 12: Zeron v0.3.39 Pure-GPU Psionic Surface & Widget Shaders (1:1 parity with Coax hud_slab.coax)
     if (kind > 11.5 && kind < 12.5) {
-        vec3 inkCol = vec3(0.93, 0.96, 0.99);
-        vec3 groundCol = vec3(u.groundR, u.groundG, u.groundB);
+        vec3 inkCol = vec3(0.95, 0.95, 0.96);
         if (vExtra.w >= 0.5 && vExtra.w < 2.5) {
             float uvY = clamp((vPtPos.y - vRect.y) / max(vRect.w, 1.0), 0.0, 1.0);
             float grad = (vExtra.w > 1.5) ? uvY : (1.0 - uvY);
@@ -900,119 +951,179 @@ void main() {
             return;
         }
         float hudMode = vExtra.x;
+        float aaS = max(fwidth(d), 0.65);
+
+        // Mode 8: Zeron Avatar WAVES
+        if (hudMode >= 7.5) {
+            float rAv = min(halfSz.x, halfSz.y);
+            float cov = 1.0 - smoothstep(-0.65, 0.65, length(lp) - rAv);
+            if (cov <= 0.002) discard;
+            float seed = vExtra.y;
+            float ang = seed * 1.7 + 0.6;
+            float ca = cos(ang), sa = sin(ang);
+            vec2 uv = vec2(lp.x * ca - lp.y * sa, lp.x * sa + lp.y * ca) / max(rAv, 1.0);
+            float k = 2.2 + fract(seed * 0.37) * 2.4;
+            float w1 = 0.5 + 0.5 * sin(uv.x * k + sin(uv.y * 1.9 + seed) * 1.4);
+            float w2 = 0.5 + 0.5 * sin(uv.y * (k * 0.85) - cos(uv.x * 2.1 - seed) * 1.2);
+            vec3 cC = mix(vFillColor.rgb, vec3(1.0), 0.38);
+            vec3 rgb = mix(vFillColor.rgb, vAccentColor.rgb, smoothstep(0.15, 0.85, w1));
+            rgb = mix(rgb, cC, 0.62 * smoothstep(0.30, 0.95, w2));
+            fragColor = vec4(rgb, cov * max(vFillColor.a, vAccentColor.a));
+            return;
+        }
+        // Mode 7: Zeron Kbd Keycap
+        if (hudMode >= 6.5) {
+            float fillCov = 1.0 - smoothstep(-aaS, aaS, d);
+            float lipD = cuiSdRoundBox(vec2(lp.x, lp.y - 1.0), max(halfSz - radius, vec2(0.0)), radius);
+            float lipCov = (1.0 - smoothstep(-aaS, aaS, lipD)) * (1.0 - fillCov);
+            vec4 outP = vec4(vec3(0.0), lipCov * 0.45 * vFillColor.a);
+            outP = cuiOver(outP, vFillColor.rgb, fillCov * vFillColor.a);
+            float bp = clamp(vExtra.z, 0.0, 1.0);
+            if (bp > 0.005) {
+                float inCov = 1.0 - smoothstep(-aaS, aaS, d + 1.0);
+                outP = cuiOver(outP, vAccentColor.rgb, clamp(fillCov - inCov, 0.0, 1.0) * bp * vAccentColor.a);
+            }
+            if (outP.a < 0.002) discard;
+            fragColor = vec4(outP.rgb / max(outP.a, 0.001), outP.a);
+            return;
+        }
+        // Mode 6: Zeron EffortSlider 12fps 5x7 Glyph-Field
+        if (hudMode >= 5.5) {
+            float mask = 1.0 - smoothstep(-aaS, aaS, d);
+            if (mask <= 0.002) discard;
+            vec4 outP = vec4(vAccentColor.rgb * (mask * 0.16 * vAccentColor.a), mask * 0.16 * vAccentColor.a);
+            float lx = vPtPos.x - vRect.x;
+            float ly = vPtPos.y - vRect.y;
+            float uX = clamp(lx / max(vRect.z, 1.0), 0.0, 1.0);
+            float cx = floor(lx / 6.0), cy = floor(ly / 8.0);
+            float gx = floor(lx - cx * 6.0), gy = floor(ly - cy * 8.0);
+            float tRaw = (u.reducedMotion >= 0.5) ? 0.5 : max(u.time, 0.0);
+            float t12 = floor(tRaw * 12.0) * 0.13;
+            float nVal = cuiHash2(vec2(cx + floor(t12 * 3.0), cy * 7.0 + floor(t12)));
+            float dens = mix(0.06, clamp(vExtra.y, 0.18, 0.96), pow(max(uX, 0.001), 1.35));
+            if (nVal < dens) {
+                float gid = clamp(floor((nVal / max(dens, 0.01)) * 9.0) + 1.0, 1.0, 9.0);
+                if (cuiGlyph5x7(gid, gx, gy) > 0.5) {
+                    outP = cuiOver(outP, vAccentColor.rgb, mask * (0.40 + 0.52 * uX) * vAccentColor.a);
+                }
+            }
+            float inCov = 1.0 - smoothstep(-aaS, aaS, d + 1.0);
+            outP = cuiOver(outP, vAccentColor.rgb, clamp(mask - inCov, 0.0, 1.0) * 0.36 * vAccentColor.a);
+            if (outP.a < 0.002) discard;
+            fragColor = vec4(outP.rgb / max(outP.a, 0.001), outP.a);
+            return;
+        }
+        // Mode 5: Zeron AgentLoader 5x3 Squircle-Flip Grid
+        if (hudMode >= 4.5) {
+            float cols = 5.0, rows = 3.0;
+            float uX = clamp((vPtPos.x - vRect.x) / max(vRect.z, 1.0), 0.0, 1.0) * cols;
+            float vY = clamp((vPtPos.y - vRect.y) / max(vRect.w, 1.0), 0.0, 1.0) * rows;
+            float ci = clamp(floor(uX), 0.0, cols - 1.0);
+            float ri = clamp(floor(vY), 0.0, rows - 1.0);
+            float on = 0.0;
+            if (ri < 0.5) on = (abs(ci - 3.0) < 0.5) ? 0.0 : 1.0;
+            else if (ri < 1.5) on = (abs(ci - 2.0) < 0.5) ? 0.0 : 1.0;
+            else on = (abs(ci - 1.0) < 0.5) ? 0.0 : 1.0;
+            if (on < 0.5) discard;
+            float t = (u.reducedMotion >= 0.5) ? 0.45 : max(u.time, 0.0);
+            float ph = fract(t / 1.05 + (ri + ci) / (cols + rows));
+            float ang = (ph < 0.09) ? ((ph / 0.09) * PI) : ((ph < 0.55) ? (PI + ((ph - 0.09) / 0.46) * PI) : 0.0);
+            float cs = cos(ang);
+            float hw = max(0.08, 0.42 * abs(cs));
+            float qx = abs((uX - ci) - 0.5) / hw;
+            float qy = abs((vY - ri) - 0.5) / 0.40;
+            float sq = pow(max(qx, 0.0001), 4.0) + pow(max(qy, 0.0001), 4.0);
+            float cov = 1.0 - smoothstep(0.72, 1.15, sq);
+            float faceA = (cs >= 0.0) ? 0.88 : 0.28;
+            float outA = cov * faceA * vAccentColor.a;
+            if (outA < 0.002) discard;
+            fragColor = vec4(vAccentColor.rgb, outA);
+            return;
+        }
+        // Mode 4: Zeron Switch (pill track + thumb)
+        if (hudMode >= 3.5) {
+            float onT = clamp(vExtra.y, 0.0, 1.0);
+            float pillR = min(halfSz.x, halfSz.y);
+            float dPill = cuiSdRoundBox(lp, max(halfSz - pillR, vec2(0.0)), pillR);
+            float aaP = max(fwidth(dPill), 0.65);
+            float trCov = 1.0 - smoothstep(-aaP, aaP, dPill);
+            vec3 trCol = mix(vFillColor.rgb, vAccentColor.rgb, onT);
+            float trA = mix(vFillColor.a, vAccentColor.a, onT);
+            vec4 outP = vec4(trCol * (trCov * trA), trCov * trA);
+            if (onT < 0.98) {
+                float inCov = 1.0 - smoothstep(-aaP, aaP, dPill + 1.0);
+                outP = cuiOver(outP, inkCol, clamp(trCov - inCov, 0.0, 1.0) * 0.14 * (1.0 - onT));
+            }
+            float knobR = max(pillR - 3.0, 2.0);
+            float travel = max(halfSz.x - pillR, 0.0);
+            float knobX = mix(-travel, travel, onT);
+            float dKnob = length(vec2(lp.x - knobX, lp.y)) - knobR;
+            float dKsh = length(vec2(lp.x - knobX, lp.y - 1.0)) - knobR;
+            outP = cuiOver(outP, vec3(0.0), (1.0 - smoothstep(-1.0, 2.2, dKsh)) * 0.28 * trCov);
+            float kCov = 1.0 - smoothstep(-0.65, 0.65, dKnob);
+            outP = cuiOver(outP, mix(vec3(0.86, 0.86, 0.90), vec3(0.98, 0.99, 1.0), onT), kCov);
+            if (outP.a < 0.002) discard;
+            fragColor = vec4(outP.rgb / max(outP.a, 0.001), outP.a);
+            return;
+        }
+        // Mode 3: Zeron ProgressBar
         if (hudMode >= 2.5) {
-            float uvX = (vPtPos.x - vRect.x) / max(vRect.z, 1.0);
-            float uvY = (vPtPos.y - vRect.y) / max(vRect.w, 1.0);
-            if (uvX < 0.0 || uvX > 1.0 || uvY < 0.0 || uvY > 1.0) discard;
-            float segCount = clamp(floor(vRect.z / 6.5), 8.0, 20.0);
-            float sx = uvX * segCount;
-            float idx = floor(sx);
-            float fx = fract(sx);
+            float trCov = 1.0 - smoothstep(-aaS, aaS, d);
+            if (trCov <= 0.002) discard;
+            float baseA = trCov * max(vFillColor.a, 0.35);
+            vec4 outP = vec4(vFillColor.rgb * baseA, baseA);
             float fillFrac = clamp(vExtra.y, 0.0, 1.0);
-            float segMask = smoothstep(0.11, 0.17, fx) * (1.0 - smoothstep(0.83, 0.89, fx))
-                          * smoothstep(0.14, 0.22, uvY) * (1.0 - smoothstep(0.78, 0.86, uvY));
-            float isLit = step((idx + 0.35) / segCount, fillFrac);
-            float boxEdge = 1.0 - smoothstep(0.0, 1.1, abs(d + 0.5));
-            vec3 trackBg = mix(groundCol, vAccentColor.rgb, 0.05);
-            vec3 litCol = mix(vAccentColor.rgb, inkCol, 0.22);
-            vec3 rgb = mix(trackBg, mix(vFillColor.rgb, litCol, isLit), segMask);
-            rgb += vAccentColor.rgb * boxEdge * 0.26;
-            float outA = max(0.82, max(segMask, boxEdge * 0.6)) * vAccentColor.a;
-            if (outA < 0.003) discard;
-            fragColor = vec4(rgb, outA);
+            if (fillFrac > 0.005) {
+                float fillW = max(vRect.z * fillFrac, radius * 2.0);
+                vec2 fHalf = vec2(min(fillW * 0.5, halfSz.x), halfSz.y);
+                float fCx = -halfSz.x + fHalf.x;
+                float fRad = min(radius, min(fHalf.x, fHalf.y));
+                float dBar = cuiSdRoundBox(vec2(lp.x - fCx, lp.y), max(fHalf - fRad, vec2(0.0)), fRad);
+                outP = cuiOver(outP, vAccentColor.rgb, (1.0 - smoothstep(-aaS, aaS, dBar)) * trCov * vAccentColor.a);
+            }
+            if (outP.a < 0.002) discard;
+            fragColor = vec4(outP.rgb / max(outP.a, 0.001), outP.a);
             return;
         }
 
-        float dShape = d;
-        float chamferCut = 0.0;
-        float minHalf = min(halfSz.x, halfSz.y);
-        if (hudMode >= 1.5) {
-            chamferCut = clamp(radius * 0.78, 3.0, min(11.0, minHalf * 0.42));
-            dShape = cuiSdChamferBox(lp, halfSz, chamferCut);
-        } else if (hudMode >= 0.5) {
-            float sharpR = min(2.0, minHalf);
-            dShape = cuiSdRoundBox(lp, halfSz - sharpR, sharpR);
-        }
-        float aaS = max(fwidth(dShape), 0.65);
-        float fillMask = 1.0 - smoothstep(-aaS, aaS, dShape);
+        // Modes 0 / 1 / 2: Authentic Zeron Pure-GPU Circular Rounded Surface
+        float dShape = cuiSdRoundBox(lp, max(halfSz - radius, vec2(0.0)), radius);
+        float aaR = max(fwidth(dShape), 0.65);
+        float fillMask = 1.0 - smoothstep(-aaR, aaR, dShape);
 
+        vec4 outP = vec4(0.0);
         float shadowBlur = max(bevel, 0.0);
-        float shadowA = 0.0;
         if (shadowBlur > 0.5) {
-            vec2 sp = vec2(lp.x, lp.y - shadowBlur * 0.24);
+            vec2 sp = vec2(lp.x, lp.y - shadowBlur * 0.22);
             float sigma = max(shadowBlur * 0.45, 1.0);
-            bool sharpFlag = (hudMode >= 0.5 && hudMode < 1.5);
-            float shRad = (chamferCut > 0.5) ? chamferCut : radius;
-            shadowA = cuiShadowRoundedBox(sp, halfSz, shRad, sigma, sharpFlag) * (1.0 - fillMask) * 0.52 * vFillColor.a;
+            float shadowA = cuiShadowRoundedBox(sp, halfSz, radius, sigma, false) * (1.0 - fillMask) * 0.44 * vFillColor.a;
+            outP = vec4(vec3(0.0), shadowA);
         }
 
         float pressSat = clamp(press, 0.0, 1.0);
+        vec3 rgb = mix(vFillColor.rgb, vec3(1.0), pressSat * 0.04);
+        outP = cuiOver(outP, rgb, fillMask * vFillColor.a);
+
         float borderParam = clamp(vExtra.z, 0.0, 1.0);
-        float bloomStrength = (hudMode >= 0.5)
-            ? (0.08 + 0.14 * pressSat + 0.07 * smoothstep(0.84, 1.0, borderParam))
-            : (0.06 * pressSat);
-        float outerGlow = exp(-max(dShape, 0.0) * 0.24) * (1.0 - fillMask) * bloomStrength * vAccentColor.a;
-
-        float topGrad = 1.0 - smoothstep(-halfSz.y, halfSz.y, lp.y);
-        vec3 rgb = vFillColor.rgb * (0.94 + 0.10 * topGrad) + vAccentColor.rgb * (pressSat * 0.08);
-        float bodyA = fillMask * vFillColor.a;
-
-        float borderA = 0.0;
         if (borderParam > 0.005) {
-            float innerEdge = 1.0 - smoothstep(0.0, 0.95, abs(dShape + 0.5));
-            borderA = innerEdge * borderParam * vAccentColor.a;
+            float inCov = 1.0 - smoothstep(-aaR, aaR, dShape + 1.0);
+            outP = cuiOver(outP, vAccentColor.rgb, clamp(fillMask - inCov, 0.0, 1.0) * borderParam * vAccentColor.a);
         }
 
-        if (borderParam > 0.08 && halfSz.x > 16.0 && halfSz.y > 10.0) {
-            float edgeInset = max(chamferCut + 1.5, radius * 0.65);
-            float topRim = (1.0 - smoothstep(0.0, 1.25, abs(lp.y + halfSz.y - 0.85)))
-                         * (1.0 - smoothstep(halfSz.x - edgeInset - 4.0, halfSz.x - edgeInset + 3.0, abs(lp.x)))
-                         * fillMask;
-            vec3 specIce = mix(vAccentColor.rgb, inkCol, 0.55);
-            float rimGain = (hudMode >= 0.5) ? 0.34 : 0.16;
-            rgb += specIce * topRim * rimGain;
+        if (hudMode >= 1.5 && vExtra.y > 0.5 && vExtra.y < 1.5 && halfSz.y > 10.0) {
+            float pillHh = max(halfSz.y - 6.0, 3.0);
+            float dInd = cuiSdRoundBox(vec2(lp.x + halfSz.x - 1.5, lp.y), vec2(0.0, max(pillHh - 1.0, 0.0)), 1.0);
+            outP = cuiOver(outP, vAccentColor.rgb, (1.0 - smoothstep(-0.65, 0.65, dInd)) * fillMask * 0.85 * vAccentColor.a);
         }
 
-        if (hudMode >= 0.5 && hudMode < 1.5 && halfSz.x > 26.0 && halfSz.y > 16.0) {
-            float arm = min(10.0, minHalf * 0.42);
-            float br = cuiCornerBrackets(lp, halfSz, arm, 1.35) * fillMask;
-            rgb = mix(rgb, mix(vAccentColor.rgb, inkCol, 0.35), br * 0.78);
-        }
-
-        if (hudMode >= 1.5 && halfSz.y > 12.0) {
-            vec3 barTint = mix(vAccentColor.rgb, inkCol, 0.30);
-            float inBarY = step(abs(lp.y), max(halfSz.y - chamferCut - 1.5, 0.0));
-            if (vExtra.y > 0.5 && vExtra.y < 1.5) {
-                float leftBar = (1.0 - smoothstep(0.8, 2.6, lp.x + halfSz.x)) * inBarY * fillMask;
-                rgb = mix(rgb, barTint, leftBar * 0.92);
-            } else if (vExtra.y >= 1.5) {
-                float rightBar = (1.0 - smoothstep(0.8, 2.6, halfSz.x - lp.x)) * inBarY * fillMask;
-                rgb = mix(rgb, barTint, rightBar * 0.88);
-            }
-            if (borderParam >= 0.88 && halfSz.x > 80.0 && halfSz.y > 18.0) {
-                float arm2 = min(9.0, halfSz.y * 0.36);
-                float br2 = cuiCornerBrackets(lp, halfSz, arm2, 1.25) * fillMask;
-                rgb = mix(rgb, mix(vAccentColor.rgb, inkCol, 0.42), br2 * 0.55);
-            }
-        }
-
-        float bgA = max(shadowA, outerGlow);
-        vec3 bgRgb = (outerGlow > shadowA * 0.35) ? (vAccentColor.rgb * (outerGlow / max(bgA, 0.001))) : vec3(0.0);
-        float outA = clamp(bodyA + bgA * (1.0 - bodyA), 0.0, 1.0);
-        vec3 outRgb = (outA > 0.001) ? ((rgb * bodyA + bgRgb * (bgA * (1.0 - bodyA))) / outA) : vec3(0.0);
-        if (borderA > 0.002) {
-            float nextA = clamp(borderA + outA * (1.0 - borderA), 0.0, 1.0);
-            outRgb = (vAccentColor.rgb * borderA + outRgb * (outA * (1.0 - borderA))) / max(nextA, 0.001);
-            outA = nextA;
-        }
-        if (outA < 0.002) discard;
-        fragColor = vec4(outRgb, outA);
+        if (outP.a < 0.002) discard;
+        fragColor = vec4(outP.rgb / max(outP.a, 0.001), outP.a);
         return;
     }
 
-    // Kind 13: Psionic Entity-Core + 8-Dash Elastic Working Spinner
+    // Kind 13: Zeron 8-Dash Elastic Working Spinner
     if (kind > 12.5 && kind < 13.5) {
-        vec3 inkCol = vec3(0.93, 0.96, 0.99);
+        vec3 inkCol = vec3(0.95, 0.95, 0.96);
         float uScale = max(min(halfSz.x, halfSz.y) * 2.0 / 24.0, 0.25);
         float rRing = 10.0 * uScale;
         float hw = max(0.85, uScale);
@@ -1036,21 +1147,18 @@ void main() {
             a = max(a, dv.x);
             lit = max(lit, dv.y);
         }
-        float dCore = lpLen - 2.35 * uScale;
-        float corePulse = (u.reducedMotion >= 0.5) ? 0.85 : (0.76 + 0.24 * sin(rawTime * 4.2));
-        float coreA = (1.0 - smoothstep(-aaSp, aaSp, dCore)) * 0.92 * corePulse;
-        float coreGlow = exp(-max(dCore, 0.0) * 0.65) * 0.34 * corePulse;
-        float outA = clamp(max(a, coreA) + coreGlow, 0.0, 1.0) * vAccentColor.a;
+        float dCore = lpLen - 1.55 * uScale;
+        float coreA = (1.0 - smoothstep(-aaSp, aaSp, dCore)) * 0.72;
+        float outA = clamp(max(a, coreA), 0.0, 1.0) * vAccentColor.a;
         if (outA < 0.003) discard;
-        float liftT = clamp((0.6 * lit / max(a, 0.001)) + coreA * 0.55, 0.0, 1.0);
+        float liftT = clamp((0.6 * lit / max(a, 0.001)) + coreA * 0.35, 0.0, 1.0);
         vec3 rgb = mix(vAccentColor.rgb, inkCol, liftT);
         fragColor = vec4(rgb, outA);
         return;
     }
 
-    // Kind 14: Circuit-Node Activity Tree Branch Connector
+    // Kind 14: Zeron Hairline Activity Tree Branch Connector
     if (kind > 13.5 && kind < 14.5) {
-        vec3 inkCol = vec3(0.93, 0.96, 0.99);
         vec2 pLocal = vPtPos - vRect.xy;
         float mode = vExtra.x;
         float trunkX = 8.5;
@@ -1058,7 +1166,6 @@ void main() {
         float bend = 6.0;
         float tipX = min(vRect.z, 20.0);
         float dLine = 1000000.0;
-        float dPip = 1000000.0;
         if (mode > 1.5) {
             dLine = cuiSdSeg(pLocal, vec2(trunkX, 0.0), vec2(trunkX, vRect.w));
         } else {
@@ -1072,18 +1179,14 @@ void main() {
                 dLine = min(dLine, length(pLocal - vec2(trunkX, midY - bend)));
                 dLine = min(dLine, length(pLocal - vec2(trunkX + bend, midY)));
             }
-            dLine = min(dLine, cuiSdSeg(pLocal, vec2(trunkX + bend, midY), vec2(tipX - 1.2, midY)));
-            dPip = length(pLocal - vec2(tipX - 1.0, midY)) - 1.35;
+            dLine = min(dLine, cuiSdSeg(pLocal, vec2(trunkX + bend, midY), vec2(tipX, midY)));
             if (mode > 0.5) {
                 dLine = min(dLine, cuiSdSeg(pLocal, vec2(trunkX, bendTop), vec2(trunkX, vRect.w)));
             }
         }
-        float strokeA = (1.0 - smoothstep(0.15, 0.95, dLine)) * vAccentColor.a;
-        float pipA = (1.0 - smoothstep(-0.15, 0.75, dPip)) * min(1.0, vAccentColor.a * 1.9);
-        float outA = max(strokeA, pipA);
-        if (outA < 0.003) discard;
-        vec3 rgb = mix(vAccentColor.rgb, inkCol, pipA * 0.65);
-        fragColor = vec4(rgb, outA);
+        float strokeA = (1.0 - smoothstep(0.15, 0.92, dLine)) * vAccentColor.a;
+        if (strokeA < 0.003) discard;
+        fragColor = vec4(vAccentColor.rgb, strokeA);
         return;
     }
 

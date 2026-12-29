@@ -16,6 +16,19 @@ UI3D_ICON_CONTEXT_RING :: 13.0;
 UI3D_ICON_ARROW_DOWN   :: 14.0;
 UI3D_ICON_INFO_CIRCLE  :: 15.0;
 UI3D_ICON_WRAP_TEXT    :: 17.0;
+UI3D_ICON_CHECK        :: 21.0;
+UI3D_ICON_GEAR         :: 22.0;
+UI3D_ICON_PLUGINS      :: 23.0;
+UI3D_ICON_CHEVRON_DOWN :: 24.0;
+UI3D_ICON_COPY         :: 25.0;
+
+// Zeron v0.3.39 Pure-GPU Kind 12 Widget Modes (`hud_slab.coax`)
+UI3D_ZK_PROGRESS     :: 3.0;
+UI3D_ZK_SWITCH       :: 4.0;
+UI3D_ZK_AGENT_LOADER :: 5.0;
+UI3D_ZK_EFFORT_FIELD :: 6.0;
+UI3D_ZK_KBD          :: 7.0;
+UI3D_ZK_AVATAR       :: 8.0;
 
 // Wave A (#15159): 2-Layer Ascending DrawBands + QUAD_FROST Overlay Tags
 UI3D_BAND1_OVERLAY    :: 128.0;
@@ -1565,7 +1578,7 @@ fo_emit_sidebar :: (
   plg_bdg_w := cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, ifx has_bare then bdg_plg[..] else hk_plg);
   hov_plg: u32 = ifx st[0].hovered_kind == UI3D_HIT_SIDEBAR_NAV && st[0].hovered_index == 4 then 1 else 0;
   cy = cui3d_sidebar_emit_nav_row(
-    cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy, 4, UI3D_ICON_TERMINAL,
+    cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy, 4, UI3D_ICON_PLUGINS,
     ifx st[0].active_modal == UI3D_MODAL_PLUGINS then 1 else 0, hov_plg, ifx has_bare then 1 else 0,
     plg_bdg_w, lbl_plg[..], ifx has_bare then bdg_plg[..] else hk_plg
   );
@@ -1590,23 +1603,31 @@ fo_emit_sidebar :: (
     cy = cui3d_ergo_emit_triage6_bar(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy + 4.0, st[0].sidebar_triage, -1, pk[..], po[..], pl[..], pw[..], st[0].window_active);
   }
 
-  // Optional `Threads | Files` tab switcher when `files` plugin is enabled
+  // Optional Zeron Segmented `Threads | Files` switcher when `files` plugin is enabled
   if cui3d_app_plugin_enabled(st, UI3D_PLUG_FILES) != 0 {
-    tw := (m.inner_w - 4.0) * 0.5;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(m.inner_x, cy + 2.0, m.inner_w, 26.0), clip_rect = full_clip,
+      fill_color = pal.well_sunken, accent_color = pal.border_subtle,
+      params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+    });
+    tw := (m.inner_w - 6.0) * 0.5;
+    seg_r := control_nest(7.0, 2.0, 0.0);
     for ti: 0..<2 {
-      tx := m.inner_x + cast(f32)ti * (tw + 4.0);
+      tx := m.inner_x + 2.0 + cast(f32)ti * (tw + 2.0);
       sel := st[0].sidebar_tab == cast(u32)ti;
-      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-        rect = v4(tx, cy + 2.0, tw, 22.0), clip_rect = full_clip,
-        fill_color = ifx sel then pal.selected_wash else pal.surface_base,
-        accent_color = ifx sel then pal.accent else pal.border_subtle,
-        params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.65, 0.0)
-      });
+      if sel {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(tx, cy + 4.0, tw, 22.0), clip_rect = full_clip,
+          fill_color = pal.selected_wash, accent_color = pal.border_strong,
+          params = v4(seg_r, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.80, 0.0)
+        });
+      }
       tlbl := ifx ti == 0 then "Threads" else "Files";
-      fo_emit_str(cur, runs, utf8_buf, tx + 10.0, cy + 16.5, full_clip, ifx sel then pal.text_primary else pal.text_secondary, UI3D_STYLE_SANS_SMALL, tlbl);
-      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(tx, cy + 2.0, tw, 22.0), UI3D_HIT_SIDEBAR_TAB, cast(s32)ti, cast(u64)(500 + ti), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, tlbl);
+      lw := fo_measure_str(st, UI3D_STYLE_SANS_SMALL, tlbl);
+      fo_emit_str(cur, runs, utf8_buf, tx + max_f32(6.0, (tw - lw) * 0.5), cy + 19.0, full_clip, ifx sel then pal.text_primary else pal.text_secondary, UI3D_STYLE_SANS_SMALL, tlbl);
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(tx, cy + 4.0, tw, 22.0), UI3D_HIT_SIDEBAR_TAB, cast(s32)ti, cast(u64)(500 + ti), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, tlbl);
     }
-    cy = cy + 28.0;
+    cy = cy + 32.0;
   }
 
   // Subtle hairline divider + tight section header so sessions sit directly below nav (no dead gap)
@@ -2106,10 +2127,11 @@ fo_emit_minimal_chat :: (
           st[0].paint_keep_misses = st[0].paint_keep_misses + 1;
         }
         if cur_y + bubble_h >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
+          // Authentic Zeron UserMessage pill bubble (16px rounded rect, calm zinc surface + subtle hairline)
           _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
             rect = v4(bubble_x, cur_y, bubble_w, bubble_h), clip_rect = stream_clip,
-            fill_color = pal.bubble_bg, accent_color = ui3d_with_alpha(pal.accent, 0.55),
-            params = v4(9.0, 0.0, 0.0, 12.0), extra = v4(2.0, 2.0, 0.85, 0.0)
+            fill_color = pal.bubble_bg, accent_color = pal.border,
+            params = v4(16.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.90, 0.0)
           });
           _ := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, bubble_x + pad_x, cur_y + 10.0, wrap_w, stream_clip, msg.text_off, msg.text_len, false, true);
         }
@@ -2155,10 +2177,11 @@ fo_emit_minimal_chat :: (
 
           if cur_y + total_single_h >= stream_top - 24.0 && cur_y <= stream_bot + 24.0 {
             if is_run {
+              // Zeron AgentLoader 5x3 squircle-flip grid while actively thinking
               _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-                rect = v4(col.col_x, cur_y + 5.0, UI3D_TREE_LOADER_PT, UI3D_TREE_LOADER_PT),
+                rect = v4(col.col_x, cur_y + 7.0, 18.0, 11.0),
                 clip_rect = stream_clip, fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.accent_bright,
-                params = v4(0.0, 0.0, 0.0, 13.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+                params = v4(0.0, 0.0, 0.0, 12.0), extra = v4(UI3D_ZK_AGENT_LOADER, 0.0, 0.0, 0.0)
               });
             } else {
               chev_ang: f32 = exp_a * (UI3D_PI * 0.5);
@@ -2198,9 +2221,9 @@ fo_emit_minimal_chat :: (
         if cur_y + hdr_h >= stream_top - 24.0 && cur_y <= stream_bot + 24.0 {
           if g_live {
             _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-              rect = v4(col.col_x, cur_y + floor((hdr_h - UI3D_TREE_LOADER_PT) * 0.5), UI3D_TREE_LOADER_PT, UI3D_TREE_LOADER_PT),
+              rect = v4(col.col_x, cur_y + floor((hdr_h - 11.0) * 0.5), 18.0, 11.0),
               clip_rect = stream_clip, fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.accent_bright,
-              params = v4(0.0, 0.0, 0.0, 13.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+              params = v4(0.0, 0.0, 0.0, 12.0), extra = v4(UI3D_ZK_AGENT_LOADER, 0.0, 0.0, 0.0)
             });
           } else {
             chev_ang: f32 = ifx g_open then (UI3D_PI * 0.5) else 0.0;
@@ -2486,11 +2509,11 @@ fo_emit_minimal_chat :: (
     if st[0].turn_running != 0 && st[0].msg_count > 0 && st[0].msgs[cast(int)st[0].msg_count - 1].kind == UI3D_MSG_USER {
       if cur_y + 24.0 >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
         _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-          rect = v4(col.col_x, cur_y + 4.0, 13.0, 13.0), clip_rect = stream_clip,
+          rect = v4(col.col_x, cur_y + 5.5, 18.0, 11.0), clip_rect = stream_clip,
           fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.accent_bright,
-          params = v4(0.0, 0.0, 0.0, 13.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+          params = v4(0.0, 0.0, 0.0, 12.0), extra = v4(UI3D_ZK_AGENT_LOADER, 0.0, 0.0, 0.0)
         });
-        fo_emit_str(cur, runs, utf8_buf, col.col_x + 20.0, cur_y + 15.0, stream_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Thinking...");
+        fo_emit_str(cur, runs, utf8_buf, col.col_x + 25.0, cur_y + 15.0, stream_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Thinking...");
       }
       cur_y = cur_y + 28.0;
       total_h = total_h + 28.0;
@@ -2562,23 +2585,23 @@ fo_emit_minimal_chat :: (
     }
   }
 
-  // ---- Unified Floating Composer (`composer_chrome.coax`, Band-1 Frosted Overlay) ----
+  // ---- Unified Floating Zeron Composer (`composer_chrome.coax`, Band-1 Frosted Overlay) ----
   comp_s0 := cur[0].slab_count;
   comp_r0 := cur[0].text_run_count;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(col.col_x, pill_y, col.col_w, pill_h), clip_rect = full_clip,
     fill_color = pal.composer_bg,
-    accent_color = ifx st[0].composer_focused != 0 then pal.accent_bright else pal.composer_edge,
-    params = v4(12.0, 18.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.90, 0.0)
+    accent_color = ifx st[0].composer_focused != 0 then pal.border_strong else pal.composer_edge,
+    params = v4(16.0, 20.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.95, 0.0)
   });
 
-  // Add (`+`) button (WCAG AA 4.5:1 auto-flipping fill)
+  // Add (`+`) Zeron IconButton (circular concentric 8px radius)
   add_x := col.col_x + 10.0;
   add_y := pill_y + pill_h - 38.0;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(add_x, add_y, 28.0, 28.0), clip_rect = full_clip,
     fill_color = fo_btn_fill(st, UI3D_HIT_APP_ADD_MENU, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
-    params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
+    params = v4(14.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
   });
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(add_x + 7.0, add_y + 7.0, 14.0, 14.0), clip_rect = full_clip,
@@ -2651,10 +2674,11 @@ fo_emit_minimal_chat :: (
     ghost_clip := v4(air.x_pt, air.y_pt - 4.0, max_f32(air.x_pt + 24.0, badge_x - 8.0), air.y_pt + air.h_pt + 4.0);
     _ := cui3d_emit_text_run(cur, runs, utf8_buf, air.x_pt, air.y_pt + 16.0, ghost_clip, pal.text_tertiary, UI3D_STYLE_SANS_BODY, 0, st[0].composer_suggestion[0..<slen]);
     if badge_x > air.x_pt + 40.0 {
+      // Authentic Zeron Kbd keycap for Tab suggestion
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
         rect = v4(badge_x, badge_y, badge_w, 20.0), clip_rect = full_clip,
         fill_color = pal.surface_base, accent_color = pal.border,
-        params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.65, 0.0)
+        params = v4(5.0, 0.0, 0.0, 12.0), extra = v4(UI3D_ZK_KBD, 0.0, 0.85, 0.0)
       });
       fo_emit_str(cur, runs, utf8_buf, badge_x + 6.0, badge_y + 13.5, full_clip, pal.text_tertiary, UI3D_STYLE_MONO_STAT, "Tab");
     }
@@ -2675,7 +2699,7 @@ fo_emit_minimal_chat :: (
   fo_tag_rounded_clip_range(runs, air_r0, cur[0].text_run_count, 8);
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(air.x_pt, air.y_pt, air.w_pt, air.h_pt), UI3D_HIT_COMPOSER_INPUT, 0, 202, UI3D_CURSOR_IBEAM, GPU_A11Y_ROLE_TEXTFIELD, "Message composer");
 
-  // Send / Stop button with Retina GPU SDF Vector Icons (Kind 15) + WCAG AA 4.5:1 auto-flipping fill
+  // Authentic Zeron Circular Solid Psionic Send / Stop Button (32x32 full pill)
   send_x := col.col_x + col.col_w - 42.0;
   send_y := pill_y + pill_h - 40.0;
   send_base := ifx st[0].turn_running != 0 then pal.danger_wash else pal.primary_bg;
@@ -2683,42 +2707,63 @@ fo_emit_minimal_chat :: (
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(send_x, send_y, 32.0, 32.0), clip_rect = full_clip,
     fill_color = fo_btn_fill(st, UI3D_HIT_SEND_BUTTON, 0, send_base, send_fg),
-    accent_color = ifx st[0].turn_running != 0 then pal.danger else pal.accent_bright,
-    params = v4(9.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+    accent_color = ifx st[0].turn_running != 0 then pal.danger else pal.primary_hover,
+    params = v4(16.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, ifx st[0].turn_running != 0 then 0.85 else 0.35, 0.0)
   });
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(send_x + 7.0, send_y + 7.0, 18.0, 18.0), clip_rect = full_clip,
     fill_color = v4(0.0, 0.0, 0.0, 0.0),
-    accent_color = ifx st[0].turn_running != 0 then pal.danger else pal.primary_ink,
+    accent_color = send_fg,
     params = v4(0.0, 0.0, 0.0, 15.0),
     extra = v4(ifx st[0].turn_running != 0 then UI3D_ICON_STOP else UI3D_ICON_ARROW_UP, 0.0, 0.0, 0.0)
   });
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(send_x, send_y, 32.0, 32.0), UI3D_HIT_SEND_BUTTON, 0, 203, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Send message");
   fo_tag_overlay_range(slabs, runs, comp_s0, cur[0].slab_count, comp_r0, cur[0].text_run_count, 0);
 
-  // ---- Composer Footer Chips: Model · Permission (`Allow all`) · Profile (`Balanced`) · Live GA Cost Odometer (`$0.000`) ----
+  // ---- Zeron Composer Footer Chips: Model ▾ · Permission (`Allow all`) ▾ · Profile · Odometer · Context Ring ----
   fx := col.col_x + 4.0;
-  // 1. Model chip
+  // 1. Model Dropdown chip (with sparkle icon + chevron-down)
   mod_lbl := ifx st[0].active_backend != 0 then "Cloud TEE" else "Zeratul";
-  mod_w := fo_measure_str(st, UI3D_STYLE_SANS_SMALL, mod_lbl) + 18.0;
+  mod_w := 24.0 + fo_measure_str(st, UI3D_STYLE_SANS_SMALL, mod_lbl) + 20.0;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(fx, footer_y, mod_w, 24.0), clip_rect = full_clip,
-    fill_color = fo_btn_fill(st, UI3D_HIT_APP_MODEL_MENU, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
-    params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
+    fill_color = fo_btn_fill(st, UI3D_HIT_APP_MODEL_MENU, 0, pal.surface_base, pal.text_secondary),
+    accent_color = ifx st[0].active_popover == UI3D_APP_POPOVER_MODEL then pal.border_strong else pal.border,
+    params = v4(12.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
   });
-  fo_emit_str(cur, runs, utf8_buf, fx + 9.0, footer_y + 16.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, mod_lbl);
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(fx + 7.0, footer_y + 6.0, 12.0, 12.0), clip_rect = full_clip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.accent,
+    params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_SPARKLE, 0.0, 0.0, 0.0)
+  });
+  fo_emit_str(cur, runs, utf8_buf, fx + 23.0, footer_y + 16.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, mod_lbl);
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(fx + mod_w - 16.0, footer_y + 7.0, 10.0, 10.0), clip_rect = full_clip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.text_tertiary,
+    params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_CHEVRON_DOWN, 0.0, 0.0, 0.0)
+  });
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(fx, footer_y, mod_w, 24.0), UI3D_HIT_APP_MODEL_MENU, 0, 210, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Select model");
   fx = fx + mod_w + 6.0;
 
-  // 2. Permission chip (`Allow all` default!)
+  // 2. Permission chip (`Allow all` default! Pill with shield icon + chevron-down)
   perm_lbl := fo_perm_label(st[0].permission_mode);
-  perm_w := fo_measure_str(st, UI3D_STYLE_SANS_SMALL, perm_lbl) + 18.0;
+  perm_w := 24.0 + fo_measure_str(st, UI3D_STYLE_SANS_SMALL, perm_lbl) + 20.0;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(fx, footer_y, perm_w, 24.0), clip_rect = full_clip,
     fill_color = fo_btn_fill(st, UI3D_HIT_APP_PERM_CYCLE, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,
-    params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
+    params = v4(12.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
   });
-  fo_emit_str(cur, runs, utf8_buf, fx + 9.0, footer_y + 16.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, perm_lbl);
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(fx + 7.0, footer_y + 6.0, 12.0, 12.0), clip_rect = full_clip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.text_secondary,
+    params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_SHIELD, 0.0, 0.0, 0.0)
+  });
+  fo_emit_str(cur, runs, utf8_buf, fx + 23.0, footer_y + 16.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, perm_lbl);
+  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+    rect = v4(fx + perm_w - 16.0, footer_y + 7.0, 10.0, 10.0), clip_rect = full_clip,
+    fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.text_tertiary,
+    params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_CHEVRON_DOWN, 0.0, 0.0, 0.0)
+  });
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(fx, footer_y, perm_w, 24.0), UI3D_HIT_APP_PERM_CYCLE, 0, 211, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, perm_lbl);
   fx = fx + perm_w + 6.0;
 
@@ -2796,7 +2841,7 @@ fo_emit_minimal_chat :: (
       });
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
         rect = v4(ctx_x + 7.0, footer_y + 5.0, 14.0, 14.0), clip_rect = full_clip,
-        fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = ctx_col,
+        fill_color = pal.border, accent_color = ctx_col,
         params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_CONTEXT_RING, ctx_frac, 0.0, 0.0)
       });
       _ := cui3d_emit_text_run(cur, runs, utf8_buf, ctx_x + 25.0, footer_y + 16.0, full_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, 0, pct_b[0..<pct_n]);
@@ -2899,18 +2944,20 @@ fo_emit_minimal_chat :: (
     fo_emit_str(cur, runs, utf8_buf, dx + 14.0, dy + 108.0, full_clip, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, "Shift+Tab cycles · GA list rates");
     fo_tag_overlay_range(slabs, runs, dt_s0, cur[0].slab_count, dt_r0, cur[0].text_run_count, 0);
   } else if st[0].active_popover == UI3D_APP_POPOVER_MODEL {
+    // Authentic Zeron ModelPicker glass card with SDF icons, Checkmark & live 7-level EffortSlider glyph-field
     mp_s0 := cur[0].slab_count;
     mp_r0 := cur[0].text_run_count;
-    mw: f32 = 212.0;
-    mh: f32 = 108.0;
+    mw: f32 = 252.0;
+    mh: f32 = 162.0;
     my := max_f32(drag_h + 12.0, pill_y - 8.0 - mh);
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(col.col_x, my, mw, mh), clip_rect = full_clip,
-      fill_color = pal.menu_solid, accent_color = pal.border_strong,
-      params = v4(10.0, 22.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.90, 0.0)
+      fill_color = pal.menu_solid, accent_color = pal.border,
+      params = v4(12.0, 24.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.92, 0.0)
     });
     m_items := [3]string.["Zeratul", "Cloud TEE", "Model setup"];
-    mp_r := control_nest(10.0, 6.0, 0.0);
+    m_icons := [3]f32.[UI3D_ICON_SPARKLE, UI3D_ICON_SHIELD, UI3D_ICON_GEAR];
+    mp_r := control_nest(12.0, 6.0, 0.0);
     for mi: 0..<3 {
       ry := my + 6.0 + cast(f32)mi * 32.0;
       m_sel := (mi == 0 && st[0].active_backend == 0) || (mi == 1 && st[0].active_backend != 0);
@@ -2919,16 +2966,52 @@ fo_emit_minimal_chat :: (
         _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
           rect = v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), clip_rect = full_clip,
           fill_color = ifx m_sel then pal.selected_wash else pal.hover_wash,
-          accent_color = ifx m_sel then pal.accent else pal.border,
-          params = v4(mp_r, 0.0, 0.0, 12.0), extra = v4(ifx m_sel then 2.0 else 0.0, ifx m_sel then 1.0 else 0.0, 0.72, 0.0)
+          accent_color = ifx m_sel then pal.border_strong else pal.border_subtle,
+          params = v4(mp_r, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
         });
       }
-      fo_emit_str(cur, runs, utf8_buf, col.col_x + 16.0, ry + 19.0, full_clip, ifx mi == 2 then pal.accent_bright else pal.text_primary, UI3D_STYLE_SANS_SMALL, m_items[mi]);
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(col.col_x + 14.0, ry + 8.5, 13.0, 13.0), clip_rect = full_clip,
+        fill_color = v4(0.0, 0.0, 0.0, 0.0),
+        accent_color = ifx m_sel || mi == 2 then pal.accent_bright else pal.text_secondary,
+        params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(m_icons[mi], 0.0, 0.0, 0.0)
+      });
+      fo_emit_str(cur, runs, utf8_buf, col.col_x + 33.0, ry + 19.0, full_clip, ifx mi == 2 then pal.accent_bright else pal.text_primary, UI3D_STYLE_SANS_SMALL, m_items[mi]);
       if m_sel {
-        fo_emit_str(cur, runs, utf8_buf, col.col_x + mw - 44.0, ry + 19.0, full_clip, pal.accent_bright, UI3D_STYLE_MONO_STAT, "Live");
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(col.col_x + mw - 28.0, ry + 8.5, 13.0, 13.0), clip_rect = full_clip,
+          fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.accent_bright,
+          params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_CHECK, 0.0, 0.0, 0.0)
+        });
       }
       fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(col.col_x + 6.0, ry, mw - 12.0, 30.0), UI3D_HIT_APP_MODEL_CHOICE, cast(s32)mi, cast(u64)(670 + mi), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, m_items[mi]);
     }
+    // Hairline divider + Zeron 7-Level EffortSlider GPU Glyph-Field readout
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(col.col_x + 12.0, my + 106.0, mw - 24.0, 1.0), clip_rect = full_clip,
+      fill_color = pal.border_subtle, accent_color = pal.border_subtle,
+      params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
+    eff_lbl := ifx st[0].profile_code == UI3D_PROFILE_FRUGAL then "low" else (ifx st[0].profile_code == UI3D_PROFILE_MAX_SPEED then "max" else "high");
+    eff_dens: f32 = ifx st[0].profile_code == UI3D_PROFILE_FRUGAL then 0.44 else (ifx st[0].profile_code == UI3D_PROFILE_MAX_SPEED then 0.94 else 0.72);
+    eff_frac: f32 = ifx st[0].profile_code == UI3D_PROFILE_FRUGAL then 0.42 else (ifx st[0].profile_code == UI3D_PROFILE_MAX_SPEED then 1.00 else 0.74);
+    fo_emit_str(cur, runs, utf8_buf, col.col_x + 12.0, my + 123.0, full_clip, pal.text_tertiary, UI3D_STYLE_SANS_SMALL, "Reasoning effort");
+    el_w := fo_measure_str(st, UI3D_STYLE_MONO_STAT, eff_lbl);
+    fo_emit_str(cur, runs, utf8_buf, col.col_x + mw - 12.0 - el_w, my + 123.0, full_clip, pal.accent_bright, UI3D_STYLE_MONO_STAT, eff_lbl);
+    eff_x := col.col_x + 12.0;
+    eff_y := my + 131.0;
+    eff_w := mw - 24.0;
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(eff_x, eff_y, eff_w, 20.0), clip_rect = full_clip,
+      fill_color = pal.well_sunken, accent_color = pal.border_subtle,
+      params = v4(5.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.80, 0.0)
+    });
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(eff_x + 2.0, eff_y + 2.0, (eff_w - 4.0) * eff_frac, 16.0), clip_rect = full_clip,
+      fill_color = pal.well_sunken, accent_color = pal.accent_bright,
+      params = v4(4.0, 0.0, 0.0, 12.0), extra = v4(UI3D_ZK_EFFORT_FIELD, eff_dens, 0.0, 0.0)
+    });
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(eff_x, eff_y, eff_w, 20.0), UI3D_HIT_APP_PROFILE_CYCLE, 0, 675, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Cycle reasoning effort");
     fo_tag_overlay_range(slabs, runs, mp_s0, cur[0].slab_count, mp_r0, cur[0].text_run_count, 0);
   } else if st[0].active_popover == UI3D_APP_POPOVER_CONTEXT {
     cx_s0 := cur[0].slab_count;
@@ -3130,26 +3213,26 @@ fo_emit_minimal_chat :: (
     });
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(mx, my, mw, mh), clip_rect = full_clip,
-      fill_color = pal.menu_solid, accent_color = pal.border_strong,
-      params = v4(10.0, 24.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.94, 0.0)
+      fill_color = pal.menu_solid, accent_color = pal.border,
+      params = v4(14.0, 28.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.94, 0.0)
     });
-    fo_emit_str(cur, runs, utf8_buf, mx + 20.0, my + 28.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, "Plugins Control Center");
+    fo_emit_str(cur, runs, utf8_buf, mx + 20.0, my + 28.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, "Plugins");
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(mx + mw - 36.0, my + 12.0, 24.0, 24.0), clip_rect = full_clip,
+      rect = v4(mx + mw - 38.0, my + 12.0, 24.0, 24.0), clip_rect = full_clip,
       fill_color = pal.surface_base, accent_color = pal.border,
-      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
+      params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
     });
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(mx + mw - 31.0, my + 17.0, 14.0, 14.0), clip_rect = full_clip,
+      rect = v4(mx + mw - 33.0, my + 17.0, 14.0, 14.0), clip_rect = full_clip,
       fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.text_secondary,
       params = v4(0.0, 0.0, 0.0, 15.0), extra = v4(UI3D_ICON_CLOSE_X, 0.0, 0.0, 0.0)
     });
-    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + mw - 36.0, my + 12.0, 24.0, 24.0), UI3D_HIT_APP_PLUGINS_CLOSE, 0, 700, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Close plugins");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + mw - 38.0, my + 12.0, 24.0, 24.0), UI3D_HIT_APP_PLUGINS_CLOSE, 0, 700, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Close plugins");
 
     list_top := my + 52.0;
-    list_bot := my + mh - 44.0;
+    list_bot := my + mh - 48.0;
     list_h := max_f32(120.0, list_bot - list_top);
-    total_ph := cast(f32)st[0].plugin_count * 48.0;
+    total_ph := cast(f32)st[0].plugin_count * 50.0;
     max_ps := max_f32(0.0, total_ph - list_h);
     st[0].plugins_scroll_y = clamp_f32(st[0].plugins_scroll_y, 0.0, max_ps);
     list_clip := v4(mx + 12.0, list_top, mx + mw - 12.0, list_bot);
@@ -3158,25 +3241,32 @@ fo_emit_minimal_chat :: (
     pl_list_r0 := cur[0].text_run_count;
     for pi: 0..<cast(int)st[0].plugin_count {
       pl := st[0].plugins[pi];
-      ry := list_top + cast(f32)pi * 48.0 - st[0].plugins_scroll_y;
-      if ry + 42.0 < list_top || ry > list_bot {
+      ry := list_top + cast(f32)pi * 50.0 - st[0].plugins_scroll_y;
+      if ry + 44.0 < list_top || ry > list_bot {
         continue;
       }
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-        rect = v4(mx + 16.0, ry, row_w, 42.0), clip_rect = list_clip,
+        rect = v4(mx + 16.0, ry, row_w, 44.0), clip_rect = list_clip,
         fill_color = ifx pl.enabled != 0 then pal.selected_wash else pal.surface_base,
-        accent_color = ifx pl.enabled != 0 then pal.accent else pal.border,
-        params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+        accent_color = ifx pl.enabled != 0 then pal.border_strong else pal.border_subtle,
+        params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
       });
       if pl.title_len > 0 && cast(int)(pl.title_off + pl.title_len) <= UI3D_APP_ARENA_CAP {
-        _ := cui3d_emit_text_run(cur, runs, utf8_buf, mx + 28.0, ry + 18.0, list_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, 0, st[0].arena[cast(int)pl.title_off..<cast(int)(pl.title_off + pl.title_len)]);
+        _ := cui3d_emit_text_run(cur, runs, utf8_buf, mx + 28.0, ry + 18.5, list_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, 0, st[0].arena[cast(int)pl.title_off..<cast(int)(pl.title_off + pl.title_len)]);
       }
       if pl.id_len > 0 && cast(int)(pl.id_off + pl.id_len) <= UI3D_APP_ARENA_CAP {
-        _ := cui3d_emit_text_run(cur, runs, utf8_buf, mx + 28.0, ry + 34.0, list_clip, pal.text_tertiary, UI3D_STYLE_MONO_STAT, 0, st[0].arena[cast(int)pl.id_off..<cast(int)(pl.id_off + pl.id_len)]);
+        _ := cui3d_emit_text_run(cur, runs, utf8_buf, mx + 28.0, ry + 35.0, list_clip, pal.text_tertiary, UI3D_STYLE_MONO_STAT, 0, st[0].arena[cast(int)pl.id_off..<cast(int)(pl.id_off + pl.id_len)]);
       }
-      fo_emit_str(cur, runs, utf8_buf, mx + 16.0 + row_w - 36.0, ry + 25.0, list_clip, ifx pl.enabled != 0 then pal.success else pal.text_tertiary, UI3D_STYLE_MONO_STAT, ifx pl.enabled != 0 then "On" else "Off");
+      // Real Zeron Switch (`36x20` pill track + circular white thumb)
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(mx + 16.0 + row_w - 48.0, ry + 12.0, 36.0, 20.0), clip_rect = list_clip,
+        fill_color = pal.well_sunken,
+        accent_color = pal.accent,
+        params = v4(10.0, 0.0, 0.0, 12.0),
+        extra = v4(UI3D_ZK_SWITCH, ifx pl.enabled != 0 then 1.0 else 0.0, 0.0, 0.0)
+      });
       hy0 := max_f32(ry, list_top);
-      hy1 := min_f32(ry + 42.0, list_bot);
+      hy1 := min_f32(ry + 44.0, list_bot);
       if hy1 - hy0 >= 6.0 {
         fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 16.0, hy0, row_w, hy1 - hy0), UI3D_HIT_APP_PLUGINS_TOGGLE, cast(s32)pi, cast(u64)(710 + pi), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Toggle plugin");
       }
@@ -3197,27 +3287,27 @@ fo_emit_minimal_chat :: (
       });
     }
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(mx + 16.0, my + mh - 34.0, 108.0, 24.0), clip_rect = full_clip,
+      rect = v4(mx + 16.0, my + mh - 38.0, 108.0, 26.0), clip_rect = full_clip,
       fill_color = pal.surface_base, accent_color = pal.border,
-      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+      params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
     });
-    fo_emit_str(cur, runs, utf8_buf, mx + 26.0, my + mh - 18.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Bare model");
-    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 16.0, my + mh - 34.0, 108.0, 24.0), UI3D_HIT_APP_PLUGINS_DISABLE_ALL, 0, 701, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Bare model");
+    fo_emit_str(cur, runs, utf8_buf, mx + 26.0, my + mh - 21.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Bare model");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 16.0, my + mh - 38.0, 108.0, 26.0), UI3D_HIT_APP_PLUGINS_DISABLE_ALL, 0, 701, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Bare model");
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(mx + 132.0, my + mh - 34.0, 96.0, 24.0), clip_rect = full_clip,
+      rect = v4(mx + 132.0, my + mh - 38.0, 96.0, 26.0), clip_rect = full_clip,
       fill_color = pal.surface_base, accent_color = pal.border,
-      params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
+      params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
     });
-    fo_emit_str(cur, runs, utf8_buf, mx + 144.0, my + mh - 18.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Defaults");
-    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 132.0, my + mh - 34.0, 96.0, 24.0), UI3D_HIT_APP_PLUGINS_RESET, 0, 702, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Reset defaults");
+    fo_emit_str(cur, runs, utf8_buf, mx + 146.0, my + mh - 21.0, full_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Defaults");
+    fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + 132.0, my + mh - 38.0, 96.0, 26.0), UI3D_HIT_APP_PLUGINS_RESET, 0, 702, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Reset defaults");
     if (st[0].plugins_mask & UI3D_PLUG_DAYTODAY_SUITE) != UI3D_PLUG_DAYTODAY_SUITE {
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-        rect = v4(mx + mw - 148.0, my + mh - 34.0, 132.0, 24.0), clip_rect = full_clip,
-        fill_color = pal.accent_wash, accent_color = pal.accent_bright,
-        params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.85, 0.0)
+        rect = v4(mx + mw - 148.0, my + mh - 38.0, 132.0, 26.0), clip_rect = full_clip,
+        fill_color = pal.primary_bg, accent_color = pal.primary_hover,
+        params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.45, 0.0)
       });
-      fo_emit_str(cur, runs, utf8_buf, mx + mw - 138.0, my + mh - 18.0, full_clip, pal.accent_bright, UI3D_STYLE_SANS_SMALL, "Enable suite (4)");
-      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + mw - 148.0, my + mh - 34.0, 132.0, 24.0), UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE, 0, 703, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Enable suite (4)");
+      fo_emit_str(cur, runs, utf8_buf, mx + mw - 136.0, my + mh - 21.0, full_clip, pal.primary_ink, UI3D_STYLE_SANS_SMALL, "Enable suite (4)");
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(mx + mw - 148.0, my + mh - 38.0, 132.0, 26.0), UI3D_HIT_APP_DAYTODAY_ENABLE_SUITE, 0, 703, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Enable suite (4)");
     }
     fo_tag_overlay_range(slabs, runs, pl_s0, cur[0].slab_count, pl_r0, cur[0].text_run_count, 1);
   } else if st[0].active_modal == UI3D_MODAL_CMD_PALETTE {
@@ -3282,24 +3372,38 @@ fo_emit_minimal_chat :: (
       }
     }
 
-    // Scope filter pills (All | Actions | Themes | Sessions)
+    // Zeron Segmented Scope Filter Bar (All | Actions | Themes | Sessions)
     scopes := [4]string.["All", "Actions", "Themes", "Sessions"];
-    sx := mx + 14.0;
-    sy := my + 56.0;
+    sy := my + 55.0;
+    tot_sw: f32 = 4.0;
+    s_ws: [4]f32;
+    for sc_i: 0..<4 {
+      s_ws[sc_i] = fo_measure_str(st, UI3D_STYLE_SANS_SMALL, scopes[sc_i]) + 18.0;
+      tot_sw = tot_sw + s_ws[sc_i] + 2.0;
+    }
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(mx + 14.0, sy, tot_sw, 26.0), clip_rect = full_clip,
+      fill_color = pal.well_sunken, accent_color = pal.border_subtle,
+      params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.82, 0.0)
+    });
+    sx := mx + 16.0;
+    seg_r := control_nest(7.0, 2.0, 0.0);
     for sc_i: 0..<4 {
       slbl := scopes[sc_i];
-      sw := fo_measure_str(st, UI3D_STYLE_SANS_SMALL, slbl) + 16.0;
+      sw := s_ws[sc_i];
       sc_sel := st[0].cmd_palette_scope == cast(u32)sc_i;
       sc_hov := st[0].hovered_kind == UI3D_HIT_APP_CMD_SCOPE && st[0].hovered_index == cast(s32)sc_i;
-      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-        rect = v4(sx, sy, sw, 22.0), clip_rect = full_clip,
-        fill_color = ifx sc_sel then pal.selected_wash else (ifx sc_hov then pal.hover_wash else pal.surface_base),
-        accent_color = ifx sc_sel then pal.accent else pal.border_subtle,
-        params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
-      });
-      fo_emit_str(cur, runs, utf8_buf, sx + 8.0, sy + 14.5, full_clip, ifx sc_sel then pal.text_primary else pal.text_secondary, UI3D_STYLE_SANS_SMALL, slbl);
-      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(sx, sy, sw, 22.0), UI3D_HIT_APP_CMD_SCOPE, cast(s32)sc_i, cast(u64)(890 + sc_i), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, slbl);
-      sx = sx + sw + 6.0;
+      if sc_sel || sc_hov {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(sx, sy + 2.0, sw, 22.0), clip_rect = full_clip,
+          fill_color = ifx sc_sel then pal.selected_wash else pal.hover_wash,
+          accent_color = ifx sc_sel then pal.border_strong else pal.border_subtle,
+          params = v4(seg_r, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
+        });
+      }
+      fo_emit_str(cur, runs, utf8_buf, sx + 9.0, sy + 16.5, full_clip, ifx sc_sel then pal.text_primary else pal.text_secondary, UI3D_STYLE_SANS_SMALL, slbl);
+      fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(sx, sy + 2.0, sw, 22.0), UI3D_HIT_APP_CMD_SCOPE, cast(s32)sc_i, cast(u64)(890 + sc_i), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, slbl);
+      sx = sx + sw + 2.0;
     }
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
       rect = v4(mx + 14.0, my + 86.0, mw - 28.0, 1.0), clip_rect = full_clip,
@@ -3330,11 +3434,11 @@ fo_emit_minimal_chat :: (
         r_hk := "";
         is_linux := st[0].platform_os != 0;
         if aid == 0 { r_icon = UI3D_ICON_SPARKLE; r_lbl = "Model setup"; }
-        else if aid == 1 { r_icon = UI3D_ICON_TERMINAL; r_lbl = "Plugins Control Center"; r_hk = ifx is_linux then "Ctrl+Shift+P" else "⇧⌘P"; }
+        else if aid == 1 { r_icon = UI3D_ICON_PLUGINS; r_lbl = "Plugins"; r_hk = ifx is_linux then "Ctrl+Shift+P" else "⇧⌘P"; }
         else if aid == 2 { r_icon = UI3D_ICON_PLUS; r_lbl = "New Session"; r_hk = ifx is_linux then "Ctrl+N" else "⌘N"; }
         else if aid == 3 { r_icon = UI3D_ICON_PANEL_LEFT; r_lbl = "Toggle Sidebar"; r_hk = ifx is_linux then "Ctrl+\\" else "⌘\\"; }
         else if aid == 4 { r_icon = UI3D_ICON_SEARCH; r_lbl = "Find in Transcript"; r_hk = ifx is_linux then "Ctrl+F" else "⌘F"; }
-        else if aid == 5 { r_icon = UI3D_ICON_INFO_CIRCLE; r_lbl = "Settings"; }
+        else if aid == 5 { r_icon = UI3D_ICON_GEAR; r_lbl = "Settings"; }
         else if aid == 6 { r_icon = UI3D_ICON_WRAP_TEXT; r_lbl = "Toggle Code Line Wrap"; r_hk = ifx st[0].code_wrap_enabled != 0 then "On" else "Off"; }
         else if aid == 7 { r_icon = UI3D_ICON_GIT_BRANCH; r_lbl = "Toggle Workspace Diff"; }
         else if aid == 8 { r_icon = UI3D_ICON_PANEL_LEFT; r_lbl = "Toggle Split Panes"; r_hk = ifx is_linux then "Ctrl+D" else "⌘D"; }
@@ -3369,8 +3473,8 @@ fo_emit_minimal_chat :: (
           hkx := mx + mw - 22.0 - hkw;
           _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
             rect = v4(hkx, ry + 6.5, hkw, 19.0), clip_rect = full_clip,
-            fill_color = pal.surface_base, accent_color = pal.border_subtle,
-            params = v4(4.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.65, 0.0)
+            fill_color = pal.surface_base, accent_color = pal.border,
+            params = v4(4.0, 0.0, 0.0, 12.0), extra = v4(UI3D_ZK_KBD, 0.0, 0.80, 0.0)
           });
           fo_emit_str(cur, runs, utf8_buf, hkx + 6.0, ry + 19.5, full_clip, pal.text_tertiary, UI3D_STYLE_MONO_STAT, r_hk);
         }
@@ -3382,6 +3486,13 @@ fo_emit_minimal_chat :: (
   } else if st[0].active_modal == UI3D_MODAL_SETTINGS {
     st_s0 := cur[0].slab_count;
     st_r0 := cur[0].text_run_count;
+    // Clean opaque canvas backdrop behind Settings so background chat text never bleeds through
+    fo_occlude_bg_text_runs(st, cur, runs, utf8_buf, v4(col.canvas_left, drag_h, vw - col.canvas_left, vh - drag_h));
+    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+      rect = v4(col.canvas_left, drag_h, vw - col.canvas_left, vh - drag_h), clip_rect = full_clip,
+      fill_color = ui3d_with_alpha(pal.window, 0.96), accent_color = v4(0.0, 0.0, 0.0, 0.0),
+      params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+    });
     empty_q: [1]u8;
     hov_sec: s32 = ifx st[0].hovered_kind == UI3D_HIT_ERGO_SETTINGS_ITEM then st[0].hovered_index else -1;
     nav := cui3d_ergo_emit_settings_subnav(cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, col.canvas_left, drag_h, vw, vh, 1.0, st[0].settings_section, hov_sec, empty_q[0..<0], st[0].window_active);
@@ -3409,8 +3520,25 @@ fo_emit_minimal_chat :: (
           params = v4(7.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.70, 0.0)
         });
         fo_emit_str(cur, runs, utf8_buf, srx + 30.0, sry + 22.0, rclip, pal.text_primary, UI3D_STYLE_SANS_BODY, set_keys[si]);
-        vw_val := fo_measure_str(st, UI3D_STYLE_MONO_STAT, set_vals[si]);
-        fo_emit_str(cur, runs, utf8_buf, srx + srw - 32.0 - vw_val, sry + 22.0, rclip, ifx (si == 0 || si == 5) then pal.accent_bright else pal.text_secondary, UI3D_STYLE_MONO_STAT, set_vals[si]);
+        if si == 1 || si == 2 {
+          sw_on: f32 = ifx (si == 1 && st[0].code_wrap_enabled != 0) || (si == 2 && st[0].reduced_motion != 0) then 1.0 else 0.0;
+          _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+            rect = v4(srx + srw - 66.0, sry + 8.0, 36.0, 20.0), clip_rect = rclip,
+            fill_color = pal.well_sunken, accent_color = pal.accent,
+            params = v4(10.0, 0.0, 0.0, 12.0), extra = v4(UI3D_ZK_SWITCH, sw_on, 0.0, 0.0)
+          });
+        } else {
+          vw_val := fo_measure_str(st, UI3D_STYLE_MONO_STAT, set_vals[si]);
+          bw_val := vw_val + 14.0;
+          bx_val := srx + srw - 30.0 - bw_val;
+          _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+            rect = v4(bx_val, sry + 7.5, bw_val, 21.0), clip_rect = rclip,
+            fill_color = ifx (si == 0 || si == 5) then pal.selected_wash else pal.well_sunken,
+            accent_color = ifx (si == 0 || si == 5) then pal.border_strong else pal.border_subtle,
+            params = v4(10.5, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.78, 0.0)
+          });
+          fo_emit_str(cur, runs, utf8_buf, bx_val + 7.0, sry + 21.5, rclip, ifx (si == 0 || si == 5) then pal.accent_bright else pal.text_secondary, UI3D_STYLE_MONO_STAT, set_vals[si]);
+        }
         fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(srx + 18.0, sry, srw - 36.0, 36.0), UI3D_HIT_APP_SETTINGS_TOGGLE, cast(s32)si, cast(u64)(970 + si), UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, set_keys[si]);
       }
     }
@@ -3435,9 +3563,10 @@ fo_emit_minimal_chat :: (
       params = v4(13.0, 16.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.88 * t_alpha, 0.0)
     });
     _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(t_x + 11.0, t_y + 9.0, 8.0, 8.0), clip_rect = full_clip,
-      fill_color = ui3d_with_alpha(t_col, t_alpha), accent_color = ui3d_with_alpha(t_col, t_alpha),
-      params = v4(4.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+      rect = v4(t_x + 9.0, t_y + 7.0, 12.0, 12.0), clip_rect = full_clip,
+      fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = ui3d_with_alpha(t_col, t_alpha),
+      params = v4(0.0, 0.0, 0.0, 15.0),
+      extra = v4(ifx st[0].toast_kind == 1 then UI3D_ICON_CHECK else UI3D_ICON_INFO_CIRCLE, 0.0, 0.0, 0.0)
     });
     _ := cui3d_emit_text_run(cur, runs, utf8_buf, t_x + 25.0, t_y + 17.0, full_clip, ui3d_with_alpha(pal.text_primary, t_alpha), UI3D_STYLE_SANS_SMALL, 0, st[0].toast_text[0..<tn]);
     fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(t_x, t_y, t_w, t_h), UI3D_HIT_APP_TOAST_DISMISS, 0, 995, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Dismiss notification");

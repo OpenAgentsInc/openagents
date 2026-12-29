@@ -268,8 +268,8 @@ cui3d_sidebar_emit_chrome :: (
     clip_rect = full_clip,
     fill_color = ui3d_with_alpha(pal.card_bg, 0.96 * m.vis_alpha),
     accent_color = ui3d_with_alpha(pal.border, m.vis_alpha),
-    params = v4(10.0, 18.0, 0.0, 12.0),
-    extra = v4(1.0, 0.0, 0.88, 0.0)
+    params = v4(12.0, 14.0, 0.0, 12.0),
+    extra = v4(1.0, 0.0, 0.90, 0.0)
   });
   return m.panel_y + 10.0;
 }
@@ -349,7 +349,7 @@ cui3d_sidebar_emit_nav_row :: (
       fill_color = ui3d_with_alpha(b_fill, m.vis_alpha),
       accent_color = ui3d_with_alpha(b_edge, m.vis_alpha),
       params = v4(4.0, 0.0, 0.0, 12.0),
-      extra = v4(0.0, 0.0, 0.70, 0.0)
+      extra = v4(ifx is_dirty_badge != 0 then 0.0 else 7.0, 0.0, 0.78, 0.0)
     });
     _ := cui3d_emit_text_run(
       cur, runs, utf8_buf,
@@ -592,7 +592,7 @@ cui3d_sidebar_emit_session_row :: (
         clip_rect = group_clip,
         fill_color = ui3d_with_alpha(fill, m.vis_alpha),
         accent_color = ui3d_with_alpha(edge, m.vis_alpha),
-        params = v4(6.0, 0.0, press, 12.0),
+        params = v4(7.0, 0.0, press, 12.0),
         extra = v4(mode, edge_bar, b_str, 0.0)
       });
     }
@@ -743,13 +743,14 @@ cui3d_sidebar_emit_footer_and_sash :: (
   single_line_ft := perm_sub.count == 0;
   dot_y := ifx single_line_ft then (m.footer_y + (m.footer_h - 10.0) * 0.5) else (m.footer_y + 11.0);
   title_fy := ifx single_line_ft then (m.footer_y + m.footer_h * 0.5 + 4.0) else (m.footer_y + 19.5);
+  // Clean Zeron StatusDot (filled pill dot)
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-    rect = v4(m.inner_x + 10.0, dot_y, 10.0, 10.0),
+    rect = v4(m.inner_x + 10.0, dot_y, 8.0, 8.0),
     clip_rect = pclip,
-    fill_color = pal.well_sunken,
+    fill_color = ui3d_with_alpha(stack_col, m.vis_alpha),
     accent_color = ui3d_with_alpha(stack_col, m.vis_alpha),
-    params = v4(0.0, 0.0, 0.0, 3.0),
-    extra = v4(0.0, 0.0, 0.0, 1.0)
+    params = v4(4.0, 0.0, 0.0, 6.0),
+    extra = v4(0.0, 0.0, 0.0, 0.0)
   });
 
   _ := cui3d_emit_text_run(
@@ -780,7 +781,7 @@ cui3d_sidebar_emit_footer_and_sash :: (
     clip_rect = pclip,
     fill_color = ui3d_with_alpha(t_fill, m.vis_alpha),
     accent_color = ui3d_with_alpha(t_edge, m.vis_alpha),
-    params = v4(5.0, 0.0, thov, 12.0),
+    params = v4(11.0, 0.0, thov, 12.0),
     extra = v4(0.0, 0.0, 0.80, 0.0)
   });
   _ := cui3d_emit_text_run(
@@ -931,7 +932,7 @@ cui3d_sidebar_emit_footer_and_sash :: (
   #assert slabs[2].rect.x == 26.0 && slabs[2].rect.y == 63.0 && slabs[2].accent_color.x == pal.text_primary.x;
   #assert runs[0].x_pt == 47.0 && runs[0].baseline_y_pt == 74.0 && runs[0].style_id == UI3D_STYLE_SANS_SMALL && runs[0].flags == 0 && runs[0].color.x == pal.text_primary.x;
   // Badge: bw = 46, bx = 18 + 236 - 6 - 46 = 202
-  #assert slabs[3].rect.x == 202.0 && slabs[3].rect.y == 61.5 && slabs[3].rect.z == 46.0 && slabs[3].fill_color.x == pal.surface_base.x && slabs[3].accent_color.x == pal.border_subtle.x;
+  #assert slabs[3].rect.x == 202.0 && slabs[3].rect.y == 61.5 && slabs[3].rect.z == 46.0 && slabs[3].fill_color.x == pal.surface_base.x && slabs[3].accent_color.x == pal.border_subtle.x && slabs[3].extra.x == 7.0;
   #assert runs[1].x_pt == 207.0 && runs[1].baseline_y_pt == 73.0 && runs[1].style_id == UI3D_STYLE_MONO_STAT && runs[1].flags == 0 && runs[1].color.x == pal.text_tertiary.x;
   #assert hits[0].target_kind == UI3D_HIT_SIDEBAR_NAV && hits[0].cursor_kind == UI3D_CURSOR_POINTER && hits[0].a11y_role == GPU_A11Y_ROLE_BUTTON;
 
@@ -941,7 +942,7 @@ cui3d_sidebar_emit_footer_and_sash :: (
   #assert y == 116.0 && cur[0].slab_count == 7 && cur[0].hit_count == 2;
   #assert slabs[4].fill_color.x == pal.selected_wash.x && slabs[4].accent_color.x == pal.border_strong.x && slabs[4].params.z == 0.0 && slabs[4].extra.y == 1.0 && slabs[4].extra.z == 0.85;
   #assert slabs[5].accent_color.x == pal.accent_bright.x && runs[2].color.x == pal.text_primary.x;
-  #assert slabs[6].fill_color.x == pal.warning_wash.x && slabs[6].accent_color.x == pal.warning.x && runs[3].color.x == pal.warning.x;
+  #assert slabs[6].fill_color.x == pal.warning_wash.x && slabs[6].accent_color.x == pal.warning.x && slabs[6].extra.x == 0.0 && runs[3].color.x == pal.warning.x;
 
   // Nav row 2: active=0, hovered=0, badge non-empty with badge_w_pt=0.0 AND empty badge with badge_w_pt>0
   y = cui3d_sidebar_emit_nav_row(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, y, 2, UI3D_ICON_GIT_BRANCH, 0, 0, 0, 0.0, lbl_wb[..], bdg_dir[..]);
@@ -1132,6 +1133,16 @@ cui3d_sidebar_emit_footer_and_sash :: (
   cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, full_clip, 2.0, 4.0, 200.0, 2, 0, 0, 44.0, st_t[..], pm_s[..], th_l[..]);
   #assert cur[0].slab_count == s_ft2 + 4 && slabs[s_ft2 + 2].accent_color.x == pal.accent_bright.x;
   #assert slabs[s_ft2 + 3].params.z == 0.0 && abs(slabs[s_ft2 + 3].fill_color.w - pal.surface_base.w * 0.5) < 0.002 && slabs[s_ft2 + 3].accent_color.x == pal.border.x && runs[r_ft2 + 2].color.x == pal.accent.x;
+  // Also verify single-line footer (`perm_sub.count == 0`) and 1-byte `perm_sub` (`count == 1`) exact dot/title alignment
+  s_ft_0 := cur[0].slab_count;
+  r_ft_0 := cur[0].text_run_count;
+  cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, full_clip, 0.0, 0.0, 100.0, 1, 0, 0, 44.0, st_t[..], pm_s[0..<0], th_l[..]);
+  #assert cur[0].text_run_count == r_ft_0 + 2 && abs(slabs[s_ft_0 + 2].rect.y - (m.footer_y + (m.footer_h - 10.0) * 0.5)) < 0.01;
+  #assert abs(runs[r_ft_0].baseline_y_pt - (m.footer_y + m.footer_h * 0.5 + 4.0)) < 0.01;
+  r_ft_1 := cur[0].text_run_count;
+  cui3d_sidebar_emit_footer_and_sash(cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], m, pal, 1280.0, full_clip, 0.0, 0.0, 100.0, 1, 0, 0, 44.0, st_t[..], pm_s[0..<1], th_l[..]);
+  #assert cur[0].text_run_count == r_ft_1 + 3 && abs(runs[r_ft_1].baseline_y_pt - (m.footer_y + 19.5)) < 0.01;
+
   // Also test list_h == 32.0 boundary does NOT draw scrollbar thumb
   m_tiny_list := Ui3dSidebarMetrics.{ panel_x = 8.0, panel_y = 46.0, panel_w = 256.0, panel_h = 300.0, inner_x = 18.0, inner_w = 236.0, vis_alpha = 1.0, outer_reserved_w = 264.0, list_top = 100.0, list_bottom = 132.0, footer_y = 200.0, footer_h = 54.0 };
   s_ft_tl := cur[0].slab_count;
