@@ -12,9 +12,12 @@
  *   - Graceful fallback: when `oa.zealot.action.v1` is not mounted or offline, delegates
  *     cleanly to `selectToolsForZeratulPhase` with `toolChoice = "auto"`.
  */
+import fs from "node:fs"
+import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { DecisionSettingsArtifactV1 } from "@openagentsinc/shared/reanchor.ts"
 import { isStrictLoopbackUrl } from "../../protocol/loopback.ts"
 import type { DecisionEndpoint } from "../../providers/systemOneDecision.ts"
 import type { ToolWireDefinition as WireToolDefinition } from "../../tools/workspaceTools.ts"
@@ -62,10 +65,90 @@ export interface ZeratulActionCandidateScore {
 }
 
 export interface ConformalActionGateThresholds {
+  readonly tauAnswer?: number | undefined
   readonly tauHigh?: number | undefined
   readonly marginDelta?: number | undefined
+  readonly qAlpha?: number | undefined
   readonly zone3MinTools?: number | undefined
   readonly zone3MaxTools?: number | undefined
+  readonly artifactDigest?: string | undefined
+  readonly source?: "artifact" | "builtin" | undefined
+}
+
+/**
+ * `$0` `ReAnchor` 5-fold group-CV conformal thresholds calibrated on Ironwood Chip #1 Wave 97
+ * (`oa.zealot.action.v1`, SHA-256 `f7dda6d6d58ccb53...`, `evals/zealot-gate/receipts/action-v1-reanchor-settings.json`).
+ * Held-out test (`n = 1,174` / `134` unseen tasks): Zone-1 false-ANSWER `0.00%` (`0/382`),
+ * Zone-2 wrong-tool lock `0.43%` overall / `1.50%` conditional (`5/333`), combined auto-coverage `60.9%`.
+ */
+export const ZEALOT_ACTION_V1_REANCHOR_THRESHOLDS = {
+  tauAnswer: 0.748888,
+  tauHigh: 0.5,
+  marginDelta: 0.5,
+  qAlpha: 0.869897,
+  zone3MinTools: DEFAULT_ACTION_GATE_ZONE3_MIN_TOOLS,
+  zone3MaxTools: DEFAULT_ACTION_GATE_ZONE3_MAX_TOOLS,
+  artifactDigest: "222a8e8a813e2d181c663e03045f1ddc1bc80dfb49e6f953fd3cb3ea60e3981c",
+  source: "builtin" as const
+} as const satisfies ConformalActionGateThresholds
+
+export function extractActionThresholdsFromArtifact(
+  artifact: DecisionSettingsArtifactV1
+): ConformalActionGateThresholds {
+  const readUnit = (value: number | undefined, fallback: number): number =>
+    value !== undefined && Number.isFinite(value) && value >= 0 && value <= 1 ? value : fallback
+  return {
+    tauAnswer: readUnit(
+      artifact.settings["action.zone1_answer"]?.threshold,
+      ZEALOT_ACTION_V1_REANCHOR_THRESHOLDS.tauAnswer
+    ),
+    tauHigh: readUnit(
+      artifact.settings["action.zone2_tool"]?.threshold,
+      ZEALOT_ACTION_V1_REANCHOR_THRESHOLDS.tauHigh
+    ),
+    marginDelta: readUnit(
+      artifact.settings["action.zone2_margin"]?.threshold,
+      ZEALOT_ACTION_V1_REANCHOR_THRESHOLDS.marginDelta
+    ),
+    qAlpha: readUnit(
+      artifact.settings["action.conformal_q_alpha"]?.threshold,
+      ZEALOT_ACTION_V1_REANCHOR_THRESHOLDS.qAlpha
+    ),
+    zone3MinTools: DEFAULT_ACTION_GATE_ZONE3_MIN_TOOLS,
+    zone3MaxTools: DEFAULT_ACTION_GATE_ZONE3_MAX_TOOLS,
+    artifactDigest: artifact.artifactDigest,
+    source: "artifact"
+  }
+}
+
+export function loadZealotActionThresholds(
+  opts: { readonly artifactPath?: string | undefined } = {}
+): ConformalActionGateThresholds {
+  const candidates = [
+    ...(opts.artifactPath ? [opts.artifactPath] : []),
+    path.resolve(process.cwd(), "evals/zealot-gate/receipts/action-v1-reanchor-settings.json"),
+    ...(typeof import.meta.dirname === "string"
+      ? [
+          path.resolve(
+            import.meta.dirname,
+            "../../../../../evals/zealot-gate/receipts/action-v1-reanchor-settings.json"
+          )
+        ]
+      : [])
+  ]
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate)) continue
+      const parsed: unknown = JSON.parse(fs.readFileSync(candidate, "utf8"))
+      const decoded = Schema.decodeUnknownOption(DecisionSettingsArtifactV1)(parsed)
+      if (Option.isSome(decoded)) {
+        return extractActionThresholdsFromArtifact(decoded.value)
+      }
+    } catch {
+      // fall through to builtin calibrated thresholds
+    }
+  }
+  return ZEALOT_ACTION_V1_REANCHOR_THRESHOLDS
 }
 
 export interface ConformalActionGateDecision {
@@ -465,7 +548,11 @@ export function evaluateConformalActionGate(
   const decisionSource = input.source ?? "cartridge"
 
   // Zone 1: high-confidence direct grounded synthesis (0 tool schema token tax)
-  if (input.allowZone1Answer !== false && pAnswer >= tauHigh) {
+  const effectiveTauAnswer =
+    input.thresholds?.tauAnswer !== undefined
+      ? clamp01(input.thresholds.tauAnswer)
+      : tauHigh
+  if (input.allowZone1Answer !== false && pAnswer >= effectiveTauAnswer) {
     return {
       zone: "zone1_answer",
       tools: [],

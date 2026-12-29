@@ -14,6 +14,7 @@ import {
   resolveZealotGateServeBinaryPath,
 } from "./binaryResolver.ts";
 import {
+  ZEALOT_ACTION_V1_CARTRIDGE_SPEC,
   ZEALOT_BPE_32K_COMPANION,
   ZEALOT_CARTRIDGES_V2_COMPANIONS,
   ZEALOT_GATE_96M_Q8_V1_VARIANT,
@@ -65,6 +66,7 @@ export interface ZeratulZealotDiskInspection {
   readonly trunkReady: boolean;
   readonly extendedZealotModels?: readonly string[] | undefined;
   readonly routeAgyCartridge?: VerifiedZealotCartridgeOnDisk | null | undefined;
+  readonly actionCartridge?: VerifiedZealotCartridgeOnDisk | null | undefined;
 }
 
 export interface ZeratulStackReadyResult {
@@ -262,6 +264,7 @@ export function resolveExistingZealotCartridgePath(
   const baseDir = path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME);
   const expectedSha = "sha256" in companion && companion.sha256 ? companion.sha256 : null;
   const candidates = [
+    path.join(baseDir, "cartridges-action", companion.fileName),
     path.join(baseDir, "cartridges-v3.8-active9", companion.fileName),
     path.join(baseDir, "cartridges-v3.8", companion.fileName),
     path.join(baseDir, "cartridges-daytoday", companion.fileName),
@@ -578,6 +581,25 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     }
   }
 
+  let actionCartridge: VerifiedZealotCartridgeOnDisk | null = null;
+  const actionFoundPath = resolveExistingZealotCartridgePath(
+    modelsRootDir,
+    ZEALOT_ACTION_V1_CARTRIDGE_SPEC,
+  );
+  if (actionFoundPath) {
+    const actionSha = computeSmallFileSha256Sync(actionFoundPath);
+    if (actionSha === ZEALOT_ACTION_V1_CARTRIDGE_SPEC.sha256) {
+      actionCartridge = {
+        id: ZEALOT_ACTION_V1_CARTRIDGE_SPEC.id,
+        fileName: ZEALOT_ACTION_V1_CARTRIDGE_SPEC.fileName,
+        path: actionFoundPath,
+        bytes: ZEALOT_ACTION_V1_CARTRIDGE_SPEC.expectedBytes,
+        sha256: actionSha,
+        verified: true,
+      };
+    }
+  }
+
   return {
     modelsRootDir,
     modelDir,
@@ -594,6 +616,7 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     trunkReady,
     ...(extendedZealotModels.length > 0 ? { extendedZealotModels } : {}),
     ...(routeAgyCartridge ? { routeAgyCartridge } : {}),
+    ...(actionCartridge ? { actionCartridge } : {}),
   };
 }
 

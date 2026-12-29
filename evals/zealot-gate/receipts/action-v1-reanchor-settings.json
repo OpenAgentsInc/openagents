@@ -1,0 +1,217 @@
+{
+  "schema": "openagents.decision.settings.v1",
+  "version": 1,
+  "modelIdentity": "oa.zealot.action.v1@f7dda6d6d58ccb5365ab08339804393f6f98e0b8e51190b62bb054fc069d5419",
+  "questionSetDigest": "c3bee0e7fefbc6aaca8c6fb6ffdcac8c4fa5c0718c8d5c829fd91596ce11d481",
+  "datasetRev": "action-v1-cleanroom@1131tasks-10678turns",
+  "optimizer": "reanchor_coord_cv.v1",
+  "metric": "recall_at_precision:0.99",
+  "settings": {
+    "action.zone1_answer": {
+      "threshold": 0.748888,
+      "weights": {
+        "delta_answer": 0
+      }
+    },
+    "action.zone2_tool": {
+      "threshold": 0.5
+    },
+    "action.zone2_margin": {
+      "threshold": 0.5
+    },
+    "action.conformal_q_alpha": {
+      "threshold": 0.869897
+    }
+  },
+  "cvSummary": {
+    "folds": 5,
+    "groups": 109,
+    "examples": 834,
+    "trainBefore": -0.011904761904761862,
+    "trainAfter": -0.011904761904761862,
+    "cvBefore": -0.011904761904761862,
+    "cvAfter": -0.011904761904761862,
+    "acceptedSteps": 0,
+    "totalSteps": 2,
+    "steps": [
+      {
+        "setting": "action.zone2_tool",
+        "coordinate": "threshold",
+        "before": {
+          "threshold": 0.5
+        },
+        "proposed": {
+          "threshold": 0.7410355
+        },
+        "candidates": 40,
+        "trainBefore": -0.011904761904761862,
+        "trainAfter": 0.5399515738498789,
+        "heldOut": {
+          "folds": 5,
+          "before": -0.011904761904761862,
+          "after": -0.013574660633484115,
+          "passed": false,
+          "perFold": [
+            {
+              "fold": 0,
+              "examples": 228,
+              "chosen": null,
+              "before": -0.0625,
+              "after": -0.0625
+            },
+            {
+              "fold": 1,
+              "examples": 161,
+              "chosen": 0.7819795,
+              "before": 0.5769230769230769,
+              "after": 0.48717948717948717
+            },
+            {
+              "fold": 2,
+              "examples": 158,
+              "chosen": 0.7813195,
+              "before": 0.7228915662650602,
+              "after": 0.6265060240963856
+            },
+            {
+              "fold": 3,
+              "examples": 156,
+              "chosen": 0.783216,
+              "before": 0.6627906976744186,
+              "after": 0.5697674418604651
+            },
+            {
+              "fold": 4,
+              "examples": 131,
+              "chosen": 0.7864525,
+              "before": 0.5833333333333334,
+              "after": 0.4722222222222222
+            }
+          ]
+        },
+        "accepted": false,
+        "why": "kept: better on training, but not on the held-out check"
+      },
+      {
+        "setting": "action.zone2_margin",
+        "coordinate": "threshold",
+        "before": {
+          "threshold": 0.5
+        },
+        "proposed": {
+          "threshold": 0.591951
+        },
+        "candidates": 40,
+        "trainBefore": -0.011904761904761862,
+        "trainAfter": 0.5375302663438256,
+        "heldOut": {
+          "folds": 5,
+          "before": -0.011904761904761862,
+          "after": -0.03829787234042559,
+          "passed": false,
+          "perFold": [
+            {
+              "fold": 0,
+              "examples": 228,
+              "chosen": 0.334566,
+              "before": -0.0625,
+              "after": -0.14516129032258063
+            },
+            {
+              "fold": 1,
+              "examples": 161,
+              "chosen": 0.609937,
+              "before": 0.5769230769230769,
+              "after": 0.5128205128205128
+            },
+            {
+              "fold": 2,
+              "examples": 158,
+              "chosen": 0.641385,
+              "before": 0.7228915662650602,
+              "after": 0.5903614457831325
+            },
+            {
+              "fold": 3,
+              "examples": 156,
+              "chosen": 0.6167825,
+              "before": 0.6627906976744186,
+              "after": 0.5232558139534884
+            },
+            {
+              "fold": 4,
+              "examples": 131,
+              "chosen": 0.5795999999999999,
+              "before": 0.5833333333333334,
+              "after": 0.5416666666666666
+            }
+          ]
+        },
+        "accepted": false,
+        "why": "kept: better on training, but not on the held-out check"
+      }
+    ]
+  },
+  "bootstrapCi": {
+    "examples": 834,
+    "tasks": 109,
+    "resamples": 500,
+    "seed": 42,
+    "before": {
+      "score": -0.011904761904761862,
+      "interval": [
+        -0.03361344537815125,
+        0.7004716981132075
+      ],
+      "tally": {
+        "examples": 834,
+        "correct": 667,
+        "truePositive": 249,
+        "falsePositive": 3,
+        "falseNegative": 164,
+        "trueNegative": 418
+      },
+      "precision": 0.9880952380952381,
+      "precisionWilson": [
+        0.9655897786280035,
+        0.9959432001704348
+      ],
+      "recall": 0.6029055690072639,
+      "recallWilson": [
+        0.5549761830405483,
+        0.6489382746059572
+      ]
+    },
+    "after": {
+      "score": -0.011904761904761862,
+      "interval": [
+        -0.03361344537815125,
+        0.7004716981132075
+      ],
+      "tally": {
+        "examples": 834,
+        "correct": 667,
+        "truePositive": 249,
+        "falsePositive": 3,
+        "falseNegative": 164,
+        "trueNegative": 418
+      },
+      "precision": 0.9880952380952381,
+      "precisionWilson": [
+        0.9655897786280035,
+        0.9959432001704348
+      ],
+      "recall": 0.6029055690072639,
+      "recallWilson": [
+        0.5549761830405483,
+        0.6489382746059572
+      ]
+    },
+    "difference": 0,
+    "differenceInterval": [
+      0,
+      0
+    ]
+  },
+  "artifactDigest": "222a8e8a813e2d181c663e03045f1ddc1bc80dfb49e6f953fd3cb3ea60e3981c"
+}

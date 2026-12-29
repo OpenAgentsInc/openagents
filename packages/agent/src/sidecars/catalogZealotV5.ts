@@ -330,3 +330,32 @@ export const ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC: ZealotPinnedCartridgeSpec = {
 export const ZEALOT_ROUTE_AGY_CARTRIDGE_CATALOG: readonly ZealotPinnedCartridgeSpec[] = [
   ZEALOT_ROUTE_AGY_V2_CARTRIDGE_SPEC,
 ];
+
+/**
+ * System One Conformal Action-Selection Cartridge (`oa.zealot.action.v1.zct1`, `cand_binary`, `#15166`).
+ * Trained on Ironwood Chip #1 Wave 97 over 10,678 clean-room task-disjoint decision points
+ * (`1,131` tasks, `0` task-ID overlap, `0` Ch. 247 confirm/vault leaks) covering Desktop + Mobile
+ * `OARP1` tool sets (`ANSWER` + active tools) with `L04..L14` Q/O LoRA (`r=16`, Q-row zeroed
+ * `768..1023` for Desktop/Mobile bit-parity) in `Null(U_benign U U_peers)` (`max|cos| = 0.001317 < 0.02`,
+ * `benignVResid = 3.00e-08`), plus `$0` `ReAnchor` 5-fold group-CV conformal thresholds.
+ */
+export const ZEALOT_ACTION_V1_GCS_URL =
+  "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-action-v1/oa.zealot.action.v1.zct1" as const;
+
+export const ZEALOT_ACTION_V1_CARTRIDGE_SPEC: ZealotPinnedCartridgeSpec = {
+  id: "oa.zealot.action.v1",
+  fileName: "oa.zealot.action.v1.zct1",
+  expectedBytes: 1_748_712,
+  sha256: "f7dda6d6d58ccb5365ab08339804393f6f98e0b8e51190b62bb054fc069d5419",
+};
+
+export const ZEALOT_ACTION_V1_CALIBRATION = {
+  tauAnswer: 0.748888,
+  deltaAnswer: 0.0,
+  tauHigh: 0.5,
+  delta: 0.5,
+  tCal: 1.5,
+  qAlpha: 0.869897,
+  maxPeerCos: 0.001317,
+  artifactDigest: "222a8e8a813e2d181c663e03045f1ddc1bc80dfb49e6f953fd3cb3ea60e3981c",
+} as const;
