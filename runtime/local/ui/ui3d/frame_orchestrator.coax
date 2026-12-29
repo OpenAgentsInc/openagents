@@ -1234,37 +1234,36 @@ fo_emit_sidebar :: (
   } else {
     // W6 (#15160): Live multi-session sidebar hydrated from `/api/sessions` (replaces single hardcoded row!)
     if st[0].session_count > 0 {
-      s_sub := [10]u8.['L','o','c','a','l',' ','P','Q','4','A'];
       s_bdg := [4]u8.['L','i','v','e'];
-      s_idle := [4]u8.['I','d','l','e'];
+      empty_u8 := [1]u8.[0];
       for si: 0..<cast(int)st[0].session_count {
-        if ry + 42.0 > m.list_bottom { break; }
+        if ry + 32.0 > m.list_bottom { break; }
         sess := st[0].sessions[si];
         is_sel: u32 = ifx cast(u32)si == st[0].active_session_idx then 1 else 0;
         is_hov: u32 = ifx st[0].hovered_kind == UI3D_HIT_SIDEBAR_SESSION_ROW && st[0].hovered_index == cast(s32)si then 1 else 0;
         if sess.title_len > 0 && cast(int)(sess.title_off + sess.title_len) <= UI3D_APP_ARENA_CAP {
-          sb_sl := ifx sess.urgency == UI3D_URGENCY_WORKING then s_bdg[..] else s_idle[..];
-          sb_w := cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, sb_sl);
+          is_wrk := sess.urgency == UI3D_URGENCY_WORKING;
+          sb_sl := ifx is_wrk then s_bdg[..] else empty_u8[0..<0];
+          sb_w: f32 = ifx is_wrk then cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, s_bdg[..]) else 0.0;
           ry = cui3d_sidebar_emit_session_row(
             cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom,
             ry, cast(s32)si, sess.id_hash, sess.urgency, is_sel, is_hov, 1.0, sb_w,
             st[0].arena[cast(int)sess.title_off..<cast(int)(sess.title_off + sess.title_len)],
-            s_sub[..], sb_sl
+            empty_u8[0..<0], sb_sl
           );
         }
       }
     } else {
       s_t := [12]u8.['P','s','i','o','n','i','c',' ','C','o','d','e'];
-      s_sub := [10]u8.['L','o','c','a','l',' ','P','Q','4','A'];
       s_live := [4]u8.['L','i','v','e'];
-      s_off := [7]u8.['O','f','f','l','i','n','e'];
+      empty_u8 := [1]u8.[0];
       is_on := st[0].daemon_connected != 0;
-      fb_sl := ifx is_on then s_live[..] else s_off[..];
-      fb_w := cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, fb_sl);
+      fb_sl := ifx is_on then s_live[..] else empty_u8[0..<0];
+      fb_w: f32 = ifx is_on then cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, s_live[..]) else 0.0;
       ry = cui3d_sidebar_emit_session_row(
         cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom, ry, 0, 1001,
         ifx is_on then UI3D_URGENCY_WORKING else UI3D_URGENCY_IDLE, 1, 0, 1.0, fb_w,
-        s_t[..], s_sub[..], fb_sl
+        s_t[..], empty_u8[0..<0], fb_sl
       );
     }
     if st[0].row_menu_open != 0 {
@@ -1275,11 +1274,10 @@ fo_emit_sidebar :: (
     }
   }
 
-  // Footer + theme switcher + resize sash
-  st_t := [11]u8.['L','o','c','a','l',' ','M','e','t','a','l'];
-  pm_l := fo_perm_label(st[0].permission_mode);
-  pm_b: [16]u8;
-  for i: 0..<pm_l.count { pm_b[i] = pm_l[i]; }
+  // Footer + theme switcher + resize sash (single concise connection state; no duplicate model/permission text)
+  st_on := [9]u8.['C','o','n','n','e','c','t','e','d'];
+  st_off := [7]u8.['O','f','f','l','i','n','e'];
+  empty_pm := [1]u8.[0];
   th_l := fo_theme_label(st[0].theme_code);
   th_b: [16]u8;
   for i: 0..<th_l.count { th_b[i] = th_l[i]; }
@@ -1288,7 +1286,9 @@ fo_emit_sidebar :: (
     cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, full_clip,
     st[0].sidebar_scroll_y, 0.0, 120.0, ifx st[0].daemon_connected != 0 then 1 else 0,
     ifx st[0].hovered_kind == UI3D_HIT_SIDEBAR_THEME_CYCLE then 1 else 0,
-    st[0].sidebar_dragging_sash, th_w, st_t[..], pm_b[0..<pm_l.count], th_b[0..<th_l.count]
+    st[0].sidebar_dragging_sash, th_w,
+    ifx st[0].daemon_connected != 0 then st_on[..] else st_off[..],
+    empty_pm[0..<0], th_b[0..<th_l.count]
   );
 }
 
@@ -1476,9 +1476,8 @@ fo_emit_minimal_chat :: (
     }
   } else if st[0].msg_count == 0 {
     // Calm empty-state greeting (0 loaders, Frame-1 ready!)
-    hero_y := stream_top + max_f32(48.0, (stream_bot - stream_top) * 0.34);
+    hero_y := stream_top + max_f32(48.0, (stream_bot - stream_top) * 0.38);
     fo_emit_str(cur, runs, utf8_buf, col.col_x + 12.0, hero_y, stream_clip, pal.text_primary, UI3D_STYLE_SANS_HERO, "Psionic Code");
-    fo_emit_str(cur, runs, utf8_buf, col.col_x + 12.0, hero_y + 26.0, stream_clip, pal.text_secondary, UI3D_STYLE_SANS_BODY, "Coalesce Tier-3 Pure-GPU · Single-Source Coax Kernel · Allow all");
     st[0].fenwick_total_h = 320.0;
     st[0].max_scroll_y = 0.0;
   } else {
@@ -3267,7 +3266,7 @@ cui3d_app_render_kernel :: (
   // Empty-state hero text sits at center (`y ~ 284`) directly behind the 540px modal -> occluded!
   st[0].active_modal = UI3D_MODAL_SETUP;
   cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
-  #assert st[0].setup_occluded_bg == 1 && st[0].setup_occluded_bg_runs >= 2;
+  #assert st[0].setup_occluded_bg == 1 && st[0].setup_occluded_bg_runs >= 1;
 
   // Multi-message transcript spanning behind the centered 540px modal across all 3 themes
   t_ast := [7]u8.['P','s','i','o','n','i','c'];
@@ -3281,7 +3280,7 @@ cui3d_app_render_kernel :: (
     st[0].setup_view = UI3D_SETUP_VIEW_CHOICE;
     st[0].setup_reusable_mib = 4096;
     cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
-    #assert st[0].setup_occluded_bg == 1 && st[0].setup_occluded_bg_runs >= 2;
+    #assert st[0].setup_occluded_bg == 1 && st[0].setup_occluded_bg_runs >= 1;
     // Composer airlock must be zeroed while Choice modal covers composer
     #assert cur[0].has_airlock == 0 && air[0].w_pt == 0.0 && air[0].flags == 0;
   }

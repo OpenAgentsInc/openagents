@@ -571,7 +571,8 @@ cui3d_sidebar_emit_session_row :: (
   subtitle: [] const u8,
   badge: [] const u8
 ) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
-  row_h: f32 = UI3D_SIDEBAR_SESS_ROW_H_PT;
+  compact := subtitle.count == 0;
+  row_h: f32 = ifx compact then 30.0 else UI3D_SIDEBAR_SESS_ROW_H_PT;
   if m.panel_w <= 0.0 || m.vis_alpha <= 0.0 {
     return ry;
   }
@@ -598,8 +599,9 @@ cui3d_sidebar_emit_session_row :: (
 
     // Status indicator: Kind 13 elastic spinner for working, Kind 3 RingGlyph otherwise
     if urgency == UI3D_URGENCY_WORKING {
+      sp_y := ifx compact then (ry + 8.5) else (ry + 12.0);
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-        rect = v4(rx + 8.0, ry + 12.0, 13.0, 13.0),
+        rect = v4(rx + 8.0, sp_y, 13.0, 13.0),
         clip_rect = group_clip,
         fill_color = v4(0.0, 0.0, 0.0, 0.0),
         accent_color = ui3d_with_alpha(pal.accent_bright, m.vis_alpha),
@@ -609,8 +611,9 @@ cui3d_sidebar_emit_session_row :: (
     } else {
       ring_col := ui3d_urgency_color(urgency, m.vis_alpha);
       ring_prog: f32 = ifx urgency == UI3D_URGENCY_IDLE then 0.75 else 1.0;
+      rg_y := ifx compact then (ry + 9.5) else (ry + 13.0);
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-        rect = v4(rx + 9.0, ry + 13.0, 11.0, 11.0),
+        rect = v4(rx + 9.0, rg_y, 11.0, 11.0),
         clip_rect = group_clip,
         fill_color = pal.well_sunken,
         accent_color = ring_col,
@@ -619,20 +622,23 @@ cui3d_sidebar_emit_session_row :: (
       });
     }
 
+    title_y := ifx compact then (ry + 19.5) else (ry + 16.5);
     title_col := ifx selected != 0 || hovered != 0 then pal.text_primary else pal.text_secondary;
     _ := cui3d_emit_text_run(
       cur, runs, utf8_buf,
-      rx + 27.0, ry + 16.5, group_clip,
+      rx + 27.0, title_y, group_clip,
       ui3d_with_alpha(title_col, m.vis_alpha),
       UI3D_STYLE_SANS_SMALL, 0, title
     );
 
-    _ := cui3d_emit_text_run(
-      cur, runs, utf8_buf,
-      rx + 27.0, ry + 31.0, group_clip,
-      ui3d_with_alpha(pal.text_tertiary, m.vis_alpha),
-      UI3D_STYLE_MONO_STAT, 0, subtitle
-    );
+    if subtitle.count > 0 {
+      _ := cui3d_emit_text_run(
+        cur, runs, utf8_buf,
+        rx + 27.0, ry + 31.0, group_clip,
+        ui3d_with_alpha(pal.text_tertiary, m.vis_alpha),
+        UI3D_STYLE_MONO_STAT, 0, subtitle
+      );
+    }
 
     if badge.count > 0 && badge_w_pt > 0.0 {
       bw := badge_w_pt + 8.0;
@@ -640,7 +646,7 @@ cui3d_sidebar_emit_session_row :: (
       b_col := ifx urgency == UI3D_URGENCY_IDLE then ui3d_with_alpha(pal.text_tertiary, 0.90 * m.vis_alpha) else ui3d_urgency_color(urgency, 0.90 * m.vis_alpha);
       _ := cui3d_emit_text_run(
         cur, runs, utf8_buf,
-        bx + 4.0, ry + 16.5, group_clip,
+        bx + 4.0, title_y, group_clip,
         b_col,
         UI3D_STYLE_MONO_STAT, 0, badge
       );
@@ -744,8 +750,11 @@ cui3d_sidebar_emit_footer_and_sash :: (
 
   // stack_state: 0 = default accent, 1 = local warm success, 2 = cloud accent_bright
   stack_col := ifx stack_state == 1 then pal.success else (ifx stack_state == 2 then pal.accent_bright else pal.accent);
+  single_line_ft := perm_sub.count == 0;
+  dot_y := ifx single_line_ft then (m.footer_y + (m.footer_h - 10.0) * 0.5) else (m.footer_y + 11.0);
+  title_fy := ifx single_line_ft then (m.footer_y + m.footer_h * 0.5 + 4.0) else (m.footer_y + 19.5);
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-    rect = v4(m.inner_x + 10.0, m.footer_y + 11.0, 10.0, 10.0),
+    rect = v4(m.inner_x + 10.0, dot_y, 10.0, 10.0),
     clip_rect = pclip,
     fill_color = pal.well_sunken,
     accent_color = ui3d_with_alpha(stack_col, m.vis_alpha),
@@ -755,16 +764,18 @@ cui3d_sidebar_emit_footer_and_sash :: (
 
   _ := cui3d_emit_text_run(
     cur, runs, utf8_buf,
-    m.inner_x + 26.0, m.footer_y + 19.5, pclip,
+    m.inner_x + 26.0, title_fy, pclip,
     ui3d_with_alpha(pal.text_primary, m.vis_alpha),
     UI3D_STYLE_SANS_SMALL, 0, stack_title
   );
-  _ := cui3d_emit_text_run(
-    cur, runs, utf8_buf,
-    m.inner_x + 26.0, m.footer_y + 37.5, pclip,
-    ui3d_with_alpha(pal.text_tertiary, m.vis_alpha),
-    UI3D_STYLE_MONO_STAT, 0, perm_sub
-  );
+  if perm_sub.count > 0 {
+    _ := cui3d_emit_text_run(
+      cur, runs, utf8_buf,
+      m.inner_x + 26.0, m.footer_y + 37.5, pclip,
+      ui3d_with_alpha(pal.text_tertiary, m.vis_alpha),
+      UI3D_STYLE_MONO_STAT, 0, perm_sub
+    );
+  }
 
   // 1-click theme cycle pill
   tw := max_f32(theme_w_pt, 24.0) + 14.0;
