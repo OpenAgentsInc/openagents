@@ -126,6 +126,7 @@ UI3D_HTTP_ANALYSIS_CONFIG    :: 37;
 UI3D_HTTP_ANALYSIS_RUN       :: 38;
 UI3D_HTTP_ANALYSIS_FIX       :: 39;
 UI3D_HTTP_ANALYSIS_ISSUE     :: 40;
+UI3D_HTTP_LOCAL_RESOLVE_CONTENTION :: 41;
 
 // ---- App Hit Target Kinds (above CUI3D_HIT_ERGO_SETTINGS_CLOSE = 24) ----
 UI3D_HIT_APP_PERM_CYCLE          :: 30;
@@ -188,6 +189,7 @@ UI3D_HIT_SETUP_INLINE_SUBMIT          :: 89;
 UI3D_HIT_SETUP_CONFIRM_HYBRID         :: 90;
 UI3D_HIT_SETUP_CONFIRM_CHAT           :: 91;
 UI3D_HIT_SETUP_BANNER_OPEN            :: 92;
+UI3D_HIT_SETUP_BANNER_DISMISS         :: 93;
 UI3D_HIT_APP_MSG_COPY                 :: 95;
 UI3D_HIT_APP_MSG_INFO                 :: 96;
 UI3D_HIT_APP_CODE_WRAP                :: 97;
@@ -1625,6 +1627,14 @@ app_handle_setup_hit :: (
   if h_kind == UI3D_HIT_SETUP_OPEN || h_kind == UI3D_HIT_SETUP_BANNER_OPEN {
     return app_open_setup_sheet(st, out_effects, ec);
   }
+  if h_kind == UI3D_HIT_SETUP_BANNER_DISMISS {
+    st[0].setup_has_diag_error = 0;
+    st[0].setup_diag_msg_len = 0;
+    st[0].setup_diag_detail_len = 0;
+    st[0].setup_rc_ok = 1;
+    st[0].setup_rc_code = UI3D_RC_OK;
+    return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
   if h_kind == UI3D_HIT_SETUP_BACKDROP || h_kind == UI3D_HIT_SETUP_CLOSE {
     return app_dismiss_setup_sheet(st, out_effects, ec);
   }
@@ -1702,7 +1712,11 @@ app_handle_setup_hit :: (
     return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
   }
   if h_kind == UI3D_HIT_SETUP_DIAG_RETRY {
-    c := app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SETUP_RUNTIME_CHK, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    c := ec;
+    if st[0].setup_rc_code == UI3D_RC_LOCAL_GPU_CONTESTED {
+      c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_LOCAL_RESOLVE_CONTENTION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SETUP_RUNTIME_CHK, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     return app_push_effect(out_effects, c, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
   }
   if h_kind == UI3D_HIT_SETUP_DIAG_DETAILS {

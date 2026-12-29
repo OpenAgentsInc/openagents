@@ -550,6 +550,10 @@ cui3d_desktop_app_resolve_http :: (
     meth = UI3D_HTTP_METHOD_POST; dkind = UI3D_DAEMON_KIND_SETUP_JSON;
     plen = capp_put_str(out_path, 0, "/api/local-models/quickstart");
     blen = capp_put_str(out_body, 0, ifx fx.arg1 == 0 then "{\"preferHighQuality\":true}" else "{}");
+  } else if code == UI3D_HTTP_LOCAL_RESOLVE_CONTENTION {
+    meth = UI3D_HTTP_METHOD_POST; dkind = UI3D_DAEMON_KIND_SETUP_JSON;
+    plen = capp_put_str(out_path, 0, "/api/local-models/server");
+    blen = capp_put_str(out_body, 0, "{\"action\":\"resolve-contention\"}");
   } else if code == UI3D_HTTP_LOCAL_JOB_PAUSE || code == UI3D_HTTP_LOCAL_JOB_RESUME || code == UI3D_HTTP_LOCAL_JOB_CANCEL {
     meth = UI3D_HTTP_METHOD_POST; dkind = UI3D_DAEMON_KIND_SETUP_JSON;
     jp := ifx code == UI3D_HTTP_LOCAL_JOB_PAUSE then "/api/local-models/download/pause"

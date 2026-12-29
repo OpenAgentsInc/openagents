@@ -213,15 +213,11 @@ export async function inspectLiveS2RuntimeOnLoopback(options?: {
             vramGiB = 19.8
           }
           const activeSlots = typeof body["active_slots"] === "number" ? body["active_slots"] : 0
-          const maxSlots = typeof body["max_slots"] === "number" ? Math.max(1, body["max_slots"]) : 1
-          const queued = typeof body["queued_requests"] === "number" ? body["queued_requests"] : 0
           kvSlotsBusy = activeSlots
-          httpContested =
-            body["draining"] === true ||
-            body["engine_busy"] === true ||
-            body["sv_mu_held"] === true ||
-            queued > 0 ||
-            activeSlots >= maxSlots
+          // A healthy, reachable `psionic-qwen4-serve` serving an active turn (`active_slots >= max_slots`
+          // or `engine_busy`) is merely busy, NOT "contested by another process". Only treat an explicit
+          // draining server or an external heavy-Metal lock holder blocking `:8093` as contested.
+          httpContested = body["draining"] === true
         }
       }
     } catch {

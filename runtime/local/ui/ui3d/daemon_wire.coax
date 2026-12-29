@@ -1476,6 +1476,25 @@ dw_reduce_setup_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads
   if dw_has_key(bytes, 0, n, "s2Loaded") {
     st[0].setup_local_ready = dw_find_json_bool(bytes, 0, n, "s2Loaded", st[0].setup_local_ready);
   }
+  // `POST /api/local-models/server {"action":"resolve-contention"}` returns `LocalModelsStatusResponse`
+  // with `"s2Server":{"contested":false,...}` — clear stale contention banner & modal immediately.
+  s2_pos := dw_find_key_val_start(bytes, 0, n, "s2Server");
+  if s2_pos >= 0 && s2_pos < n && bytes[s2_pos] == '{' {
+    s2_end := dw_find_obj_end(bytes, s2_pos, n);
+    if dw_has_key(bytes, s2_pos, s2_end, "contested") && dw_find_json_bool(bytes, s2_pos, s2_end, "contested", 1) == 0 {
+      st[0].setup_has_diag_error = 0;
+      st[0].setup_diag_msg_len = 0;
+      st[0].setup_diag_detail_len = 0;
+      st[0].setup_rc_ok = 1;
+      st[0].setup_rc_code = UI3D_RC_OK;
+      if st[0].setup_configured != 0 && st[0].active_modal == UI3D_MODAL_SETUP {
+        st[0].active_modal = UI3D_MODAL_NONE;
+        st[0].setup_explicit_open = 0;
+        st[0].composer_focused = 1;
+        st[0].setup_occluded_bg = 0;
+      }
+    }
+  }
   if st[0].setup_cloud_signed_in != 0 && st[0].setup_local_ready != 0 {
     st[0].setup_both_configured = 1;
   }
@@ -1539,10 +1558,19 @@ dw_reduce_setup_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads
       if det_sp.found != 0 {
         st[0].setup_diag_detail_len = dw_copy_span(bytes, det_sp, st[0].setup_diag_detail[..]);
       }
-    } else if rc_ok != 0 && rc_nested >= 0 {
-      st[0].setup_configured = 1;
-      st[0].setup_view = UI3D_SETUP_VIEW_CONFIRM;
-      st[0].setup_input_focused = 0;
+    } else if rc_ok != 0 {
+      st[0].setup_diag_msg_len = 0;
+      st[0].setup_diag_detail_len = 0;
+      if rc_nested >= 0 {
+        st[0].setup_configured = 1;
+        st[0].setup_view = UI3D_SETUP_VIEW_CONFIRM;
+        st[0].setup_input_focused = 0;
+      } else if st[0].setup_configured != 0 && st[0].active_modal == UI3D_MODAL_SETUP && st[0].setup_view == UI3D_SETUP_VIEW_CHOICE {
+        st[0].active_modal = UI3D_MODAL_NONE;
+        st[0].setup_explicit_open = 0;
+        st[0].composer_focused = 1;
+        st[0].setup_occluded_bg = 0;
+      }
     }
   }
 
