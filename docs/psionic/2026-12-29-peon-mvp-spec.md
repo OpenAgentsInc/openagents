@@ -1,0 +1,273 @@
+# Peon MVP Specification — The Tiny Coding Agent in the Browser (`https://peon.openagents.com`)
+
+- **Date:** `2026-12-29`
+- **Product & Domain:** **`Peon`** — standalone browser coding agent at **`https://peon.openagents.com`** (`apps/peon-site/` + `@openagentsinc/peon`)
+- **Status:** Definitive MVP v0.1 Architecture & Ship Specification (`Milestones M1–M4`)
+- **Baseline:** `OpenAgentsInc/openagents` `origin/main` (`73257bba60`), `OpenAgentsInc/coax` (`vendor/coax`), `OpenAgentsInc/psionic` (`vendor/psionic`)
+- **Direct Inputs & Audits:**
+  - [Peon — The Tiny Coding Agent in the Browser (Forensic Audit & Progressive WebGPU/WASM Blueprint)](./2026-12-29-peon-tiny-browser-coding-agent-audit.md)
+  - Conversation `cb806092-1de9-49b8-a3d4-0a64f3d04a15` (`apps/zeratul-site` + `@openagentsinc/coalesce-zeron-gpu`)
+  - Conversation `e3b96069-bfd1-4e9f-912f-3ceb5c476213` (5-subagent static reverse-engineering audit of `vercel-labs/fx` `v0.0.21` @ `7dbaf978a6`: `libfx`, `fx-core.wasm`, `fx-term.wasm`, `fx.sh/try`, pure-function kernel FSMs, durable JSONL journal, compaction, live steering, and CI ceilings)
+  - [Zeratul Constrained Tool Selection & Classifier-First Action Architecture Audit (`#15164`, `#15166`, `#15167`)](./2026-12-29-zeratul-constrained-tool-selection-audit.md)
+  - [Mobile Compressed Repo Pack (`OARP1`), CoW Workspace & 1-Request GitHub Sync Spec](../mobile/2026-12-26-mobile-compressed-repo-sandbox-spec.md)
+  - [Darklit v2 Design Bible](../design/DESIGN-BIBLE.md)
+
+---
+
+## 1. Product Thesis & First-3-Seconds Experience
+
+**Peon** is **the tiny coding agent in the browser** — a standalone, zero-install, zero-login-required web app at **`https://peon.openagents.com`** engineered from first principles as the browser-native sibling of **Zeratul**.
+
+Unlike cloud-only browser demos that wrap an opaque API key in a slow emulated terminal (`xterm.js`), Peon is a **true Zeratul-class System-One-first agent built natively for the browser**:
+
+1. **Instant First Load (`< 300 ms` TTI, `<= 1.8 MB` initial payload):** Opening `https://peon.openagents.com` drops the visitor straight into a live, focused **Peon Workbench** with zero marketing wall, zero mandatory sign-in, and zero mandatory desktop pairing.
+2. **Real Codebases in 1 Click (`OARP1` + Fenix CoW Overlay):** Boots with a curated real slice of `OpenAgentsInc/openagents` (`~1.2 MB` Zstd-compressed `OARP1` pack → `~400` real files + symbol outline + 60 commits) and lets anyone type any public GitHub `owner/repo` to load it in **1 HTTP request** into a Copy-on-Write OPFS workspace with live unified diffs and `< 1 ms` reset.
+3. **Real Local In-Browser ML + Seamless Cloud Escalation (Zero Lying UI):**
+   - **Mode 1 — `Peon Sandbox` (Instant, `~1.4 MB`, `t = 0 ms`):** Real `#authority` `peon-core.wasm` tools (`repo_map`, `repo_log`, `glob`, `grep`, `read`, `edit`, `write`, `repo_diff`, `repo_reset`, `js_eval` Worker), `#authority` secret scrubbing, live CoW diffs, OPFS session persistence, and `/trace` export.
+   - **Mode 2 — `Peon Hybrid` (`+~75 MB` zstd wire / `~98 MB` OPFS cache):** Real in-browser **S1 `Zealot-96M` (`FeZealotQ8` + `ZCT1` cartridges) on WebGPU** (`~4–18 ms`/pass; WASM SIMD128 fallback) performs local BIO secret redaction, routing, file ranking, and verification *before* compiling a `<= 4K` crafted micro-context for Cloud **`openagents/pq4a`** via `https://openagents.com/api/v1` (rate-limited anonymous demo quota or OpenAgents sign-in).
+   - **Mode 3 — `Peon Offline` (`+~330 MB` zstd wire / `~365 MB` OPFS cache):** 100% airplane-mode standalone coding agent adding **S2 `Qwen3-0.6B-Q4_0` on WebGPU** (`70–130 tok/s` desktop), grammar-locked by `#authority` `peon-core.wasm` (Stage A closed-enum logit scoring → Stage B `JsSchema` jump-forward with grounded repo paths → Stage C `forbid_tool_open`). Zero network calls after cache warm.
+
+---
+
+## 2. Lessons Learned from `vercel-labs/fx` (`e3b96069`) — Adopt vs. Reject Matrix
+
+Conversation `e3b96069-bfd1-4e9f-912f-3ceb5c476213` audited `vercel-labs/fx` (`v0.0.21` @ `7dbaf978a6`, `libfx`, `fx-core.wasm`, `fx-term.wasm`, `fx.sh/try`). That audit gives Peon an exact blueprint of **what works brilliantly in a browser agent** and **which `fx` traps Peon must structurally eliminate from Day 1**.
+
+### 2.1 High-Leverage Patterns Peon Adopts (Upgraded onto `#authority` Coax + Effect 4.2.0)
+
+| # | Proven Pattern in `vercel-labs/fx` (`e3b96069`) | How Peon Adopts & Upgrades It |
+| :-: | :--- | :--- |
+| **1** | **Pure, zero-I/O kernel state machines (`step(state, event) -> Decision`)** (`LiveSteering`, `Recovery`, `Continuation`, `Quiesce`, `ToolRepair`) | Author in **`0`-mutant `#authority` Coax** (`zeratul-local-loop.coax`, `peon-steering.coax`, `peon-recovery.coax`, `peon-tool-repair.coax`, `qwen4/constrained-decode.coax`) and compile to a single synchronous **`peon-core.wasm`** reactor. |
+| **2** | **Strict CI byte ceilings & lazy subpath barrels** (`sdk/tests/package-size-ceilings.json`, `sdk/browser.js` separating agent vs. terminal) | Enforce hard CI ceilings (`peon-core.wasm <= 180 KB` gz — **`12×` smaller** than `fx-core.wasm`'s `2.28 MiB` ceiling — and `@openagentsinc/peon` JS+WGSL `<= 65 KB` gz). Split `@openagentsinc/peon/{core,zealot,qwen3,repo}` so Tier 0 never pulls ML kernels until requested. |
+| **3** | **Content-hashed immutable assets + SRI + streaming WASM compile** (`sdk/scripts/package-term-demo.mjs`, `wasm-module.js`) | `apps/peon-site/scripts/build-vercel.mjs` emits content-hashed JS/WASM with SRI `integrity="sha256-..."`, `Cache-Control: max-age=0, must-revalidate` on HTML, `public, max-age=31536000, immutable` on hashed assets, and `WebAssembly.compileStreaming()`. |
+| **4** | **Append-only CRC32C session journal + 64 KiB snapshots + 300 ms debounced draft autosave** (`session_manager`, `draft_saver.zig`) | Persist every Peon thread in **OPFS (`peon-sessions/<id>/log.jsonl` + `snapshot.bin` + `draft.json`)** so reloading or closing the tab restores threads, CoW edits, and unsent drafts with zero data loss and crash-safe ambiguous-tool recovery (`idempotent: boolean` per tool). |
+| **5** | **Live mid-turn steering (`live_steering.zig`)** | `peon-steering.coax` maintains a bounded FIFO steering queue (`max_inputs = 16`, `max_queued_bytes = 64 KiB`) admitted cleanly at step boundaries (without incrementing round count or killing the turn) so users can redirect Peon mid-run. |
+| **6** | **Validate-then-repair tool args + stream runaway guards (`tool_repair.zig`, `RepetitionRetryState`)** | `peon-tool-repair.coax` runs belt-and-suspenders coercion on Cloud S2 args (strip `"null"`/`"none"` on optionals, coerce `"40"`/`"false"`, unwrap markdown autolinks — never mutating valid args); `peon-recovery.coax` enforces 8 KiB/64 KiB repetition cut + bounded jittered backoff. |
+| **7** | **Private client-only `/trace` export + split-fragment secret masking (`trace_report.zig`, `maskSecretsAndPieces`)** | One-click `/trace` downloads a sanitized local JSONL diagnostic bundle (never auto-uploaded!). Combines `#authority` `secret-scrub.coax` + S1 `Zealot-96M` BIO redaction + display-fragment re-masking (`maskSecretsCutShort` / `maskSecretsAndPieces`) and strips `web_fetch` URLs/args. |
+| **8** | **Pinned `RFDSO` rules + lossless tool-result archive with BM25 lookup (`ledger.zig`, `lint.zig`, `records.zig`)** | Complement `ZllWorkingMemory` (`<= 4K` active micro-context) with a pinned user-rules slot (`R`) and lossless OPFS tool-output archive (`read_tool_result` by ID or BM25 query) so large `grep`/`read` outputs remain recallable after pruning. |
+| **9** | **Deterministic control-tag escaping on untrusted outputs (`carryContextNotes`)** | Escape `<|`, `<tool_call>`, `<scoped-rules>`, and `<peon-context>` in all repo files, `web_fetch`, and `js_eval` outputs inside `peon-core.wasm` before prompt compilation. |
+
+### 2.2 Critical `fx` Limitations & Defects Peon Structurally Eliminates
+
+| # | Observed `fx` Limitation / Defect (`e3b96069`) | Peon Structural Fix |
+| :-: | :--- | :--- |
+| **1** | **JSPI (`WebAssembly.Suspending`) locks `fx-core.wasm` to Chrome/Edge 137+ — completely broken on Safari, iOS Safari, and Firefox.** | **`peon-core.wasm` uses ZERO JSPI and ZERO WASI async imports.** It is a pure synchronous reactor (`peon_step(...)`) called by an async Effect TS driver inside `PeonWorker`. Works across **100% of browsers (Chrome, Safari macOS/iOS, Firefox, Edge)** with zero flags and zero COOP/COEP headers. |
+| **2** | **Stale `Uint8Array` view held across async suspension (`fx` Defect #2) + unchecked linear-memory writes (`fx` Defect #7).** | Because `peon-core.wasm` never suspends, JS copies inputs in and outputs out synchronously within a single checked slice helper (`checkedView(mem, ptr, len)`), re-acquiring `memory.buffer` on every call. |
+| **3** | **`5.33 MiB` `fx-term.wasm` VT100 emulation inside `xterm.js`, exposing only 1 browser tool (`shell`), sequential-only tool calls, and `gitAvailable: false`.** | **Native Coalesce + Effuse browser workbench** (`#000000` / `#03060b` Darklit/UNN, real file explorer, inline GPU/DOM unified diff cards, native IME/a11y composer) + **16 real in-browser tools** with **parallel read-only batching** (`Promise.all`) + real `OARP1` CoW git diffs & 1-request `github_sync`. |
+| **4** | **Zero local ML in browser (`fx.sh/try` cannot run offline and requires cloud API key; `term-demo.html` reads `FX_API_KEY` from `localStorage` — XSS risk, `fx` Defect #8).** | **Real local WebGPU ML (`Zealot-96M` S1 + `Qwen3-0.6B-Q4_0` S2)** runs 100% offline in `PeonWorker`. Cloud `openagents/pq4a` auth uses HttpOnly session cookies or anonymous IP-throttled edge proxy on `peon.openagents.com` — **never `localStorage` API keys**. |
+| **5** | **Unbounded append-only context requires frontier LLMs + 6-layer KV-cache + 80% compaction.** | **Zeratul-class `<= 2K–4K` External Working Memory (`zeratul-local-loop.coax`)** compiles a surgical micro-context every round so a **`365 MB` `0.6B` local model** (or ultra-cheap Cloud `PQ4A`) solves real codebase tasks cleanly. |
+
+---
+
+## 3. Standalone System Architecture (`https://peon.openagents.com`)
+
+```mermaid
+flowchart TB
+    subgraph BROWSER["Browser Tab — https://peon.openagents.com (Zero JSPI · Zero COOP/COEP · 100% Chrome/Safari/Firefox)"]
+        UI["apps/peon-site · Coalesce + Effuse SSR Workbench\n(Darklit/UNN · File Tree · Inline Diff Cards · Accessible Composer · WebGPU Ring/Telemetry Canvas)"]
+        CLIENT["PeonClient (Effect 4.2.0 Stream · Mid-Turn Steering · 300 ms Draft Autosave)"]
+        UI <--> CLIENT
+
+        subgraph WORKER["Dedicated PeonWorker (Web Worker — Zero Main-Thread Jank)"]
+            CORE["peon-core.wasm (<= 180 KB gz · 0 WASI imports · 0 JSPI)\n#authority zeratul-local-loop + qwen4/constrained-decode + peon-{steering,recovery,tool-repair} + secret-scrub + gguf-header + pmc_zstd"]
+            REPO["PeonRepoPackWorkspace + PeonToolRuntime\n(16 Canonical Tools · Parallel Read Batching · OARP1 + OPFS CoW Overlay · BM25 Archive)"]
+            S1["Tier 1: PeonZealotHost (WebGPU 10 WGSL Kernels / WASM SIMD128)\nZealot-96M ZQ8 + ZCT1 Cartridges (~4-18 ms/pass · BIO Redact · Route · Action · Evidence · Verify)"]
+            S2["Tier 2: PeonQwen3Host (WebGPU 9 WGSL Kernels · <= 64 MiB Buffer Shards)\nQwen3-0.6B-Q4_0 (~365 MB OPFS · 70-130 tok/s · Stage A/B/C Constrained)"]
+            CORE <--> REPO
+            CORE <--> S1
+            CORE <--> S2
+        end
+
+        JSW["Isolated Blob Web Worker (js_eval · connect-src 'none' · 2 s Hard Terminate)"]
+        OPFS[("OPFS Persistence\n• peon-models/cas/<sha256> (Ed25519 + SHA-256 Verified)\n• peon-repos/<repoKey>/{base.oarp1, overlay/, whiteouts.json}\n• peon-sessions/<id>/{log.jsonl, snapshot.bin, draft.json, archive/}")]
+
+        CLIENT <--> WORKER
+        REPO <--> JSW
+        WORKER --- OPFS
+    end
+
+    subgraph EDGE["https://peon.openagents.com (Vercel Build Output v3 · apps/peon-site)"]
+        STATIC["Prerendered HTML (must-revalidate) + Content-Hashed SRI JS/WASM (immutable 1y)"]
+        TAR["GET /api/peon/github-tarball (Public Repo 1-Req Stream · <= 25 MiB · SSRF-Safe)"]
+        CHAT["POST /api/peon/chat (Anonymous Rate-Limited Demo OR OpenAgents Cookie -> openagents.com/api/v1)"]
+        MAN["GET /api/peon/models/manifest.json (Ed25519-Signed Immutable Weight Catalog)"]
+    end
+
+    subgraph CLOUD["OpenAgents Cloud & Immutable Model CDN"]
+        OA["https://openagents.com/api/v1/chat/completions\n(openagents/pq4a · pq4a-confidential · strict: true)"]
+        CDN["CORS-Enabled Immutable Model CDN (releases.openagents.com/models + HF Mirror · HTTP Range)"]
+    end
+
+    BROWSER --> EDGE
+    CHAT --> OA
+    WORKER -. "Streaming 8 MiB Range Fetch (1st Visit Only)" .-> CDN
+```
+
+### 3.1 Workspace Layout (New Packages & Directories)
+
+Following `AGENTS.md` (Effect `4.2.0` TS + single-source `#authority` Coax + zero React):
+
+```text
+runtime/local/peon/
+  peon-steering.coax               # #authority FIFO mid-turn steering FSM (0 mutants)
+  peon-recovery.coax               # #authority jittered backoff, runaway cut, crash-loop guard (0 mutants)
+  peon-tool-repair.coax            # #authority validate-then-repair JSON arg coercion (0 mutants)
+  peon-core-face.c                 # C11 freestanding WASM ABI linking all Coax units + pmc_zstd.c
+  build-peon-wasm.sh               # coax c --freestanding + clang --target=wasm32 + wasm-opt -Oz -> peon-core.wasm
+
+packages/peon/                     # @openagentsinc/peon (reusable browser coding-agent SDK)
+  package.json                     # Subpaths: ., ./core, ./repo, ./zealot, ./qwen3, ./worker
+  src/
+    core/
+      peonCoreWasm.ts              # Checked-bounds sync reactor wrapper (0 JSPI, 0 stale views)
+      opfsJournal.ts               # CRC32C append-only log.jsonl + 64 KiB snapshots + 300 ms draft.json
+      traceExport.ts               # Private local /trace JSONL + maskSecretsAndPieces
+    repo/
+      oarp1Codec.ts                # OARP1 header/slice reader + pmc_zstd decompress + symbol extractor
+      peonRepoWorkspace.ts         # OPFS Base + Fenix CoW overlay + unified diff + 1-req github_sync
+      toolArchiveBm25.ts           # Lossless tool-result archive + BM25 read_tool_result
+    tools/
+      peonToolRuntime.ts           # 16 canonical tools + parallel read batching + idempotency metadata
+      jsEvalSandbox.ts             # Isolated Blob Web Worker (connect-src 'none', 2 s kill, repo.* API)
+    storage/
+      opfsWeightCas.ts             # Ed25519 manifest + streaming SHA-256 + HTTP Range OPFS CAS
+    zealot/
+      zealotBpe.ts                 # zealot-bpe-32k.zbpe tokenizer
+      zealotWgsl.ts                # 10 WGSL compute kernels (ZQ8 + ZCT1 LoRA superposition)
+      zealotWebGpu.ts              # WebGPU Worker executor (< 26 MB max buffer) + WASM SIMD128 fallback
+    qwen3/
+      qwen3Bpe.ts                  # Qwen3 GPT-2 byte-level BPE tokenizer
+      qwen3Wgsl.ts                 # 9 WGSL compute kernels (Q4_0 / Q8_0 / Q6_K, <= 64 MiB shards)
+      qwen3WebGpu.ts               # Streaming 8 MiB OPFS->VRAM loader + Stage A/B/C constrained loop
+    worker/
+      peonWorker.ts                # Dedicated Web Worker orchestrating Tiers 0..3
+      peonClient.ts                # Main-thread Effect Stream client + typed event contract
+      cloudPq4aClient.ts           # Strict-schema client for /api/peon/chat -> openagents.com/api/v1
+  tests/
+    peonCoreParity.test.ts         # Bit-exact parity: peon-core.wasm vs native coax test
+    peonJournalCrash.tear.ts       # @anomaly/tear DST: crash/reload at every step k
+    peonToolsAndCow.pbt.test.ts    # @anomaly/tear PBT: CoW overlay, path confinement, diff/reset
+    peonZealotParity.test.ts       # WebGPU/WASM Zealot vs native pmc_zealot (cos >= 0.9999)
+    peonConstrainedLoop.test.ts    # Adversarial Stage A/B/C (0 hallucinated tools, 0 empty replies)
+
+apps/peon-site/                    # Standalone site deployed to https://peon.openagents.com
+  bootstrap/app.ts                 # CoalesceApp + Effuse SSR (effect/ui/html, zero React)
+  scripts/build-vercel.mjs         # .vercel/output v3: prerendered HTML + SRI hashed JS/WASM + Edge APIs
+  scripts/build-demo-pack.mjs      # Builds public/demo/openagents-peon-demo.oarp1.zst (~1.2 MB)
+  src/
+    App.ts                         # Full-viewport Darklit/UNN Peon Workbench (file tree, thread, diff, composer)
+    components/                    # Psionic Sans/Mono chrome, WebGPU Ring/Telemetry strip, Model Drawer
+    api/                           # Edge route handlers: /api/peon/{chat,github-tarball,models/manifest.json}
+```
+
+---
+
+## 4. Detailed Technical Specification
+
+### 4.1 `peon-core.wasm` — Synchronous `#authority` Reactor (`<= 180 KB` gz, `0` JSPI)
+
+`peon-core.wasm` links six verified C11/`#authority` units with `0` WASI imports and `0` async suspension:
+
+| Compiled Unit | Exports Exposed to `PeonWorker` | Key Guarantee |
+| :--- | :--- | :--- |
+| `runtime/local/mobile/zeratul-local-loop.coax` | `zll_plan_round`, `zll_admit_tool_call`, `zll_record_tool_outcome`, `zll_wm_*`, `zll_compile_micro_context` | Closed 17-tool enum, `<= 4,096` tok micro-context, guaranteed `FORCE_ANSWER`, duplicate cycle breaker |
+| `vendor/psionic/psionic/lib/qwen4/constrained-decode.coax` + `json-schema.coax` | `q4_js_compile`, `q4_js_step`, `q4_js_mask_vocab`, `q4_js_jump_forward`, `q4_tt_*` | `0%` invalid tool names, `0%` malformed JSON args, grounded repo-path enums, `forbid_tool_open` |
+| `runtime/local/peon/peon-steering.coax` | `peon_steer_push`, `peon_steer_take_at_boundary`, `peon_steer_confirm` | Strict FIFO mid-turn steering without losing inputs across reload |
+| `runtime/local/peon/peon-recovery.coax` | `peon_rec_step`, `peon_rec_check_runaway`, `peon_rec_crash_guard` | Bounded backoff, 8 KiB/64 KiB repetition detector, `crash_loop_after = 3` |
+| `runtime/local/peon/peon-tool-repair.coax` | `peon_repair_tool_args` | Pure validate-then-repair for Cloud S2 tool calls (never mutates valid JSON) |
+| `runtime/local/kernels/{secret-scrub,gguf-header,fuzzy-kernel}.coax` + `pmc_zstd.c` | `peon_scrub_secrets`, `peon_validate_gguf`, `peon_fuzzy_rank`, `peon_zstd_decompress` | Zero-copy header validation, secret redaction, fast `OARP1`/`.zq8.zst` decompression |
+
+**Memory-safety invariant (eliminating `fx` Defects #2 & #7):**
+- Every call into `peon-core.wasm` copies input into a fixed scratch region, executes synchronously, checks return status `< 0` for error codes, and copies output out **before** returning to any `await`. No `Uint8Array` view into `WebAssembly.Memory` ever survives across a microtask boundary.
+
+### 4.2 The 16-Tool Browser Surface (`PeonToolRuntime`)
+
+Peon matches the exact 17-entry closed enum in `zeratul-local-loop.coax` (`ANSWER = 0` + 16 canonical tools), plus internal `read_tool_result` archive recall:
+
+| Tool | Idempotent? | Parallel Batch? | Browser Implementation |
+| :--- | :---: | :---: | :--- |
+| `repo_map` | Yes | Yes | `< 1 ms` manifest + directory counts + pre-extracted `s[]` symbol outline from `OARP1` + CoW overlay |
+| `repo_log` | Yes | Yes | `< 1 ms` filterable log over `OARP1` `recentCommits[]` (60 commits) |
+| `list_dir` | Yes | Yes | Merges `OARP1` Base + OPFS CoW overlay + `whiteouts.json` |
+| `glob` | Yes | Yes | Full-repo fuzzy-ranked search via `peon_fuzzy_rank` (no 60-file cap) |
+| `read` | Yes | Yes | Line-ranged read (`start_line`, `end_line`) from CoW overlay or `OARP1` slice |
+| `grep` | Yes | Yes | Full-repo substring/regex scan over all tracked files (capped at `64 KiB` UTF-8-safe preview; full output archived for `read_tool_result`) |
+| `write` | No | Serial | Writes to OPFS CoW overlay `overlay/<relPath>`, returns unified diff hunk |
+| `edit` | No | Serial | Exact unique match replace in CoW overlay, returns unified diff hunk (`@@ -a,b +c,d @@`) |
+| `delete` | No | Serial | Deletes overlay file + records tombstone in `whiteouts.json` |
+| `repo_diff` | Yes | Yes | Generates full `git diff`-compatible unified patch across all CoW changes vs. Base `OARP1` |
+| `repo_reset` | No | Serial | Wipes one file or entire CoW overlay + `whiteouts.json` in `< 1 ms` |
+| `github_sync` | No | Serial | 1 GET `/api/peon/github-tarball?repo=owner/name&ref=main` → browser `DecompressionStream('gzip')` + `ustar`/PAX parser → compiles `OARP1` in OPFS + mounts immediately |
+| `exec_vm` | Yes | Yes | Deterministic bytecode/JSON/math/hash verifier inside `peon-core.wasm` |
+| `js_eval` | Yes | Serial | Isolated `Blob` Web Worker (`connect-src 'none'`, read-only `repo.*` RPC bridge, hard `2 s` `worker.terminate()`) |
+| `device_status` | Yes | Yes | Reports WebGPU adapter, `maxStorageBufferBindingSize`, `shader-f16`/`subgroups`, OPFS usage, loaded S1/S2 models, and active repo summary |
+| `web_fetch` | Yes | Yes | Read-only public HTTPS fetch via SSRF-safe edge proxy (`<= 128 KiB`, HTML-to-Markdown stripped, control-tag escaped; URL/body omitted from `/trace`) |
+
+- **Default permission mode (`AGENTS.md` contract):** `bypassPermissions` (`Allow all`) for all sandboxed browser tools (workspace is inherently isolated in OPFS CoW overlay; zero host filesystem access!). Users can export their CoW changes as a downloadable `.patch` file (`git apply`) at any time.
+
+### 4.3 Edge API Routes on `https://peon.openagents.com`
+
+Deployed cleanly as thin stateless Vercel Edge functions alongside `.vercel/output/static` (exact pattern of `apps/coalesce-site/scripts/build-vercel.mjs`):
+
+| Route | Purpose | Security & Rate-Limit Contract |
+| :--- | :--- | :--- |
+| `GET /up` | Health check | Returns `200 OK` `{ ok: true, service: "peon-site" }`. |
+| `GET /api/peon/models/manifest.json` | Signed model pack catalog | Returns Ed25519-signed JSON with exact byte counts, SHA-256 hashes, and CORS CDN URLs (`releases.openagents.com/models/` + HF mirror) for `zealot-gate-96m-q8-v1`, `ZCT1` cartridges, and `Qwen3-0.6B-Q4_0.gguf`. |
+| `GET /api/peon/github-tarball` | 1-request public repo loader (`github_sync`) | Validates `owner/repo` regex (`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`), fetches `https://codeload.github.com/<owner>/<repo>/tar.gz/<ref>` with `redirect: "manual"` (explicitly allowing only `codeload.github.com`), enforces `<= 25 MiB` streaming cap, `0` user cookies/tokens forwarded, IPv6 `/64` rate limit. |
+| `POST /api/peon/chat` | Cloud S2 proxy (`Peon Hybrid`) | Routes **strictly** to `https://openagents.com/api/v1/chat/completions` (`openagents/pq4a`, `strict: true` tool schemas). Supports authenticated OpenAgents HttpOnly session cookie OR anonymous IPv6 `/64` rate-limited demo turns (`max_tokens <= 1024`, `<= 32 KiB` body, zero direct Google API calls, zero `localStorage` keys). |
+
+### 4.4 UI / UX Design for `https://peon.openagents.com` (`DESIGN-BIBLE.md` Compliant)
+
+Peon is a **tool-first coding workbench**, not a marketing brochure:
+
+- **Ground & Typography:** `#000000` / `#03060b` obsidian ground, `#6bc3d8` ice cyan active accents, **`Psionic Sans`** (`PsionicSans-Variable.woff2`) for all UI chrome, **`Psionic Mono`** (`PsionicMono-Variable.woff2`) strictly for code, unified diffs, and telemetry numbers. Zero ALL-CAPS UI chrome labels, zero `■` bullets, zero rest descriptions, `"Log in"` (never `"Sign in"`).
+- **3-Zone Workbench Layout (Desktop) / Compact Stacked Tabs (Mobile):**
+  1. **Top Status Strip (`44 px`):** `Peon` mark · Active Repo Pill (`OpenAgentsInc/openagents` + `Load GitHub repo`) · **Honest Mode Switcher Pill** (`Sandbox` · `Hybrid` · `Offline` with live OPFS cache progress ring) · `Diff (N)` badge + `Download .patch` · `/trace` export · Optional `Log in`.
+  2. **Left Collapsible Rail (`260 px` desktop, drawer on mobile):** Instant fuzzy file search (`peon_fuzzy_rank`) + `OARP1` file tree with CoW modified (`M`), added (`A`), deleted (`D`) indicators + active S1 `Zealot-96M` cartridge toggles (`route`, `action.v1`, `flag-sec`, `evidence`, `meta-attn`, `verify`).
+  3. **Main Split Stage:**
+     - **Left/Center — Thread & Composer:** Streaming Markdown replies, coalesced tool-call cards (expandable), inline **unified diff cards** with syntax-clear green/red hunks, live S1/S2 telemetry drawer (`Info`: backend, `ms`, `tok/s`, crafted context tokens, redacted spans), and an accessible native DOM composer (native IME, clipboard, `Enter` submit, mid-turn live steering while Peon is running, `Esc` abort).
+     - **Right Contextual Inspector (opens on file/diff click):** Clean read-only/CoW code viewer or unified diff viewer (`Psionic Mono`, line numbers, 1-click `Reset file`).
+- **Pure-GPU Visual Accents:** Embeds lightweight `@openagentsinc/coalesce-zeron-gpu` WebGPU `Ring` / `VoiceWave` / `EffortField` status canvas strictly as a tiny non-blocking ambient indicator (never hijacking text selection, IME, or accessibility of the coding workbench!).
+
+---
+
+## 5. MVP v0.1 Ship Cut & Milestones (`M1–M4`)
+
+### 5.1 Strictly IN MVP v0.1 vs. Deferred to v0.2+
+
+| Scope | Included in MVP v0.1 (`https://peon.openagents.com`) | Deferred to v0.2+ |
+| :--- | :--- | :--- |
+| **Control Plane & Storage** | `peon-core.wasm` (`<= 180 KB` gz, `0` JSPI), OPFS `log.jsonl` + snapshots + 300 ms `draft.json`, `/trace` export, mid-turn steering | Multi-tab sync / cloud session sync across devices |
+| **Repo & Tools** | Curated `~1.2 MB` `OARP1` demo pack, 1-request public `github_sync`, OPFS CoW overlay, `.patch` download, all 16 tools + `js_eval` Worker + BM25 `read_tool_result` | Private GitHub OAuth writeback / PR push (`git_push`), WASI `sqlite3.wasm` / `tree-sitter.wasm` cartridges |
+| **S1 System One** | Real `Zealot-96M` (`ZQ8` + 6× `ZCT1` cartridges) on WebGPU Worker (`4–18 ms`/pass) + WASM SIMD128 fallback + OPFS streaming CAS | `ZQ4` `~50 MB` quantized Zealot, `coax wgsl --computes` single-source ML shader emission |
+| **S2 Reasoner** | **Hybrid** (`openagents/pq4a` via `/api/peon/chat` → `openagents.com/api/v1`) **AND** **100% Offline `Qwen3-0.6B-Q4_0`** (`~365 MB` OPFS, WebGPU 9 WGSL kernels, Stage A/B/C constrained) | `Qwen3.5-0.8B` / `Qwen3-1.7B` Pro model switcher (trivial manifest addition post-MVP), local Mac `psionic-code` daemon pairing, Peon subagents |
+
+### 5.2 Execution Milestones (`M1–M4`)
+
+| Milestone | Deliverables | Concrete Acceptance Gate |
+| :--- | :--- | :--- |
+| **M1 — `peon-core.wasm` + `OARP1` CoW Workbench** *(Days 1–2)* | Author `#authority` `peon-{steering,recovery,tool-repair}.coax` (`0` surviving mutants), build `peon-core.wasm` (`<= 180 KB` gz, `0` WASI imports, `0` JSPI); implement `PeonRepoPackWorkspace`, `PeonToolRuntime` (16 tools, parallel reads, `js_eval` Blob Worker), OPFS journal + `/trace`, and `apps/peon-site` Darklit/UNN workbench. | Chrome, Safari, & Firefox boot `apps/peon-site` in `< 500 ms` (`<= 1.8 MB` load); execute `repo_map`, `grep`, `read`, `edit`, `repo_diff`, `repo_reset`, `js_eval`, and 1-request `github_sync` on a real public repo; tab reload restores journal + CoW edits cleanly; `coax mutate` = `0` mutants; Tear PBT + crash-recovery DST green. |
+| **M2 — Real In-Browser S1 `Zealot-96M` WebGPU + WASM SIMD** *(Days 3–6)* | Implement 10 `ZQ8` + `ZCT1` WGSL compute kernels + `zealot-bpe-32k.zbpe` + OPFS streaming CAS (Ed25519 + SHA-256 verified) + WASM SIMD128 fallback; publish CORS-enabled immutable weights; wire live S1 BIO redaction, safety dominance, file ranking, and `ZCT1` cartridge hot-mount toggles into Peon UI. | Live Chrome WebGPU runs `zealot-gate-96m-q8-v1.zq8` + 6× `ZCT1` in `< 25 ms`/pass at unbroken `60–120 fps` UI; numerical parity vs. native `pmc_zealot` passes (`cosine >= 0.9999`, `0` NaN/Inf, `<|cand|>` shuffle delta `== 0`); repeat reload hits OPFS with `0 B` network; non-WebGPU browsers pass on WASM SIMD128. |
+| **M3 — Peon Hybrid (`PQ4A`) + 100% Offline S2 (`Qwen3-0.6B-Q4_0` WebGPU)** *(Days 7–11)* | **M3a:** Wire `POST /api/peon/chat` → `https://openagents.com/api/v1` (`openagents/pq4a`, `strict: true`) with local S1 redaction pre-egress.<br>**M3b:** Port 9 `pmc_qwen3_metal.m` kernels (`Q4_0`/`Q8_0`/`Q6_K`) to WGSL (`<= 64 MiB` per-layer `GPUBuffer` shards, `8 MiB` streaming OPFS→VRAM upload) wired to `peon-core.wasm` Stage A `score_choices`, Stage B `JsSchema` jump-forward + grounded repo paths, Stage C `forbid_tool_open`. | **Hybrid E2E:** Synthetic secret scrubbed locally (`0` raw secret bytes in outbound HTTP body) + real multi-round edit/diff.<br>**Offline E2E (DevTools Offline, `0` network):** `Qwen3-0.6B-Q4_0` completes 3-round task (`repo_map` → `read` → `edit` → `repo_diff` → grounded synthesis) at `>= 40 tok/s` desktop WebGPU with `0` hallucinated tool names, `0` invalid JSON args, `0` empty replies, and `< 800 MB` tab RAM. |
+| **M4 — Live Production Launch at `https://peon.openagents.com`** *(Day 12)* | Wire `apps/peon-site/scripts/build-vercel.mjs` (`.vercel/output` v3, SRI hashes, immutable cache headers), provision DNS/TLS for `peon.openagents.com`, run full live E2E verification across Chrome, Safari, Firefox, and Offline mode, plus visual screenshot audit against `DESIGN-BIBLE.md`. | Live `https://peon.openagents.com` returns `200`, passes all CI ceilings & Tear/Playwright E2E tests, loads a real GitHub repo in 1 request, runs live S1 + Hybrid + Offline turns cleanly, and passes `pnpm audit:wordiness:check && pnpm design:lint:check`. |
+
+---
+
+## 6. Hard CI Gates, Ceilings & Security Invariants
+
+1. **Hard Bundle & Memory Ceilings (CI-Enforced):**
+   - `peon-core.wasm`: **`<= 180 KB` gzipped** (`<= 450 KB` raw), **`0` WASI imports**, **`0` JSPI usage**.
+   - `@openagentsinc/peon` JS + WGSL runtime: **`<= 65 KB` gzipped**.
+   - Initial page load on `https://peon.openagents.com` (HTML + CSS + JS + `peon-core.wasm` + `openagents-peon-demo.oarp1.zst`): **`<= 1.8 MB` total**.
+   - Peak JS transfer heap during `1.01 GiB` GGUF upload: **`<= 16 MiB`** (streaming `8 MiB` OPFS → `queue.writeBuffer()`).
+   - Max single WebGPU storage binding: **`<= 64 MiB`** (clears WebGPU's `128 MiB` spec floor with `2×` margin).
+2. **Correctness & Mutation Gates:**
+   - `coax mutate --changed` = **`0` surviving mutants** across all `#authority` units compiled into `peon-core.wasm`.
+   - `@anomaly/tear` crash-matrix DST verifies reload/crash recovery at every step `k` (`idempotent: false` write/edit tools never double-apply; `idempotent: true` read tools safely replay).
+   - Numerical parity gate: WebGPU `Zealot-96M` vs. native `pmc_zealot` (`cosine >= 0.9999`, `0` NaN/Inf, `<|cand|>` permutation delta `== 0`).
+3. **Security & Privacy Invariants:**
+   - **Zero `localStorage` API keys or bearer tokens.** Cloud auth uses HttpOnly session cookies or anonymous rate-limited edge demo.
+   - **100% Cloud inference via `https://openagents.com/api/v1` ONLY** — never direct `generativelanguage.googleapis.com` or embedded browser vendor keys.
+   - **Fail-closed OPFS CAS:** Ed25519 manifest signature + exact SHA-256 digest verified inside `peon-core.wasm` before uploading any weight bytes to WebGPU.
+   - **Sandboxed `js_eval`:** Opaque-origin `Blob` Worker, `connect-src 'none'`, `2 s` hard terminate, zero access to `window`, cookies, or auth state.
+   - **Zero lying UI:** Every response and header badge reports the exact engine that executed (`Peon Sandbox`, `Peon WebGPU · Zealot-96M`, `Peon WASM SIMD`, `Peon Hybrid · Cloud PQ4A`, or `Peon Offline · Qwen3-0.6B`).

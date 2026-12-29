@@ -6,6 +6,7 @@
 - **Baseline:** `OpenAgentsInc/openagents` `origin/main` (`edac355a4d`), `OpenAgentsInc/coax` (`vendor/coax`), `OpenAgentsInc/psionic` (`vendor/psionic`)
 - **Reviewed Conversation:** `cb806092-1de9-49b8-a3d4-0a64f3d04a15` (shipped `07ffb87b66` & `da09a738ff`: `@openagentsinc/coalesce-zeron-gpu` WebGPU runtime + `apps/zeratul-site` UNN 3-panel Coalesce/Effuse teaser)
 - **Companion Specifications & Audits:**
+  - [**Peon MVP Specification (`https://peon.openagents.com`, `Milestones M1–M4`)**](./2026-12-29-peon-mvp-spec.md)
   - [Zeratul Constrained Tool Selection & Classifier-First Action Architecture Audit (`#15164`, `#15166`, `#15167`)](./2026-12-29-zeratul-constrained-tool-selection-audit.md)
   - [Zeratul Standalone on iOS Spec (`Waves Z1–Z6`)](../mobile/2026-12-26-zeratul-standalone-ios-spec.md)
   - [Mobile Compressed Repo Pack (`OARP1`), CoW Workspace & 1-Request GitHub Sync Spec (`Waves R1–R4`)](../mobile/2026-12-26-mobile-compressed-repo-sandbox-spec.md)
