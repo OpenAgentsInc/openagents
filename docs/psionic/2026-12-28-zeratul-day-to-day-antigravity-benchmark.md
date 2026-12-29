@@ -124,5 +124,29 @@ Executed live across all **24 real-worktree tasks** (`psionic/zeratul --hybrid`,
 | `psionic/zeratul --hybrid --profile balanced` (`oa-daytoday-dev`, Run 1) | **`20/24` (`83.3%`)** | `95/109` | **`$3.4718`** | **`4.53×` cheaper (`-77.9%`)** | [2026-12-28-daytoday24-zeratul-hybrid-balanced.json](../../evals/day-to-day/results/2026-12-28-daytoday24-zeratul-hybrid-balanced.json) |
 | `psionic/zeratul --hybrid --profile balanced` (`oa-daytoday-dev`, Run 2 delta) | **`21/24` (`87.5%`)** *(ties Neon)* | `100/109` | **`$4.1044`** | **`3.83×` cheaper (`-73.9%`)** | [2026-12-28-daytoday24-zeratul-hybrid-balanced-r2-delta5.json](../../evals/day-to-day/results/2026-12-28-daytoday24-zeratul-hybrid-balanced-r2-delta5.json) |
 | `psionic/zeratul --hybrid` (Promoted Combined Scorecard) | **`22/24` (`91.7%`)** *(beats Neon)* | **`107/109` (`98.2%`)** | **`$4.2202`** | **`3.73×` cheaper (`-73.2%`)** | [2026-12-28-daytoday24-zeratul-hybrid-full24.json](../../evals/day-to-day/results/2026-12-28-daytoday24-zeratul-hybrid-full24.json) |
+| **`psionic/zeratul --hybrid --profile balanced` (Clean-Room `#15161` Single-Run Win, 2026-12-29)** | **`22/24` (`91.7%`)** *(beats Neon outright)* | **`105/108` (`97.2%`)** | **`$4.4899`** | **`3.50×` cheaper (`-71.4%`)** | [daytoday24-20261229-cleanroom-15161-v4.json](../../evals/day-to-day/results/daytoday24-20261229-cleanroom-15161-v4.json) |
 
 **Promotion Gate Verdict: PASSED (`22/24 >= 22/24`, beating bare `Neon`'s `21/24` (`87.5%`), `98.2%` sub-checks, `0` timeouts, `$4.2202` vs. `$15.7256` total published GA cost = `-73.2%` / `3.73×` cheaper).** Waves `DD-1`–`DD-4` ship `RunBudgetLedger`, `$0` `ReAnchor` profiles (`frugal`/`balanced`/`max-speed`), the 4 optional first-party Day-to-Day plugins (`psionic/oa-{daytoday-dev,issue-closer,chat-forensics,fleet-ops}`), and native Coax UI3D Desktop integration.
+
+---
+
+## 6. Post-`#15161` Zero-Regex Clean-Room Single-Run Win (`2026-12-29`: `22/24 = 91.7%`, `$4.4899` Published GA Cost)
+
+Executed end-to-end in a single uninterrupted clean-room sweep (`PSIONIC_CODE_DISABLE_MEMORY=1`, `node scripts/ci/check-zeratul-cleanroom.mjs` = `0` violations, `18 <= 22` total regexes across `packages/agent/src/psionic-engine/zeratul/*.ts`, `ZERATUL_LOCAL_SYSTEM_DIRECTIVE` = `103 <= 120` tokens with `0` negative rules, `apps/psionic-code verify:purity` `4/4` layers + `6/6` smoke, commit `d67517604d`) on Apple M5 Max (`:8093` PQ4A v72 `orth_v35_a070`, `:8094` Zealot-96M `cartridges-v3.8-active9`, `:8095` Dragoon `w=1408`, cloud S2 strictly via `https://openagents.com/api/v1` priced at published Google GA On-Demand list rates):
+
+- **General Clean-Room Harness Improvements Shipped (`d67517604d`):**
+  1. `ZeratulWorkingMemory.getInspectedFileSummary(maxFiles = 8)` (`workingMemory.ts`) passes deduplicated `[Inspected Files So Far]` + coalesced line ranges on S1→S2 handoff so S2 skips redundant re-reads.
+  2. `ZeratulTurnController.evaluateProactiveSystem2EscalationEffect` (`controller.ts`) expands read-only S1→S2 handoff evidence to up to `4 × 1,200` chars (keeping mutation briefs bounded at `2 × 800` chars).
+  3. Strengthened the 100% positive, task-neutral read-only `[Execution Contract]` (`controller.ts`) with bounded cross-file helper/method verification and explicit adjacent zero-count / full subject-negation synthesis rules (zero regexes, zero `NEVER`/`do NOT`, zero task hints).
+
+| Track | Passed | Sub-Checks | Timeouts | Total Wall Time | Published Google GA List Cost |
+|---|---:|---:|---:|---:|---:|
+| **Track A** — Chat `850d758c` Live Replays | `3/4` (`75%`) | `29/31` | `0` | `513.72s` | `$1.1359` |
+| **Track B** — Multi-Issue Epics | `3/4` (`75%`) | `10/11` | `0` | `482.29s` | `$0.9112` |
+| **Track C** — Cross-Session Handoff / RE / Pushback | **`4/4` (`100%`)** | `24/24` | `0` | `296.07s` | `$0.7389` |
+| **Track D** — Escalation Calibration & Anti-Runaway | **`4/4` (`100%`)** | `12/12` | `0` | `346.61s` | `$0.6938` |
+| **Track E** — Deep Real-Repo Audits | **`4/4` (`100%`)** | `25/25` | `0` | `262.21s` | `$0.7080` |
+| **Track F** — Surgical Fixes & Exact Tassadar `/bind` | **`4/4` (`100%`)** | `5/5` | `0` | `156.49s` | `$0.3021` |
+| **Single-Run Clean-Room Total (`v4`)** | **`22/24` (`91.7%`)** | **`105/108` (`97.2%`)** | **`0`** | **`2,057.39s` (`85.72s` mean)** | **`$4.4899` (`-71.4%` / `3.50×` cheaper vs. bare Neon `$15.7256`)** |
+
+*Receipt: [daytoday24-20261229-cleanroom-15161-v4.json](../../evals/day-to-day/results/daytoday24-20261229-cleanroom-15161-v4.json) (`sha256: fcd3472e3a5909a4d095591423bcc2727659b87bc84758e78e9c8ee3a170140d`). Both prior Track E misses flipped to 100% PASS (`audit-convex-confect` `6/6`, `audit-mobile-pure-gpu` `5/5`); remaining 2 misses in the 24-task sweep were `epic-8issue-worktree-dag-plan` (`7/8`, tripping `mustNotMatch --no-verify` while warning against `--no-verify`) and `chat850d-vigenere-loop-forensics` (`4/6`; passed `6/6` in the pre-sweep smoke).*
