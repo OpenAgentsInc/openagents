@@ -1322,7 +1322,7 @@ fo_emit_minimal_chat :: (
     fill_color = ui3d_with_alpha(pal.window, 0.92), accent_color = pal.border_subtle,
     params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
   });
-  sb_btn_x := st[0].traffic_light_inset_pt + 10.0;
+  sb_btn_x := ifx st[0].traffic_light_inset_pt > 0.5 then (st[0].traffic_light_inset_pt + 10.0) else 8.0;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(sb_btn_x, 7.0, 26.0, 24.0), clip_rect = full_clip,
     fill_color = fo_btn_fill(st, UI3D_HIT_SIDEBAR_TOGGLE, 0, pal.surface_base, pal.text_secondary), accent_color = pal.border,

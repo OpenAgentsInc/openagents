@@ -75,6 +75,7 @@ void cui3d_app_init(cui3d_app_state_t *state, float viewport_w, float viewport_h
     cui3d_desktop_app_init(sv, viewport_w, viewport_h, dpr, theme_code);
 #if !defined(__APPLE__)
     state->inner.platform_os = 1u;
+    state->inner.traffic_light_inset_pt = 0.0f;
 #endif
 }
 
