@@ -125,13 +125,14 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         arguments: [String: Any],
         pairedHostCount: Int,
         zealotLoaded: Bool,
-        activeS2Label: String
+        activeS2Label: String,
+        promptHints: [String] = []
     ) async -> ToolResult {
         switch name.lowercased() {
         case "repo_map", "map":
             let rel = (arguments["path"] as? String)
             let query = (arguments["query"] as? String)
-            return executeRepoMap(pathPrefix: rel, query: query)
+            return executeRepoMap(pathPrefix: rel, query: query, priorityHints: promptHints)
         case "repo_log", "git_log", "log", "commits":
             let limit = (arguments["limit"] as? Int) ?? (arguments["count"] as? Int) ?? 15
             let pathFilter = (arguments["path"] as? String) ?? (arguments["filter"] as? String)
@@ -153,7 +154,13 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             let rel = (arguments["path"] as? String) ?? "."
             return executeListDir(relPath: rel)
         case "read", "read_file", "view_file":
-            let rel = (arguments["path"] as? String) ?? (arguments["file_path"] as? String) ?? ""
+            let rawRel = (arguments["path"] as? String) ?? (arguments["file_path"] as? String) ?? ""
+            let rel = rawRel
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: ". ", with: ".")
+                .replacingOccurrences(of: " .", with: ".")
+                .replacingOccurrences(of: "/ ", with: "/")
+                .replacingOccurrences(of: " /", with: "/")
             let sLine = (arguments["start_line"] as? Int) ?? (arguments["startLine"] as? Int)
             let eLine = (arguments["end_line"] as? Int) ?? (arguments["endLine"] as? Int)
             return executeRead(relPath: rel, startLine: sLine, endLine: eLine)
@@ -190,7 +197,12 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             let rawUrl = (arguments["url"] as? String) ?? ""
             return await executeWebFetch(rawUrl: rawUrl)
         default:
-            return ToolResult(ok: false, preview: "Unsupported on-device tool '\(name)'", content: "Tool '\(name)' requires a paired Mac.", filePath: nil)
+            return ToolResult(
+                ok: false,
+                preview: "Unknown tool '\(name)' — use read, repo_map, glob, or grep",
+                content: "Unknown tool '\(name)'. Do NOT invent tool names. Valid on-device tools are ONLY: repo_map, repo_log, list_dir, glob, read, grep, write, edit, repo_diff, repo_reset, js_eval. To read a file, call 'read' with {\"path\":\"...\"}.",
+                filePath: nil
+            )
         }
     }
 
@@ -249,8 +261,42 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         """
     }
 
+    static func extractPromptSearchHints(_ prompt: String) -> [String] {
+        let stopWords: Set<String> = [
+            "the", "and", "for", "with", "that", "this", "from", "into", "about", "what", "how",
+            "does", "work", "works", "explain", "show", "tell", "find", "check", "look", "use",
+            "using", "please", "file", "files", "code", "repo", "read", "grep", "glob", "list",
+            "repo_map", "repo_log", "list_dir", "repo_diff", "write", "edit", "open", "recent"
+        ]
+        let rawTokens = prompt.components(separatedBy: CharacterSet(charactersIn: " \t\n\r,;:!?()[]{}<>\"'`"))
+        var out: [String] = []
+        var seen = Set<String>()
+        for raw in rawTokens {
+            let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "./-"))
+            let lower = trimmed.lowercased()
+            guard lower.count >= 4, !stopWords.contains(lower) else { continue }
+            // Keep CamelCase, snake_case, paths, filenames, or longer meaningful identifiers
+            let hasUpperInside = trimmed.dropFirst().contains(where: { $0.isUppercase })
+            let hasSep = trimmed.contains("_") || trimmed.contains(".") || trimmed.contains("/") || trimmed.contains("-")
+            if hasUpperInside || hasSep || lower.count >= 6 {
+                if seen.insert(lower).inserted {
+                    out.append(lower)
+                }
+            }
+            // Also extract basename stem from slash-paths like `apps/psionic-mobile`
+            if trimmed.contains("/") {
+                let last = (trimmed as NSString).lastPathComponent.lowercased()
+                if last.count >= 4, !stopWords.contains(last), seen.insert(last).inserted {
+                    out.append(last)
+                }
+            }
+            if out.count >= 12 { break }
+        }
+        return out
+    }
+
     /// Returns prioritized candidate file paths for S1 Zealot `select` cartridge routing.
-    func workspaceFileNames() -> [String] {
+    func workspaceFileNames(forPrompt prompt: String = "") -> [String] {
         if repoWorkspace.hasMountedPack {
             let all = repoWorkspace.allActiveFilePaths()
             let allSet = Set(all)
@@ -260,6 +306,27 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             func add(_ p: String) {
                 if allSet.contains(p), seen.insert(p).inserted, out.count < 160 {
                     out.append(p)
+                }
+            }
+
+            // 0. Exact identifier/filename matches from the user's prompt ALWAYS rank first
+            let hints = Self.extractPromptSearchHints(prompt)
+            if !hints.isEmpty {
+                let scored = all.compactMap { p -> (Int, String)? in
+                    let pLow = p.lowercased()
+                    let bLow = (p as NSString).lastPathComponent.lowercased()
+                    var sc = 0
+                    for h in hints {
+                        if bLow.contains(h) { sc += 6 }
+                        else if pLow.contains(h) { sc += 2 }
+                    }
+                    return sc > 0 ? (sc, p) : nil
+                }.sorted { a, b in
+                    if a.0 != b.0 { return a.0 > b.0 }
+                    return a.1 < b.1
+                }
+                for item in scored.prefix(32) {
+                    add(item.1)
                 }
             }
 
@@ -296,11 +363,16 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
 
     // MARK: - Repository Tools (`OARP1` + CoW Overlay)
 
-    private func executeRepoMap(pathPrefix: String?, query: String?) -> ToolResult {
+    private func executeRepoMap(pathPrefix: String?, query: String?, priorityHints: [String] = []) -> ToolResult {
         guard repoWorkspace.hasMountedPack else {
             return executeListDir(relPath: pathPrefix ?? ".")
         }
-        let text = repoWorkspace.repoMap(pathPrefix: pathPrefix, query: query, maxEntries: 55)
+        let text = repoWorkspace.repoMap(
+            pathPrefix: pathPrefix,
+            query: query,
+            maxEntries: 55,
+            priorityHints: priorityHints
+        )
         return ToolResult(ok: true, preview: String(text.prefix(800)), content: text, filePath: nil)
     }
 

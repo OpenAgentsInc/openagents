@@ -1025,7 +1025,12 @@ final class RepoPackWorkspace: @unchecked Sendable {
         return GrepResult(hits: hits, scannedFiles: scanned, totalMatches: totalMatches, truncated: totalMatches > hits.count)
     }
 
-    func repoMap(pathPrefix: String? = nil, query: String? = nil, maxEntries: Int = 55) -> String {
+    func repoMap(
+        pathPrefix: String? = nil,
+        query: String? = nil,
+        maxEntries: Int = 55,
+        priorityHints: [String] = []
+    ) -> String {
         lock.lock()
         let hdr = header
         let baseIdx = baseIndexByPath
@@ -1034,6 +1039,13 @@ final class RepoPackWorkspace: @unchecked Sendable {
         let sum = currentSummary()
         let cleanPrefix = pathPrefix.flatMap { Self.normalizeRelativePath($0, allowRoot: true) } ?? ""
         let cleanQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let queryTokens = cleanQuery
+            .components(separatedBy: CharacterSet(charactersIn: " \t\n,;|"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 2 }
+        let hintTokens = priorityHints
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { $0.count >= 3 }
 
         var out: [String] = [
             "# \(sum.repo) @ \(sum.shortSha) (\(sum.branch))",
@@ -1051,10 +1063,11 @@ final class RepoPackWorkspace: @unchecked Sendable {
             dirCounts[bucket, default: 0] += 1
         }
         if cleanQuery.isEmpty {
+            let dirLimit = hintTokens.isEmpty ? 16 : 8
             let topDirs = dirCounts.sorted { a, b in
                 if a.value != b.value { return a.value > b.value }
                 return a.key < b.key
-            }.prefix(16)
+            }.prefix(dirLimit)
             if !topDirs.isEmpty {
                 out.append("")
                 out.append("## Directories")
@@ -1064,8 +1077,8 @@ final class RepoPackWorkspace: @unchecked Sendable {
             }
         }
 
-        // Symbol-annotated file entries
-        var matchedFiles: [(path: String, lines: Int, symbols: [String])] = []
+        // Symbol-annotated file entries (prioritize exact query/prompt identifier matches so `Z*` files aren't truncated off)
+        var scoredFiles: [(score: Int, path: String, lines: Int, symbols: [String])] = []
         lock.lock()
         let ovKeys = Set(mainWrites.keys)
         lock.unlock()
@@ -1078,14 +1091,49 @@ final class RepoPackWorkspace: @unchecked Sendable {
                 lineCount = txt.components(separatedBy: "\n").count
                 syms = Self.extractSymbols(path: p, text: txt)
             }
-            if !cleanQuery.isEmpty {
-                let pathHit = p.lowercased().contains(cleanQuery)
-                let symHit = syms.contains(where: { $0.lowercased().contains(cleanQuery) })
-                if !pathHit && !symHit { continue }
+            let pLower = p.lowercased()
+            let baseLower = (p as NSString).lastPathComponent.lowercased()
+            let symsLower = syms.map { $0.lowercased() }
+
+            var score = 0
+            if !queryTokens.isEmpty {
+                var anyHit = false
+                for tok in queryTokens {
+                    if baseLower.contains(tok) {
+                        score += 6
+                        anyHit = true
+                    } else if pLower.contains(tok) {
+                        score += 3
+                        anyHit = true
+                    }
+                    if symsLower.contains(where: { $0.contains(tok) }) {
+                        score += 4
+                        anyHit = true
+                    }
+                }
+                if !anyHit { continue }
+            } else if !hintTokens.isEmpty {
+                for tok in hintTokens {
+                    if baseLower.contains(tok) {
+                        score += 6
+                    } else if pLower.contains(tok) {
+                        score += 2
+                    }
+                    if symsLower.contains(where: { $0.contains(tok) }) {
+                        score += 4
+                    }
+                }
             }
-            matchedFiles.append((p, lineCount, syms))
-            if matchedFiles.count >= maxEntries { break }
+            scoredFiles.append((score, p, lineCount, syms))
         }
+
+        if !queryTokens.isEmpty || !hintTokens.isEmpty {
+            scoredFiles.sort { a, b in
+                if a.score != b.score { return a.score > b.score }
+                return a.path < b.path
+            }
+        }
+        let matchedFiles = scoredFiles.prefix(maxEntries)
 
         out.append("")
         out.append("## Files & Symbols\(cleanQuery.isEmpty ? "" : " (query: \(cleanQuery))")")

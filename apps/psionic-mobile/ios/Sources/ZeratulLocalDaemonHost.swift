@@ -157,7 +157,7 @@ final class ZeratulLocalDaemonHost {
             }
 
             // Step 0: Real S1 Zealot-96M + 8 ZCT1 v3.4c Cartridges (BIO Redact + Safety Dominance + Route + File Select)
-            let wsFiles = self.toolRuntime.workspaceFileNames()
+            let wsFiles = self.toolRuntime.workspaceFileNames(forPrompt: prompt)
             self.emitTransientStatus("S1 Zealot 96M · Routing & redacting...", emit: emit)
             let s1Pre = await self.s1Zealot.runS1PreTurn(prompt: prompt, workspaceFiles: wsFiles)
             let effectiveZealotLoaded = zealotLoaded || s1Pre.loaded
@@ -304,18 +304,29 @@ final class ZeratulLocalDaemonHost {
         var totalIn = 0
         var totalOut = 0
 
+        let promptHints = ZeratulMobileToolRuntime.extractPromptSearchHints(prompt)
         for round in 0..<6 {
             if Task.isCancelled {
                 emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"]))
                 return .completed
             }
-            let payload: [String: Any] = [
+            let isFinalCloudRound = (round == 5)
+            var payload: [String: Any] = [
                 "model": model,
                 "messages": messages,
-                "tools": ZeratulMobileToolRuntime.openAiToolSchemas,
-                "tool_choice": "auto",
                 "stream": false
             ]
+            if isFinalCloudRound {
+                messages.append([
+                    "role": "user",
+                    "content": "Tool budget complete. Do not call any more tools; write a concise, grounded Markdown answer using the tool results above."
+                ])
+                payload["messages"] = messages
+                payload["tool_choice"] = "none"
+            } else {
+                payload["tools"] = ZeratulMobileToolRuntime.openAiToolSchemas
+                payload["tool_choice"] = "auto"
+            }
             guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else { return .unavailable }
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
             req.httpMethod = "POST"
@@ -401,7 +412,8 @@ final class ZeratulLocalDaemonHost {
                         arguments: parsedArgs,
                         pairedHostCount: pairedHostCount,
                         zealotLoaded: zealotLoaded,
-                        activeS2Label: model
+                        activeS2Label: model,
+                        promptHints: promptHints
                     )
 
                     var resEvent: [String: Any] = [
@@ -504,6 +516,7 @@ final class ZeratulLocalDaemonHost {
         emit: @escaping ([String: Any]) -> Void
     ) async {
         let selectedStr = s1Pre.selectedFiles.isEmpty ? "(none)" : s1Pre.selectedFiles.joined(separator: ", ")
+        let promptHints = ZeratulMobileToolRuntime.extractPromptSearchHints(prompt)
         let repoContext = toolRuntime.compactWorkspaceContextSummary()
         let systemPrompt = """
         You are Zeratul, Psionic Code's 3-tier on-device AI coding agent running locally on iOS (S1 Zealot-96M route=\(s1Pre.routeVerdict), S1.5 Dragoon-300M, S2 Qwen3-1.7B Metal).
@@ -512,7 +525,8 @@ final class ZeratulLocalDaemonHost {
         Goal: \(String(prompt.prefix(240)))
         \(repoContext) (S1 selected: \(selectedStr))
 
-        Use tools whenever the user asks to inspect, list, map, log, read, search, write, edit, diff, or sync files. After `<tool_response>`, give a concise, grounded answer citing real tool results.
+        Use tools whenever the user asks to inspect, list, map, log, read, search, write, edit, diff, or sync files.
+        STRICT RULES: ONLY call exact tool names declared in <tools> (NEVER invent names like repo_peek or repo_let). To inspect any file, ALWAYS call `read` with `{"path":"..."}`. Once you have read the relevant files, stop calling tools and give a concise, grounded Markdown answer citing real tool results.
 
         \(toolRuntime.activeQwen3ToolCatalogPrompt)
         """
@@ -529,12 +543,50 @@ final class ZeratulLocalDaemonHost {
         var totalGenTok = 0
         var firstTtftMs: Double?
         var toolTranscript = ""
+        var successfulToolNotes: [(name: String, preview: String)] = []
+        var seenCallKeys = Set<String>()
+        var consecutiveErrorRounds = 0
         var dragoonCompactCount = 0
         var lastModelName = "Qwen3-1.7B-Q4_0"
         var finalAssistantText = ""
 
-        let maxRounds = 5
-        for round in 0..<maxRounds {
+        // Buffer initial tokens to detect `<tool_call>` cleanly without leaking raw XML into chat bubbles.
+        final class RoundStreamGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var prefixBuf: String = ""
+            private var decided: Bool = false
+            private var suppressingToolXml: Bool = false
+
+            func consume(_ piece: String) -> String? {
+                lock.lock()
+                defer { lock.unlock() }
+                if decided {
+                    if suppressingToolXml { return nil }
+                    if piece.contains("<tool_call") {
+                        suppressingToolXml = true
+                        return nil
+                    }
+                    return piece
+                }
+                prefixBuf += piece
+                let trimmed = prefixBuf.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { return nil }
+                if trimmed.hasPrefix("<tool_call") || "<tool_call>".hasPrefix(trimmed) {
+                    if trimmed.count >= 10 || trimmed.contains("<tool_call") {
+                        decided = true
+                        suppressingToolXml = true
+                    }
+                    return nil
+                }
+                decided = true
+                let out = prefixBuf
+                prefixBuf = ""
+                return out
+            }
+        }
+
+        let maxToolRounds = 4
+        for round in 0..<maxToolRounds {
             if Task.isCancelled {
                 emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"]))
                 return
@@ -548,47 +600,12 @@ final class ZeratulLocalDaemonHost {
                 emit: emit
             )
 
-            // Buffer initial tokens to detect `<tool_call>` cleanly without leaking raw XML into chat bubbles.
-            final class RoundStreamGate: @unchecked Sendable {
-                private let lock = NSLock()
-                private var prefixBuf: String = ""
-                private var decided: Bool = false
-                private var suppressingToolXml: Bool = false
-
-                func consume(_ piece: String) -> String? {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    if decided {
-                        if suppressingToolXml { return nil }
-                        if piece.contains("<tool_call") {
-                            suppressingToolXml = true
-                            return nil
-                        }
-                        return piece
-                    }
-                    prefixBuf += piece
-                    let trimmed = prefixBuf.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if trimmed.isEmpty { return nil }
-                    if trimmed.hasPrefix("<tool_call") || "<tool_call>".hasPrefix(trimmed) {
-                        if trimmed.count >= 10 || trimmed.contains("<tool_call") {
-                            decided = true
-                            suppressingToolXml = true
-                        }
-                        return nil
-                    }
-                    decided = true
-                    let out = prefixBuf
-                    prefixBuf = ""
-                    return out
-                }
-            }
             let streamGate = RoundStreamGate()
-
             let genRes = await onDeviceModel.generateChatML(
                 chatml: roundPrompt,
                 enableThinking: false,
                 maxTokens: 512,
-                temperature: round == 0 ? 0.25 : 0.4,
+                temperature: round == 0 ? 0.2 : 0.35,
                 onLoadProgress: { stage, pct in
                     Task { @MainActor in
                         self.emitTransientStatus("S2 \(stage) (\(pct)%)", emit: emit)
@@ -641,30 +658,51 @@ final class ZeratulLocalDaemonHost {
                 if firstTtftMs == nil { firstTtftMs = res.ttftMs }
 
                 let toolCalls = Self.parseToolCalls(from: res.text)
-                if toolCalls.isEmpty || round == maxRounds - 1 {
+                if toolCalls.isEmpty {
                     let cleaned = Self.stripToolCallMarkup(res.text)
-                    finalAssistantText = cleaned.isEmpty ? "(No output generated)" : cleaned
+                    if !cleaned.isEmpty {
+                        finalAssistantText = cleaned
+                    }
                     break
                 }
 
-                // Execute all parsed `<tool_call>` blocks in `ZeratulMobileToolRuntime`,
+                // Detect duplicate/looping tool calls early so small models never spin on identical calls
+                let boundedCalls = Array(toolCalls.prefix(4))
+                let newCalls = boundedCalls.filter { tc in
+                    let key = "\(tc.name.lowercased())::\(tc.rawJson)"
+                    return !seenCallKeys.contains(key)
+                }
+                if newCalls.isEmpty {
+                    break
+                }
+
+                // Execute parsed `<tool_call>` blocks in `ZeratulMobileToolRuntime`,
                 // compacting long outputs through S1.5 Dragoon-300M NEON!
                 chatml += "<|im_start|>assistant\n\(res.text)<|im_end|>\n"
                 var toolResponsesXml = ""
-                for tc in toolCalls.prefix(4) {
+                var roundOkCount = 0
+                for tc in newCalls {
+                    seenCallKeys.insert("\(tc.name.lowercased())::\(tc.rawJson)")
                     let toolRes = await runAndEmitTool(
                         threadId: threadId,
                         name: tc.name,
                         args: tc.arguments,
                         pairedHostCount: pairedHostCount,
                         zealotLoaded: zealotLoaded,
+                        promptHints: promptHints,
                         emit: emit
                     )
+                    if toolRes.ok {
+                        roundOkCount += 1
+                        let evLimit = ["read", "repo_map"].contains(tc.name.lowercased()) ? 1800 : 800
+                        let argSummary = Self.summarizeToolArgs(name: tc.name, args: tc.arguments)
+                        successfulToolNotes.append((
+                            name: argSummary.isEmpty ? tc.name : "\(tc.name)(\(argSummary))",
+                            preview: String(toolRes.content.prefix(evLimit))
+                        ))
+                    }
                     var modelToolPayload = toolRes.content
                     let lineCount = modelToolPayload.components(separatedBy: "\n").count
-                    // Invoke S1.5 Dragoon-Compact-300M strictly on long noisy log/search/fetch outputs
-                    // (`grep`, `web_fetch`, `js_eval` > 2400 chars or > 48 lines). Keep structured git/repo
-                    // views (`repo_log`, `repo_map`, `repo_diff`, `read`, `list_dir`, `glob`) verbatim!
                     let isCompactableLogTool = ["grep", "web_fetch", "js_eval"].contains(tc.name.lowercased())
                     if isCompactableLogTool && (modelToolPayload.count > 2400 || lineCount > 48) && s15Dragoon.isBundledModelPresent {
                         emitTransientStatus("S1.5 Dragoon 300M · Compacting \(tc.name)...", emit: emit)
@@ -687,14 +725,103 @@ final class ZeratulLocalDaemonHost {
                             ]))
                         }
                     }
-                    let clippedPayload = String(modelToolPayload.prefix(1600))
+                    let charLimit = ["repo_map", "read"].contains(tc.name.lowercased()) ? 2400 : 1600
+                    let clippedPayload = String(modelToolPayload.prefix(charLimit))
                     toolTranscript += "[\(tc.name) ok=\(toolRes.ok)]: \(String(clippedPayload.prefix(300)))\n"
                     toolResponsesXml += "<tool_response>\n{\"name\":\"\(tc.name)\",\"ok\":\(toolRes.ok ? "true" : "false"),\"content\":\(Self.jsonQuote(clippedPayload))}\n</tool_response>\n"
                 }
                 chatml += "<|im_start|>user\n\(toolResponsesXml)<|im_end|>\n"
+                if roundOkCount == 0 {
+                    consecutiveErrorRounds += 1
+                    if consecutiveErrorRounds >= 2 {
+                        break
+                    }
+                } else {
+                    consecutiveErrorRounds = 0
+                }
                 continue
             }
             break
+        }
+
+        // Forced Final No-Tools Synthesis Turn: build a FRESH tool-free ChatML prompt with ZERO `<tools>`
+        // schema and ZERO `<tool_call>` history so 1.7B cannot pattern-lock into emitting `<tool_call>`.
+        if finalAssistantText.isEmpty && !Task.isCancelled {
+            emitTransientStatus("S2 Qwen3-1.7B Metal · Synthesizing answer...", emit: emit)
+            let evidenceBlock: String
+            if !successfulToolNotes.isEmpty {
+                evidenceBlock = successfulToolNotes.suffix(4).map { note in
+                    "### \(note.name)\n\(note.preview)"
+                }.joined(separator: "\n\n")
+            } else {
+                evidenceBlock = repoContext
+            }
+            let synthSystem = """
+            You are Zeratul, Psionic Code's on-device AI coding assistant.
+            Answer the user's question directly, concisely, and accurately in Markdown using ONLY the gathered repository evidence below. Cite exact file paths, types, and roles. Never output XML tags or tool calls.
+            """
+            let synthPrompt = """
+            <|im_start|>system
+            \(synthSystem)<|im_end|>
+            <|im_start|>user
+            Question: \(prompt)
+
+            Gathered repository evidence:
+            \(String(evidenceBlock.prefix(4800)))
+
+            Write a clear, concise, grounded Markdown explanation answering the Question above.<|im_end|>
+            <|im_start|>assistant
+            <think>
+
+            </think>
+
+            """
+            let synthGate = RoundStreamGate()
+            let synthRes = await onDeviceModel.generateChatML(
+                chatml: synthPrompt,
+                enableThinking: false,
+                maxTokens: 640,
+                temperature: 0.3,
+                onLoadProgress: { _, _ in },
+                onToken: { piece, isThinking in
+                    guard !piece.isEmpty, !isThinking else { return }
+                    if let visible = synthGate.consume(piece), !visible.isEmpty {
+                        Task { @MainActor in
+                            emit([
+                                "seq": 0,
+                                "type": "turn_event",
+                                "event": ["_tag": "Delta", "text": visible]
+                            ])
+                        }
+                    }
+                }
+            )
+            if case .success(let res) = synthRes {
+                if res.aborted {
+                    emit(threadStore.appendEvent(threadId: threadId, entry: ["type": "turn_aborted"]))
+                    return
+                }
+                lastModelName = res.modelName
+                totalPromptTok += res.promptTokens
+                totalGenTok += res.generatedTokens
+                if firstTtftMs == nil { firstTtftMs = res.ttftMs }
+                let cleaned = Self.stripToolCallMarkup(res.text)
+                if !cleaned.isEmpty {
+                    finalAssistantText = cleaned
+                }
+            }
+        }
+
+        // Defense-in-depth: never show "(No output generated)" when real tool results were collected.
+        if finalAssistantText.isEmpty && !successfulToolNotes.isEmpty {
+            let bullets = successfulToolNotes.prefix(3).map { item in
+                let firstLines = item.preview
+                    .components(separatedBy: "\n")
+                    .prefix(6)
+                    .joined(separator: "\n")
+                return "### `\(item.name)`\n```\n\(firstLines)\n```"
+            }.joined(separator: "\n\n")
+            finalAssistantText = "Collected on-device results:\n\n\(bullets)"
         }
 
         // Post-turn S1 Zealot `verify` cartridge + watchdog audit (#15093).
@@ -904,6 +1031,7 @@ final class ZeratulLocalDaemonHost {
         args: [String: Any],
         pairedHostCount: Int,
         zealotLoaded: Bool,
+        promptHints: [String] = [],
         emit: @escaping ([String: Any]) -> Void
     ) async -> ZeratulMobileToolRuntime.ToolResult {
         let tcId = "ios_tc_\(UUID().uuidString.prefix(8))"
@@ -924,7 +1052,8 @@ final class ZeratulLocalDaemonHost {
             arguments: args,
             pairedHostCount: pairedHostCount,
             zealotLoaded: zealotLoaded,
-            activeS2Label: activeS2BackendLabel
+            activeS2Label: activeS2BackendLabel,
+            promptHints: promptHints
         )
         var ev: [String: Any] = [
             "_tag": "ToolCallResult",
