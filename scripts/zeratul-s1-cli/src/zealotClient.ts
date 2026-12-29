@@ -9,20 +9,13 @@ export const DEFAULT_ZEALOT_URL = "http://127.0.0.1:8094" as const
 export class ZealotError extends Data.TaggedError("ZealotError")<{ readonly message: string }> {}
 
 const HealthSchema = Schema.Struct({
-  ok: Schema.optionalKey(Schema.Boolean),
-  status: Schema.optionalKey(Schema.String),
-  backend: Schema.optionalKey(Schema.String),
-  model: Schema.optionalKey(Schema.String),
-  cartridge_count: Schema.optionalKey(Schema.Number),
-  cartridges: Schema.optionalKey(Schema.Array(Schema.String))
+  ok: Schema.optionalKey(Schema.Boolean), status: Schema.optionalKey(Schema.String), backend: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.String), cartridge_count: Schema.optionalKey(Schema.Number), cartridges: Schema.optionalKey(Schema.Array(Schema.String))
 })
 
 const CartridgeResponseSchema = Schema.Struct({
-  ok: Schema.optionalKey(Schema.Boolean),
-  cartridge: Schema.optionalKey(Schema.String),
-  latency_ms: Schema.optionalKey(Schema.Number),
-  label: Schema.optionalKey(Schema.String),
-  confidence: Schema.optionalKey(Schema.Number),
+  ok: Schema.optionalKey(Schema.Boolean), cartridge: Schema.optionalKey(Schema.String), latency_ms: Schema.optionalKey(Schema.Number),
+  label: Schema.optionalKey(Schema.String), confidence: Schema.optionalKey(Schema.Number),
   scores: Schema.optionalKey(Schema.Array(Schema.Struct({ index: Schema.Number, score: Schema.Number, logit: Schema.Number }))),
   ranked_indices: Schema.optionalKey(Schema.Array(Schema.Number))
 })
@@ -72,10 +65,7 @@ const postCartridge = (baseUrl: string, body: Record<string, unknown>, timeoutMs
     try: async () => {
       const t0 = performance.now()
       const res = await fetchImpl(`${assertLoopbackUrl(baseUrl)}/v1/zealot/cartridge`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs)
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs)
       })
       const wallMs = performance.now() - t0
       if (!res.ok) throw new ZealotError({ message: `HTTP ${res.status}` })
@@ -143,11 +133,7 @@ export const verifyAnswerWithS1 = (
         const confidence = data.confidence ?? 0
         const reject = label === "FAILED" || (label === "UNVERIFIED" && hasUnverifiedEdits && confidence >= 0.8)
         return {
-          ok: true,
-          cartridge: data.cartridge ?? "oa.zealot.verify.v3.8",
-          label,
-          confidence,
-          allowStop: !reject,
+          ok: true, cartridge: data.cartridge ?? "oa.zealot.verify.v3.8", label, confidence, allowStop: !reject,
           directive: reject ? `S1 verify returned ${label} (p=${confidence.toFixed(2)}); run a real check before answering.` : undefined,
           latencyMs: data.latency_ms ?? wallMs
         }

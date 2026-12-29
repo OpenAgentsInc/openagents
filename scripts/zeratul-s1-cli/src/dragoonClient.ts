@@ -23,13 +23,7 @@ export const probeDragoonHealth = (baseUrl: string = DEFAULT_DRAGOON_URL, fetchI
       const res = await fetchImpl(`${assertLoopbackUrl(baseUrl)}/health`, { signal: AbortSignal.timeout(1200) })
       if (!res.ok) return { ok: false, backend: "", compactLoaded: false, applyLoaded: false, tassadarLoaded: false, error: `HTTP ${res.status}` }
       const j = (await res.json()) as { ok?: boolean; status?: string; backend?: string; models?: Record<string, { loaded?: boolean }> }
-      return {
-        ok: j.ok === true || j.status === "ok",
-        backend: j.backend ?? "local",
-        compactLoaded: j.models?.compact?.loaded === true,
-        applyLoaded: j.models?.apply?.loaded === true,
-        tassadarLoaded: j.models?.tassadar?.loaded === true
-      }
+      return { ok: j.ok === true || j.status === "ok", backend: j.backend ?? "local", compactLoaded: j.models?.compact?.loaded === true, applyLoaded: j.models?.apply?.loaded === true, tassadarLoaded: j.models?.tassadar?.loaded === true }
     } catch (e) {
       return { ok: false, backend: "", compactLoaded: false, applyLoaded: false, tassadarLoaded: false, error: e instanceof Error ? e.message : String(e) }
     }
@@ -45,10 +39,8 @@ export const compactWithDragoon = (baseUrl: string, goal: string, toolOutput: st
     const t0 = performance.now()
     try {
       const res = await fetchImpl(`${assertLoopbackUrl(baseUrl)}/v1/dragoon/compact`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ goal: goal.slice(0, 300), toolOutput: toolOutput.slice(0, 12000), maxTokens: 72, ffnWidth: 1408 }),
-        signal: AbortSignal.timeout(4000)
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(4000),
+        body: JSON.stringify({ goal: goal.slice(0, 300), toolOutput: toolOutput.slice(0, 12000), maxTokens: 72, ffnWidth: 1408 })
       })
       const latencyMs = performance.now() - t0
       if (!res.ok) return fallback(`http_${res.status}`, latencyMs)
@@ -69,13 +61,8 @@ export const applyEditWithDragoon = (
     const t0 = performance.now()
     try {
       const res = await fetchImpl(`${assertLoopbackUrl(baseUrl)}/v1/dragoon/apply`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          file: input.filePath, language: input.filePath, goal: input.goal.slice(0, 240),
-          originalFile: input.originalFile, editSketch: input.editSketch, maxTokens: 512, ffnWidth: 1408
-        }),
-        signal: AbortSignal.timeout(6000)
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(6000),
+        body: JSON.stringify({ file: input.filePath, language: input.filePath, goal: input.goal.slice(0, 240), originalFile: input.originalFile, editSketch: input.editSketch, maxTokens: 512, ffnWidth: 1408 })
       })
       const latencyMs = performance.now() - t0
       if (!res.ok) return { ok: false, latencyMs, reason: `http_${res.status}` }
@@ -141,23 +128,15 @@ export const runTassadarExecVm = (
     }
     try {
       const res = await fetchImpl(`${assertLoopbackUrl(baseUrl)}/v1/tassadar`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: input.task, task: input.task, domain: input.domain, maxTokens: 256, ffnWidth: 1408 }),
-        signal: AbortSignal.timeout(5000)
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({ prompt: input.task, task: input.task, domain: input.domain, maxTokens: 256, ffnWidth: 1408 })
       })
       const latencyMs = performance.now() - t0
       if (!res.ok) return { ok: false, program: "", output: "", latencyMs, reason: `http_${res.status}` }
       const j = (await res.json()) as { asm?: string; program?: string; raw?: string; output?: string }
       const program = (j.asm ?? j.program ?? j.raw ?? "").trim()
       const ev = program ? evalCh226Asm(program) : { ok: false, values: [], error: "empty_program" }
-      return {
-        ok: ev.ok || Boolean(j.output),
-        program,
-        output: ev.ok && ev.values.length > 0 ? ev.values.map(String).join(", ") : (j.output ?? program.slice(0, 200)),
-        latencyMs,
-        reason: ev.ok ? undefined : ev.error
-      }
+      return { ok: ev.ok || Boolean(j.output), program, output: ev.ok && ev.values.length > 0 ? ev.values.map(String).join(", ") : (j.output ?? program.slice(0, 200)), latencyMs, reason: ev.ok ? undefined : ev.error }
     } catch (e) {
       return { ok: false, program: "", output: "", latencyMs: performance.now() - t0, reason: e instanceof Error ? e.message : String(e) }
     }

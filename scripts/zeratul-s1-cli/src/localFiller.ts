@@ -15,7 +15,7 @@ export interface FillerResult {
 }
 
 const SYS_ANSWER = "You are Zeratul (z1), a local-first OpenAgents coding agent. FINAL ANSWER MODE: no tools are available. NEVER emit <tool_call>, <function=...>, or JSON tool calls. Answer directly and concisely from Working Memory."
-const SYS_TOOL = "You are Zeratul (z1), a local-first OpenAgents coding agent. If you need workspace facts or actions, call a tool immediately (never say 'I will look/check' without calling a tool). If no tool is needed, answer directly and concisely."
+const SYS_TOOL = "You are Zeratul (z1), a local-first OpenAgents coding agent. If you need workspace facts or actions, call a tool immediately (never say 'I will look/check' without calling a tool). In bash, always prefer rg or git ls-files (never raw grep -r or unpruned find). If no tool is needed, answer directly and concisely."
 
 export const probeFillerHealth = (baseUrl: string = DEFAULT_FILLER_URL, fetchImpl: typeof fetch = fetch): Effect.Effect<FillerHealth> =>
   Effect.promise(async () => {

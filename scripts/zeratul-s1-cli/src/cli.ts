@@ -87,7 +87,7 @@ export const runAgentTurn = (input: {
     if (!input.flags.s1Only && !fHealth.ok) renderer.warning(`Filler :8093 offline (${fHealth.error ?? "unreachable"})`)
 
     let wm: WorkingMemory = createWorkingMemory(input.prompt, input.flags.cwd, input.recentTurns)
-    const repoFiles = discoverRepoFiles(input.flags.cwd, 48)
+    const repoFiles = discoverRepoFiles(input.flags.cwd, 48, input.prompt)
     let s1TotalMs = 0, dragoonTotalMs = 0, fillerCalls = 0, finalAnswer = "", lastTps = 0, nudgedIntent = false
 
     const runAndRecordTool = (round: number, tool: ExecutableToolName, args: Record<string, unknown>) =>
@@ -95,7 +95,8 @@ export const runAgentTurn = (input: {
         const res = yield* executeTool({ tool, args, cwd: input.flags.cwd, goal: input.prompt, dragoonUrl, fetchImpl })
         let summaryText = res.output, compacted = false
         let compactMeta: { rawBytes: number; compactedBytes: number; latencyMs: number; usedDragoon: boolean } | undefined
-        if ((tool === "bash" || tool === "grep" || tool === "read") && res.output.length > DRAGOON_COMPACT_THRESHOLD_CHARS) {
+        const needCompact = (res.exitCode !== 0 && res.output.length > DRAGOON_COMPACT_THRESHOLD_CHARS) || res.output.length > 3000
+        if ((tool === "bash" || tool === "grep" || tool === "read") && needCompact) {
           const c = yield* compactWithDragoon(dragoonUrl, input.prompt, res.output, fetchImpl)
           dragoonTotalMs += c.latencyMs; compacted = true
           summaryText = c.usedDragoon && res.exitCode === 0 && c.text.length < 220 ? `${c.text}\n${res.output.slice(0, 540)}` : c.text

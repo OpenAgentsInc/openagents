@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import { hasRawToolSpill, isDeferredIntentWithoutTool, parseFlags, runAgentTurn } from "../src/cli.ts"
 import { evalCh226Asm } from "../src/dragoonClient.ts"
 import { streamFillerCompletion } from "../src/localFiller.ts"
+import { discoverRepoFiles, fastBashCommand } from "../src/tools.ts"
 import {
   REANCHOR_THRESHOLDS,
   decideRoundControl,
@@ -195,6 +196,14 @@ describe("z1 Isolation, Ch. 226 VM & --s1-only NDJSON Pipeline", () => {
     )
     expect(res.ok).toBe(true)
     expect(res.toolCall).toEqual({ name: "bash", args: { command: "ls" } })
+  })
+
+  it("auto-prunes grep -r in bash and lexically pre-filters tracked repo files for S1 select", () => {
+    expect(fastBashCommand('grep -r "zeratul" .')).toContain("--exclude-dir=node_modules")
+    expect(fastBashCommand('grep -r --exclude-dir=foo "zeratul" .')).toBe('grep -r --exclude-dir=foo "zeratul" .')
+    expect(fastBashCommand("rg zeratul .")).toBe("rg zeratul .")
+    const hits = discoverRepoFiles(path.resolve(CLI_ROOT, "../.."), 48, "Inspect zeratul-s1-cli fsm.ts")
+    expect(hits.some((f) => f.includes("scripts/zeratul-s1-cli/src/fsm.ts"))).toBe(true)
   })
 
   it("evaluates Ch. 226 stack-VM bytecode deterministically", () => {

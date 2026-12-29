@@ -1,5 +1,5 @@
 /** Closed 8-tool workspace executor (`bypassPermissions`, strict `cwd` confinement, hard timeouts). */
-import { execFile } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { promisify } from "node:util"
@@ -9,6 +9,21 @@ import type { ExecutableToolName } from "./fsm.ts"
 
 const execFileAsync = promisify(execFile)
 const IGNORED_DIRS = new Set([".git", "node_modules", "dist", ".next", "target", "vendor"])
+const SOURCE_DIR_RE = /^(?:apps|packages|scripts|runtime)\//
+const repoIndexCache = new Map<string, ReadonlyArray<string>>()
+
+export function fastBashCommand(command: string): string {
+  if (/\bgrep\s+-[a-zA-Z]*[rR]\b/.test(command) && !command.includes("--exclude-dir")) {
+    return command.replace(/\bgrep\b/, "grep --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor --exclude-dir=dist --exclude-dir=.next")
+  }
+  return command
+}
+
+function rankGrepLines(raw: string): string {
+  const lines = raw.trim().split("\n").filter(Boolean)
+  lines.sort((a, b) => (SOURCE_DIR_RE.test(a) ? 0 : 1) - (SOURCE_DIR_RE.test(b) ? 0 : 1))
+  return lines.slice(0, 35).map((l) => (l.length > 140 ? `${l.slice(0, 140)}…` : l)).join("\n") || "(no matches)"
+}
 
 export interface ToolSpec {
   readonly name: ExecutableToolName
@@ -54,7 +69,33 @@ function confinePath(cwd: string, rel: string): string {
   return resolved
 }
 
-export function discoverRepoFiles(cwd: string, maxFiles = 48): ReadonlyArray<string> {
+function listTrackedFiles(cwd: string): ReadonlyArray<string> | undefined {
+  const root = path.resolve(cwd)
+  const hit = repoIndexCache.get(root)
+  if (hit) return hit
+  try {
+    const out = execFileSync("git", ["ls-files"], { cwd: root, timeout: 1500, maxBuffer: 4 * 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    const files = out.split("\n").filter(Boolean)
+    if (files.length > 0) { repoIndexCache.set(root, files); return files }
+  } catch { /* fallback to fs BFS */ }
+  return undefined
+}
+
+export function discoverRepoFiles(cwd: string, maxFiles = 48, query = ""): ReadonlyArray<string> {
+  const tracked = listTrackedFiles(cwd)
+  if (tracked) {
+    const stop = new Set(["the", "and", "for", "with", "this", "that", "from", "your", "into", "what", "find", "tell", "read", "code", "repo"])
+    const toks = query.toLowerCase().split(/[^a-z0-9_.-]+/).filter((t) => t.length >= 2 && !stop.has(t))
+    if (toks.length === 0) return tracked.slice(0, maxFiles)
+    const scored = tracked.map((f) => {
+      const low = f.toLowerCase()
+      let s = !f.includes("/") ? 1 : SOURCE_DIR_RE.test(f) ? 2 : 0
+      for (const t of toks) if (low.includes(t)) s += low.endsWith(`/${t}`) || low === t ? 20 : 8
+      return { f, s }
+    })
+    scored.sort((a, b) => b.s - a.s)
+    return scored.slice(0, maxFiles).map((x) => x.f)
+  }
   const out: Array<string> = []
   const queue: Array<{ dir: string; rel: string; depth: number }> = [{ dir: path.resolve(cwd), rel: "", depth: 0 }]
   while (queue.length > 0 && out.length < maxFiles) {
@@ -97,14 +138,12 @@ export const executeTool = (input: {
         const rel = typeof args.path === "string" && args.path.trim() ? args.path.trim() : "."
         confinePath(cwd, rel)
         try {
-          const { stdout } = await execFileAsync("rg", ["-n", "--no-heading", "-m", "3", "--glob", "!*.lock", "--glob", "!*.jsonl", pat, rel], { cwd, timeout: 10_000, maxBuffer: 2 * 1024 * 1024 })
-          const lines = stdout.trim().split("\n").slice(0, 40)
-          return { ok: true, tool, detail: `${pat} in ${rel}`, output: lines.join("\n") || "(no matches)", latencyMs: performance.now() - t0, exitCode: 0 }
+          const { stdout } = await execFileAsync("rg", ["-n", "--no-heading", "-m", "1", "--glob", "!*.lock", "--glob", "!*.jsonl", "--glob", "!*results/*.json", pat, rel], { cwd, timeout: 10_000, maxBuffer: 2 * 1024 * 1024 })
+          return { ok: true, tool, detail: `${pat} in ${rel}`, output: rankGrepLines(stdout), latencyMs: performance.now() - t0, exitCode: 0 }
         } catch (err: unknown) {
           const e = err as { code?: number; stdout?: string; stderr?: string }
           if (e.code === 1) return { ok: true, tool, detail: `${pat} in ${rel}`, output: "(no matches)", latencyMs: performance.now() - t0, exitCode: 0 }
-          const partial = (e.stdout ?? "").trim().split("\n").slice(0, 40).join("\n")
-          if (partial) return { ok: true, tool, detail: `${pat} in ${rel} (truncated)`, output: partial, latencyMs: performance.now() - t0, exitCode: 0 }
+          if (e.stdout?.trim()) return { ok: true, tool, detail: `${pat} in ${rel}`, output: rankGrepLines(e.stdout), latencyMs: performance.now() - t0, exitCode: 0 }
           return { ok: false, tool, detail: pat, output: String(e.stderr || err), latencyMs: performance.now() - t0, exitCode: 1 }
         }
       }
@@ -140,15 +179,16 @@ export const executeTool = (input: {
         return { ok: true, tool, detail: `${rel} (${Buffer.byteLength(content, "utf8")}B)`, output: `wrote ${rel}`, latencyMs: performance.now() - t0, editedFile: rel, fileSlot: { path: rel, range: "written", excerpt: content } }
       }
       if (tool === "bash") {
-        const command = String(args.command ?? "").trim()
-        if (!command) return { ok: false, tool, detail: "(empty)", output: "empty command", latencyMs: performance.now() - t0, exitCode: 1 }
+        const rawCmd = String(args.command ?? "").trim()
+        if (!rawCmd) return { ok: false, tool, detail: "(empty)", output: "empty command", latencyMs: performance.now() - t0, exitCode: 1 }
+        const command = fastBashCommand(rawCmd)
         try {
-          const { stdout, stderr } = await execFileAsync("sh", ["-lc", command], { cwd, timeout: 25_000, maxBuffer: 1024 * 1024 })
-          return { ok: true, tool, detail: command.slice(0, 64), output: `exit=0\n${[stdout, stderr].filter(Boolean).join("\n").trim() || "(no output)"}`, latencyMs: performance.now() - t0, exitCode: 0, command }
+          const { stdout, stderr } = await execFileAsync("sh", ["-lc", `{ ${command}\n} </dev/null`], { cwd, timeout: 25_000, maxBuffer: 1024 * 1024 })
+          return { ok: true, tool, detail: rawCmd.slice(0, 64), output: `exit=0\n${[stdout, stderr].filter(Boolean).join("\n").trim() || "(no output)"}`, latencyMs: performance.now() - t0, exitCode: 0, command: rawCmd }
         } catch (err: unknown) {
           const e = err as { code?: number; stdout?: string; stderr?: string; message?: string }
           const code = typeof e.code === "number" ? e.code : 1
-          return { ok: false, tool, detail: `${command.slice(0, 56)} (exit ${code})`, output: `exit=${code}\n${[e.stdout, e.stderr, e.message].filter(Boolean).join("\n").trim()}`, latencyMs: performance.now() - t0, exitCode: code, command }
+          return { ok: false, tool, detail: `${rawCmd.slice(0, 56)} (exit ${code})`, output: `exit=${code}\n${[e.stdout, e.stderr, e.message].filter(Boolean).join("\n").trim()}`, latencyMs: performance.now() - t0, exitCode: code, command: rawCmd }
         }
       }
       const task = String(args.task ?? "")
