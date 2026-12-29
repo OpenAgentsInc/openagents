@@ -1532,6 +1532,7 @@ cui3d_app_push_daemon_bytes :: (
     dw_reduce_sessions_json(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_DRAFT_UTF8 {
     dw_reduce_draft_utf8(st, bytes);
+    st[0].sim_time = floor(st[0].sim_time);
   } else if kind == UI3D_DAEMON_KIND_DAYTODAY_JSON {
     dw_reduce_daytoday_json(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_FILES_TEXT {

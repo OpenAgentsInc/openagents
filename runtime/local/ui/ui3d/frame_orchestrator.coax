@@ -1899,6 +1899,22 @@ fo_emit_minimal_chat :: (
   } else {
     fo_emit_str(cur, runs, utf8_buf, air.x_pt, air.y_pt + 16.0, air_clip, pal.text_tertiary, UI3D_STYLE_SANS_BODY, "Ask anything...");
   }
+  // Blinking GPU insertion caret for non-AppKit hosts (Linux/Windows SDL3 has no native NSTextView caret)
+  if st[0].platform_os != 0 && st[0].composer_focused != 0 && st[0].active_modal == UI3D_MODAL_NONE {
+    blink_phase := st[0].sim_time - floor(st[0].sim_time);
+    if st[0].reduced_motion != 0 || blink_phase < 0.56 {
+      caret_w: f32 = 0.0;
+      if st[0].draft_len > 0 {
+        caret_w = cui3d_app_measure_utf8(st, UI3D_STYLE_SANS_BODY, st[0].draft[0..<cast(int)st[0].draft_len]);
+      }
+      caret_x := min_f32(air.x_pt + caret_w + (ifx st[0].draft_len > 0 then 1.0 else 0.0), air.x_pt + air.w_pt - 2.0);
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(caret_x, air.y_pt + 2.0, 1.75, 17.5), clip_rect = air_clip,
+        fill_color = pal.accent_bright, accent_color = pal.accent_bright,
+        params = v4(0.8, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
+      });
+    }
+  }
   fo_tag_rounded_clip_range(runs, air_r0, cur[0].text_run_count, 8);
   fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(air.x_pt, air.y_pt, air.w_pt, air.h_pt), UI3D_HIT_COMPOSER_INPUT, 0, 202, UI3D_CURSOR_IBEAM, GPU_A11Y_ROLE_TEXTFIELD, "Message composer");
 
@@ -3089,8 +3105,9 @@ cui3d_app_render_kernel :: (
   if st.count < 1 {
     return;
   }
-  safe_dt := clamp_f32(gpu_sanitize_f32(dt, 0.016), 0.0, 0.05);
-  st[0].sim_time = st[0].sim_time + safe_dt;
+  raw_dt := gpu_sanitize_f32(dt, 0.016);
+  safe_dt := clamp_f32(raw_dt, 0.0, 0.05);
+  st[0].sim_time = st[0].sim_time + clamp_f32(raw_dt, 0.0, 0.55);
   st[0].frame_seq = st[0].frame_seq + 1;
 
   // Step deterministic Coax springs

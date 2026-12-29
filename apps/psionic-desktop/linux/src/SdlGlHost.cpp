@@ -791,9 +791,14 @@ static int runInteractive(const std::string &resDir) {
             needsRedraw = true;
         }
         SDL_Event e{};
-        bool got = (!needsRedraw && snap.static_pause_eligible != 0u)
-            ? SDL_WaitEventTimeout(&e, 250)
+        bool waitedIdle = !needsRedraw && snap.static_pause_eligible != 0u;
+        int waitMs = (snap.composer_focused != 0u && snap.active_modal == CUI3D_MODAL_NONE) ? 120 : 250;
+        bool got = waitedIdle
+            ? SDL_WaitEventTimeout(&e, waitMs)
             : SDL_PollEvent(&e);
+        if (!got && waitedIdle && snap.composer_focused != 0u && snap.active_modal == CUI3D_MODAL_NONE) {
+            needsRedraw = true;
+        }
         while (got) {
             int ww = 1280, wh = 840;
             SDL_GetWindowSize(win, &ww, &wh);
@@ -874,7 +879,7 @@ static int runInteractive(const std::string &resDir) {
         }
         if (needsRedraw && running) {
             uint64_t nowNs = monotonicNs();
-            float dt = std::clamp(static_cast<float>(elapsedMs(lastFrameNs, nowNs) / 1000.0), 0.001f, 0.05f);
+            float dt = std::clamp(static_cast<float>(elapsedMs(lastFrameNs, nowNs) / 1000.0), 0.001f, 0.50f);
             lastFrameNs = nowNs;
             int ww = 1280, wh = 840, pw = 1280, ph = 840;
             SDL_GetWindowSize(win, &ww, &wh);
