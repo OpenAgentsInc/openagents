@@ -9,9 +9,11 @@ export interface FileSlot { readonly path: string; readonly range: string; reado
 export interface EvidenceEntry { readonly round: number; readonly tool: string; readonly summary: string; readonly ok: boolean; readonly compacted: boolean }
 export interface VerificationRecord { readonly command: string; readonly exitCode: number; readonly output: string }
 
+export interface TurnMemo { readonly user: string; readonly assistant: string }
 export interface WorkingMemory {
   readonly goal: string; readonly cwd: string; readonly round: number; readonly editEpoch: number
   readonly consecReadOnly: number; readonly consecToolErrors: number; readonly lastToolOk: boolean
+  readonly recentTurns: ReadonlyArray<TurnMemo>
   readonly selectedFiles: ReadonlyArray<string>; readonly fileSlots: ReadonlyArray<FileSlot>
   readonly evidenceRing: ReadonlyArray<EvidenceEntry>; readonly recentCalls: ReadonlyArray<string>
   readonly editedFiles: ReadonlyArray<string>; readonly lastVerification?: VerificationRecord | undefined
@@ -31,9 +33,9 @@ export function truncateUtf8Bytes(text: string, maxBytes: number): string {
   return out + suffix
 }
 
-export const createWorkingMemory = (goal: string, cwd: string): WorkingMemory => ({
+export const createWorkingMemory = (goal: string, cwd: string, recentTurns: ReadonlyArray<TurnMemo> = []): WorkingMemory => ({
   goal: goal.trim(), cwd, round: 0, editEpoch: 0, consecReadOnly: 0, consecToolErrors: 0,
-  lastToolOk: true, selectedFiles: [], fileSlots: [], evidenceRing: [], recentCalls: [], editedFiles: []
+  lastToolOk: true, recentTurns: recentTurns.slice(-3), selectedFiles: [], fileSlots: [], evidenceRing: [], recentCalls: [], editedFiles: []
 })
 
 export const setSelectedFiles = (wm: WorkingMemory, files: ReadonlyArray<string>): WorkingMemory => ({ ...wm, selectedFiles: files.slice(0, 8) })
@@ -63,6 +65,9 @@ function renderMicroContext(
     `Cwd: ${wm.cwd}`,
     `State: round=${wm.round} editEpoch=${wm.editEpoch} consecReadOnly=${wm.consecReadOnly} consecToolErrors=${wm.consecToolErrors} lastToolOk=${wm.lastToolOk}`
   ]
+  if (wm.recentTurns.length > 0) {
+    parts.push("RecentTurns:\n" + wm.recentTurns.map((t) => `User: ${truncateUtf8Bytes(t.user, 200)}\nAssistant: ${truncateUtf8Bytes(t.assistant, 240)}`).join("\n"))
+  }
   if (wm.selectedFiles.length > 0) parts.push(`S1SelectedFiles: ${wm.selectedFiles.join(", ")}`)
   if (wm.editedFiles.length > 0) parts.push(`EditedFiles: ${wm.editedFiles.join(", ")}`)
   if (wm.verifyDirective) parts.push(`VerifyDirective: ${truncateUtf8Bytes(wm.verifyDirective, 280)}`)

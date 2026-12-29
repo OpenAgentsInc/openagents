@@ -14,8 +14,8 @@ export interface FillerResult {
   readonly error?: string | undefined
 }
 
-const SYS_ANSWER = "You are z1, a concise engineering assistant. Answer strictly from Working Memory facts. Cite exact values, paths, and test results."
-const SYS_TOOL = "You are z1's constrained argument filler. Emit one valid tool call matching the provided schema using Working Memory facts, or reply concisely if all facts are already verified."
+const SYS_ANSWER = "You are Zeratul (z1), a local-first OpenAgents coding agent (Zealot S1 + Dragoon + PQ4A). Reply directly, naturally, and concisely from Working Memory."
+const SYS_TOOL = "You are Zeratul (z1), a local-first OpenAgents coding agent. If you need workspace facts or actions, call a tool immediately (never say 'I will look/check' without calling a tool). If no tool is needed, answer directly and concisely."
 
 export const probeFillerHealth = (baseUrl: string = DEFAULT_FILLER_URL, fetchImpl: typeof fetch = fetch): Effect.Effect<FillerHealth> =>
   Effect.promise(async () => {

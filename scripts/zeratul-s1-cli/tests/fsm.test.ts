@@ -3,7 +3,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import * as Effect from "effect/Effect"
 import { describe, expect, it } from "vitest"
-import { parseFlags, runAgentTurn } from "../src/cli.ts"
+import { isDeferredIntentWithoutTool, parseFlags, runAgentTurn } from "../src/cli.ts"
 import { evalCh226Asm } from "../src/dragoonClient.ts"
 import {
   REANCHOR_THRESHOLDS,
@@ -145,6 +145,12 @@ describe("z1 Isolation, Ch. 226 VM & --s1-only NDJSON Pipeline", () => {
       expect(content).not.toMatch(/apps\/psionic-code|packages\/agent|@openagentsinc\/agent/)
     }
     expect(totalLoc).toBeLessThanOrEqual(1200)
+  })
+
+  it("detects deferred intent promises without tool calls without false-triggering on direct answers", () => {
+    expect(isDeferredIntentWithoutTool("I'll take a look at the project to understand what we're working with.")).toBe(true)
+    expect(isDeferredIntentWithoutTool("Let me check package.json now.")).toBe(true)
+    expect(isDeferredIntentWithoutTool("The workspace name is openagents-monorepo and node is >=24.0.0.")).toBe(false)
   })
 
   it("evaluates Ch. 226 stack-VM bytecode deterministically", () => {

@@ -9,7 +9,7 @@ import { StreamRenderer, type WritableOut } from "./streamRenderer.ts"
 import { TOOL_SPECS, discoverRepoFiles, executeTool } from "./tools.ts"
 import {
   compileMicroContext, createWorkingMemory, formatVerifyEnvelope, pushEvidence,
-  setSelectedFiles, summarizeForActionGate, upsertFileSlot, type WorkingMemory
+  setSelectedFiles, summarizeForActionGate, upsertFileSlot, type TurnMemo, type WorkingMemory
 } from "./workingMemory.ts"
 import { DEFAULT_ZEALOT_URL, probeZealotHealth, scoreActionWithS1, selectFilesWithS1, verifyAnswerWithS1 } from "./zealotClient.ts"
 
@@ -20,9 +20,7 @@ export interface CliFlags {
 
 export const HELP_TEXT = [
   "z1 — Standalone Zeratul System-One-Only Coding Agent CLI ($0.00 local)",
-  "",
   "Usage: node scripts/zeratul-s1-cli/bin/z1.mjs [options] [prompt]",
-  "",
   "Options:",
   "  --cwd <dir>         Workspace directory (default: process.cwd())",
   "  --max-rounds <n>    Maximum FSM rounds per turn (default: 8)",
@@ -49,6 +47,8 @@ export function parseFlags(argv: ReadonlyArray<string>, defaultCwd = process.cwd
 }
 
 const findExplicitFile = (goal: string, files: ReadonlyArray<string>): string | undefined => files.find((f) => goal.includes(f))
+export const isDeferredIntentWithoutTool = (text: string): boolean =>
+  text.length < 280 && /\b(I'll|I will|Let me)\s+(take a look|check|read|inspect|look at|run|open|examine|fix)\b/i.test(text)
 
 export interface TurnSummary {
   readonly ok: boolean; readonly answer: string; readonly rounds: number; readonly fillerCalls: number
@@ -56,7 +56,7 @@ export interface TurnSummary {
 }
 
 export const runAgentTurn = (input: {
-  readonly prompt: string; readonly flags: CliFlags
+  readonly prompt: string; readonly flags: CliFlags; readonly recentTurns?: ReadonlyArray<TurnMemo> | undefined
   readonly zealotUrl?: string | undefined; readonly dragoonUrl?: string | undefined; readonly fillerUrl?: string | undefined
   readonly stdout?: WritableOut | undefined; readonly fetchImpl?: typeof fetch | undefined
 }): Effect.Effect<TurnSummary> =>
@@ -84,9 +84,9 @@ export const runAgentTurn = (input: {
     if (!dHealth.ok) renderer.warning(`Dragoon :8095 offline (${dHealth.error ?? "unreachable"}) — deterministic fallback`)
     if (!input.flags.s1Only && !fHealth.ok) renderer.warning(`Filler :8093 offline (${fHealth.error ?? "unreachable"})`)
 
-    let wm: WorkingMemory = createWorkingMemory(input.prompt, input.flags.cwd)
+    let wm: WorkingMemory = createWorkingMemory(input.prompt, input.flags.cwd, input.recentTurns)
     const repoFiles = discoverRepoFiles(input.flags.cwd, 48)
-    let s1TotalMs = 0, dragoonTotalMs = 0, fillerCalls = 0, finalAnswer = "", lastTps = 0
+    let s1TotalMs = 0, dragoonTotalMs = 0, fillerCalls = 0, finalAnswer = "", lastTps = 0, nudgedIntent = false
 
     const runAndRecordTool = (round: number, tool: ExecutableToolName, args: Record<string, unknown>) =>
       Effect.gen(function* () {
@@ -102,6 +102,7 @@ export const runAgentTurn = (input: {
         renderer.toolExec(round, tool, res.latencyMs, res.detail, res.ok, compactMeta)
         if (res.fileSlot) wm = upsertFileSlot(wm, res.fileSlot)
         wm = pushEvidence(wm, { tool, summary: summaryText, ok: res.ok, compacted, signature: toolCallSignature(tool, args) })
+        const isVerifyCmd = res.command !== undefined && res.exitCode !== undefined && !/^(?:cd\s+\S+\s*&&\s*)?(?:cat|ls|head|tail|pwd)\b/.test(res.command.trim())
         wm = {
           ...wm,
           editEpoch: res.editedFile ? wm.editEpoch + 1 : wm.editEpoch,
@@ -109,11 +110,7 @@ export const runAgentTurn = (input: {
           consecReadOnly: isReadOnlyTool(tool) ? wm.consecReadOnly + 1 : 0,
           consecToolErrors: res.ok ? 0 : wm.consecToolErrors + 1,
           lastToolOk: res.ok,
-          lastVerification: res.editedFile
-            ? undefined
-            : res.command !== undefined && res.exitCode !== undefined && !/^(?:cd\s+\S+\s*&&\s*)?(?:cat|ls|head|tail|pwd)\b/.test(res.command.trim())
-              ? { command: res.command, exitCode: res.exitCode, output: summaryText }
-              : wm.lastVerification,
+          lastVerification: res.editedFile ? undefined : isVerifyCmd ? { command: res.command!, exitCode: res.exitCode!, output: summaryText } : wm.lastVerification,
           verifyDirective: undefined
         }
       })
@@ -130,9 +127,7 @@ export const runAgentTurn = (input: {
         } else renderer.warning(`S1 select error: ${sel.error}`)
       }
 
-      const act = zHealth.ok
-        ? yield* scoreActionWithS1(zealotUrl, summarizeForActionGate(wm), TOOL_SPECS, fetchImpl)
-        : { ok: false, cartridge: "oa.zealot.action.v1", scores: [], latencyMs: 0, error: "offline" }
+      const act = zHealth.ok ? yield* scoreActionWithS1(zealotUrl, summarizeForActionGate(wm), TOOL_SPECS, fetchImpl) : { ok: false, cartridge: "oa.zealot.action.v1", scores: [], latencyMs: 0, error: "offline" }
       if (act.ok) s1TotalMs += act.latencyMs
       const decision = decideRoundControl({ wm, maxRounds: input.flags.maxRounds, scores: act.ok ? act.scores : undefined })
       const zLabel = decision.zone === "zone1_answer" ? "zone1 FORCE_ANSWER" : decision.zone === "zone2_lock" ? `zone2 LOCK ${decision.lockedTool}` : `zone3 ABSTAIN [${decision.tools.join(",")}]`
@@ -183,10 +178,15 @@ export const runAgentTurn = (input: {
         continue
       }
 
+      if (!nudgedIntent && decision.zone !== "zone1_answer" && wm.evidenceRing.length === 0 && round < input.flags.maxRounds && isDeferredIntentWithoutTool(fill.content)) {
+        nudgedIntent = true
+        renderer.warning("Model promised an action without emitting a tool call — continuing next round")
+        wm = { ...wm, verifyDirective: "You promised to inspect/check without calling a tool. Either emit a real tool call now or answer directly without promising an action." }
+        continue
+      }
+
       finalAnswer = fill.content
-      const ver = zHealth.ok
-        ? yield* verifyAnswerWithS1(zealotUrl, formatVerifyEnvelope(wm, finalAnswer), wm.editEpoch > 0 && !wm.lastVerification, fetchImpl)
-        : { ok: false, cartridge: "oa.zealot.verify.v3.8", label: "OFFLINE" as const, confidence: 0, allowStop: true, latencyMs: 0 }
+      const ver = zHealth.ok ? yield* verifyAnswerWithS1(zealotUrl, formatVerifyEnvelope(wm, finalAnswer), wm.editEpoch > 0 && !wm.lastVerification, fetchImpl) : { ok: false, cartridge: "oa.zealot.verify.v3.8", label: "OFFLINE" as const, confidence: 0, allowStop: true, latencyMs: 0 }
       s1TotalMs += ver.latencyMs
       const allowStop = ver.allowStop || round >= input.flags.maxRounds
       renderer.s1Verify({ round, latencyMs: ver.latencyMs, label: ver.label, allowStop, totalSec: (performance.now() - tStart) / 1000, s1TotalMs, dragoonTotalMs, tokPerSec: lastTps })
@@ -204,15 +204,22 @@ export async function runMain(argv: ReadonlyArray<string>): Promise<number> {
   const flags = parseFlags(argv)
   if (flags.help) { process.stdout.write(`${HELP_TEXT}\n`); return 0 }
   if (flags.prompt) { const res = await Effect.runPromise(runAgentTurn({ prompt: flags.prompt, flags })); return res.ok ? 0 : 1 }
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-  process.stdout.write("○ z1 · REPL mode (/help, /exit)\n")
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: "› " })
+  const history: Array<TurnMemo> = []
+  process.stdout.write("○ z1 · REPL mode (/help, /reset, /exit)\n")
+  if (process.stdin.isTTY) rl.prompt()
   try {
-    while (true) {
-      const line = (await rl.question("› ")).trim()
-      if (!line) continue
+    for await (const raw of rl) {
+      const line = raw.trim()
       if (line === "/exit" || line === "/quit") break
-      if (line === "/help") { process.stdout.write(`${HELP_TEXT}\n`); continue }
-      await Effect.runPromise(runAgentTurn({ prompt: line, flags }))
+      if (line === "/reset") { history.length = 0; process.stdout.write("○ z1 · history cleared\n") }
+      else if (line === "/help") process.stdout.write(`${HELP_TEXT}\n`)
+      else if (line) {
+        const res = await Effect.runPromise(runAgentTurn({ prompt: line, flags, recentTurns: history }))
+        history.push({ user: line, assistant: res.answer })
+        if (history.length > 3) history.shift()
+      }
+      if (process.stdin.isTTY) rl.prompt()
     }
   } finally { rl.close() }
   return 0
