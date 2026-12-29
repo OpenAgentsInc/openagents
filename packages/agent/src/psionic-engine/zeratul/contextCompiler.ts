@@ -16,6 +16,7 @@ import type { ChatMessage } from "../providers/index.ts"
 import { formatVerifiedGreenBanner } from "./controllerGates.ts"
 import type { ZeratulPromptGate } from "./promptGate.ts"
 import { isWorkspaceMutationGoal, type ZeratulRouteTier } from "./systemOneClient.ts"
+import { splitLines } from "./textAndShellSyntax.ts"
 import type { ZeratulWorkingMemory } from "./workingMemory.ts"
 
 export type WireToolDefinition = ToolWireDefinition
@@ -24,12 +25,10 @@ export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 7_500
 export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 7_950
 
 export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
-  "You are Zeratul, Psionic's local coding agent.",
-  "Be concise, direct, and factual.",
-  "Each round supplies a compiled Working Memory snapshot alongside your native tools.",
-  "Use native tools (`read`, `grep`, `glob`, `edit`, `write`, `bash`, `exec_vm`) when workspace inspection, edits, or commands are needed, batching independent read-only calls in parallel.",
-  "For plain questions or chat requests that do not require workspace changes, reply directly in markdown without calling tools.",
-  "When modifying code or files, verify the result cleanly with real checks before finishing and report exact observed outcomes."
+  "You are Zeratul, Psionic's local coding agent. Be concise, direct, and factual.",
+  "Each round supplies Working Memory and native tools (`read`, `grep`, `glob`, `edit`, `write`, `bash`, `exec_vm`).",
+  "Batch read-only calls in parallel; for plain questions, reply directly in markdown without calling tools.",
+  "Verify edits with real checks and report observed outcomes."
 ].join("\n")
 
 export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = ZERATUL_LOCAL_SYSTEM_DIRECTIVE
@@ -40,17 +39,14 @@ export function isAuditOrDocumentationGoal(input: {
   readonly isContainerSession?: boolean | undefined
 }): boolean {
   if (input.isContainerSession) return false
-  const hasAuditIntent =
-    /\b(?:audit|inventory|assessment|review|report|architecture\s+doc|design\s+doc|analyze|analyse)\b/i.test(
-      input.objective
-    )
-  if (!hasAuditIntent) return false
-  const targetsDocsOrMarkdown =
-    /\bdocs\/|\.(?:md|mdx)\b|write\s+(?:an?\s+)?(?:audit|report|doc|summary|assessment)/i.test(
-      input.objective
-    ) ||
-    input.targetFiles.some((f) => /\.(?:md|mdx)$/i.test(f) || f.startsWith("docs/"))
-  return targetsDocsOrMarkdown
+  if (input.targetFiles.length > 0) {
+    return input.targetFiles.every((f) => {
+      const lower = f.toLowerCase()
+      return lower.endsWith(".md") || lower.endsWith(".mdx") || lower.startsWith("docs/")
+    })
+  }
+  const lowerObj = input.objective.toLowerCase()
+  return lowerObj.includes("docs/") || lowerObj.includes(".md")
 }
 
 export function isZeratulContainerOrTBenchContext(input: {
@@ -67,7 +63,8 @@ export function isZeratulContainerOrTBenchContext(input: {
   ) {
     return true
   }
-  if (/\[Terminal-Bench|\bTB\s+\d|\/app\//i.test(input.objective)) {
+  const objLower = input.objective.toLowerCase()
+  if (objLower.includes("[terminal-bench") || objLower.includes("/app/")) {
     return true
   }
   if (input.envSnapshot && input.envSnapshot.includes("=== RUNTIMES ===")) {
@@ -137,7 +134,7 @@ function estimateMessageTokens(msg: ChatMessage): number {
 }
 
 function compactZeratulToolDescription(description: string): string {
-  const firstLine = description.split(/\r?\n/)[0]?.trim() ?? description.trim()
+  const firstLine = splitLines(description)[0]?.trim() ?? description.trim()
   if (firstLine.length <= 220) return firstLine
   return `${firstLine.slice(0, 217).trimEnd()}...`
 }
@@ -227,8 +224,23 @@ export interface CompileZeratulRoundContextInput {
   readonly activePluginToolNames?: ReadonlyArray<string> | undefined
 }
 
-const WORKSPACE_CONTRACT_LINE_RE =
-  /(?:worktree|origin\/main|never edit|co-authored-by|agent:\s|<workspace_instructions|core product|bypasspermissions|never --no-verify|no-verify)/i
+const WORKSPACE_CONTRACT_TOKENS: ReadonlyArray<string> = [
+  "worktree",
+  "origin/main",
+  "never edit",
+  "co-authored-by",
+  "agent:",
+  "<workspace_instructions",
+  "core product",
+  "bypasspermissions",
+  "never --no-verify",
+  "no-verify"
+]
+
+function hasWorkspaceContractMarker(text: string): boolean {
+  const lower = text.toLowerCase()
+  return WORKSPACE_CONTRACT_TOKENS.some((tok) => lower.includes(tok))
+}
 
 export function extractCompactWorkspaceContractHint(
   baseSystemInstruction: string | undefined,
@@ -239,16 +251,16 @@ export function extractCompactWorkspaceContractHint(
   if (
     !trimmed.includes("<workspace_instructions") &&
     !trimmed.includes("AGENTS.md") &&
-    !WORKSPACE_CONTRACT_LINE_RE.test(trimmed)
+    !hasWorkspaceContractMarker(trimmed)
   ) {
     return capCharsToTokens(trimmed, maxTokens)
   }
   const picked: Array<string> = []
   const seen = new Set<string>()
-  for (const rawLine of trimmed.split(/\r?\n/)) {
+  for (const rawLine of splitLines(trimmed)) {
     const line = rawLine.trim()
     if (line.length === 0 || line.startsWith("<") || line.startsWith("</")) continue
-    if (!WORKSPACE_CONTRACT_LINE_RE.test(line)) continue
+    if (!hasWorkspaceContractMarker(line)) continue
     const clean = line.length > 260 ? `${line.slice(0, 257).trimEnd()}...` : line
     if (!seen.has(clean)) {
       seen.add(clean)
@@ -660,7 +672,7 @@ export function compileZeratulRoundContext(
       const evText = unreadTop
         .map(
           (e) =>
-            `- ${e.path} (score ${e.score.toFixed(2)})${e.symbolPreview ? `\n  ${e.symbolPreview.replace(/\n/g, "\n  ")}` : ""}`
+            `- ${e.path} (score ${e.score.toFixed(2)})${e.symbolPreview ? `\n  ${e.symbolPreview.replaceAll("\n", "\n  ")}` : ""}`
         )
         .join("\n")
       pushBoundedSection("RankedCandidateEvidence", evText, remainingBudget)

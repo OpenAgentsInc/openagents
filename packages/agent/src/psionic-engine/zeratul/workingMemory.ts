@@ -23,6 +23,28 @@ import {
 } from "./controllerGates.ts"
 import * as Schema from "effect/Schema"
 import { formatHashline } from "../../tools/workspace/hashline.ts"
+import {
+  collapseWhitespace,
+  detectMaskedVerificationCommand as detectMaskedVerificationCommandImpl,
+  extractAsciiWordsLower,
+  extractFilePathsFromText,
+  hasExtensionInSet,
+  isAsciiDigit,
+  isBlindGrepBashCommand as isBlindGrepBashCommandImpl,
+  isComprehensiveSelftestCommand as isComprehensiveSelftestCommandImpl,
+  isDigitsOnly,
+  isEnvironmentOrScratchPrepBash as isEnvironmentOrScratchPrepBashImpl,
+  isReadOnlyBashCommand as isReadOnlyBashCommandImpl,
+  isScratchTempPath as isScratchTempPathImpl,
+  normalizeReadOnlyBashForProbe,
+  normalizeSlashes,
+  splitLines,
+  splitShellClauses,
+  stripLeadingAppPrefix,
+  stripLeadingDotSlash,
+  stripMarkdownCodeFence,
+  stripXmlTagBlocks
+} from "./textAndShellSyntax.ts"
 
 export const ZeratulLineRange = Schema.Struct({
   startLine: Schema.Int,
@@ -136,128 +158,44 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "get_dynamic_tools"
 ])
 
-const MASKED_EXIT_COMMAND_PATTERNS: ReadonlyArray<RegExp> = [
-  /\|\|\s*true\b/,
-  /\|\|\s*:\s*(?:$|[;&|])/,
-  /;\s*true\s*$/,
-  /;\s*:\s*$/,
-  /\|\|\s*echo\b[^|;&]*$/i,
-  /;\s*exit\s+0\s*$/
-]
-
 export function detectMaskedVerificationCommand(command: string): boolean {
-  const trimmed = command.trim()
-  if (trimmed.length === 0) return false
-  return MASKED_EXIT_COMMAND_PATTERNS.some((re) => re.test(trimmed))
+  return detectMaskedVerificationCommandImpl(command)
 }
-
-const SAFE_TEMP_REDIRECT_RE =
-  /(?:[0-9]|&)?>>?\s*(?:\/dev\/null|\/dev\/tcp\/[^\s;|&)'"]+|\/tmp\/[^\s;|&)'"]+)/g
-
-const SAFE_TEMP_CLEANUP_CLAUSE_RE =
-  /(?:^|(?<=[;&|(\n]))\s*\b(?:rm|mkdir)\b(?:\s+-[rfpv]+)*(?:\s+(?:\/tmp\/[^\s;|&)'"]+|['"]\/tmp\/[^'"]+['"]|(?:\/app\/[^\s;|&)'"]*\/)?\*\.gcov|[A-Za-z0-9_./-]+\.gcov))+(?:\s+\d*>\s*\/dev\/null|\s+2>&1)*\s*(?=$|[;&|)\n])/gm
-
-const COMPREHENSIVE_SELFTEST_CMD_RE =
-  /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:pytest|vitest|jest|cargo\s+test|go\s+test|coax\s+test|swift\s+test|make\s+(?:test|check)|npm\s+test|pnpm\s+(?:--dir\s+\S+\s+)?test|bun\s+test|node\s+--test|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py)\b)/i
 
 export function isComprehensiveSelftestCommand(command: string): boolean {
-  const trimmed = command.trim()
-  if (trimmed.length === 0) return false
-  return COMPREHENSIVE_SELFTEST_CMD_RE.test(trimmed)
+  return isComprehensiveSelftestCommandImpl(command)
 }
-
-const LOCAL_PIP_VERIFY_CLAUSE_RE =
-  /\b(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)[^\n;&|]*/g
-
-const GREP_QUOTED_PATTERN_RE =
-  /\b(?:e?grep|fgrep|rg|pgrep)\s+(?:-[A-Za-z0-9]+\s+)*(?:'[^']*'|"[^"]*")/g
-
-const COMMAND_POSITION_DAEMON_MUTATION_RE =
-  /(?:^|[;&(\n]\s*|\|\s+|(?:\b(?:setsid|nohup|sudo|exec|env)\s+)+)(?:\/[^\s;&|]*\/)?(?:nginx\b(?!\s+-[tvT]\b)|pypiserver\b|python3?\s+-m\s+pypiserver\b)/m
-
-const MUTATING_BASH_TOKEN_RE =
-  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv|update-ref)|apt(?:-get)?\s+(?:install|remove|purge)|(?:python3?\s+-m\s+)?(?:uv\s+)?pip3?\s+(?:install|wheel)|python3?\s+-m\s+build\b|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|service\s+\S+\s+(?!status\b)|systemctl\s+(?!status\b|is-active\b|is-enabled\b|show\b|list-)|supervisorctl\s+(?!status\b)|kill\b|pkill\b|killall\b)\b/
 
 export function isReadOnlyBashCommand(command: string): boolean {
-  const trimmed = command
-    .replace(SAFE_TEMP_REDIRECT_RE, " ")
-    .replace(SAFE_TEMP_CLEANUP_CLAUSE_RE, " ")
-    .replace(LOCAL_PIP_VERIFY_CLAUSE_RE, " ")
-    .replace(GREP_QUOTED_PATTERN_RE, "grep PATTERN")
-    .trim()
-  if (trimmed.length === 0) return true
-  if (MUTATING_BASH_TOKEN_RE.test(trimmed)) return false
-  if (COMMAND_POSITION_DAEMON_MUTATION_RE.test(trimmed)) return false
-  if (
-    /\bsqlite3\b/i.test(trimmed) &&
-    /\b(?:insert|update|delete|create|drop|alter|replace|vacuum|attach|reindex|wal_checkpoint)\b/i.test(
-      trimmed
-    )
-  ) {
-    return false
-  }
-  if (
-    /\bpython3?\b/.test(trimmed) &&
-    /(?:\bopen\s*\([^)]{0,180}['"][wa+]|\b(?:write_text|write_bytes|unlink|rmtree|makedirs|replace|rename|subprocess|setup\.py\s+build)\b|\bjson\.dump\s*\(|\bshutil\.(?:copy2?|copytree|move)\b|\.(?:to_csv|to_excel|to_parquet|save|saveAs)\s*\()/.test(
-      trimmed
-    )
-  ) {
-    return false
-  }
-  return true
+  return isReadOnlyBashCommandImpl(command)
 }
 
-const HOMOGENEOUS_BINARY_OR_DATA_EXT_RE =
-  /\.(?:png|jpe?g|gif|webp|bmp|tiff?|ico|pdf|db|sqlite3?|wal|shm|bin|dat|parquet|feather|arrow|xlsx?|ods|npz|npy|pkl|pickle|h5|hdf5|fcstd|stl|step|stp|iges|igs|zip|tar|gz|bz2|xz|zst|7z|so|dylib|dll|o|a|wasm|pyc)$/i
+const HOMOGENEOUS_BINARY_OR_DATA_EXTS = new Set([
+  "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico", "pdf",
+  "db", "sqlite", "sqlite3", "wal", "shm", "bin", "dat", "parquet", "feather",
+  "arrow", "xls", "xlsx", "ods", "npz", "npy", "pkl", "pickle", "h5", "hdf5",
+  "fcstd", "stl", "step", "stp", "iges", "igs", "zip", "tar", "gz", "bz2",
+  "xz", "zst", "7z", "so", "dylib", "dll", "o", "a", "wasm", "pyc"
+])
 
 export function isScratchTempPath(rawPath: string): boolean {
-  const trimmed = rawPath.trim().replace(/\\/g, "/").replace(/^\.\//, "")
-  return trimmed === "/tmp" || trimmed.startsWith("/tmp/") || trimmed === "tmp" || trimmed.startsWith("tmp/")
+  return isScratchTempPathImpl(rawPath)
 }
 
 export function isHomogeneousBinaryOrDataAssetPath(rawPath: string): boolean {
-  const trimmed = rawPath.trim().replace(/\\/g, "/")
-  return HOMOGENEOUS_BINARY_OR_DATA_EXT_RE.test(trimmed)
+  return hasExtensionInSet(rawPath, HOMOGENEOUS_BINARY_OR_DATA_EXTS)
 }
 
 export function isBlindGrepBashCommand(command: string): boolean {
-  const trimmed = command.trim()
-  if (trimmed.length === 0 || !isReadOnlyBashCommand(trimmed)) return false
-  if (/\bpython3?\b/.test(trimmed)) return false
-  return /^\s*(?:cd\s+\S+\s*(?:&&|;)\s*)*(?:e?grep|fgrep|rg)\b/i.test(trimmed)
+  return isBlindGrepBashCommandImpl(command)
 }
 
-const ENV_PACKAGE_INSTALL_CLAUSE_RE =
-  /(?:^|(?<=[;&|(\n]))\s*(?:DEBIAN_FRONTEND=\S+\s+)*(?:sudo\s+)?(?:apt(?:-get)?\s+(?:-[A-Za-z0-9=-]+\s+)*(?:update|install)(?!\s+[^\n;&|]*\.(?:deb))\b|(?:python3?\s+-m\s+|uv\s+)?pip3?\s+install(?!\s+[^\n;&|]*(?:(?:-e\s+)?\.(?:\s|$|[;&|])|\/app\b))\b|apk\s+add\b|yum\s+install\b|dnf\s+install\b)[^\n;&|]*/gim
-
-const TMP_ONLY_PYTHON_WRITE_CALL_RE =
-  /(?:\bopen\s*\(\s*f?['"]\/tmp\/[^'"]*['"]\s*,\s*['"][wa+][b+]?['"]\s*\)|(?:\.save|\.savefig|\.saveAs|\.to_csv|\.to_json|\.to_parquet)\s*\(\s*f?['"]\/tmp\/[^'"]*['"][^)]*\)|Path\s*\(\s*f?['"]\/tmp\/[^'"]*['"]\s*\)\.(?:write_text|write_bytes)\s*\()/g
-
-/**
- * Identify mutating `bash` commands that perform ONLY environment package installation
- * (`pip install`, `apt-get update && apt-get install`) or `/tmp/*` scratch inspection/output
- * without mutating workspace or target system deliverables. Such prep commands must NOT
- * increment `solutionEditEpoch` or delay `deep_frontier_route` / `zero_edit_stagnation`.
- */
 export function isEnvironmentOrScratchPrepBash(command: string): boolean {
-  if (isReadOnlyBashCommand(command)) return true
-  const withoutTmpHeredocs = command.replace(
-    /(?:cat|tee)\s+(?:-[a-zA-Z]+\s+)?(?:>\s*\/tmp\/[^\s;|&)'"]+\s*<<-?\s*['"]?([A-Za-z0-9_]+)['"]?|<<-?\s*['"]?([A-Za-z0-9_]+)['"]?\s*>\s*\/tmp\/[^\s;|&)'"]+)[^\n]*\n[\s\S]*?\n(?:\1|\2)\b/g,
-    " "
-  )
-  const stripped = withoutTmpHeredocs
-    .replace(SAFE_TEMP_REDIRECT_RE, " ")
-    .replace(SAFE_TEMP_CLEANUP_CLAUSE_RE, " ")
-    .replace(ENV_PACKAGE_INSTALL_CLAUSE_RE, " ")
-    .replace(TMP_ONLY_PYTHON_WRITE_CALL_RE, "open('/tmp/ro', 'r')")
-    .trim()
-  if (stripped.length === 0) return true
-  return isReadOnlyBashCommand(stripped)
+  return isEnvironmentOrScratchPrepBashImpl(command)
 }
 
 function normalizeRepoPathKey(rawPath: string): string {
-  const trimmed = rawPath.trim().replace(/\\/g, "/")
-  return trimmed.replace(/^\.\//, "")
+  return stripLeadingDotSlash(normalizeSlashes(rawPath.trim()))
 }
 
 function computeContentSha256(content: string): string {
@@ -293,14 +231,28 @@ function isRangeCovered(
   return ranges.some((r) => r.startLine <= startLine && r.endLine >= endLine)
 }
 
+const SYMBOL_DECL_KEYWORDS = new Set([
+  "function", "class", "interface", "type", "const", "enum", "def", "fn", "struct", "impl"
+])
+
+function isSymbolSignatureLine(line: string): boolean {
+  const trimmed = line.trimStart()
+  if (trimmed.length === 0) return false
+  const parts = trimmed.split(" ").filter((p) => p.length > 0)
+  let idx = 0
+  if (parts[idx] === "export" || parts[idx] === "pub") idx += 1
+  if (parts[idx] === "async") idx += 1
+  const kw = parts[idx] ?? ""
+  const name = parts[idx + 1] ?? ""
+  return SYMBOL_DECL_KEYWORDS.has(kw) && name.length > 0
+}
+
 export function buildCompactSymbolSkeleton(content: string, maxLines = 28): string {
-  const lines = content.split(/\r?\n/)
+  const lines = splitLines(content)
   const out: Array<string> = []
-  const sigRe =
-    /^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const|enum|def|fn|pub\s+fn|struct|impl)\s+[A-Za-z0-9_$]+/
   for (let i = 0; i < lines.length && out.length < maxLines; i += 1) {
     const line = lines[i]!
-    if (sigRe.test(line)) {
+    if (isSymbolSignatureLine(line)) {
       out.push(`L${i + 1}: ${line.trim().slice(0, 110)}`)
     }
   }
@@ -317,23 +269,28 @@ export interface ParsedPromptEnvelope {
 }
 
 function stripStepZeroLineNumbers(block: string): string {
-  const rawLines = block.split(/\r?\n/)
+  const rawLines = splitLines(block)
   const nonEmpty = rawLines.filter((l) => l.length > 0)
   if (nonEmpty.length === 0) return block
-  const allNlFormatted = nonEmpty.every((l) => /^\s*\d+\t/.test(l))
-  if (!allNlFormatted) return block
-  return rawLines.map((l) => l.replace(/^\s*\d+\t/, "")).join("\n")
+  const hasNlPrefix = (l: string): boolean => {
+    const tabIdx = l.indexOf("\t")
+    if (tabIdx <= 0) return false
+    return isDigitsOnly(l.slice(0, tabIdx).trim())
+  }
+  if (!nonEmpty.every(hasNlPrefix)) return block
+  return rawLines
+    .map((l) => {
+      const tabIdx = l.indexOf("\t")
+      return tabIdx > 0 && isDigitsOnly(l.slice(0, tabIdx).trim()) ? l.slice(tabIdx + 1) : l
+    })
+    .join("\n")
 }
 
 function parseStepZeroSnapshotBlock(rawSnapshot: string): {
   readonly environmentSnapshot: string | undefined
   readonly inlineFiles: ReadonlyArray<{ readonly path: string; readonly content: string }>
 } {
-  const unfenced = rawSnapshot
-    .trim()
-    .replace(/^```[A-Za-z0-9_-]*\r?\n/, "")
-    .replace(/\r?\n```$/, "")
-    .trim()
+  const unfenced = stripMarkdownCodeFence(rawSnapshot)
   if (unfenced.length === 0) {
     return { environmentSnapshot: undefined, inlineFiles: [] }
   }
@@ -345,24 +302,23 @@ function parseStepZeroSnapshotBlock(rawSnapshot: string): {
 
   const inlineFiles: Array<{ readonly path: string; readonly content: string }> = []
   if (inlinePart.length > 0) {
-    const fileHeaderRe = /^---\s*FILE:\s*(.+?)\s*---\s*$/gm
-    const matches: Array<{ readonly path: string; readonly headerEnd: number; readonly headerStart: number }> = []
-    let fm: RegExpExecArray | null
-    while ((fm = fileHeaderRe.exec(inlinePart)) !== null) {
-      const p = fm[1]?.trim()
-      if (p) {
-        matches.push({
-          path: p,
-          headerStart: fm.index,
-          headerEnd: fm.index + fm[0].length
-        })
+    const inlineLines = splitLines(inlinePart)
+    const headers: Array<{ readonly path: string; readonly lineIdx: number }> = []
+    for (let i = 0; i < inlineLines.length; i += 1) {
+      const t = inlineLines[i]!.trim()
+      if (t.startsWith("---") && t.endsWith("---")) {
+        const inner = t.slice(3, -3).trim()
+        if (inner.startsWith("FILE:")) {
+          const p = inner.slice(5).trim()
+          if (p.length > 0) headers.push({ path: p, lineIdx: i })
+        }
       }
     }
-    for (let i = 0; i < matches.length && inlineFiles.length < 12; i += 1) {
-      const cur = matches[i]!
-      const nextStart = matches[i + 1]?.headerStart ?? inlinePart.length
-      const rawBody = inlinePart.slice(cur.headerEnd, nextStart).replace(/^\r?\n/, "").replace(/\r?\n$/, "")
-      const cleanRel = normalizeRepoPathKey(cur.path.replace(/^\/app\/+/, ""))
+    for (let i = 0; i < headers.length && inlineFiles.length < 12; i += 1) {
+      const cur = headers[i]!
+      const nextIdx = headers[i + 1]?.lineIdx ?? inlineLines.length
+      const rawBody = inlineLines.slice(cur.lineIdx + 1, nextIdx).join("\n").trim()
+      const cleanRel = normalizeRepoPathKey(stripLeadingAppPrefix(cur.path))
       if (cleanRel.length > 0 && rawBody.length > 0 && rawBody.length <= 64 * 1024) {
         inlineFiles.push({
           path: cleanRel,
@@ -379,13 +335,12 @@ function parseStepZeroSnapshotBlock(rawSnapshot: string): {
 }
 
 function stripInjectedSkillsCatalogPreamble(prompt: string): string {
-  const withoutReminders = prompt
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
-    .trim()
-  if (!/^##\s+(?:Available skills|Skills(?:\s+delta|\s+update)?)\b/i.test(withoutReminders)) {
+  const withoutReminders = stripXmlTagBlocks(prompt, ["system-reminder"]).trim()
+  const lines = splitLines(withoutReminders)
+  const firstLower = (lines[0] ?? "").trim().toLowerCase()
+  if (!firstLower.startsWith("## available skills") && !firstLower.startsWith("## skills")) {
     return withoutReminders
   }
-  const lines = withoutReminders.split(/\r?\n/)
   let idx = 1
   let sawSkillItem = false
   while (idx < lines.length) {
@@ -398,18 +353,26 @@ function stripInjectedSkillsCatalogPreamble(prompt: string): string {
       }
       continue
     }
+    const lower = line.toLowerCase()
+    const isRootAlias =
+      lower.startsWith("r") &&
+      lower.includes("=") &&
+      isDigitsOnly(lower.slice(1, lower.indexOf("=")).trim())
     if (
-      /^Note:\s/i.test(line) ||
-      /^Warning:\s/i.test(line) ||
-      /^Invoke\s+a\s+skill\b/i.test(line) ||
-      /^Call\s+`skill\(/i.test(line) ||
-      /^###\s+(?:Skill roots|Skills|Added skills|Removed skills|Updated skills)\b/i.test(line) ||
-      /^r\d+\s*=\s*\S/.test(line)
+      lower.startsWith("note: ") ||
+      lower.startsWith("warning: ") ||
+      lower.startsWith("invoke a skill") ||
+      lower.startsWith("call `skill(") ||
+      lower.startsWith("### skill") ||
+      lower.startsWith("### added skills") ||
+      lower.startsWith("### removed skills") ||
+      lower.startsWith("### updated skills") ||
+      isRootAlias
     ) {
       idx += 1
       continue
     }
-    if (/^[-*]\s+/.test(line)) {
+    if (line.startsWith("- ") || line.startsWith("* ")) {
       sawSkillItem = true
       idx += 1
       continue
@@ -419,6 +382,26 @@ function stripInjectedSkillsCatalogPreamble(prompt: string): string {
   const remainder = lines.slice(idx).join("\n").trim()
   return remainder.length > 0 ? remainder : withoutReminders
 }
+
+function stripBulletOrNumberPrefix(line: string): string | undefined {
+  if (line.startsWith("- ") || line.startsWith("* ")) {
+    return line.slice(2).trim()
+  }
+  let i = 0
+  while (i < line.length && isAsciiDigit(line.charCodeAt(i))) i += 1
+  if (i > 0 && line[i] === "." && line[i + 1] === " ") {
+    return line.slice(i + 2).trim()
+  }
+  return undefined
+}
+
+const CONSTRAINT_KEYWORDS: ReadonlyArray<string> = [
+  "must", "never", "do not", "don't", "without", "only", "strictly"
+]
+
+const VERIFY_MENTION_TOKENS: ReadonlyArray<string> = [
+  "pnpm", "npm", "vitest", "pytest", "cargo", "go test", "make test", "benchmark.py", "setup.py"
+]
 
 export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvelope {
   const clean = stripInjectedSkillsCatalogPreamble(prompt)
@@ -443,8 +426,7 @@ export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvel
 
   if (taskIdx >= 0) {
     const preamble = clean.slice(0, taskIdx).trim()
-    const compactHeaderLines = preamble
-      .split(/\r?\n/)
+    const compactHeaderLines = splitLines(preamble)
       .map((l) => l.trim())
       .filter(
         (l) =>
@@ -466,13 +448,8 @@ export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvel
   }
 
   const fileMatches = new Set<string>()
-  const pathRe = /(?:^|[\s`"'([:])(\/?[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)+\.[A-Za-z0-9]+)(?=$|[\s`"')\].,:;])/g
-  let m: RegExpExecArray | null
-  while ((m = pathRe.exec(objectiveSource)) !== null) {
-    const p = m[1]
-    if (p && !p.startsWith("http") && !p.includes("//") && !p.startsWith("/tmp/")) {
-      fileMatches.add(normalizeRepoPathKey(p.replace(/^\/app\/+/, "")))
-    }
+  for (const p of extractFilePathsFromText(objectiveSource, { requireSlash: true, excludeTmp: true })) {
+    fileMatches.add(normalizeRepoPathKey(stripLeadingAppPrefix(p)))
   }
   for (const inlined of inlineFiles) {
     fileMatches.add(inlined.path)
@@ -480,18 +457,19 @@ export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvel
 
   const acceptanceCriteria: Array<string> = []
   const constraints: Array<string> = []
-  for (const rawLine of objectiveSource.split(/\r?\n/)) {
+  for (const rawLine of splitLines(objectiveSource)) {
     const line = rawLine.trim()
     if (line.length === 0) continue
-    if (/^(?:[-*]|\d+\.)\s+/.test(line)) {
-      const item = line.replace(/^(?:[-*]|\d+\.)\s+/, "").trim()
-      if (/\b(?:must|never|do not|don't|without|only|strictly)\b/i.test(item)) {
-        if (constraints.length < 16) constraints.push(item.slice(0, 200))
+    const bulletItem = stripBulletOrNumberPrefix(line)
+    if (bulletItem !== undefined) {
+      const lowerItem = bulletItem.toLowerCase()
+      if (CONSTRAINT_KEYWORDS.some((kw) => lowerItem.includes(kw))) {
+        if (constraints.length < 16) constraints.push(bulletItem.slice(0, 200))
       } else if (acceptanceCriteria.length < 24) {
-        acceptanceCriteria.push(item.slice(0, 200))
+        acceptanceCriteria.push(bulletItem.slice(0, 200))
       }
     } else if (
-      /\b(?:pnpm|npm|vitest|pytest|cargo|go\s+test|make\s+test|benchmark\.py|setup\.py)\b/.test(line) &&
+      VERIFY_MENTION_TOKENS.some((tok) => line.includes(tok)) &&
       acceptanceCriteria.length < 24
     ) {
       acceptanceCriteria.push(line.slice(0, 200))
@@ -511,49 +489,60 @@ export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvel
   }
 }
 
+function isBoilerplateChecklistLine(item: string): boolean {
+  const lower = item.toLowerCase()
+  return (
+    (lower.startsWith("you have ") && lower.includes("seconds to complete")) ||
+    lower.startsWith("do not cheat by using online") ||
+    lower.startsWith("working directory") ||
+    lower.startsWith("- working directory") ||
+    lower.startsWith("turn budget") ||
+    lower.startsWith("- turn budget") ||
+    lower.startsWith("small initial workspace files") ||
+    lower.startsWith("- small initial workspace files")
+  )
+}
+
 export function extractProseChecklistForBrief(objectiveSource: string, maxItems = 14): ReadonlyArray<string> {
   const out: Array<string> = []
   const seen = new Set<string>()
   const push = (prefix: string, raw: string): void => {
-    const cleanItem = raw.replace(/\s+/g, " ").trim().slice(0, 200)
+    const cleanItem = collapseWhitespace(raw).slice(0, 200)
     const key = cleanItem.toLowerCase()
     if (cleanItem.length < 16 || seen.has(key) || out.length >= maxItems) return
     seen.add(key)
     out.push(`- [${prefix}] ${cleanItem}`)
   }
-  const BOILERPLATE_SENTENCE_RE =
-    /^(?:you\s+have\s+\d+\s+seconds\s+to\s+complete|do\s+not\s+cheat\s+by\s+using\s+online|-?\s*(?:working\s+directory|turn\s+budget|small\s+initial\s+workspace\s+files)\b)/i
 
   let inCodeFence = false
-  for (const rawLine of objectiveSource.split(/\r?\n/)) {
+  for (const rawLine of splitLines(objectiveSource)) {
     const line = rawLine.trim()
     if (line.startsWith("```")) {
       inCodeFence = !inCodeFence
       continue
     }
     if (inCodeFence || line.length === 0) continue
-    if (/^(?:[-*]|\d+\.)\s+/.test(line)) {
-      const item = line.replace(/^(?:[-*]|\d+\.)\s+/, "").trim()
-      if (!BOILERPLATE_SENTENCE_RE.test(item)) {
-        push(/\b(?:must|never|do not|don't|without|only|strictly)\b/i.test(item) ? "Constraint" : "Deliverable", item)
+    const bulletItem = stripBulletOrNumberPrefix(line)
+    if (bulletItem !== undefined) {
+      if (!isBoilerplateChecklistLine(bulletItem)) {
+        const lowerItem = bulletItem.toLowerCase()
+        push(CONSTRAINT_KEYWORDS.some((kw) => lowerItem.includes(kw)) ? "Constraint" : "Deliverable", bulletItem)
       }
       continue
     }
-    for (const rawSent of line.split(/(?<=[.!?])\s+(?=[A-Z`"/])/)) {
+    // Extract structural numeric/constraint sentences without regexes
+    for (const rawSent of line.split(". ")) {
       const sent = rawSent.trim()
-      if (sent.length < 18 || BOILERPLATE_SENTENCE_RE.test(sent)) continue
+      if (sent.length < 18 || isBoilerplateChecklistLine(sent)) continue
+      const lowerSent = sent.toLowerCase()
       if (
-        /\b(?:must|must\s+not|shall|never|do\s+not|don't|cannot|is\s+not\s+accepted|without\s+gaps|at\s+least\s+\d|at\s+most\s+\d|no\s+more\s+than\s+\d)\b|[≥≤]|>=|<=/i.test(
-          sent
-        )
+        CONSTRAINT_KEYWORDS.some((kw) => lowerSent.includes(kw)) ||
+        lowerSent.includes(">=") ||
+        lowerSent.includes("<=") ||
+        lowerSent.includes("≥") ||
+        lowerSent.includes("≤")
       ) {
         push("Constraint", sent)
-      } else if (
-        /\b(?:you\s+should\s+(?:insert|write|create|produce|build|implement|save|configure)|write\s+a\s+[^\n.]{3,60}\s+at\s+\/app\/|build\s+a\s+[^\n.]{3,60}\s+at\s+\/app\/|saves?\s+two\b|create\s+exactly\s+one\b)\b/i.test(
-          sent
-        )
-      ) {
-        push("Deliverable", sent)
       }
     }
   }
@@ -638,7 +627,7 @@ export class ZeratulWorkingMemory {
     if (inlineFiles.length === 0) return
     const seededEvidence: Array<ZeratulEvidenceEntry> = []
     for (const file of inlineFiles) {
-      const lineCount = file.content.split(/\r?\n/).length
+      const lineCount = splitLines(file.content).length
       this.recall(file.path, 1, Math.min(120, Math.max(1, lineCount)), file.content)
       seededEvidence.push({
         path: file.path,
@@ -785,10 +774,22 @@ export class ZeratulWorkingMemory {
     readonly outcome: string
   }): void {
     const r = Math.max(1, Math.floor(input.round ?? this.roundsExecutedCounter + 1))
-    const target = input.target.replace(/\s+/g, " ").trim().slice(0, 80)
-    const outcome = input.outcome.replace(/\s+/g, " ").trim().slice(0, 140)
+    const target = collapseWhitespace(input.target).slice(0, 80)
+    const outcome = collapseWhitespace(input.outcome).slice(0, 140)
     if (!target || !outcome) return
-    const key = `${target.toLowerCase()}::${outcome.toLowerCase().replace(/\b\d+(?:\.\d+)?\b/g, "#")}`
+    let outcomeNorm = ""
+    let idx = 0
+    const outLower = outcome.toLowerCase()
+    while (idx < outLower.length) {
+      if (isAsciiDigit(outLower.charCodeAt(idx))) {
+        while (idx < outLower.length && (isAsciiDigit(outLower.charCodeAt(idx)) || outLower[idx] === ".")) idx += 1
+        outcomeNorm += "#"
+      } else {
+        outcomeNorm += outLower[idx]!
+        idx += 1
+      }
+    }
+    const key = `${target.toLowerCase()}::${outcomeNorm}`
     const line = `R${r}: ${target} -> ${outcome}`
     const existingIdx = this.attemptedAndFalsified.findIndex((e) => e.key === key)
     if (existingIdx >= 0) {
@@ -839,36 +840,50 @@ export class ZeratulWorkingMemory {
     if (tool !== "bash" && tool !== "shell" && tool !== "grep" && tool !== "rg" && tool !== "glob") {
       return
     }
-    const cmd = rec.commandOrTarget.replace(/\s+/g, " ").trim()
+    const cmd = collapseWhitespace(rec.commandOrTarget)
     if (cmd.length === 0) return
 
-    if (
-      (tool === "bash" || tool === "shell") &&
-      /(?:^|[;&|]\s*)(?:cat|head|tail|sed\s+-n)\s+(?!>)/i.test(cmd) &&
-      !/(?:^|[^0-9>&])>>?\s*/.test(cmd)
-    ) {
-      this.bashFileReadCountWithoutRecall += 1
-    }
-    if (tool === "grep" || tool === "rg" || tool === "glob") {
+    if (tool === "bash" || tool === "shell") {
+      const clauses = splitShellClauses(cmd)
+      const isBashFileRead = clauses.some((cl) => {
+        const c0 = cl.tokens[0]?.text.toLowerCase() ?? ""
+        return (
+          cl.redirects.length === 0 &&
+          (c0 === "cat" || c0 === "head" || c0 === "tail" || (c0 === "sed" && cl.tokens[1]?.text === "-n"))
+        )
+      })
+      if (isBashFileRead && clauses.every((cl) => cl.redirects.length === 0)) {
+        this.bashFileReadCountWithoutRecall += 1
+      }
+      const isRecursiveScan = clauses.some((cl) => {
+        const c0 = cl.tokens[0]?.text.toLowerCase() ?? ""
+        if (c0 === "find" && cl.tokens.length >= 2) return true
+        if (c0 === "grep" || c0 === "egrep" || c0 === "fgrep") {
+          return cl.tokens.some(
+            (t) => !t.quoted && t.text.startsWith("-") && (t.text.includes("r") || t.text.includes("R"))
+          )
+        }
+        return false
+      })
+      if (isRecursiveScan) {
+        this.recursiveBashScanCount += 1
+      }
+    } else if (tool === "grep" || tool === "rg" || tool === "glob") {
       this.recursiveBashScanCount = 0
-    } else if (
-      (tool === "bash" || tool === "shell") &&
-      /(?:^|[;&|]\s*)(?:(?:e|f)?grep\s+[^\n;&|]*-[a-zA-Z]*[rR]|find\s+(?:\.|\S+)\s+)/i.test(cmd)
-    ) {
-      this.recursiveBashScanCount += 1
     }
 
-    const rawBody = rec.prunedOutput
-      .replace(/^exit\s+\d+\s*\n?/i, "")
-      .trim()
-    const nonEmptyLines = rawBody
-      .split(/\r?\n/)
+    let rawBody = rec.prunedOutput.trim()
+    if (rawBody.toLowerCase().startsWith("exit ")) {
+      const nl = rawBody.indexOf("\n")
+      rawBody = nl >= 0 ? rawBody.slice(nl + 1).trim() : ""
+    }
+    const nonEmptyLines = splitLines(rawBody)
       .map((l) => l.trim())
       .filter((l) => l.length > 0 && l !== "---")
 
     const pushFact = (key: string, text: string): void => {
       const normKey = key.toLowerCase().slice(0, 80)
-      const cleanText = text.replace(/\s+/g, " ").trim().slice(0, 145)
+      const cleanText = collapseWhitespace(text).slice(0, 145)
       if (cleanText.length < 6) return
       const idx = this.verifiedFacts.findIndex((f) => f.key === normKey)
       if (idx >= 0) {
@@ -882,12 +897,15 @@ export class ZeratulWorkingMemory {
     }
 
     const shortCmd = cmd.slice(0, 68)
+    const cmdLower = cmd.toLowerCase()
+    const isCountOrSearchCmd =
+      cmdLower.includes("grep") || cmdLower.includes("rg") || cmdLower.includes("wc -l")
     // Capture zero-match grep / wc -l == 0 probes explicitly so the model never hallucinates positive matches later
     if (
       (nonEmptyLines.length === 0 ||
         rawBody === "(empty output)" ||
         (nonEmptyLines.length === 1 && nonEmptyLines[0] === "0")) &&
-      /(?:grep|rg|wc\s+-l)/i.test(cmd)
+      isCountOrSearchCmd
     ) {
       pushFact(`zero:${shortCmd}`, `[r${rec.round}] 0 matches for \`${shortCmd}\``)
       return
@@ -895,14 +913,20 @@ export class ZeratulWorkingMemory {
 
     if (!rec.ok) return
 
-    // Capture high-signal numeric counts, versions, git remotes, and compact grep/glob findings
-    const signalLines = nonEmptyLines.filter(
-      (l) =>
-        /^(?:===|origin\s+|\d+\s+\S|"[^"]+"\s*:\s*"[\^~>=<\d]|\d+:\s*"[^"]+"|Matches for )/i.test(
-          l
-        ) ||
-        /\b\d+\s+(?:total|files?|lines?|tests?|tables?)\b/i.test(l)
-    )
+    const signalLines = nonEmptyLines.filter((l) => {
+      const ll = l.toLowerCase()
+      return (
+        ll.startsWith("===") ||
+        ll.startsWith("origin ") ||
+        ll.startsWith("matches for ") ||
+        (l.length >= 2 && isAsciiDigit(l.charCodeAt(0)) && (l.includes(" ") || l.includes(":"))) ||
+        ll.includes(" total") ||
+        ll.includes(" files") ||
+        ll.includes(" lines") ||
+        ll.includes(" tests") ||
+        ll.includes(" tables")
+      )
+    })
     const chosen = (signalLines.length > 0 ? signalLines : nonEmptyLines).slice(0, 2)
     if (chosen.length > 0) {
       const joined = chosen.join(" | ")
@@ -1196,7 +1220,7 @@ export class ZeratulWorkingMemory {
     }
 
     const nextSha = computeContentSha256(content)
-    const lines = content.split(/\r?\n/)
+    const lines = splitLines(content)
     const totalLines = lines.length
     const clampedStart = Math.max(1, Math.min(Math.max(1, totalLines), Math.floor(startLine)))
     const clampedEnd = Math.max(
@@ -1260,7 +1284,7 @@ export class ZeratulWorkingMemory {
     requestedStart?: number,
     requestedEnd?: number
   ): boolean {
-    const key = normalizeRepoPathKey(filePath.replace(/^\/app\/+/, ""))
+    const key = normalizeRepoPathKey(stripLeadingAppPrefix(filePath))
     const existing = this.fileCache.get(key)
     if (!existing) return false
     const total = Math.max(1, existing.totalLines)
@@ -1291,27 +1315,26 @@ export class ZeratulWorkingMemory {
     readonly requestedStart?: number | undefined
     readonly requestedEnd?: number | undefined
   }): ReadonlyArray<ZeratulRecallResult> {
-    const raw = input.rawOutput
-    const sections = /\r?\n\r?\n---\r?\n\r?\n/.test(raw)
-      ? raw.split(/\r?\n\r?\n---\r?\n\r?\n/)
-      : [raw]
+    const raw = input.rawOutput.replaceAll("\r\n", "\n")
+    const sections = raw.includes("\n\n---\n\n") ? raw.split("\n\n---\n\n") : [raw]
     const results: Array<ZeratulRecallResult> = []
 
     for (const section of sections) {
       const trimmed = section.trim()
       if (trimmed.length === 0) continue
 
-      const unchangedMatch =
-        /^\[File unchanged since last read:\s*(.+?)\s*\((\d+)\s+lines,.*?lines\s+(\d+)-(\d+)\)/i.exec(
-          trimmed
-        )
-      if (unchangedMatch) {
-        const rawPath = unchangedMatch[1]?.trim() || input.fallbackPath || "unknown"
-        const cleanKey = normalizeRepoPathKey(rawPath.replace(/^\/app\/+/, ""))
-        const totalHint = Number.parseInt(unchangedMatch[2] ?? "0", 10) || 0
-        const parsedStart = Number.parseInt(unchangedMatch[3] ?? "1", 10) || 1
-        const parsedEnd =
-          Number.parseInt(unchangedMatch[4] ?? String(parsedStart), 10) || parsedStart
+      const unchangedPrefix = "[file unchanged since last read:"
+      if (trimmed.toLowerCase().startsWith(unchangedPrefix)) {
+        const afterPrefix = trimmed.slice(unchangedPrefix.length)
+        const parenOpen = afterPrefix.indexOf("(")
+        const parenClose = afterPrefix.indexOf(")", parenOpen + 1)
+        const rawPath = (parenOpen > 0 ? afterPrefix.slice(0, parenOpen) : "").trim() || input.fallbackPath || "unknown"
+        const inside = parenOpen >= 0 && parenClose > parenOpen ? afterPrefix.slice(parenOpen + 1, parenClose) : ""
+        const nums = extractAsciiWordsLower(inside).filter(isDigitsOnly)
+        const cleanKey = normalizeRepoPathKey(stripLeadingAppPrefix(rawPath))
+        const totalHint = Number.parseInt(nums[0] ?? "0", 10) || 0
+        const parsedStart = Number.parseInt(nums[1] ?? "1", 10) || 1
+        const parsedEnd = Number.parseInt(nums[2] ?? String(parsedStart), 10) || parsedStart
         const sLine =
           input.requestedStart !== undefined
             ? Math.max(1, Math.floor(input.requestedStart))
@@ -1328,7 +1351,7 @@ export class ZeratulWorkingMemory {
         continue
       }
 
-      const rawLines = section.split(/\r?\n/)
+      const rawLines = splitLines(section)
       let bodyStartIdx = 0
       let headerPath: string | undefined
       let headerStart: number | undefined
@@ -1337,19 +1360,19 @@ export class ZeratulWorkingMemory {
 
       const firstLine = rawLines[0]?.trim() ?? ""
       const fileHdr =
-        /^File:\s*(.+?)\s*\(lines\s+(\d+)-(\d+)\s+of\s+(\d+)\)\s*$/i.exec(firstLine) ??
-        /^\[(?:File|Showing)(?:\s*:\s*|\s+lines\s+)(?:(.+?)\s+)?(\d+)-(\d+)\s+of\s+(\d+)\]/i.exec(
+        /^(?:File:\s*(.+?)\s*\(lines\s+|\[(?:File|Showing)(?:\s*:\s*|\s+lines\s+)(?:(.+?)\s+)?)(\d+)-(\d+)\s+of\s+(\d+)[)\]]\s*$/i.exec(
           firstLine
         )
       if (fileHdr) {
-        if (fileHdr[1]) headerPath = fileHdr[1].trim()
-        headerStart = Number.parseInt(fileHdr[2] ?? "1", 10) || undefined
-        headerEnd = Number.parseInt(fileHdr[3] ?? "1", 10) || undefined
-        headerTotal = Number.parseInt(fileHdr[4] ?? "0", 10) || undefined
+        const parsedPath = fileHdr[1] ?? fileHdr[2]
+        if (parsedPath) headerPath = parsedPath.trim()
+        headerStart = Number.parseInt(fileHdr[3] ?? "1", 10) || undefined
+        headerEnd = Number.parseInt(fileHdr[4] ?? "1", 10) || undefined
+        headerTotal = Number.parseInt(fileHdr[5] ?? "0", 10) || undefined
         bodyStartIdx = 1
-      } else if (/^File:\s*(.+?)\s*$/i.test(firstLine) && rawLines.length > 1) {
-        headerPath = firstLine.replace(/^File:\s*/i, "").trim()
-        if (/^Error:/i.test(rawLines[1]?.trim() ?? "")) {
+      } else if (firstLine.toLowerCase().startsWith("file:") && rawLines.length > 1) {
+        headerPath = firstLine.slice(5).trim()
+        if ((rawLines[1]?.trim() ?? "").toLowerCase().startsWith("error:")) {
           continue
         }
         bodyStartIdx = 1
@@ -1363,13 +1386,13 @@ export class ZeratulWorkingMemory {
       }
       if (
         bodyLines.length > 0 &&
-        /^…\s*\(\d+\s+(?:more|bytes|lines)/i.test(bodyLines[bodyLines.length - 1]?.trim() ?? "")
+        (bodyLines[bodyLines.length - 1]?.trim() ?? "").startsWith("… (")
       ) {
         bodyLines = bodyLines.slice(0, -1)
       }
 
       const resolvedKey = normalizeRepoPathKey(
-        (headerPath ?? input.fallbackPath ?? "unknown").replace(/^\/app\/+/, "")
+        stripLeadingAppPrefix(headerPath ?? input.fallbackPath ?? "unknown")
       )
 
       const numberedEntries: Array<{ readonly lineNum: number; readonly text: string }> = []
@@ -1550,7 +1573,7 @@ export class ZeratulWorkingMemory {
 
     if (input.toolName !== "bash") {
       if (input.updatedContent !== undefined) {
-        const lines = input.updatedContent.split(/\r?\n/)
+        const lines = splitLines(input.updatedContent)
         this.recall(normPath, 1, Math.min(lines.length, 120), input.updatedContent)
       } else {
         this.fileCache.delete(normPath)
@@ -1593,7 +1616,7 @@ export class ZeratulWorkingMemory {
       toolName: "bash",
       addedLines: 1,
       removedLines: 0,
-      diffSummary: input.command.replace(/\s+/g, " ").trim().slice(0, 200),
+      diffSummary: collapseWhitespace(input.command).slice(0, 200),
       diffExcerpt: input.outputExcerpt.slice(0, 800),
       securityFindings: input.securityFindings,
       countAsSolutionEdit
@@ -1656,8 +1679,7 @@ export class ZeratulWorkingMemory {
       this.lastVerifiedGreenEditEpoch = -1
       this.lastVerifiedGreenCommand = undefined
       const firstDiagLine =
-        input.prunedOutput
-          .split(/\r?\n/)
+        splitLines(input.prunedOutput)
           .map((l) => l.trim())
           .find((l) => l.length > 0 && !l.startsWith("[container ")) ?? `exit=${input.exitCode}`
       const scoreSummary = lowAccuracyFailure
@@ -1718,12 +1740,11 @@ export class ZeratulWorkingMemory {
       keptLineCount: Math.max(0, Math.floor(input.keptLineCount))
     }
     const normCmd = `${rec.toolName.toLowerCase()}::${rec.commandOrTarget}`
-    const normalizedProbeKey = `${rec.toolName.toLowerCase()}::${rec.commandOrTarget
-      .replace(/^\s*cd\s+(?:'[^']+'|"[^"]+"|[^\s;&|]+)\s*&&\s*/i, "")
-      .replace(/\s*2>\/dev\/null/g, "")
-      .replace(/\s*\|\s*head(?:\s+-n?\s*\d+)?/g, "")
-      .replace(/\s+/g, " ")
-      .trim()}`
+    const normalizedBash = normalizeReadOnlyBashForProbe(rec.commandOrTarget)
+    const strippedTarget = (normalizedBash ?? collapseWhitespace(rec.commandOrTarget))
+      .split(" | head")[0]!
+      .trim()
+    const normalizedProbeKey = `${rec.toolName.toLowerCase()}::${strippedTarget}`
     const outputHash = computeContentSha256(rec.prunedOutput).slice(0, 16)
     const isReadOnlyProbe =
       rec.toolName.toLowerCase() === "grep" ||
@@ -1773,24 +1794,30 @@ export class ZeratulWorkingMemory {
     this.captureVerifiedFactsFromToolOutput(rec)
     // Persist compact 1-line summary in [AttemptedAndFalsified] whenever a probe fails, returns empty/done-only,
     // or reports low/zero match ratios so Zeratul does not forget and re-test falsified hypotheses after 3 rounds.
-    const cleanOutLines = rec.prunedOutput
-      .split(/\r?\n/)
+    const cleanOutLines = splitLines(rec.prunedOutput)
       .map((l) => l.trim())
       .filter((l) => l.length > 0 && !l.startsWith("[container "))
     const firstNonHeader = cleanOutLines[0] ?? "(empty)"
     const lastNonHeader = cleanOutLines[cleanOutLines.length - 1] ?? firstNonHeader
+    const lastLower = lastNonHeader.toLowerCase()
     const isEmptyOrDone =
       cleanOutLines.length === 0 ||
-      (cleanOutLines.length <= 2 && /^(?:done|\(empty output\)|0|none|\[\])$/i.test(lastNonHeader))
+      (cleanOutLines.length <= 2 &&
+        (lastLower === "done" ||
+          lastLower === "(empty output)" ||
+          lastLower === "0" ||
+          lastLower === "none" ||
+          lastLower === "[]"))
+    const prunedLower = rec.prunedOutput.toLowerCase()
     const hasLowMetric =
-      /\b(?:0\s*hits|no\s+match(?:es)?|not\s+periodic|mismatch|failed|error|match\s+\d+\/\d+\s*=\s*0\.[0-4])/i.test(
-        rec.prunedOutput
-      )
+      prunedLower.includes("0 hits") ||
+      prunedLower.includes("no match") ||
+      prunedLower.includes("not periodic") ||
+      prunedLower.includes("mismatch") ||
+      prunedLower.includes("failed") ||
+      prunedLower.includes("error")
     if (!rec.ok || isEmptyOrDone || hasLowMetric || adjacentDuplicate || crossRoundDuplicate) {
-      const targetLabel = rec.commandOrTarget
-        .replace(/^\s*cd\s+(?:'[^']+'|"[^"]+"|[^\s;&|]+)\s*&&\s*/i, "")
-        .split(/\r?\n/, 1)[0]!
-        .slice(0, 64)
+      const targetLabel = splitLines(normalizedBash ?? rec.commandOrTarget)[0]!.slice(0, 64)
       const outcomeLabel = !rec.ok
         ? `err (exit=${rec.exitCode ?? 1}): ${firstNonHeader.slice(0, 90)}`
         : isEmptyOrDone
@@ -1855,10 +1882,7 @@ export class ZeratulWorkingMemory {
   }
 
   forwardWatchdogNudge(rawNudge: string): void {
-    const compact = rawNudge
-      .replace(/<\/?stall_watchdog_intervention[^>]*>/gi, "")
-      .replace(/\s+/g, " ")
-      .trim()
+    const compact = collapseWhitespace(stripXmlTagBlocks(rawNudge, ["stall_watchdog_intervention"]))
     if (compact.length > 0) {
       this.pendingVerifyDirective = compact.slice(0, 480)
     }

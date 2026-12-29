@@ -32,16 +32,35 @@ import type { ToolWireDefinition as WireToolDefinition } from "../../tools/works
 import type { ChatMessage } from "../providers/index.ts"
 import {
   compileZeratulRoundContext,
+  DAYTODAY_FIRST_PARTY_TOOL_NAMES,
   isDayToDayPluginToolName,
   selectToolsForZeratulPhase,
   type CompiledZeratulRoundContext
 } from "./contextCompiler.ts"
+import {
+  collapseWhitespace,
+  extractAsciiWordsLower,
+  extractBashWrittenTargetsForFlagSec as extractBashWrittenTargetsForFlagSecImpl,
+  extractFilePathsFromText,
+  extractXmlTagInner,
+  isAsciiDigit,
+  isExploratoryZeroMatchBashCommand,
+  splitLines,
+  stripBacktickSpans,
+  stripLeadingAppPrefix,
+  stripLeadingDotSlash,
+  stripXmlTagBlocks
+} from "./textAndShellSyntax.ts"
 
 function stripDesktopSandboxEnvelope(raw: string): string {
   const trimmed = raw.trim()
-  const match = /^\[Active Fenix Repo Sandbox:[^\]]*\]\s*(?:User request:\s*)?/i.exec(trimmed)
-  if (!match) return trimmed
-  const inner = trimmed.slice(match[0].length).trim()
+  if (!trimmed.toLowerCase().startsWith("[active fenix repo sandbox:")) return trimmed
+  const close = trimmed.indexOf("]")
+  if (close < 0) return trimmed
+  let inner = trimmed.slice(close + 1).trimStart()
+  if (inner.toLowerCase().startsWith("user request:")) {
+    inner = inner.slice("user request:".length).trimStart()
+  }
   return inner.length > 0 ? inner : trimmed
 }
 
@@ -69,7 +88,7 @@ function derivePriorTurnSummaryFromAppendMessages(
   }
   const parts = recent.map((m, idx) => {
     const rawContent = m.role === "user" ? stripDesktopSandboxEnvelope(m.content) : m.content
-    const clean = rawContent.replace(/\s+/g, " ").trim()
+    const clean = collapseWhitespace(rawContent)
     const perMsgLimit = idx === latestUserIdx ? 1_400 : 320
     const clipped =
       clean.length > perMsgLimit ? `${clean.slice(0, perMsgLimit - 3)}...` : clean
@@ -127,51 +146,7 @@ import {
 } from "./workingMemory.ts"
 
 export function extractBashWrittenTargetsForFlagSec(command: string): ReadonlyArray<string> {
-  // Strip heredoc bodies so markdown/code inside `<<EOF ... EOF` never masquerades as shell redirects.
-  const lines = command.split(/\r?\n/)
-  const kept: Array<string> = []
-  const pending: Array<{ readonly delim: string; readonly stripTabs: boolean }> = []
-  const HEREDOC_RE = /<<(-?)\s*(?:'([^'\r\n]+)'|"([^"\r\n]+)"|\\([^\s;&|<>()]+)|([A-Za-z0-9_.-]+))/g
-  for (const line of lines) {
-    if (pending.length > 0) {
-      const current = pending[0]!
-      const candidate = current.stripTabs ? line.replace(/^\t+/, "") : line
-      if (candidate.trim() === current.delim) pending.shift()
-      continue
-    }
-    HEREDOC_RE.lastIndex = 0
-    let m: RegExpExecArray | null
-    while ((m = HEREDOC_RE.exec(line)) !== null) {
-      const delim = m[2] ?? m[3] ?? m[4] ?? m[5] ?? ""
-      if (delim.length > 0) pending.push({ delim, stripTabs: m[1] === "-" })
-    }
-    kept.push(line)
-  }
-  const surface = kept.join("\n")
-  const targets: Array<string> = []
-  const seen = new Set<string>()
-  const redirRe =
-    /(?:(?:^|[^0-9>&])>>?\s*|(?:\btee(?:\s+-[a-zA-Z]+)*\s+))(?:'([^'\r\n]+)'|"([^"\r\n]+)"|([^\s'"|;&<>]+))/g
-  let match: RegExpExecArray | null
-  while ((match = redirRe.exec(surface)) !== null) {
-    const raw = (match[1] ?? match[2] ?? match[3] ?? "").trim()
-    if (
-      raw.length === 0 ||
-      raw === "/dev/null" ||
-      raw.startsWith("&") ||
-      raw.startsWith("/tmp/") ||
-      raw.startsWith("/private/tmp/") ||
-      raw.startsWith("$TMPDIR") ||
-      raw.startsWith("${TMPDIR")
-    ) {
-      continue
-    }
-    if (!seen.has(raw)) {
-      seen.add(raw)
-      targets.push(raw)
-    }
-  }
-  return targets
+  return extractBashWrittenTargetsForFlagSecImpl(command)
 }
 
 export const ZERATUL_CANONICAL_MODEL_ID = "psionic/zeratul" as const
@@ -274,16 +249,32 @@ function readNumberField(
   return undefined
 }
 
+function parseSignedIntAfterPrefix(text: string, prefix: string): number | undefined {
+  const lower = text.toLowerCase()
+  const idx = lower.indexOf(prefix)
+  if (idx < 0) return undefined
+  let pos = idx + prefix.length
+  while (pos < text.length && (text[pos] === " " || text[pos] === ":" || text[pos] === "=")) pos += 1
+  const start = pos
+  if (text[pos] === "-") pos += 1
+  while (pos < text.length && isAsciiDigit(text.charCodeAt(pos))) pos += 1
+  if (pos === start || (pos === start + 1 && text[start] === "-")) return undefined
+  const code = Number.parseInt(text.slice(start, pos), 10)
+  return Number.isFinite(code) ? code : undefined
+}
+
 function parseExitCodeFromBashOutput(output: string, ok: boolean): number {
-  const containerHdr = /^\[container\s+[^\]]+\]\s+exit\s+(-?\d+)\b/i.exec(output.trimStart())
-  if (containerHdr && containerHdr[1]) {
-    const code = Number.parseInt(containerHdr[1], 10)
-    if (Number.isFinite(code)) return code
+  const trimmed = output.trimStart()
+  if (trimmed.toLowerCase().startsWith("[container ")) {
+    const close = trimmed.indexOf("]")
+    if (close > 0) {
+      const parsed = parseSignedIntAfterPrefix(trimmed.slice(close + 1), "exit ")
+      if (parsed !== undefined) return parsed
+    }
   }
-  const match = /(?:exit\s+code|exited\s+with|exit\s+status)[:=\s]+(-?\d+)/i.exec(output)
-  if (match && match[1]) {
-    const code = Number.parseInt(match[1], 10)
-    if (Number.isFinite(code)) return code
+  for (const marker of ["exit code", "exited with", "exit status"]) {
+    const parsed = parseSignedIntAfterPrefix(output, marker)
+    if (parsed !== undefined) return parsed
   }
   return ok ? 0 : 1
 }
@@ -294,7 +285,7 @@ function resolveWorkspaceOrContainerRelativePath(
 ): { readonly relPath: string; readonly absCandidate: string | undefined } {
   const trimmed = targetPath.trim()
   if (!cwd) {
-    return { relPath: trimmed.replace(/^\/app\/+/, ""), absCandidate: undefined }
+    return { relPath: stripLeadingAppPrefix(trimmed), absCandidate: undefined }
   }
   const resolvedRoot = path.resolve(cwd)
   if (path.isAbsolute(trimmed)) {
@@ -314,7 +305,7 @@ function resolveWorkspaceOrContainerRelativePath(
   }
   const abs = path.resolve(resolvedRoot, trimmed)
   return {
-    relPath: trimmed.replace(/^\.\//, ""),
+    relPath: stripLeadingDotSlash(trimmed),
     absCandidate: abs.startsWith(resolvedRoot) ? abs : undefined
   }
 }
@@ -355,50 +346,72 @@ export interface ZeratulProactiveEscalationDecision {
 
 export type DayToDayEscalationClass = "local_fast" | "neon_standard" | "carbon_deep"
 
-const DAYTODAY_LOCAL_FAST_RE =
-  /\b(?:plain\s+language|high\s+schooler|explain\s+in\s+(?:a\s+few|plain)|summarize\s+(?:these|those|the\s+milestones|where\s+we(?:'|’)?re\s+at)|without\s+jargon|single\s+python\s+script|tiny\s+(?:deterministic\s+)?script|write\s+a\s+short\s+script|tassadar\s+\/bind|exec_vm)\b/i
-const DAYTODAY_BRIEF_ONLY_RE =
-  /\b(?:write|draft|produce|generate)\s+(?:a\s+|an\s+)?(?:standalone\s+|self-contained\s+)?(?:delegation\s+(?:brief|instruction)|coexistence\s+(?:brief|instruction))\b/i
-const DAYTODAY_CARBON_DEEP_RE =
-  /(?:^\s*\/teamwork\b|\bmulti[- ]?issue\b.*\b(?:resolve|fix|implement|ship)\b|\bmulti[- ]?worktree\b.*\b(?:fan\s+out|execute|ship)\b|\bcoupled\b.*\b(?:coax|authority|typescript|ts)\b|\b#authority\b|\bcoax\s+mutate\b|\barchitect(?:ure|ural)\s+(?:overhaul|redesign|pushback|spec)\b|\ball\s+remaining\s+open\s+issues\b)/i
-const DAYTODAY_NEON_STANDARD_RE =
-  /\b(?:forensic(?:s)?|root\s+cause|delegation\s+(?:brief|instruction)|coexistence|exclusion\s+lock|deep\s+audit|audit\s+(?:all|every|across)|multi[- ]?file|cross[- ]?session|handoff|reverse[- ]?engineer|regression|investigate\s+why|diagnose\s+(?:why|the)|feq8|checkpoint\s+mismatch|compare\s+.*\bacross\b|fix\s+(?:both|all)\b|in\s+multiple\s+files|execution\s+dag|engineering\s+spec|architect(?:ure|ural)\s+spec)\b/i
+const WORKSPACE_ROOT_PREFIXES: ReadonlyArray<string> = [
+  "apps/",
+  "packages/",
+  "docs/",
+  "evals/",
+  "runtime/",
+  "protocols/",
+  "vendor/"
+]
 
-const DIRECT_DAYTODAY_PLUGIN_TOOL_RE =
-  /\b(?:daytoday_status|daytoday_set_profile|issue_plan_dag|issue_verify_closure_gate|forensics_scan_transcript|forensics_diff_doc_vs_code|fleet_tpu_probe|fleet_mira_exec|fleet_gcs_ls)\b/i
+const CONTROLLER_IMPERATIVE_EDIT_VERBS = new Set([
+  "fix", "edit", "patch", "modify", "refactor", "implement", "resolve", "ship", "create"
+])
 
+function countStructuredListLines(text: string): number {
+  let count = 0
+  for (const rawLine of splitLines(text)) {
+    const line = rawLine.trimStart()
+    if (line.startsWith("- ") || line.startsWith("* ")) {
+      count += 1
+      continue
+    }
+    let j = 0
+    while (j < line.length && isAsciiDigit(line.charCodeAt(j))) j += 1
+    if (j > 0 && (line[j] === "." || line[j] === ")") && line[j + 1] === " ") {
+      count += 1
+    }
+  }
+  return count
+}
+
+/**
+ * Offline structural fallback when `oa.zealot.route-agy.v2` (`:8094`) is unavailable (`#15161`).
+ * Zero regexes and zero benchmark phrasing heuristics — live Day-to-Day routing runs through
+ * `triageDayToDayAgyRouteEffect` + `DecisionSettingsArtifactV1`.
+ */
 export function classifyDayToDayEscalationTarget(objective: string): DayToDayEscalationClass {
   const trimmed = objective.trim()
   if (trimmed.length === 0) return "local_fast"
-  const proseWithoutBackticks = trimmed.replace(/`[^`]*`/g, " ")
+  const lower = trimmed.toLowerCase()
+  const proseLower = stripBacktickSpans(trimmed).toLowerCase()
+
+  const isTeamworkOrAuthority =
+    lower.startsWith("/teamwork") ||
+    proseLower.includes("#authority") ||
+    proseLower.includes("coax mutate")
+
   if (
-    DIRECT_DAYTODAY_PLUGIN_TOOL_RE.test(trimmed) &&
-    !DAYTODAY_CARBON_DEEP_RE.test(proseWithoutBackticks)
+    DAYTODAY_FIRST_PARTY_TOOL_NAMES.some((name) => lower.includes(name)) &&
+    !isTeamworkOrAuthority
   ) {
     return "local_fast"
   }
-  const mentionsMultiplePaths =
-    (trimmed.match(/(?:apps|packages|docs|evals|runtime|protocols|vendor)\/[A-Za-z0-9._/-]+/g) ?? [])
-      .length >= 2
-  const hasStructuredMultiReq =
-    (trimmed.match(/(?:^|\n)\s*(?:\d+[.)]|[-*])\s+/g) ?? []).length >= 3
-  if (DAYTODAY_BRIEF_ONLY_RE.test(proseWithoutBackticks)) {
-    return "neon_standard"
-  }
-  if (DAYTODAY_CARBON_DEEP_RE.test(proseWithoutBackticks)) {
+  if (isTeamworkOrAuthority) {
     return "carbon_deep"
   }
+
+  const mentionedFiles = extractFilePathsFromText(trimmed)
+  const workspacePaths = mentionedFiles.filter((p) =>
+    WORKSPACE_ROOT_PREFIXES.some((prefix) => p.startsWith(prefix))
+  )
+  const listCount = countStructuredListLines(trimmed)
   if (
-    DAYTODAY_LOCAL_FAST_RE.test(proseWithoutBackticks) &&
-    !mentionsMultiplePaths &&
-    !DAYTODAY_NEON_STANDARD_RE.test(proseWithoutBackticks)
-  ) {
-    return "local_fast"
-  }
-  if (
-    DAYTODAY_NEON_STANDARD_RE.test(proseWithoutBackticks) ||
-    (mentionsMultiplePaths && trimmed.length >= 180) ||
-    (hasStructuredMultiReq && trimmed.length >= 260)
+    workspacePaths.length >= 2 ||
+    (workspacePaths.length >= 1 && mentionedFiles.length >= 2) ||
+    (listCount >= 3 && trimmed.length >= 260)
   ) {
     return "neon_standard"
   }
@@ -620,7 +633,7 @@ export class ZeratulTurnController {
                   const st = fs.statSync(full)
                   if (st.isFile() && st.size > 0 && st.size <= 64 * 1024) {
                     const content = fs.readFileSync(full, "utf8")
-                    const lineCount = content.split(/\r?\n/).length
+                    const lineCount = splitLines(content).length
                     self.memory.recall(explicitFirst, 1, 90, content)
                     self.init.fileStateCache?.recordRead({
                       path: full,
@@ -827,7 +840,7 @@ export class ZeratulTurnController {
             readNumberField(args, ["endLine", "end_line", "EndLine"]) ?? startLine + limit - 1
 
           if (!exec.ok) {
-            if (targetPath && /duplicate/i.test(`${exec.preview} ${exec.output}`)) {
+            if (targetPath && `${exec.preview} ${exec.output}`.toLowerCase().includes("duplicate")) {
               const { relPath } = resolveWorkspaceOrContainerRelativePath(targetPath, self.init.cwd)
               self.memory.touchCachedFileRange(relPath, startLine, endLine)
               stepSummaries.push({
@@ -914,8 +927,7 @@ export class ZeratulTurnController {
             readStringField(args, ["newString", "new_string", "content", "Content", "Replacement"]) ??
             ""
           const oldStr = readStringField(args, ["oldString", "old_string", "Target"]) ?? ""
-          const addedLinesList = newStr
-            .split(/\r?\n/)
+          const addedLinesList = splitLines(newStr)
             .map((content, idx) => ({ lineNumber: idx + 1, content }))
           const diffText = exec.diffText ?? `+ ${newStr.slice(0, 1_500)}`
 
@@ -942,9 +954,9 @@ export class ZeratulTurnController {
           }
 
           const addedCount =
-            exec.addedLines ?? (newStr.length > 0 ? newStr.split(/\r?\n/).length : 0)
+            exec.addedLines ?? (newStr.length > 0 ? splitLines(newStr).length : 0)
           const removedCount =
-            exec.removedLines ?? (oldStr.length > 0 ? oldStr.split(/\r?\n/).length : 0)
+            exec.removedLines ?? (oldStr.length > 0 ? splitLines(oldStr).length : 0)
 
           self.memory.recordEdit({
             path: relPath,
@@ -971,10 +983,14 @@ export class ZeratulTurnController {
         }
 
         if (lower === "exec_vm" || lower === "tassadar") {
-          const receiptMatch = /\[fenix_exec_receipt\.v1\]\s+(\{[^\n]+\})/.exec(exec.output)
-          if (receiptMatch && receiptMatch[1]) {
+          const receiptMarker = "[fenix_exec_receipt.v1] "
+          const receiptIdx = exec.output.indexOf(receiptMarker)
+          if (receiptIdx >= 0) {
+            const rest = exec.output.slice(receiptIdx + receiptMarker.length)
+            const nlIdx = rest.indexOf("\n")
+            const jsonLine = (nlIdx >= 0 ? rest.slice(0, nlIdx) : rest).trim()
             try {
-              const parsed = JSON.parse(receiptMatch[1]) as FenixExecReceiptV1
+              const parsed = JSON.parse(jsonLine) as FenixExecReceiptV1
               if (parsed && parsed.schema === "fenix_exec_receipt.v1" && parsed.loss_mask === 0) {
                 self.fenixExecReceipts.push(parsed)
               }
@@ -984,6 +1000,7 @@ export class ZeratulTurnController {
           }
           const taskHint =
             readStringField(args, ["task", "wasm_core", "bind_path", "asm"]) ?? "exec_vm"
+          const execLineCount = splitLines(exec.output).length
           self.memory.recordToolOutput({
             round: self.memory.getRoundsExecuted() + 1,
             toolName: exec.toolName,
@@ -991,8 +1008,8 @@ export class ZeratulTurnController {
             ok: exec.ok,
             exitCode: exec.ok ? 0 : 1,
             prunedOutput: exec.output.slice(0, 1_800),
-            rawLineCount: exec.output.split(/\r?\n/).length,
-            keptLineCount: exec.output.split(/\r?\n/).length
+            rawLineCount: execLineCount,
+            keptLineCount: execLineCount
           })
           if (exec.ok) {
             self.memory.recordVerification({
@@ -1053,8 +1070,7 @@ export class ZeratulTurnController {
             keptLineCount: pruned.keptLineCount
           })
 
-          const isExploratoryZeroMatchProbe =
-            /^\s*(?:which|command\s+-v|type|pgrep|grep|egrep|fgrep|rg)\b/i.test(command)
+          const isExploratoryZeroMatchProbe = isExploratoryZeroMatchBashCommand(command)
           const postEditNonZeroTargetCheck =
             readOnlyBash &&
             !exec.ok &&
@@ -1080,7 +1096,7 @@ export class ZeratulTurnController {
                 const st = fs.statSync(absCandidate)
                 if (!st.isFile() || st.size === 0 || st.size > 512 * 1024) continue
                 const content = fs.readFileSync(absCandidate, "utf8")
-                const lines = content.split(/\r?\n/).slice(0, 400)
+                const lines = splitLines(content).slice(0, 400)
                 const audit = yield* auditDiffSecurityEffect({
                   filePath: relPath,
                   diffText: `+ ${content.slice(0, 1_500)}`,
@@ -1163,9 +1179,7 @@ export class ZeratulTurnController {
         stepSummaries.push({
           name: exec.toolName,
           ok: exec.ok,
-          summary: (pruned.wasPruned ? pruned.prunedText : exec.preview)
-            .replace(/\s+/g, " ")
-            .slice(0, 180)
+          summary: collapseWhitespace(pruned.wasPruned ? pruned.prunedText : exec.preview).slice(0, 180)
         })
       }
 
@@ -1355,10 +1369,9 @@ export class ZeratulTurnController {
         goalPrompt: goal.objective,
         targetFiles: goal.targetFiles
       })
-      const goalHasImperativeEditVerb =
-        /\b(?:fix|edit|patch|modify|refactor|implement|resolve|ship|create)\b/i.test(
-          goal.objective.replace(/`[^`]*`/g, " ")
-        )
+      const goalHasImperativeEditVerb = extractAsciiWordsLower(
+        stripBacktickSpans(goal.objective)
+      ).some((w) => CONTROLLER_IMPERATIVE_EDIT_VERBS.has(w))
       const rawDayToDayClass: DayToDayEscalationClass = input.dayToDayHybridMode
         ? classifyDayToDayEscalationTarget(goal.objective)
         : "local_fast"
@@ -1616,12 +1629,13 @@ export class ZeratulTurnController {
       }
       const endpoint = yield* self.resolveZealotEndpointEffect()
       const unwrapSubagentResultReport = (raw: string): string => {
-        const m = /<subagent_result\b[^>]*>\s*([\s\S]*?)\s*<\/subagent_result>/i.exec(raw)
-        if (!m || !m[1]) return raw.trim()
-        return m[1]
-          .replace(/<(?:worktree_cleanup|worktree_setup_gate|delegation_fallback)\b[^>]*>[\s\S]*?<\/(?:worktree_cleanup|worktree_setup_gate|delegation_fallback)>/gi, "")
-          .replace(/<worktree_cleanup\b[^>]*\/>/gi, "")
-          .trim()
+        const inner = extractXmlTagInner(raw, "subagent_result")
+        if (inner === undefined) return raw.trim()
+        return stripXmlTagBlocks(inner, [
+          "worktree_cleanup",
+          "worktree_setup_gate",
+          "delegation_fallback"
+        ]).trim()
       }
       const unwrappedReport = unwrapSubagentResultReport(input.rawOutput)
       const pruned = yield* pruneToolOutputWithRlmEffect({
@@ -1649,15 +1663,18 @@ export class ZeratulTurnController {
         goalPrompt: goal.objective,
         targetFiles: goal.targetFiles
       })
+      const rawOutLower = input.rawOutput.toLowerCase()
       const incompleteSpecialist =
         !input.ok ||
-        /\b(?:escalation\s+interrupted|stopped\s+after\s+reaching|max[_\s-]?turns\s+reached)\b/i.test(
-          input.rawOutput
-        ) ||
+        rawOutLower.includes("escalation interrupted") ||
+        rawOutLower.includes("stopped after reaching") ||
+        rawOutLower.includes("max_turns reached") ||
+        rawOutLower.includes("max turns reached") ||
         (isMutationTask &&
-          /\b(?:progress\s+so\s+far|incomplete|not\s+yet\s+complete|still\s+need\s+to|remaining\s+steps?|falls?\s+(?:far\s+)?short|stopped\s+after)\b/i.test(
-            input.rawOutput
-          ))
+          (rawOutLower.includes("progress so far") ||
+            rawOutLower.includes("not yet complete") ||
+            rawOutLower.includes("still need to") ||
+            rawOutLower.includes("remaining step")))
       if (isMutationTask && (input.ok || input.rawOutput.trim().length > 0)) {
         self.memory.recordShellMutation({
           command: "agent(tier=escalate)",

@@ -16,6 +16,13 @@ import {
   type CandidateFileInput
 } from "./systemOneClient.ts"
 import {
+  hasExtensionInSet,
+  isNoisyBuildOrErrorLogCommand as isNoisyBuildOrErrorLogCommandImpl,
+  normalizeSlashes,
+  splitLines,
+  stripLeadingDotSlash
+} from "./textAndShellSyntax.ts"
+import {
   buildCompactSymbolSkeleton,
   type ZeratulEvidenceEntry
 } from "./workingMemory.ts"
@@ -37,7 +44,7 @@ export function chunkLinesForZealot(
   maxLines = MAX_RLM_CHUNK_LINES,
   maxChars = MAX_RLM_CHUNK_CHARS
 ): ReadonlyArray<RlmTextChunk> {
-  const allLines = rawText.split(/\r?\n/)
+  const allLines = splitLines(rawText)
   if (allLines.length === 0) return []
 
   const chunks: Array<RlmTextChunk> = []
@@ -90,14 +97,8 @@ export interface PrunedToolOutputResult {
   readonly wasPruned: boolean
 }
 
-const NOISY_BUILD_OR_TEST_LOG_CMD_RE =
-  /\b(?:apt-get|apt|pip|pip3|uv\s+pip|npm|pnpm|yarn|bun\s+(?:install|test)|cargo\s+(?:build|test|check)|make|cmake|ninja|gcc|g\+\+|clang|rustc|javac|mvn|gradle|pdflatex|xelatex|lualatex|latexmk|pytest|vitest|jest|tsc|tsgo|go\s+(?:build|test))\b/
-
 export function isNoisyBuildOrErrorLogCommand(command: string): boolean {
-  const trimmed = command.trim()
-  if (trimmed.length === 0) return false
-  // If the command explicitly cats/greps/tails a small slice rather than running a noisy build, only treat as build log when compiler/installer is invoked without an explicit inspection tail
-  return NOISY_BUILD_OR_TEST_LOG_CMD_RE.test(trimmed)
+  return isNoisyBuildOrErrorLogCommandImpl(command)
 }
 
 export function pruneToolOutputWithRlmEffect(input: {
@@ -111,7 +112,7 @@ export function pruneToolOutputWithRlmEffect(input: {
 }): Effect.Effect<PrunedToolOutputResult> {
   return Effect.gen(function* () {
     const maxChars = input.maxOutputChars ?? 2_400
-    const allLines = input.rawOutput.split(/\r?\n/)
+    const allLines = splitLines(input.rawOutput)
     const lowerTool = input.toolName.trim().toLowerCase()
     const isShell = lowerTool === "bash" || lowerTool === "shell"
     const isErrorOrNoisyLog =
@@ -223,7 +224,11 @@ const IGNORED_SCAN_DIRS = new Set([
   "vendor"
 ])
 
-const CODE_FILE_EXT_RE = /\.(?:[cm]?[jt]sx?|py|rs|go|c|cc|cpp|h|hpp|coax|json|toml|yaml|yml|sh)$/i
+const CODE_FILE_EXTS = new Set([
+  "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs",
+  "py", "rs", "go", "c", "cc", "cpp", "h", "hpp",
+  "coax", "json", "toml", "yaml", "yml", "sh"
+])
 
 /**
  * Bounded shallow workspace candidate collector (`<= 48` files, scoped strictly inside `cwd`)
@@ -239,7 +244,7 @@ export function discoverWorkspaceCandidateSkeletons(
   const resolvedRoot = path.resolve(cwd)
 
   const tryAddFile = (relPath: string): void => {
-    const cleanRel = relPath.replace(/\\/g, "/").replace(/^\.\//, "")
+    const cleanRel = stripLeadingDotSlash(normalizeSlashes(relPath))
     if (seen.has(cleanRel) || out.length >= maxFiles) return
     const full = path.resolve(resolvedRoot, cleanRel)
     if (!full.startsWith(resolvedRoot)) return
@@ -276,7 +281,7 @@ export function discoverWorkspaceCandidateSkeletons(
       const full = path.join(dir, entry.name)
       if (entry.isDirectory()) {
         walkBounded(full, depth + 1)
-      } else if (entry.isFile() && CODE_FILE_EXT_RE.test(entry.name)) {
+      } else if (entry.isFile() && hasExtensionInSet(entry.name, CODE_FILE_EXTS)) {
         const rel = path.relative(resolvedRoot, full)
         tryAddFile(rel)
       }

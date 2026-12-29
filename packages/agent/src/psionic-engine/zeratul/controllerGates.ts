@@ -13,84 +13,124 @@ import {
   parsePsionicQwen4XmlToolCalls,
   type Qwen4ToolParamSchemaMap
 } from "../../providers/qwen4XmlToolCalls.ts"
-
-const MASKED_VERIFY_RE =
-  /(?:\|\|\s*(?:true|:)\b|;\s*(?:true|:|exit\s+0)\s*$|2>\s*\/dev\/null\s*\|\|\s*true)/i
-
-const LEADING_CD_OR_SET_RE =
-  /^(?:(?:set\s+-[A-Za-z0-9+]+\s*(?:&&|;)\s*)*(?:cd\s+(?:'[^']+'|"[^"]+"|[^\s;&|]+)\s*&&\s*)+)+/i
-
-const READ_ONLY_BASH_LEADING_RE =
-  /^(?:ls|cat|head|tail|sed\s+-n|awk|wc|rg|grep|egrep|fgrep|find|stat|file|pwd|echo|printf|which|type|git\s+(?:-C\s+(?:'[^']+'|"[^"]+"|\S+)\s+)?(?:status|log|diff|show|branch|rev-parse|ls-files|grep)|jq|tr|cut|sort|uniq|xxd|hexdump|od|strings|shasum|sha256sum|md5|df|du|ps|uname|env|printenv)\b/i
-
-const MUTATING_BASH_CUE_RE =
-  /(?:(?:^|[^0-9>&])>>?\s*(?!\/dev\/null)|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|tee|dd|patch|git\s+(?:add|commit|push|reset|checkout|switch|merge|rebase|stash|clean|apply|cherry-pick)|sed\s+-i|perl\s+-i|npm\s+install|pnpm\s+install|pip\s+install|apt(?:-get)?\s+install|brew\s+install)\b)/i
-
-function normalizeReadOnlyBashForProbe(cmd: string): string | undefined {
-  const stripped = cmd
-    .replace(LEADING_CD_OR_SET_RE, "")
-    .replace(/\s*2>\s*\/dev\/null\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-  if (stripped.length === 0) return undefined
-  if (MUTATING_BASH_CUE_RE.test(stripped)) return undefined
-  if (!READ_ONLY_BASH_LEADING_RE.test(stripped)) return undefined
-  return stripped
-}
+import {
+  collapseWhitespace,
+  extractAsciiWordsLower,
+  extractFilePathsFromText,
+  isAsciiDigit,
+  isAsciiLetter,
+  isPostEditTestOrTypecheckCommand as isPostEditTestOrTypecheckCommandImpl,
+  normalizeReadOnlyBashForProbe,
+  normalizeSlashes,
+  splitLines,
+  splitShellClauses,
+  stripLeadingDotSlash,
+  stripTrailingSlashes
+} from "./textAndShellSyntax.ts"
 
 export const NO_TOOL_INTENT_MAX_NUDGES_PER_TURN = 2
 
 export const NO_TOOL_INTENT_NUDGE_DIRECTIVE =
   "You announced an action without emitting a tool call. Emit the exact tool call now, or write your complete final answer citing verified facts."
 
-const LEADING_ACTION_ANNOUNCEMENT_RE =
-  /^(?:Reading|Inspecting|Checking|Searching|Running|Editing|Writing|Opening|Looking|Verifying|Grepping|Finding|Listing|Examining|Fetching|Executing|Testing|Let me|I(?:'ll| will| am going to| need to| still need to)|Now I(?:'ll| will)|Next,?\s*I(?:'ll| will)|Next\b|Now\b|First\b)\b/i
+const ACTION_INTENT_PREFIXES: ReadonlyArray<string> = [
+  "reading ", "inspecting ", "checking ", "searching ", "running ", "editing ",
+  "writing ", "opening ", "looking ", "verifying ", "grepping ", "finding ",
+  "listing ", "examining ", "fetching ", "executing ", "testing ",
+  "let me ", "i'll ", "i will ", "i am going to ", "i need to ", "i still need to ",
+  "now i'll ", "now i will ", "next, i'll ", "next i'll ", "next, i will ", "next i will ",
+  "next ", "next, ", "now ", "now, ", "first ", "first, "
+]
 
-const TRAILING_ACTION_SENTENCE_RE =
-  /(?:^|[.!?\n]\s*)(?:Let me|I(?:'ll| will| am going to| need to| still need to)|Now I(?:'ll| will)|Next,?\s*I(?:'ll| will)|Reading|Inspecting|Checking|Searching|Running|Opening|Looking at|Verifying|Grepping|Examining)\b[^.!?\n]{2,180}(?::|\.\.\.|…|\.)?\s*$/i
+const SELF_TALK_LEADERS: ReadonlyArray<string> = [
+  "let me ", "i'll ", "i will ", "i am going to ", "i need to ", "i still need to "
+]
 
-const REPEATED_SELF_TALK_INTENT_RE =
-  /\b(?:Let me|I(?:'ll| will| am going to| need to| still need to))\s+(?:read|inspect|check|look|search|open|find|examine|verify|edit|fix|run|grep|locate)\b/gi
+const SELF_TALK_VERBS = new Set([
+  "read", "inspect", "check", "look", "search", "open", "find",
+  "examine", "verify", "edit", "fix", "run", "grep", "locate"
+])
 
-const FINAL_REPORT_STRUCTURE_RE =
-  /(?:\n\|[-:\s|]+\|\n|\b(?:Summary|Conclusion|Findings|Verified|Result|Answer)\s*:)/i
+function hasFinalReportStructure(text: string): boolean {
+  if (text.includes("\n|") && text.includes("---")) return true
+  const lower = text.toLowerCase()
+  for (const hdr of ["summary:", "conclusion:", "findings:", "verified:", "result:", "answer:"]) {
+    if (lower.includes(hdr)) return true
+  }
+  return false
+}
+
+function splitSentenceClauses(text: string): Array<string> {
+  const out: Array<string> = []
+  let start = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i]!
+    if (c === "." || c === "!" || c === "?" || c === "\n") {
+      const next = text[i + 1]
+      if (c === "\n" || next === undefined || next === " " || next === "\t" || next === "\n") {
+        const seg = collapseWhitespace(text.slice(start, i + 1))
+        if (seg.length > 0) out.push(seg)
+        start = i + 1
+      }
+    }
+  }
+  if (start < text.length) {
+    const tail = collapseWhitespace(text.slice(start))
+    if (tail.length > 0) out.push(tail)
+  }
+  return out
+}
 
 /**
  * Detects when an assistant response ends by announcing an upcoming inspection/tool action
  * (e.g. `"Reading the definition range directly:"`, `"Let me check ..."`) or loops in repeated
  * self-talk intent sentences (`"Let me inspect ... Let me read ... Let me look ..."`) without
- * emitting a tool call or providing a complete final answer. Strictly task-neutral.
+ * emitting a tool call or providing a complete final answer. Strictly task-neutral, zero regexes.
  */
 export function detectIncompleteActionAnnouncement(assistantText: string): boolean {
   const trimmed = assistantText.trim()
   if (trimmed.length === 0) return false
-  // Complete fenced code blocks or long structured final reports are never premature stops
   if (trimmed.endsWith("```")) return false
 
-  const lines = trimmed
-    .split(/\r?\n/)
+  const lines = splitLines(trimmed)
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
   if (lines.length === 0) return false
   const lastLine = lines[lines.length - 1]!
+  const lastLineLower = lastLine.toLowerCase()
 
   if (lastLine.endsWith(":")) {
-    if (LEADING_ACTION_ANNOUNCEMENT_RE.test(lastLine)) {
+    if (ACTION_INTENT_PREFIXES.some((p) => lastLineLower.startsWith(p))) {
       return true
     }
-    if (trimmed.length < 700 && !FINAL_REPORT_STRUCTURE_RE.test(trimmed)) {
+    if (trimmed.length < 700 && !hasFinalReportStructure(trimmed)) {
       return true
     }
   }
 
-  if (!trimmed.includes("```") && !FINAL_REPORT_STRUCTURE_RE.test(trimmed)) {
-    const tailWindow = trimmed.slice(-520)
-    const selfTalkMatches = tailWindow.match(REPEATED_SELF_TALK_INTENT_RE)
-    if (selfTalkMatches && selfTalkMatches.length >= 2) {
-      return true
+  if (!trimmed.includes("```") && !hasFinalReportStructure(trimmed)) {
+    const tailLower = trimmed.slice(-520).toLowerCase()
+    let selfTalkHits = 0
+    for (const leader of SELF_TALK_LEADERS) {
+      let idx = tailLower.indexOf(leader)
+      while (idx >= 0) {
+        const after = tailLower.slice(idx + leader.length).trimStart()
+        const firstWord = extractAsciiWordsLower(after)[0] ?? ""
+        if (SELF_TALK_VERBS.has(firstWord)) selfTalkHits += 1
+        idx = tailLower.indexOf(leader, idx + leader.length)
+      }
     }
-    if (trimmed.length < 1_200 && TRAILING_ACTION_SENTENCE_RE.test(trimmed)) {
-      return true
+    if (selfTalkHits >= 2) return true
+    if (trimmed.length < 1_200) {
+      const clauses = splitSentenceClauses(trimmed)
+      const tailClause = (clauses[clauses.length - 1] ?? "").toLowerCase()
+      if (
+        tailClause.length >= 6 &&
+        tailClause.length <= 200 &&
+        ACTION_INTENT_PREFIXES.some((p) => tailClause.startsWith(p))
+      ) {
+        return true
+      }
     }
   }
 
@@ -100,13 +140,12 @@ export function detectIncompleteActionAnnouncement(assistantText: string): boole
 const ARGS_RECORD_SCHEMA = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 
 function normalizePathArg(raw: string): string {
-  const trimmed = raw.trim().replace(/\\/g, "/")
-  return trimmed.replace(/^\.\//, "").replace(/\/+$/, "") || "."
+  return stripTrailingSlashes(stripLeadingDotSlash(normalizeSlashes(raw.trim()))) || "."
 }
 
 function stableNormalizeValue(value: unknown): unknown {
   if (typeof value === "string") {
-    return value.replace(/\s+/g, " ").trim()
+    return collapseWhitespace(value)
   }
   if (Array.isArray(value)) {
     return value.map(stableNormalizeValue)
@@ -233,7 +272,7 @@ export function canonicalizeZeratulProbeSignature(
   }
 
   if (lower === "bash" || lower === "shell") {
-    const rawCmd = String(args["command"] ?? args["cmd"] ?? "").replace(/\s+/g, " ").trim()
+    const rawCmd = collapseWhitespace(String(args["command"] ?? args["cmd"] ?? ""))
     const normalizedCmd = normalizeReadOnlyBashForProbe(rawCmd)
     if (!normalizedCmd) return undefined
     return {
@@ -255,16 +294,42 @@ export interface NormalizedInlineScriptProbe {
   readonly summary: string
 }
 
-const INLINE_SCRIPT_INTERPRETER_RE =
-  /\b(python3?|perl|node|ruby|bash|sh)\b(?:\s+-[A-Za-z0-9]*)*\s*(?:<<\s*-?\s*['"]?[A-Za-z0-9_]+['"]?|-(?:c|e)\s+['"])/i
+const INLINE_INTERPRETERS = new Set(["python", "python3", "perl", "node", "ruby", "bash", "sh"])
+const INLINE_FIRST_LINE_MUTATORS = new Set(["rm", "mv", "cp", "chmod", "chown", "patch"])
+const INLINE_OP_MOTIFS: ReadonlyArray<string> = ["==", "!=", "<=", ">=", "+=", "-=", "**", "//", "<<", ">>"]
 
-const INLINE_HEREDOC_RE = /<<\s*-?\s*['"]?[A-Za-z0-9_]+['"]?/
+function stripNumbersForFingerprint(text: string): string {
+  let out = ""
+  let i = 0
+  while (i < text.length) {
+    if (isAsciiDigit(text.charCodeAt(i))) {
+      while (i < text.length && (isAsciiDigit(text.charCodeAt(i)) || text[i] === ".")) i += 1
+      out += "#N"
+      continue
+    }
+    out += text[i]!
+    i += 1
+  }
+  return out
+}
 
-const INLINE_SCRIPT_WRITE_OUTSIDE_TMP_RE =
-  /\bopen\(\s*['"](?!\/tmp\/)[^'"]+['"]\s*,\s*['"][wa+]/i
-
-const GENERIC_PATH_LITERAL_RE =
-  /(?:['"`])([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})(?:['"`])|(?:^|\s)((?:\/|\.\.?\/|[A-Za-z0-9_-]+\/)[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})(?=\s|$|[;|&),])/g
+function hasInlineOpenWriteOutsideTmp(text: string): boolean {
+  const lower = text.toLowerCase()
+  let idx = lower.indexOf("open(")
+  while (idx >= 0) {
+    const close = lower.indexOf(")", idx)
+    const snippet = close > idx ? lower.slice(idx, close + 1) : lower.slice(idx, idx + 120)
+    const hasWrite =
+      snippet.includes("'w") || snippet.includes('"w') ||
+      snippet.includes("'a") || snippet.includes('"a') ||
+      snippet.includes("'+") || snippet.includes('"+')
+    if (hasWrite && !snippet.includes("'/tmp/") && !snippet.includes('"/tmp/')) {
+      return true
+    }
+    idx = lower.indexOf("open(", idx + 5)
+  }
+  return false
+}
 
 const INLINE_OP_KEYWORD_SET = new Set([
   "import",
@@ -353,67 +418,72 @@ export function extractNormalizedInlineScriptProbe(
 ): NormalizedInlineScriptProbe | undefined {
   const trimmed = rawCommand.trim()
   if (trimmed.length === 0) return undefined
-  const interpMatch = INLINE_SCRIPT_INTERPRETER_RE.exec(trimmed)
-  if (!interpMatch || !interpMatch[1]) return undefined
-
-  const isInlineHeredoc = INLINE_HEREDOC_RE.test(trimmed)
-  // Do not treat commands that explicitly write non-/tmp files as read-only probes
-  if (INLINE_SCRIPT_WRITE_OUTSIDE_TMP_RE.test(trimmed)) return undefined
-  const strippedLeading = trimmed.replace(LEADING_CD_OR_SET_RE, "")
-  if (
-    /\b(?:rm|mv|cp|chmod|chown|patch|git\s+(?:add|commit|push|reset|checkout)|sed\s+-i|perl\s+-i)\b/i.test(
-      strippedLeading.split(/\r?\n/, 1)[0] ?? ""
-    )
-  ) {
-    return undefined
-  }
-
-  // Extract sorted unique referenced file paths
-  const files = new Set<string>()
-  for (const m of trimmed.matchAll(GENERIC_PATH_LITERAL_RE)) {
-    const candidate = (m[1] ?? m[2] ?? "").trim().replace(/^\.\//, "")
-    if (candidate.length >= 3 && !candidate.startsWith("http")) {
-      files.add(candidate.toLowerCase())
+  const clauses = splitShellClauses(trimmed)
+  let interpreter: string | undefined
+  let isInlineHeredoc = false
+  for (const cl of clauses) {
+    const first = cl.tokens[0]?.text.toLowerCase() ?? ""
+    const slash = first.lastIndexOf("/")
+    const base = slash >= 0 ? first.slice(slash + 1) : first
+    if (INLINE_FIRST_LINE_MUTATORS.has(base)) return undefined
+    if (base === "git" && ["add", "commit", "push", "reset", "checkout"].includes((cl.tokens[1]?.text ?? "").toLowerCase())) {
+      return undefined
+    }
+    if ((base === "sed" || base === "perl") && cl.tokens.some((t) => !t.quoted && t.text.startsWith("-i"))) {
+      return undefined
+    }
+    if (INLINE_INTERPRETERS.has(base)) {
+      const hasInlineFlag = cl.tokens.some((t) => !t.quoted && (t.text === "-c" || t.text === "-e"))
+      if (cl.hasHeredoc || hasInlineFlag) {
+        interpreter = base
+        isInlineHeredoc = cl.hasHeredoc
+      }
     }
   }
-  const targetFiles = [...files].sort()
+  if (!interpreter) return undefined
+  if (hasInlineOpenWriteOutsideTmp(trimmed)) return undefined
+
+  const targetFiles = extractFilePathsFromText(trimmed)
+    .map((f) => stripLeadingDotSlash(f).toLowerCase())
+    .filter((f, idx, arr) => f.length >= 3 && arr.indexOf(f) === idx)
+    .sort()
   const targetFilesKey = targetFiles.join(",")
 
-  // Strip comments, canonicalize heredoc delimiters, and normalize numeric literals
-  const noComments = trimmed
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*#.*$/, "").replace(/^\s*\/\/.*$/, ""))
-    .join("\n")
-    .replace(/<<\s*-?\s*['"]?([A-Za-z0-9_]+)['"]?/g, "<<HEREDOC")
-    .replace(/\b\d+(?:\.\d+)?\b/g, "#N")
+  const noComments = stripNumbersForFingerprint(
+    splitLines(trimmed)
+      .map((line) => {
+        const lt = line.trimStart()
+        return lt.startsWith("#") || lt.startsWith("//") ? "" : line
+      })
+      .join("\n")
+  )
 
-  // Build structural token set: referenced files + language/stdlib ops + operator patterns
   const opTokens = new Set<string>()
   for (const f of targetFiles) {
     opTokens.add(`file:${f}`)
   }
-  const wordMatches = noComments.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? []
-  for (const w of wordMatches) {
+  for (const w of extractAsciiWordsLower(noComments)) {
     if (INLINE_OP_KEYWORD_SET.has(w)) {
       opTokens.add(`kw:${w}`)
     }
   }
-  // Structural operator motifs (modulo, slicing, indexing, comparisons, bit ops)
-  const opMotifs = noComments.match(/%[A-Za-z0-9_#]+|==|!=|<=|>=|\[:#N\]|\[#N:#N\]|\[\w+-\w+\]|\+=|-=|\*\*|\/\/|<<|>>/g) ?? []
-  for (const op of opMotifs) {
-    opTokens.add(`op:${op.replace(/[a-zA-Z_][a-zA-Z0-9_]*/g, "v")}`)
+  for (const motif of INLINE_OP_MOTIFS) {
+    if (noComments.includes(motif)) opTokens.add(`op:${motif}`)
   }
+  if (noComments.includes("%")) opTokens.add("op:%")
+  if (noComments.includes("[:#N]")) opTokens.add("op:[:#N]")
+  if (noComments.includes("[#N:#N]")) opTokens.add("op:[#N:#N]")
 
   if (opTokens.size < 3) return undefined
-  const firstLine = (trimmed.split(/\r?\n/, 1)[0] ?? trimmed).replace(/\s+/g, " ").trim()
+  const firstLine = collapseWhitespace(splitLines(trimmed)[0] ?? trimmed)
   const summary =
     targetFiles.length > 0
-      ? `${interpMatch[1].toLowerCase()} inline(${targetFiles.slice(0, 2).join(", ")})`
+      ? `${interpreter} inline(${targetFiles.slice(0, 2).join(", ")})`
       : firstLine.slice(0, 90)
 
   return {
     isInlineHeredoc,
-    interpreter: interpMatch[1].toLowerCase(),
+    interpreter,
     targetFiles,
     targetFilesKey,
     opTokens,
@@ -521,28 +591,63 @@ export function evaluateInlineProbeLoopBlock(input: {
   return { blocked: false }
 }
 
+const SCORE_METRIC_LABELS: ReadonlyArray<string> = [
+  "matches", "matched", "match", "passed", "pass rate", "pass", "score", "accuracy", "correct", "criteria"
+]
+
+function parseNumberAt(s: string, start: number): { readonly val: number; readonly next: number } | undefined {
+  let i = start
+  let seenDigit = false
+  let seenDot = false
+  while (i < s.length) {
+    const c = s.charCodeAt(i)
+    if (isAsciiDigit(c)) {
+      seenDigit = true
+      i += 1
+    } else if (c === 46 && !seenDot) {
+      seenDot = true
+      i += 1
+    } else {
+      break
+    }
+  }
+  if (!seenDigit) return undefined
+  const val = Number(s.slice(start, i))
+  return Number.isFinite(val) ? { val, next: i } : undefined
+}
+
 /**
  * Extracts a task-neutral numeric accuracy / pass-ratio (0..1) from verification output.
  */
 export function extractVerificationScoreRatio(prunedOutput: string, passed: boolean): number {
-  const ratioMatch =
-    /\b(?:match(?:es|ed)?|pass(?:ed)?|score|accuracy|correct|criteria)[:=\s]+(\d+)\s*\/\s*(\d+)/i.exec(
-      prunedOutput
-    )
-  if (ratioMatch && ratioMatch[1] && ratioMatch[2]) {
-    const num = Number(ratioMatch[1])
-    const den = Number(ratioMatch[2])
-    if (Number.isFinite(num) && Number.isFinite(den) && den > 0 && num <= den) {
-      return num / den
+  const lower = prunedOutput.toLowerCase()
+  for (const label of SCORE_METRIC_LABELS) {
+    let idx = lower.indexOf(label)
+    while (idx >= 0) {
+      const prevOk = idx === 0 || !isAsciiLetter(lower.charCodeAt(idx - 1))
+      let pos = idx + label.length
+      if (prevOk) {
+        while (pos < lower.length && (lower[pos] === ":" || lower[pos] === "=" || lower[pos] === " " || lower[pos] === "\t")) {
+          pos += 1
+        }
+        const first = parseNumberAt(lower, pos)
+        if (first) {
+          let after = first.next
+          while (after < lower.length && lower[after] === " ") after += 1
+          if (lower[after] === "/") {
+            after += 1
+            while (after < lower.length && lower[after] === " ") after += 1
+            const second = parseNumberAt(lower, after)
+            if (second && second.val > 0 && first.val <= second.val) {
+              return first.val / second.val
+            }
+          } else if (lower[after] === "%" && first.val >= 0 && first.val <= 100) {
+            return first.val / 100
+          }
+        }
+      }
+      idx = lower.indexOf(label, idx + label.length)
     }
-  }
-  const pctMatch =
-    /\b(?:accuracy|score|match(?:es|ed)?|pass(?:\s*rate)?)[:=\s]+(\d+(?:\.\d+)?)\s*%/i.exec(
-      prunedOutput
-    )
-  if (pctMatch && pctMatch[1]) {
-    const pct = Number(pctMatch[1])
-    if (Number.isFinite(pct) && pct >= 0 && pct <= 100) return pct / 100
   }
   return passed ? 1.0 : 0.0
 }
@@ -563,17 +668,11 @@ export function formatDuplicateProbeBlockedMessage(input: {
   return `${withHint}\n\nCached observation from round #${input.priorRound} (${input.summary}):\n${excerpt.slice(0, 500)}`
 }
 
-const REAL_TEST_OR_TYPECHECK_RE =
-  /\b(?:vitest|tsc\b|tsgo\b|coax\s+test|coax\s+mutate|cargo\s+test|cargo\s+check|pytest|go\s+test|jest|bun\s+test|swift\s+test|pnpm(?:\s+--dir\s+\S+)?\s+(?:check|test|typecheck|verify)|npm\s+(?:run\s+)?(?:check|test|typecheck)|python3?\s+-m\s+(?:pytest|unittest)|mypy|pyright|oxlint|eslint)\b/i
-
 /**
  * Matches real test / typecheck / verifier commands (never masked exit codes like `|| true`).
  */
 export function isPostEditTestOrTypecheckCommand(command: string): boolean {
-  const trimmed = command.trim()
-  if (trimmed.length === 0) return false
-  if (MASKED_VERIFY_RE.test(trimmed)) return false
-  return REAL_TEST_OR_TYPECHECK_RE.test(trimmed)
+  return isPostEditTestOrTypecheckCommandImpl(command)
 }
 
 export function formatVerifiedGreenBanner(input: {
@@ -599,20 +698,23 @@ const STREAM_LOOP_MAX_UNIT_CHARS = 180
 export function detectStreamDecodeRepetitionLoop(partialText: string): boolean {
   if (partialText.length < STREAM_LOOP_MIN_UNIT_CHARS * 3) return false
   // Never interrupt inside an open fenced code block
-  const fenceCount = (partialText.match(/```/g) ?? []).length
+  let fenceCount = 0
+  let fIdx = partialText.indexOf("```")
+  while (fIdx >= 0) {
+    fenceCount += 1
+    fIdx = partialText.indexOf("```", fIdx + 3)
+  }
   if (fenceCount % 2 === 1) return false
 
   const tail = partialText.slice(-STREAM_LOOP_TAIL_CHARS)
   if (tail.includes("\n|") || tail.includes("```")) return false
 
   // Check 3+ consecutive identical sentence/clause units at the tail (delimited by .!? or newline)
-  const segments = tail
-    .split(/(?<=[.!?\n])\s+/)
-    .map((s) => s.replace(/\s+/g, " ").trim())
-    .filter((s) => s.length >= STREAM_LOOP_MIN_UNIT_CHARS && s.length <= STREAM_LOOP_MAX_UNIT_CHARS)
+  const segments = splitSentenceClauses(tail).filter(
+    (s) => s.length >= STREAM_LOOP_MIN_UNIT_CHARS && s.length <= STREAM_LOOP_MAX_UNIT_CHARS
+  )
 
   if (segments.length >= 3) {
-    // Check either the last 3 segments or the 3 before a partial trailing fragment
     const checkRun = (endIdx: number): boolean => {
       if (endIdx < 2) return false
       const a = segments[endIdx]!.toLowerCase()
@@ -632,9 +734,24 @@ const RAW_XML_TOOL_CALL_SPILL_RE =
   /(?:<\/?tool_call\b|<function=[A-Za-z0-9_.-]+>|<\/function>|<parameter=[A-Za-z0-9_.-]+>)/i
 
 function stripFencedCodeBlocksForSpillCheck(text: string): string {
-  // Replace triple-backtick fenced blocks so markdown examples discussing `<tool_call>`
-  // do not false-positive as live raw XML tool spills.
-  return text.replace(/```[\s\S]*?```/g, "")
+  if (!text.includes("```")) return text
+  let out = ""
+  let i = 0
+  while (i < text.length) {
+    const open = text.indexOf("```", i)
+    if (open < 0) {
+      out += text.slice(i)
+      break
+    }
+    out += text.slice(i, open)
+    const close = text.indexOf("```", open + 3)
+    if (close < 0) {
+      out += text.slice(open)
+      break
+    }
+    i = close + 3
+  }
+  return out
 }
 
 /**
@@ -653,24 +770,26 @@ export function hasRawXmlToolCallSpill(text: string): boolean {
  */
 export function stripRawXmlToolCallSpills(text: string): string {
   return text
-    .replace(/<tool_call\b[\s\S]*?(?:<\/tool_call>|<\/\s*$|$)/gi, "")
-    .replace(/<function=[A-Za-z0-9_.-]+>[\s\S]*?(?:<\/function>|$)/gi, "")
-    .replace(/<\/?(?:tool_call|function|parameter)\b[^>]*>/gi, "")
+    .replace(/<tool_call\b[\s\S]*?(?:<\/tool_call>|<\/\s*$|$)|<function=[A-Za-z0-9_.-]+>[\s\S]*?(?:<\/function>|$)|<\/?(?:tool_call|function|parameter)\b[^>]*>/gi, "")
     .trim()
 }
 
 function normalizeTruncatedXmlToolCallTail(text: string): string {
-  // Local quantized models occasionally truncate only the closing `</tool_call>` token
-  // (e.g. `... </function> </` or `... </function>` at EOF) after emitting a complete
-  // `<function=...><parameter=...>...</parameter></function>` block.
   const openIdx = text.indexOf("<tool_call>")
   if (openIdx === -1) return text
   const lastOpenIdx = text.lastIndexOf("<tool_call>")
   const lastCloseIdx = text.lastIndexOf("</tool_call>")
   if (lastCloseIdx > lastOpenIdx) return text
-  const afterLastOpen = text.slice(lastOpenIdx)
-  if (!/<\/function\s*>/i.test(afterLastOpen)) return text
-  const trimmedTail = text.replace(/<\/?\s*(?:tool_cal?l?)?\s*$/i, "")
+  const afterLastOpen = text.slice(lastOpenIdx).toLowerCase()
+  if (!afterLastOpen.includes("</function")) return text
+  let trimmedTail = text.trimEnd()
+  const lastLt = trimmedTail.lastIndexOf("<")
+  if (lastLt > lastOpenIdx) {
+    const tailFrag = trimmedTail.slice(lastLt).toLowerCase().trim()
+    if (tailFrag === "<" || tailFrag === "</" || "</tool_call>".startsWith(tailFrag)) {
+      trimmedTail = trimmedTail.slice(0, lastLt).trimEnd()
+    }
+  }
   return `${trimmedTail}</tool_call>`
 }
 

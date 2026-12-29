@@ -15,6 +15,14 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { execFileSync } from "node:child_process"
 import { getCachedDragoonBaseUrl } from "../../sidecars/dragoonStack.ts"
+import {
+  extractAsciiWordsLower,
+  extractXmlTagInner,
+  hasExtensionInSet,
+  isAsciiDigit,
+  splitLines,
+  stripTrailingSlashes
+} from "./textAndShellSyntax.ts"
 
 export const DEFAULT_DRAGOON_BASE_URL = "http://127.0.0.1:8095"
 export const DEFAULT_DRAGOON_COMPACT_TIMEOUT_MS = 1_200
@@ -149,7 +157,7 @@ export function resolveDragoonConfig(overrides?: {
     ) {
       baseUrl = undefined
     } else {
-      baseUrl = trimmed.replace(/\/+$/, "")
+      baseUrl = stripTrailingSlashes(trimmed)
     }
   } else {
     baseUrl = undefined
@@ -216,7 +224,7 @@ export async function probeDragoonHealth(
   fetchImpl: typeof fetch = fetch,
   nowMs: number = Date.now()
 ): Promise<DragoonHealthStatus> {
-  const cleanUrl = baseUrl.replace(/\/+$/, "")
+  const cleanUrl = stripTrailingSlashes(baseUrl)
   const cached = healthCache.get(cleanUrl)
   if (cached) {
     const ttl = cached.ok ? HEALTH_OK_TTL_MS : HEALTH_FAIL_TTL_MS
@@ -288,22 +296,56 @@ export async function probeDragoonHealth(
   }
 }
 
-const CRITICAL_ERROR_LINE_RE =
-  /(?:\bFAILED\b|\bERROR\b|\bTraceback\b|\bAssertionError\b|\bAddressSanitizer\b|\bSyntaxError\b|\bTypeError\b|\bValueError\b|\bModuleNotFoundError\b|\bSegmentation fault\b|undefined reference|error\[[A-Z]\d+\]|\berror:)/i
+const CRITICAL_ERROR_MARKERS: ReadonlyArray<string> = [
+  "failed", "error:", "traceback", "assertionerror", "addresssanitizer",
+  "syntaxerror", "typeerror", "valueerror", "modulenotfounderror",
+  "segmentation fault", "undefined reference", "error["
+]
 
-const BENIGN_EXIT_ZERO_RE = /\bexit(?:\s+code|\s+status)?\s*[=:]?\s*0\b/i
+function isCriticalErrorLine(line: string): boolean {
+  const lower = line.toLowerCase()
+  if (CRITICAL_ERROR_MARKERS.some((m) => lower.includes(m))) return true
+  return lower.includes(" error ") || lower.startsWith("error ") || lower.endsWith(" error")
+}
+
+function isBenignExitZeroLine(line: string): boolean {
+  const lower = line.toLowerCase()
+  for (const prefix of ["exit code", "exit status", "exit"]) {
+    let idx = lower.indexOf(prefix)
+    while (idx >= 0) {
+      let pos = idx + prefix.length
+      while (pos < lower.length && (lower[pos] === " " || lower[pos] === "=" || lower[pos] === ":")) {
+        pos += 1
+      }
+      if (lower[pos] === "0" && (pos + 1 >= lower.length || !isAsciiDigit(lower.charCodeAt(pos + 1)))) {
+        return true
+      }
+      idx = lower.indexOf(prefix, idx + prefix.length)
+    }
+  }
+  return false
+}
+
+function isDividerLine(trimmed: string): boolean {
+  if (trimmed.length < 6) return false
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const c = trimmed[i]!
+    if (c !== "=" && c !== "-" && c !== "*" && c !== "_") return false
+  }
+  return true
+}
 
 export function extractCriticalTailErrors(rawOutput: string, tailLineCount = 100): ReadonlyArray<string> {
-  const lines = rawOutput.split(/\r?\n/)
+  const lines = splitLines(rawOutput)
   const start = Math.max(0, lines.length - tailLineCount)
   const out: Array<string> = []
   const seen = new Set<string>()
   for (let i = start; i < lines.length; i += 1) {
     const trimmed = lines[i]!.trim()
     if (trimmed.length < 4) continue
-    if (/^[=\-*_]{6,}$/.test(trimmed)) continue
-    if (BENIGN_EXIT_ZERO_RE.test(trimmed)) continue
-    if (!CRITICAL_ERROR_LINE_RE.test(trimmed)) continue
+    if (isDividerLine(trimmed)) continue
+    if (isBenignExitZeroLine(trimmed)) continue
+    if (!isCriticalErrorLine(trimmed)) continue
     const probe = trimmed.slice(0, 96)
     if (seen.has(probe)) continue
     seen.add(probe)
@@ -316,17 +358,42 @@ export function extractCriticalTailErrors(rawOutput: string, tailLineCount = 100
 const FILE_PATH_ANCHOR_RE =
   /(?:^|[\s"'`(\[×✗])((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|py|rs|cc|cpp|cxx|hpp|mm|metal|coax|go|java|swift|sh|json|toml|ya?ml|md|sql|proto|[chm]))(?::\d+(?::\d+)?)?(?=[\s"'`()[\]:,;]|$)/g
 
-const ERROR_CONTEXT_PATH_LINE_RE =
-  /(?:^\s*(?:×|✗|FAIL\b|FAILED\b|at\s+|-->\s+|File\s+"|#\d+\s+)|\b(?:FAILED|ERROR|Traceback|AssertionError|TypeError|SyntaxError|ValueError|ReferenceError|RangeError|ModuleNotFoundError|AddressSanitizer|Segmentation fault|undefined reference|error\[[A-Z]\d+\]|error:)\b)/i
-
-const RG_MATCH_LINE_RE =
-  /^\s*((?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|py|rs|cc|cpp|cxx|hpp|mm|metal|coax|go|java|swift|sh|json|toml|ya?ml|md|sql|proto|[chm])):\d+:/
-
 const STRUCTURED_ERROR_CODE_RE =
   /\b(?:TS\d{4,5}|E\d{4}|ERR_[A-Z0-9_]{3,}|ENOENT|EACCES|EPERM|EADDRINUSE|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOMEM|ENOSPC|EPIPE|SIGSEGV|SIGABRT|SIGKILL|SIGBUS)\b/g
 
+function isErrorContextPathLine(line: string): boolean {
+  const trimmed = line.trimStart()
+  if (
+    trimmed.startsWith("×") ||
+    trimmed.startsWith("✗") ||
+    trimmed.startsWith("FAIL") ||
+    trimmed.startsWith("at ") ||
+    trimmed.startsWith("--> ") ||
+    trimmed.startsWith('File "') ||
+    (trimmed.startsWith("#") && trimmed.length >= 3 && isAsciiDigit(trimmed.charCodeAt(1)))
+  ) {
+    return true
+  }
+  return isCriticalErrorLine(trimmed)
+}
+
+function extractLeadingRgPath(line: string): string | undefined {
+  const trimmed = line.trimStart()
+  const firstColon = trimmed.indexOf(":")
+  if (firstColon <= 2) return undefined
+  const secondColon = trimmed.indexOf(":", firstColon + 1)
+  if (secondColon <= firstColon + 1) return undefined
+  const numPart = trimmed.slice(firstColon + 1, secondColon)
+  for (let i = 0; i < numPart.length; i += 1) {
+    if (!isAsciiDigit(numPart.charCodeAt(i))) return undefined
+  }
+  const cand = trimmed.slice(0, firstColon)
+  if (!cand.includes(".") || cand.includes(" ")) return undefined
+  return cand
+}
+
 export function extractCriticalPathAnchors(rawOutput: string, tailLineCount = 100): ReadonlyArray<string> {
-  const lines = rawOutput.split(/\r?\n/)
+  const lines = splitLines(rawOutput)
   const start = Math.max(0, lines.length - tailLineCount)
   const errorPaths: Array<string> = []
   const errorSeen = new Set<string>()
@@ -335,7 +402,7 @@ export function extractCriticalPathAnchors(rawOutput: string, tailLineCount = 10
 
   for (let i = start; i < lines.length; i += 1) {
     const line = lines[i]!
-    if (ERROR_CONTEXT_PATH_LINE_RE.test(line)) {
+    if (isErrorContextPathLine(line)) {
       FILE_PATH_ANCHOR_RE.lastIndex = 0
       let m: RegExpExecArray | null
       while ((m = FILE_PATH_ANCHOR_RE.exec(line)) !== null) {
@@ -347,13 +414,10 @@ export function extractCriticalPathAnchors(rawOutput: string, tailLineCount = 10
         }
       }
     }
-    const rgMatch = RG_MATCH_LINE_RE.exec(line)
-    if (rgMatch) {
-      const candidate = rgMatch[1]!
-      if (!rgSeen.has(candidate)) {
-        rgSeen.add(candidate)
-        rgPaths.push(candidate)
-      }
+    const rgPath = extractLeadingRgPath(line)
+    if (rgPath && !rgSeen.has(rgPath)) {
+      rgSeen.add(rgPath)
+      rgPaths.push(rgPath)
     }
   }
 
@@ -364,14 +428,14 @@ export function extractCriticalPathAnchors(rawOutput: string, tailLineCount = 10
 }
 
 export function extractCriticalErrorCodeAnchors(rawOutput: string, tailLineCount = 100): ReadonlyArray<string> {
-  const lines = rawOutput.split(/\r?\n/)
+  const lines = splitLines(rawOutput)
   const start = Math.max(0, lines.length - tailLineCount)
   const codes: Array<string> = []
   const seen = new Set<string>()
 
   for (let i = start; i < lines.length; i += 1) {
     const line = lines[i]!
-    if (BENIGN_EXIT_ZERO_RE.test(line)) continue
+    if (isBenignExitZeroLine(line)) continue
     STRUCTURED_ERROR_CODE_RE.lastIndex = 0
     let m: RegExpExecArray | null
     while ((m = STRUCTURED_ERROR_CODE_RE.exec(line)) !== null) {
@@ -415,8 +479,19 @@ export function verifyCompactedPreservesCriticalErrors(
   // 1. Verify final non-zero exit code is preserved
   let missingExitCode = false
   if (exitCode !== undefined && exitCode !== 0) {
-    const exitRe = new RegExp(`(?:exit(?:\\s+code|\\s+status)?\\s*[=:]?\\s*${exitCode}\\b|\\bFAIL\\b)`, "i")
-    if (!exitRe.test(trimmedCompacted)) {
+    const lowerCompacted = trimmedCompacted.toLowerCase()
+    const codeStr = String(exitCode)
+    const hasWholeFailWord = extractAsciiWordsLower(trimmedCompacted).includes("fail")
+    const hasExitCode =
+      hasWholeFailWord ||
+      lowerCompacted.includes(`exit=${codeStr}`) ||
+      lowerCompacted.includes(`exit ${codeStr}`) ||
+      lowerCompacted.includes(`exit:${codeStr}`) ||
+      lowerCompacted.includes(`exit code ${codeStr}`) ||
+      lowerCompacted.includes(`exit code=${codeStr}`) ||
+      lowerCompacted.includes(`exit code: ${codeStr}`) ||
+      lowerCompacted.includes(`exit status ${codeStr}`)
+    if (!hasExitCode) {
       missingExitCode = true
     }
   }
@@ -452,14 +527,15 @@ export function verifyCompactedPreservesCriticalErrors(
   // 3. Anti-hallucination grounding check: lines inside VERBATIM_ERRORS:/VERIFIED: must exist in rawOutput
   const hallucinatedLines: Array<string> = []
   let inVerbatim = false
-  for (const rawLine of trimmedCompacted.split(/\r?\n/)) {
+  for (const rawLine of splitLines(trimmedCompacted)) {
     const line = rawLine.trim()
     if (line.length === 0) continue
-    if (/^(?:VERBATIM_ERRORS|VERIFIED):/i.test(line)) {
+    const upperLine = line.toUpperCase()
+    if (upperLine.startsWith("VERBATIM_ERRORS:") || upperLine.startsWith("VERIFIED:")) {
       inVerbatim = true
       continue
     }
-    if (/^(?:STATUS|OMITTED):/i.test(line)) {
+    if (upperLine.startsWith("STATUS:") || upperLine.startsWith("OMITTED:")) {
       inVerbatim = false
       continue
     }
@@ -697,7 +773,10 @@ export function validateMergedCodeSyntax(
       try { fs.unlinkSync(tmp) } catch {}
     }
   }
-  if (/\.(?:tsx?|c|cc|cpp|h|hpp|rs|go|java|coax)$/.test(lower)) {
+  const delimiterCheckedExts = new Set([
+    "ts", "tsx", "c", "cc", "cpp", "h", "hpp", "rs", "go", "java", "coax"
+  ])
+  if (hasExtensionInSet(lower, delimiterCheckedExts)) {
     if (!checkBalancedDelimiters(merged)) {
       return { ok: false, reason: "unbalanced_delimiters" }
     }
@@ -706,8 +785,8 @@ export function validateMergedCodeSyntax(
 }
 
 export function buildUnifiedSketchFromReplacement(oldString: string, newString: string): string {
-  const oldLines = oldString.split(/\r?\n/)
-  const newLines = newString.split(/\r?\n/)
+  const oldLines = splitLines(oldString)
+  const newLines = splitLines(newString)
   const out: Array<string> = []
   for (const line of oldLines) out.push(`-${line}`)
   for (const line of newLines) out.push(`+${line}`)
@@ -967,9 +1046,9 @@ export async function dragoonCompileTassadar(input: {
     if (!raw) {
       return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "empty_output" }
     }
-    const match = raw.match(/<exec_call\b[^>]*>([\s\S]*?)<\/exec_call>/i)
-    const program = (payload.asm ?? (match ? match[1]! : payload.program ?? raw)).trim()
-    const execCallXml = match ? match[0] : `<exec_call>${program}</exec_call>`
+    const innerExec = extractXmlTagInner(raw, "exec_call")
+    const program = (payload.asm ?? (innerExec !== undefined ? innerExec : payload.program ?? raw)).trim()
+    const execCallXml = innerExec !== undefined ? `<exec_call>${innerExec}</exec_call>` : `<exec_call>${program}</exec_call>`
     if (!program) {
       return { ok: false, latencyMs, tokPerSec: 0, fallbackReason: "empty_program" }
     }
@@ -1022,11 +1101,11 @@ export function resolveDragoonEvalBaseUrl(
     if (trimmed.length === 0 || isExplicitlyDisabledUrlToken(trimmed)) {
       return undefined
     }
-    return trimmed.replace(/\/+$/, "")
+    return stripTrailingSlashes(trimmed)
   }
   const cached = getCachedDragoonBaseUrl()
   if (cached && cached.trim().length > 0 && !isExplicitlyDisabledUrlToken(cached)) {
-    return cached.trim().replace(/\/+$/, "")
+    return stripTrailingSlashes(cached.trim())
   }
   const envCandidates = [
     env["OA_DRAGOON_BASE_URL"],
@@ -1040,7 +1119,7 @@ export function resolveDragoonEvalBaseUrl(
       return undefined
     }
     if (trimmed.length > 0) {
-      return trimmed.replace(/\/+$/, "")
+      return stripTrailingSlashes(trimmed)
     }
   }
   return DEFAULT_DRAGOON_BASE_URL

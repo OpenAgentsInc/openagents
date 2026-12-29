@@ -22,6 +22,16 @@ import {
   checkBalancedDelimiters,
   synthesizeEvalTestWithDragoon
 } from "./dragoonClient.ts"
+import {
+  isAsciiLetter,
+  isAsciiWordChar,
+  isJsTsTestFilePath,
+  normalizeSlashes,
+  splitLines,
+  stripAnsiEscapes,
+  stripLeadingDotSlash,
+  stripMarkdownCodeFence
+} from "./textAndShellSyntax.ts"
 
 export const DRAGOON_EVAL_RECEIPT_SCHEMA = "openagents.dragoon-eval-receipt.v1" as const
 export const DEFAULT_DRAGOON_EVAL_MAX_QUEUE = 32
@@ -144,17 +154,81 @@ export function containsCh247BlindReference(text: string): boolean {
 }
 
 function normalizeRelPosixPath(p: string): string {
-  return p.trim().replace(/\\/g, "/").replace(/^(?:a|b)\//, "").replace(/^\.\//, "")
+  let clean = normalizeSlashes(p.trim())
+  if (clean.startsWith("a/") || clean.startsWith("b/")) clean = clean.slice(2)
+  return stripLeadingDotSlash(clean)
 }
 
-const TEST_FILE_EXT_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i
-const FORBIDDEN_SKIP_TODO_RE = /\b(?:it|test|describe)\s*\.\s*(?:skip|todo|only)\b/
-const RUNNABLE_TEST_CALL_RE = /\b(?:it|test)\s*\(/
-const ASSERTION_CALL_RE = /\b(?:expect|assert)\s*(?:\(|\.)/
+function hasForbiddenSkipTodoCall(src: string, includeOnly = true): boolean {
+  const suffixes = includeOnly ? [".skip", ".todo", ".only"] : [".skip", ".todo"]
+  const roots = ["it", "test", "describe"]
+  for (const r of roots) {
+    for (const suf of suffixes) {
+      const target = `${r}${suf}`
+      let idx = src.indexOf(target)
+      while (idx >= 0) {
+        const beforeOk = idx === 0 || !isAsciiWordChar(src.charCodeAt(idx - 1))
+        const afterIdx = idx + target.length
+        const afterOk = afterIdx >= src.length || !isAsciiWordChar(src.charCodeAt(afterIdx))
+        if (beforeOk && afterOk) return true
+        idx = src.indexOf(target, idx + target.length)
+      }
+    }
+  }
+  return false
+}
+
+function countSkipTodoCalls(src: string): number {
+  let count = 0
+  for (const r of ["it", "test", "describe"]) {
+    for (const suf of [".skip", ".todo"]) {
+      const target = `${r}${suf}`
+      let idx = src.indexOf(target)
+      while (idx >= 0) {
+        const beforeOk = idx === 0 || !isAsciiWordChar(src.charCodeAt(idx - 1))
+        const afterIdx = idx + target.length
+        const afterOk = afterIdx >= src.length || !isAsciiWordChar(src.charCodeAt(afterIdx))
+        if (beforeOk && afterOk) count += 1
+        idx = src.indexOf(target, idx + target.length)
+      }
+    }
+  }
+  return count
+}
+
+function countRunnableTestCalls(src: string): number {
+  let count = 0
+  for (const fn of ["it", "test"]) {
+    let idx = src.indexOf(fn)
+    while (idx >= 0) {
+      const beforeOk = idx === 0 || !isAsciiWordChar(src.charCodeAt(idx - 1))
+      let j = idx + fn.length
+      while (j < src.length && (src[j] === " " || src[j] === "\t")) j += 1
+      if (beforeOk && src[j] === "(") count += 1
+      idx = src.indexOf(fn, idx + fn.length)
+    }
+  }
+  return count
+}
+
+function hasAssertionCall(src: string): boolean {
+  for (const fn of ["expect", "assert"]) {
+    let idx = src.indexOf(fn)
+    while (idx >= 0) {
+      const beforeOk = idx === 0 || !isAsciiWordChar(src.charCodeAt(idx - 1))
+      let j = idx + fn.length
+      while (j < src.length && (src[j] === " " || src[j] === "\t")) j += 1
+      if (beforeOk && (src[j] === "(" || src[j] === ".")) return true
+      idx = src.indexOf(fn, idx + fn.length)
+    }
+  }
+  return false
+}
 
 export function isSafeWorkspaceRelativePath(relPath: string): boolean {
-  const clean = relPath.trim().replace(/\\/g, "/")
-  if (clean.length === 0 || clean.startsWith("/") || /^[A-Za-z]:/.test(clean)) return false
+  const clean = normalizeSlashes(relPath.trim())
+  if (clean.length === 0 || clean.startsWith("/")) return false
+  if (clean.length >= 2 && isAsciiLetter(clean.charCodeAt(0)) && clean[1] === ":") return false
   const parts = clean.split("/")
   for (const part of parts) {
     if (part === ".." || part === "." || part === "") {
@@ -168,7 +242,7 @@ export function isSafeTestFilePath(relPath: string): boolean {
   if (!isSafeWorkspaceRelativePath(relPath)) return false
   const norm = normalizeRelPosixPath(relPath)
   if (!isSafeWorkspaceRelativePath(norm) || norm.startsWith("evals/terminal-bench")) return false
-  return TEST_FILE_EXT_RE.test(norm)
+  return isJsTsTestFilePath(norm, false)
 }
 
 function isTestOrDocPath(relPath: string): boolean {
@@ -193,10 +267,19 @@ function isTestOrDocPath(relPath: string): boolean {
 export function extractModifiedSourceFilesFromDiff(diff: string): Array<string> {
   const seen = new Set<string>()
   const out: Array<string> = []
-  for (const line of diff.split("\n")) {
-    const m = /^(?:\+\+\+\s+b\/|---\s+a\/|diff\s+--git\s+a\/\S+\s+b\/)(\S+)/.exec(line.trim())
-    if (!m?.[1] || m[1] === "/dev/null") continue
-    const rel = normalizeRelPosixPath(m[1])
+  for (const rawLine of splitLines(diff)) {
+    const line = rawLine.trim()
+    let candidate = ""
+    if (line.startsWith("+++ b/")) {
+      candidate = line.slice(6).split(" ")[0] ?? ""
+    } else if (line.startsWith("--- a/")) {
+      candidate = line.slice(6).split(" ")[0] ?? ""
+    } else if (line.startsWith("diff --git a/")) {
+      const bIdx = line.indexOf(" b/")
+      if (bIdx > 0) candidate = line.slice(bIdx + 3).split(" ")[0] ?? ""
+    }
+    if (!candidate || candidate === "/dev/null") continue
+    const rel = normalizeRelPosixPath(candidate)
     if (!isSafeWorkspaceRelativePath(rel)) continue
     if (!seen.has(rel)) {
       seen.add(rel)
@@ -326,7 +409,9 @@ export function gateAtifBugFixCandidate(
     diffTrimmed.length > 0 &&
     (diffTrimmed.includes("@@") ||
       diffTrimmed.includes("+++ ") ||
-      /^[+-][^+-]/m.test(diffTrimmed))
+      splitLines(diffTrimmed).some(
+        (l) => l.length >= 2 && (l[0] === "+" || l[0] === "-") && l[1] !== "+" && l[1] !== "-"
+      ))
   if (!hasDiffChanges) {
     return {
       admitted: false,
@@ -400,7 +485,7 @@ interface ParsedUnifiedHunk {
 
 function parseUnifiedHunks(diffText: string): Array<ParsedUnifiedHunk> {
   const hunks: Array<ParsedUnifiedHunk> = []
-  const rawLines = diffText.replace(/\r\n/g, "\n").split("\n")
+  const rawLines = splitLines(diffText)
   let current: { oldStart: number; lines: Array<string> } | null = null
   for (const line of rawLines) {
     if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("diff --git ")) {
@@ -423,22 +508,18 @@ function parseUnifiedHunks(diffText: string): Array<ParsedUnifiedHunk> {
 }
 
 function stripMarkdownFences(raw: string): string {
-  const trimmed = raw.trim()
-  const fenceMatch = /^```[a-zA-Z0-9_-]*\n([\s\S]*?)(?:\n```)?$/.exec(trimmed)
-  return fenceMatch?.[1] ? fenceMatch[1].trim() : trimmed
+  return stripMarkdownCodeFence(raw)
 }
 
 function countRunnableTests(src: string): number {
-  const withoutSkip = src.replace(FORBIDDEN_SKIP_TODO_RE, "")
-  const matches = withoutSkip.match(/\b(?:it|test)\s*\(/g)
-  return matches ? matches.length : 0
+  return countRunnableTestCalls(src)
 }
 
 function validateSynthesizedNewTestModule(candidate: string): string | null {
   if (!checkBalancedDelimiters(candidate)) return "unbalanced_delimiters"
-  if (FORBIDDEN_SKIP_TODO_RE.test(candidate)) return "skipped_or_todo_test_forbidden"
-  if (!RUNNABLE_TEST_CALL_RE.test(candidate)) return "missing_vitest_block"
-  if (!ASSERTION_CALL_RE.test(candidate)) return "missing_assertion"
+  if (hasForbiddenSkipTodoCall(candidate, true)) return "skipped_or_todo_test_forbidden"
+  if (countRunnableTestCalls(candidate) === 0) return "missing_vitest_block"
+  if (!hasAssertionCall(candidate)) return "missing_assertion"
   return null
 }
 
@@ -456,7 +537,10 @@ export function applySynthesizedTestPatch(
   }
 
   const hasExisting = existingTestSource.trim().length > 0
-  const isNewFileDiff = /^---\s+\/dev\/null\b|^new file mode\b/m.test(cleaned)
+  const isNewFileDiff = splitLines(cleaned).some((l) => {
+    const t = l.trimStart()
+    return t.startsWith("--- /dev/null") || t.startsWith("new file mode")
+  })
   if (hasExisting && isNewFileDiff) {
     return {
       ok: false,
@@ -518,7 +602,7 @@ export function applySynthesizedTestPatch(
     return { ok: true, candidateSource: candidate }
   }
 
-  const fileLines = existingTestSource.replace(/\r\n/g, "\n").split("\n")
+  const fileLines = splitLines(existingTestSource)
   if (fileLines.length > 0 && fileLines[fileLines.length - 1] === "") {
     fileLines.pop()
   }
@@ -582,14 +666,14 @@ export function applySynthesizedTestPatch(
   }
 
   const addedJoined = allAddedLines.join("\n")
-  if (FORBIDDEN_SKIP_TODO_RE.test(addedJoined)) {
+  if (hasForbiddenSkipTodoCall(addedJoined, true)) {
     return {
       ok: false,
       candidateSource: existingTestSource,
       reason: "skipped_or_todo_test_forbidden"
     }
   }
-  if (!ASSERTION_CALL_RE.test(addedJoined)) {
+  if (!hasAssertionCall(addedJoined)) {
     return {
       ok: false,
       candidateSource: existingTestSource,
@@ -620,7 +704,16 @@ function linkOrCopySpineEntry(srcDir: string, dstDir: string, entry: string): vo
   const srcPath = path.join(srcDir, entry)
   const dstPath = path.join(dstDir, entry)
   try {
-    if (/^(?:vitest|vite)\.config\.[cm]?[jt]s$/i.test(entry)) {
+    const lowerEntry = entry.toLowerCase()
+    if (
+      (lowerEntry.startsWith("vitest.config.") || lowerEntry.startsWith("vite.config.")) &&
+      (lowerEntry.endsWith(".ts") ||
+        lowerEntry.endsWith(".js") ||
+        lowerEntry.endsWith(".mts") ||
+        lowerEntry.endsWith(".mjs") ||
+        lowerEntry.endsWith(".cts") ||
+        lowerEntry.endsWith(".cjs"))
+    ) {
       const lst = fs.lstatSync(srcPath)
       if (lst.isFile() && lst.size <= 256 * 1024) {
         fs.copyFileSync(srcPath, dstPath)
@@ -707,7 +800,7 @@ const defaultVitestRunner: DragoonEvalVitestRunner = async ({
   maxAllowedSkippedTests
 }) => {
   const pkgDir = findNearestPackageDir(sandboxRoot, absoluteTestFile)
-  const relFromPkg = path.relative(pkgDir, absoluteTestFile).replace(/\\/g, "/")
+  const relFromPkg = normalizeSlashes(path.relative(pkgDir, absoluteTestFile))
   const { bin, prefixArgs } = resolveVitestExecutable(pkgDir, sandboxRoot)
   const args = [...prefixArgs, "run", "--root", pkgDir, relFromPkg, "--maxWorkers=2"]
   return await new Promise<DragoonEvalVerificationRunResult>((resolve) => {
@@ -722,12 +815,31 @@ const defaultVitestRunner: DragoonEvalVitestRunner = async ({
       },
       (err, stdout, stderr) => {
         const combined = `${stdout ?? ""}\n${stderr ?? ""}`.trim()
-        const plain = combined.replace(/\x1b\[[0-9;]*m/g, "")
+        const plain = stripAnsiEscapes(combined)
         if (!err) {
-          const hasPassedTest = /\bTests\s+[^\n]*?\b[1-9]\d*\s+passed\b/i.test(plain)
-          const fileSkipped = /\bTest Files\s+[^\n]*?\b[1-9]\d*\s+skipped\b/i.test(plain)
-          const skippedMatch = /\bTests\s+[^\n]*?\b(\d+)\s+skipped\b/i.exec(plain)
-          const skippedCount = skippedMatch?.[1] ? Number.parseInt(skippedMatch[1], 10) : 0
+          let hasPassedTest = false
+          let fileSkipped = false
+          let skippedCount = 0
+          for (const rawLine of splitLines(plain)) {
+            const lt = rawLine.trim().toLowerCase()
+            if (lt.startsWith("tests ")) {
+              const parts = lt.split(" ").filter((p) => p.length > 0)
+              for (let k = 0; k + 1 < parts.length; k += 1) {
+                const n = Number.parseInt(parts[k]!, 10)
+                if (!Number.isFinite(n)) continue
+                if (parts[k + 1]!.startsWith("passed") && n > 0) hasPassedTest = true
+                if (parts[k + 1]!.startsWith("skipped")) skippedCount = n
+              }
+            } else if (lt.startsWith("test files ")) {
+              const parts = lt.split(" ").filter((p) => p.length > 0)
+              for (let k = 0; k + 1 < parts.length; k += 1) {
+                const n = Number.parseInt(parts[k]!, 10)
+                if (Number.isFinite(n) && n > 0 && parts[k + 1]!.startsWith("skipped")) {
+                  fileSkipped = true
+                }
+              }
+            }
+          }
           const allowedSkipped = maxAllowedSkippedTests ?? 0
           if (!hasPassedTest || fileSkipped || skippedCount > allowedSkipped) {
             resolve({
@@ -860,19 +972,29 @@ export function extractBugFixCandidatesFromAtifJsonl(
     if (diffIdx < 0) continue
     const bugFixDiff = msg.slice(diffIdx + "Bug-fix diff:\n".length).trim()
 
-    const summaryMatch = /Bug summary:\n([\s\S]*?)\n\nSource files modified:/.exec(msg)
-    const bugSummary = summaryMatch?.[1]?.trim() ?? msg.split("\n")[0] ?? "bug fix"
+    const sumStart = msg.indexOf("Bug summary:\n")
+    const srcStart = msg.indexOf("Source files modified:")
+    const bugSummary =
+      sumStart >= 0 && srcStart > sumStart
+        ? msg.slice(sumStart + "Bug summary:\n".length, srcStart).trim()
+        : (splitLines(msg)[0] ?? "bug fix")
 
-    const srcMatch = /Source files modified:\s*([^\n]+)/.exec(msg)
-    const sourceFiles = srcMatch?.[1]
-      ? srcMatch[1]
+    const srcLine =
+      srcStart >= 0
+        ? (splitLines(msg.slice(srcStart + "Source files modified:".length))[0] ?? "").trim()
+        : ""
+    const sourceFiles = srcLine
+      ? srcLine
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean)
       : undefined
 
-    const testMatch = /Target test file:\s*([^\n]+)/.exec(msg)
-    const targetTestFile = testMatch?.[1]?.trim()
+    const testStart = msg.indexOf("Target test file:")
+    const targetTestFile =
+      testStart >= 0
+        ? (splitLines(msg.slice(testStart + "Target test file:".length))[0] ?? "").trim()
+        : undefined
     const stepId = typeof step["step_id"] === "number" ? step["step_id"] : candidates.length + 1
 
     candidates.push({
@@ -1107,7 +1229,7 @@ export function createDragoonEvalBackgroundWorker(
         return
       }
 
-      const baselineSkipped = (existingSource.match(/\b(?:it|test|describe)\s*\.\s*(?:skip|todo)\b/g) ?? []).length
+      const baselineSkipped = countSkipTodoCalls(existingSource)
       const tVer0 = performance.now()
       const ver = await verifySynthesizedTestInSandbox({
         repoRoot,

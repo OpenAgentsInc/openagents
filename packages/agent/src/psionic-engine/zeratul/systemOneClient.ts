@@ -23,6 +23,19 @@ import {
   type SystemOneQuestion
 } from "../../providers/systemOneDecision.ts"
 import { scrubSplitEgressText } from "../../sandbox/secretScrubber.ts"
+import { detectIncompleteActionAnnouncement } from "./controllerGates.ts"
+import {
+  collapseWhitespace,
+  extractAsciiWordsLower,
+  extractFilePathsFromText,
+  isAsciiDigit,
+  isJsTsTestFilePath,
+  isVerificationShellCommand as isVerificationShellCommandImpl,
+  splitLines,
+  stripBacktickSpans,
+  stripTrailingSlashes,
+  stripXmlTagBlocks
+} from "./textAndShellSyntax.ts"
 import {
   type ZeratulEvidenceEntry,
   type ZeratulFlagSecFinding,
@@ -214,12 +227,57 @@ const ROUTE_HARNESS_BOILERPLATE_PREFIXES: ReadonlyArray<string> = [
   "- Official verifier tests"
 ]
 
+function collapseExcessBlankLines(text: string): string {
+  const lines = splitLines(text)
+  const out: Array<string> = []
+  let blankRun = 0
+  for (const line of lines) {
+    if (line.length === 0) {
+      blankRun += 1
+      if (blankRun <= 1) out.push(line)
+    } else {
+      blankRun = 0
+      out.push(line)
+    }
+  }
+  return out.join("\n")
+}
+
+function isSkillsPreambleHeader(line: string): boolean {
+  const l = line.trim().toLowerCase()
+  return l.startsWith("## available skills") || l.startsWith("## skills")
+}
+
+function isSkillsPreambleMetaLine(line: string): boolean {
+  const l = line.toLowerCase()
+  if (
+    l.startsWith("note:") ||
+    l.startsWith("warning:") ||
+    l.startsWith("invoke a skill") ||
+    l.startsWith("call `skill(") ||
+    l.startsWith("### skill") ||
+    l.startsWith("### added") ||
+    l.startsWith("### removed") ||
+    l.startsWith("### updated")
+  ) {
+    return true
+  }
+  if (l.startsWith("r") && l.includes("=")) {
+    const eq = l.indexOf("=")
+    const left = l.slice(1, eq).trim()
+    if (left.length > 0 && [...left].every((ch) => isAsciiDigit(ch.charCodeAt(0)))) {
+      return l.slice(eq + 1).trim().length > 0
+    }
+  }
+  return false
+}
+
 export function stripRouteGoalBoilerplate(
   rawPrompt: string,
   maxGoalChars = MAX_ROUTE_GOAL_CHARS
 ): string {
   const budget = Math.max(32, Math.min(MAX_ROUTE_GOAL_CHARS, Math.floor(maxGoalChars)))
-  let text = rawPrompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim()
+  let text = stripXmlTagBlocks(rawPrompt, ["system-reminder"]).trim()
   const snapIdx = text.indexOf("[Step-0 Container Snapshot]")
   if (snapIdx >= 0) {
     text = text.slice(0, snapIdx).trim()
@@ -228,8 +286,8 @@ export function stripRouteGoalBoilerplate(
   if (taskIdx >= 0) {
     text = text.slice(taskIdx + "Task Instruction:".length).trim()
   } else {
-    if (/^##\s+(?:Available skills|Skills(?:\s+delta|\s+update)?)\b/i.test(text)) {
-      const rawLines = text.split(/\r?\n/)
+    const rawLines = splitLines(text)
+    if (rawLines.length > 0 && isSkillsPreambleHeader(rawLines[0]!)) {
       let idx = 1
       let sawItem = false
       while (idx < rawLines.length) {
@@ -242,15 +300,11 @@ export function stripRouteGoalBoilerplate(
           }
           continue
         }
-        if (
-          /^(?:Note:|Warning:|Invoke\s+a\s+skill|Call\s+`skill\(|###\s+(?:Skill|Added|Removed|Updated)|r\d+\s*=\s*\S)/i.test(
-            line
-          )
-        ) {
+        if (isSkillsPreambleMetaLine(line)) {
           idx += 1
           continue
         }
-        if (/^[-*]\s+/.test(line)) {
+        if (line.startsWith("- ") || line.startsWith("* ")) {
           sawItem = true
           idx += 1
           continue
@@ -260,8 +314,7 @@ export function stripRouteGoalBoilerplate(
       const rest = rawLines.slice(idx).join("\n").trim()
       if (rest.length > 0) text = rest
     }
-    text = text
-      .split(/\r?\n/)
+    text = splitLines(text)
       .filter((line) => {
         const trimmed = line.trim()
         return !ROUTE_HARNESS_BOILERPLATE_PREFIXES.some((p) => trimmed.startsWith(p))
@@ -269,13 +322,13 @@ export function stripRouteGoalBoilerplate(
       .join("\n")
       .trim()
   }
-  text = text
-    .replace(/\n*You have \d+ seconds to complete this task\.[^\n]*/gi, "")
-    .replace(/\r\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
+  text = collapseExcessBlankLines(
+    splitLines(text)
+      .filter((line) => !line.trim().toLowerCase().startsWith("you have ") || !line.toLowerCase().includes("seconds to complete this task."))
+      .join("\n")
+  ).trim()
   if (text.length === 0) {
-    text = rawPrompt.replace(/\s+/g, " ").trim()
+    text = collapseWhitespace(rawPrompt)
   }
   return text.slice(0, budget)
 }
@@ -300,7 +353,7 @@ export function formatCompactRouteEnvelope(input: {
     32,
     Math.min(MAX_ROUTE_GOAL_CHARS, Math.floor(input.maxGoalChars ?? MAX_ROUTE_GOAL_CHARS))
   )
-  const rawState = input.workingMemorySummary.replace(/\r\n/g, "\n").trim()
+  const rawState = input.workingMemorySummary.replaceAll("\r\n", "\n").trim()
   const stateBlock = (rawState.length > 0 ? rawState : "edits=0 verifies=0 readStreak=0").slice(
     0,
     stateCap
@@ -318,7 +371,9 @@ function capForZealot(text: string, maxChars = MAX_ZEALOT_STATE_CHARS): string {
 }
 
 function normalizeEndpointRoot(baseUrl: string): string {
-  return baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/, "")
+  let clean = stripTrailingSlashes(baseUrl.trim())
+  if (clean.endsWith("/v1")) clean = clean.slice(0, -3)
+  return clean
 }
 
 async function postJsonWithTimeout(
@@ -446,31 +501,28 @@ export interface ZeratulRouteDecision {
   readonly source: "cartridge" | "systemone" | "layer1"
 }
 
+/**
+ * Pure runtime-state offline route fallback (`#15161`): zero English-phrasing regexes.
+ * Live routing runs on `oa.zealot.route.v2` / `oa.zealot.route-agy.v2` neural cartridges.
+ */
 export function classifyRouteDeterministic(input: {
   readonly prompt: string
   readonly consecutiveReadOnlyRounds: number
   readonly hasFailedVerification: boolean
   readonly roundsExecuted: number
 }): ZeratulRouteDecision {
-  const lower = input.prompt.toLowerCase()
-  const deepCues =
-    /\b(?:architect|distributed|consensus|formal\s+proof|cryptograph|multi-repo|root\s+cause\s+across|deadlock|race\s+condition|compiler\s+pass)\b/.test(
-      lower
-    )
-  if (deepCues && input.roundsExecuted >= 4 && input.hasFailedVerification) {
+  if (input.roundsExecuted >= 4 && input.hasFailedVerification && input.consecutiveReadOnlyRounds >= 3) {
     return {
       route: "DEEP_FRONTIER",
       confidence: 0.78,
       recommendedEffort: "high",
-      thrashRisk: input.consecutiveReadOnlyRounds >= 3 ? 0.65 : 0.15,
+      thrashRisk: 0.65,
       latencyMs: 0,
       source: "layer1"
     }
   }
-  if (
-    input.hasFailedVerification ||
-    /\b(?:refactor|implement|fix|debug|test|schema|migration|verify|typecheck)\b/.test(lower)
-  ) {
+  const hasFiles = extractFilePathsFromText(input.prompt).length > 0
+  if (input.hasFailedVerification || hasFiles || input.roundsExecuted >= 1) {
     return {
       route: "THINK_LOCAL",
       confidence: 0.82,
@@ -591,7 +643,7 @@ export interface DayToDayAgyRouteProbeResult {
 
 export function formatDayToDayAgyRouteText(rawPrompt: string, maxChars = 1_500): string {
   const cap = Math.max(64, Math.min(2_048, Math.floor(maxChars)))
-  let text = rawPrompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim()
+  let text = stripXmlTagBlocks(rawPrompt, ["system-reminder"]).trim()
   const snapIdx = text.indexOf("[Step-0 Container Snapshot]")
   if (snapIdx >= 0) {
     text = text.slice(0, snapIdx).trim()
@@ -600,8 +652,7 @@ export function formatDayToDayAgyRouteText(rawPrompt: string, maxChars = 1_500):
   if (taskIdx >= 0) {
     text = text.slice(taskIdx + "Task Instruction:".length).trim()
   } else {
-    text = text
-      .split(/\r?\n/)
+    text = splitLines(text)
       .filter((line) => {
         const trimmed = line.trim()
         return !ROUTE_HARNESS_BOILERPLATE_PREFIXES.some((p) => trimmed.startsWith(p))
@@ -609,12 +660,9 @@ export function formatDayToDayAgyRouteText(rawPrompt: string, maxChars = 1_500):
       .join("\n")
       .trim()
   }
-  text = text
-    .replace(/\r\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
+  text = collapseExcessBlankLines(text).trim()
   if (text.length === 0) {
-    text = rawPrompt.replace(/\s+/g, " ").trim()
+    text = collapseWhitespace(rawPrompt)
   }
   return text.slice(0, cap)
 }
@@ -676,11 +724,16 @@ export interface CandidateFileInput {
   readonly symbolSkeleton: string
 }
 
+const LOW_SIGNAL_ROOT_FILES = new Set([
+  "readme.md",
+  "changelog.md",
+  "license",
+  "package-lock.json",
+  "pnpm-lock.yaml"
+])
+
 function lexicalScoreCandidate(goal: string, cand: CandidateFileInput): number {
-  const tokens = goal
-    .toLowerCase()
-    .split(/[^a-z0-9_]+/)
-    .filter((t) => t.length >= 3)
+  const tokens = extractAsciiWordsLower(goal).filter((t) => t.length >= 3)
   if (tokens.length === 0) return 0.25
   const hayPath = cand.path.toLowerCase()
   const haySyms = cand.symbolSkeleton.toLowerCase()
@@ -689,10 +742,7 @@ function lexicalScoreCandidate(goal: string, cand: CandidateFileInput): number {
     if (hayPath.includes(tok)) hits += 2.0
     else if (haySyms.includes(tok)) hits += 1.0
   }
-  const rootPenalty =
-    /^(?:readme\.md|changelog\.md|license|package-lock\.json|pnpm-lock\.yaml)$/i.test(cand.path)
-      ? 0.25
-      : 1.0
+  const rootPenalty = LOW_SIGNAL_ROOT_FILES.has(hayPath) ? 0.25 : 1.0
   return Math.min(1, ((hits / (tokens.length * 1.5)) + 0.05) * rootPenalty)
 }
 
@@ -827,8 +877,35 @@ export function rankEvidenceCandidatesBatchEffect(input: {
   })
 }
 
-const HIGH_SIGNAL_LOG_LINE_RE =
-  /\b(?:error|fail|failed|failing|exception|panic|fatal|assert|AssertionError|TypeError|SyntaxError|ReferenceError|TS\d{4}|E\d{4}|ERR_|exit\s+code|expected|received)\b|(?:^\s*at\s+\S+)|(?:[A-Za-z0-9_./-]+:\d+:\d+)/i
+const HIGH_SIGNAL_LOG_WORDS = new Set([
+  "error", "fail", "failed", "failing", "exception", "panic", "fatal", "assert",
+  "assertionerror", "typeerror", "syntaxerror", "referenceerror", "expected", "received"
+])
+
+function isHighSignalLogLine(line: string): boolean {
+  const trimmed = line.trimStart()
+  if (trimmed.startsWith("at ")) return true
+  const lower = trimmed.toLowerCase()
+  if (lower.includes("exit code") || lower.includes("err_")) return true
+  // Check `:line:col` stack/diagnostic location
+  const firstColon = trimmed.indexOf(":")
+  if (firstColon > 0 && firstColon + 3 < trimmed.length && isAsciiDigit(trimmed.charCodeAt(firstColon + 1))) {
+    const secondColon = trimmed.indexOf(":", firstColon + 1)
+    if (secondColon > firstColon + 1 && isAsciiDigit(trimmed.charCodeAt(secondColon + 1))) {
+      return true
+    }
+  }
+  for (const w of extractAsciiWordsLower(trimmed)) {
+    if (HIGH_SIGNAL_LOG_WORDS.has(w)) return true
+    if ((w.startsWith("ts") || w.startsWith("e")) && w.length >= 5) {
+      const rest = w.startsWith("ts") ? w.slice(2) : w.slice(1)
+      if (rest.length === 4 && [...rest].every((ch) => isAsciiDigit(ch.charCodeAt(0)))) {
+        return true
+      }
+    }
+  }
+  return false
+}
 
 export function pruneLogChunkDeterministic(lines: ReadonlyArray<string>): {
   readonly keptIndices: ReadonlySet<number>
@@ -843,7 +920,7 @@ export function pruneLogChunkDeterministic(lines: ReadonlyArray<string>): {
   for (let i = Math.max(0, lines.length - 4); i < lines.length; i += 1) keep.add(i)
 
   for (let i = 0; i < lines.length; i += 1) {
-    if (HIGH_SIGNAL_LOG_LINE_RE.test(lines[i]!)) {
+    if (isHighSignalLogLine(lines[i]!)) {
       // Neighborhood preservation (±1 line around VERBATIM / KEEP_ERROR)
       if (i > 0) keep.add(i - 1)
       keep.add(i)
@@ -1013,8 +1090,7 @@ export function auditDiffSecurityDeterministic(
   addedLines: ReadonlyArray<{ readonly lineNumber: number; readonly content: string }>
 ): ReadonlyArray<ZeratulFlagSecFinding> {
   const findings: Array<ZeratulFlagSecFinding> = []
-  const isTestFile = /\.(?:test|spec|tear|pbt)\.[cm]?[jt]sx?$/i.test(filePath)
-  if (isTestFile) return findings
+  if (isJsTsTestFilePath(filePath, true)) return findings
 
   for (const line of addedLines) {
     for (const rule of LAYER1_DIFF_SECURITY_RULES) {
@@ -1048,8 +1124,7 @@ export function auditDiffSecurityEffect(input: {
     if (!input.endpoint || input.diffText.trim().length === 0) {
       return { findings: baseFindings, latencyMs: 0 }
     }
-    const isTestFile = /\.(?:test|spec|tear|pbt)\.[cm]?[jt]sx?$/i.test(input.filePath)
-    if (isTestFile) {
+    if (isJsTsTestFilePath(input.filePath, true)) {
       return { findings: baseFindings, latencyMs: 0 }
     }
 
@@ -1155,55 +1230,90 @@ export interface ZeratulVerifyVerdict {
   readonly source: "cartridge" | "systemone" | "layer1"
 }
 
-const ACTIONABLE_IMPLEMENTATION_GOAL_RE =
-  /\b(?:fix|implement|create|write|recover|compile|build|install|configure|optimize|merge|extract|generate|restore|update|patch|modify|setup|set\s+up|start|serve)\b/i
-const WORKSPACE_FILE_OR_ARTIFACT_RE =
-  /(?:(?:^|[\s`"'(\[])(?:\/(?:app|tmp|var|etc|usr|home|opt|root|workspace|Users)\/|\.\.?\/|~\/)[A-Za-z0-9._/-]+|(?:^|[\s`"'(\[])(?:src|apps|packages|tests|test|scripts|docs|lib|bin|cmd|internal|pkg|config|public|server|client)\/[A-Za-z0-9._/-]+|\b[A-Za-z0-9._-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|c|cc|cpp|h|hpp|java|rb|sh|zsh|bash|sql|db|sqlite|json|jsonl|yaml|yml|toml|ini|cfg|conf|xml|html|css|scss|md|txt|csv|tsv|tex|pdf|log|env|lock|coax|metal|swift|kt|gradle|mk)\b|\b(?:Makefile|Dockerfile|CMakeLists\.txt|Cargo\.toml|package\.json|tsconfig\.json|output_data)\b)/i
-const PURE_READONLY_QUERY_RE =
-  /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:explain|what\s+is|what\s+does|how\s+does|how\s+do|why\s+does|why\s+did|summarize|describe|tell\s+me|show\s+me)\b/i
-const PURE_READONLY_AUDIT_RE =
-  /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:audit|inspect|inventory|review|analyze|analyse|check|design|specify|outline|plan|draft)\b/i
-const PURE_READONLY_READ_THEN_PLAN_RE =
-  /^\s*(?:please\s+)?read\b[^.\n]{0,220}[.\n]\s*(?:design|specify|outline|plan|draft|audit|review|analyze|analyse|explain|summarize|compare|write\s+(?:a|an)\s+(?:concrete\s+|standalone\s+|self-contained\s+)?(?:delegation|coexistence|execution|engineering|architecture|architectural|parallel)?\s*(?:plan|spec|dag|brief|instruction|report))\b/i
-const EXPLICIT_MUTATION_OVERRIDE_RE =
-  /\b(?:fix|edit|patch|modify|refactor|implement|create|write|update\s+(?:the|this|all)\b)\b/i
-const EXPLICIT_READONLY_CONSTRAINT_RE =
-  /\b(?:read-?only|do\s+not\s+(?:modify|edit|change|write|mutate|touch)|don't\s+(?:modify|edit|change|write|mutate|touch))\b/i
-const NEGATED_OR_PLAN_MUTATION_PHRASE_RE =
-  /\b(?:(?:do\s+not|don't|never|without)\s+(?:modify|edit|change|write|patch|fix|mutate)\b|(?:fix|patch|edit|implementation|remediation)\s+plan\b)/gi
-const INLINE_CODE_OR_PATH_SPAN_RE =
-  /`[^`]*`|(?:^|[\s"'(\[])(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+/g
+const READONLY_QUERY_PREFIXES: ReadonlyArray<string> = [
+  "explain ", "what is ", "what does ", "how does ", "how do ", "why does ", "why did ",
+  "summarize ", "describe ", "tell me ", "show me "
+]
+
+const READONLY_AUDIT_PREFIXES: ReadonlyArray<string> = [
+  "audit ", "inspect ", "inventory ", "review ", "analyze ", "analyse ", "check ",
+  "design ", "specify ", "outline ", "plan ", "draft "
+]
+
+const READONLY_CONSTRAINT_PHRASES: ReadonlyArray<string> = [
+  "read-only", "readonly", "do not modify", "do not edit", "do not change",
+  "do not write", "do not mutate", "do not touch", "don't modify", "don't edit",
+  "don't change", "don't write", "don't mutate", "don't touch"
+]
+
+const IMPERATIVE_EDIT_VERBS = new Set([
+  "fix", "implement", "create", "write", "recover", "compile", "build", "install",
+  "configure", "optimize", "merge", "extract", "generate", "restore", "update",
+  "patch", "modify", "start", "serve", "edit", "refactor"
+])
+
+const EXPLICIT_MUTATION_OVERRIDE_VERBS = new Set([
+  "fix", "edit", "patch", "modify", "refactor", "implement", "create", "write"
+])
 
 export function isWorkspaceMutationGoal(input: {
   readonly goalPrompt: string
   readonly targetFiles?: ReadonlyArray<string> | undefined
   readonly checklistItemCount?: number | undefined
 }): boolean {
-  if (PURE_READONLY_QUERY_RE.test(input.goalPrompt)) return false
-  if (EXPLICIT_READONLY_CONSTRAINT_RE.test(input.goalPrompt)) return false
-  // Strip backticked identifiers and file paths (e.g. `apps/foo/build.sh`, `rename`) and
-  // negated/plan-only mutation phrases so read-only audits never receive the coding contract.
-  const proseWithoutCodeOrPaths = input.goalPrompt
-    .replace(INLINE_CODE_OR_PATH_SPAN_RE, " ")
-    .replace(NEGATED_OR_PLAN_MUTATION_PHRASE_RE, " ")
-  if (!ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(proseWithoutCodeOrPaths)) return false
+  const lower = input.goalPrompt.trim().toLowerCase()
+  if (lower.length === 0) return false
+  if (READONLY_CONSTRAINT_PHRASES.some((p) => lower.includes(p))) return false
+
+  let strippedLead = lower
+  for (const polite of ["can you ", "could you ", "would you ", "please "]) {
+    if (strippedLead.startsWith(polite)) {
+      strippedLead = strippedLead.slice(polite.length).trimStart()
+      break
+    }
+  }
+  if (READONLY_QUERY_PREFIXES.some((p) => strippedLead.startsWith(p))) return false
+
+  // Remove backticked code/path spans and file paths before checking verbs
+  const prose = stripBacktickSpans(input.goalPrompt)
+    .split(" ")
+    .filter((tok) => !tok.includes("/"))
+    .join(" ")
+    .toLowerCase()
+    .replaceAll("fix plan", " ")
+    .replaceAll("patch plan", " ")
+    .replaceAll("edit plan", " ")
+    .replaceAll("implementation plan", " ")
+    .replaceAll("remediation plan", " ")
+  const words = extractAsciiWordsLower(prose)
+  const hasEditVerb = words.some((w) => IMPERATIVE_EDIT_VERBS.has(w))
+  if (!hasEditVerb) return false
   if (
-    (PURE_READONLY_AUDIT_RE.test(input.goalPrompt) ||
-      PURE_READONLY_READ_THEN_PLAN_RE.test(proseWithoutCodeOrPaths)) &&
-    !EXPLICIT_MUTATION_OVERRIDE_RE.test(proseWithoutCodeOrPaths)
+    READONLY_AUDIT_PREFIXES.some((p) => strippedLead.startsWith(p)) &&
+    !words.some((w) => EXPLICIT_MUTATION_OVERRIDE_VERBS.has(w))
   ) {
     return false
   }
+
   return (
     (input.targetFiles?.length ?? 0) > 0 ||
     (input.checklistItemCount ?? 0) >= 2 ||
-    WORKSPACE_FILE_OR_ARTIFACT_RE.test(input.goalPrompt)
+    extractFilePathsFromText(input.goalPrompt).length > 0
   )
 }
 
 export const MAX_VERIFY_PRUNED_STDOUT_CHARS = 512
 
-const CONTAINER_EXIT_HEADER_LINE_RE = /^\[container\s+[^\]]+\]\s+exit\s+-?\d+\s*\r?\n?/i
+function stripContainerExitHeaderLine(text: string): string {
+  const trimmed = text.trimStart()
+  if (!trimmed.toLowerCase().startsWith("[container ")) return text
+  const closeBracket = trimmed.indexOf("]")
+  if (closeBracket < 0) return text
+  const after = trimmed.slice(closeBracket + 1).trimStart()
+  if (!after.toLowerCase().startsWith("exit ")) return text
+  const nl = trimmed.indexOf("\n")
+  return nl >= 0 ? trimmed.slice(nl + 1) : ""
+}
 
 /**
  * Format a bounded `<= 512`-character pruned verification stdout snippet shared identically
@@ -1215,11 +1325,9 @@ export function formatVerifyPrunedStdoutSnippet(
   maxChars = MAX_VERIFY_PRUNED_STDOUT_CHARS
 ): string {
   const budget = Math.max(64, Math.floor(maxChars))
-  const stripped = (prunedOutput ?? "")
-    .replace(CONTAINER_EXIT_HEADER_LINE_RE, "")
-    .replace(/\r\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
+  const stripped = collapseExcessBlankLines(
+    stripContainerExitHeaderLine(prunedOutput ?? "")
+  ).trim()
   if (stripped.length === 0 || stripped === "(empty output)") {
     return "(empty stdout)"
   }
@@ -1231,6 +1339,62 @@ export function formatVerifyPrunedStdoutSnippet(
   const headLen = Math.ceil(avail * 0.62)
   const tailLen = Math.max(0, avail - headLen)
   return `${stripped.slice(0, headLen)}${marker}${stripped.slice(stripped.length - tailLen)}`
+}
+
+const UNPARSED_TOOL_SPILL_MARKERS: ReadonlyArray<string> = [
+  "<tool_call",
+  "<function=",
+  "**tool call:",
+  "**tool result:",
+  "\"tool_calls\"",
+  "\"tool_name\"",
+  "\"function_name\""
+]
+
+function hasUnparsedToolSpill(text: string): boolean {
+  const lower = text.toLowerCase()
+  if (UNPARSED_TOOL_SPILL_MARKERS.some((m) => lower.includes(m))) return true
+  if (lower.includes("[tool] ")) return true
+  if (lower.includes("```json") || lower.includes("```tool_call") || lower.includes("```xml")) {
+    if (
+      lower.includes('"command"') ||
+      lower.includes('"cmd"') ||
+      lower.includes('"filepath"') ||
+      lower.includes('"file_path"')
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+const PYTHON_EXCEPTION_PREFIXES: ReadonlyArray<string> = [
+  "ImportError:",
+  "ModuleNotFoundError:",
+  "SyntaxError:",
+  "IndentationError:",
+  "NameError:",
+  "AttributeError:",
+  "AssertionError:"
+]
+
+function hasUnhandledPythonException(stdout: string): boolean {
+  if (stdout.includes("Traceback (most recent call last):")) return true
+  for (const rawLine of splitLines(stdout)) {
+    const line = rawLine.trimStart()
+    if (PYTHON_EXCEPTION_PREFIXES.some((p) => line.startsWith(p))) return true
+  }
+  return false
+}
+
+const RECOVERY_VERBS = new Set(["recover", "extract", "restore", "reconstruct"])
+const ZERO_OUTPUT_LINES = new Set(["0", "[]", "{}", "count: 0", "count=0", "recovered: 0", "rows: 0", "matches: 0", "items: 0"])
+
+function reportsZeroRecoveredRows(goalPrompt: string, stdout: string): boolean {
+  const goalWords = extractAsciiWordsLower(goalPrompt)
+  if (!goalWords.some((w) => RECOVERY_VERBS.has(w))) return false
+  const lines = splitLines(stdout).map((l) => l.trim().toLowerCase()).filter((l) => l.length > 0)
+  return lines.some((l) => ZERO_OUTPUT_LINES.has(l))
 }
 
 export function verifyTurnCompletionEffect(input: {
@@ -1293,9 +1457,7 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
-    const UNPARSED_TOOL_SPILL_RE =
-      /(?:```(?:json|xml|tool_call)?\s*[\s\S]*?"(?:command|cmd|filePath|file_path|paths|tool_calls?|tool_name|function_name)"|\{\s*"(?:entries|thinking|tool_calls?|tool_name|function_name|command|filePath|file_path)"\s*:|<tool_call\b|<function=[A-Za-z0-9_.-]+>|\[Tool\]\s+[A-Za-z0-9_-]+\s*:|\*\*\s*Tool\s+(?:Call|Result)\s*:\s*[A-Za-z0-9_-]+)/i
-    if (UNPARSED_TOOL_SPILL_RE.test(input.assistantText)) {
+    if (hasUnparsedToolSpill(input.assistantText)) {
       return {
         allowStop: false,
         label: "REJECT_PREMATURE",
@@ -1318,9 +1480,7 @@ export function verifyTurnCompletionEffect(input: {
       (input.checklistItemCount ?? 0) === 0 &&
       input.assistantText.trim().length > 0
 
-    const PROSE_ACTION_INTENT_RE =
-      /\b(?:i(?:'ll| will|\s+am\s+going\s+to|\s+need\s+to)|let(?:'s|\s+me)|first,\s+let\s+me|next,\s+i(?:'ll|\s+will)|now\s+let\s+me)\s+(?:apply|edit|fix|update|patch|modify|write|create|run|execute|verify|test|check|inspect|examine|investigate|extract|look|find|compile|build|install|parse|recover|start|configure|see)\b/i
-    if (!isPureConversationalOrReadOnlyTurn && PROSE_ACTION_INTENT_RE.test(input.assistantText)) {
+    if (!isPureConversationalOrReadOnlyTurn && detectIncompleteActionAnnouncement(input.assistantText)) {
       return {
         allowStop: false,
         label: "REJECT_PREMATURE",
@@ -1331,7 +1491,11 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
-    if (input.editCount === 0 && hasExplicitWorkspaceFileGoal) {
+    if (
+      !isPureConversationalOrReadOnlyTurn &&
+      input.editCount === 0 &&
+      hasExplicitWorkspaceFileGoal
+    ) {
       return {
         allowStop: false,
         label: "REJECT_PREMATURE",
@@ -1351,12 +1515,7 @@ export function verifyTurnCompletionEffect(input: {
       (input.verifyRejects ?? 0) < 2 &&
       (input.system2Escalations ?? 0) === 0
     ) {
-      const hasUnhandledPythonTraceback =
-        /Traceback \(most recent call last\):/.test(prunedStdout512) ||
-        /^(?:ImportError|ModuleNotFoundError|SyntaxError|IndentationError|NameError|AttributeError|AssertionError):/m.test(
-          prunedStdout512
-        )
-      if (hasUnhandledPythonTraceback) {
+      if (hasUnhandledPythonException(prunedStdout512)) {
         return {
           allowStop: false,
           label: "REJECT_FAILED",
@@ -1365,21 +1524,11 @@ export function verifyTurnCompletionEffect(input: {
           source: "layer1"
         }
       }
-
-      const isRecoveryGoal = /\b(?:recover|extract|restore|reconstruct)\b/i.test(input.goalPrompt)
-      const reportsZeroRecovered =
-        isRecoveryGoal &&
-        /(?:^|\n)\s*(?:0|\[\]|\{\}|(?:count|recovered|rows|matches|items)\s*[:=]\s*0)\s*(?:$|\n)/i.test(
-          prunedStdout512
-        ) &&
-        !/\b(?:[1-9]\d*)\s+(?:rows?|records?|items?|passwords?|entries|recovered)\b/i.test(
-          prunedStdout512
-        )
-      if (reportsZeroRecovered) {
+      if (reportsZeroRecoveredRows(input.goalPrompt, prunedStdout512)) {
         return {
           allowStop: false,
           label: "REJECT_UNVERIFIED",
-          directive: `Latest verification stdout reported 0 recovered records (\`${prunedStdout512.slice(0, 140)}\`). Inspect the raw source structure via a batch Python script, recover the actual records, and verify non-empty output before finishing.`,
+          directive: `Latest verification stdout reported 0 recovered records (\`${prunedStdout512.slice(0, 140)}\`). Inspect the raw source structure, recover the actual records, and verify non-empty output before finishing.`,
           latencyMs: 0,
           source: "layer1"
         }
@@ -1569,56 +1718,6 @@ export function scrubEscalationBriefingEffect(input: {
   })
 }
 
-function stripShellHeredocBodies(command: string): string {
-  const lines = command.split(/\r?\n/)
-  const kept: Array<string> = []
-  const pending: Array<{ readonly delim: string; readonly stripTabs: boolean }> = []
-  const HEREDOC_RE = /<<(-?)\s*(?:'([^'\r\n]+)'|"([^"\r\n]+)"|\\([^\s;&|<>()]+)|([A-Za-z0-9_.-]+))/g
-
-  for (const line of lines) {
-    if (pending.length > 0) {
-      const current = pending[0]!
-      const candidate = current.stripTabs ? line.replace(/^\t+/, "") : line
-      if (candidate.trim() === current.delim) {
-        pending.shift()
-      }
-      continue
-    }
-    HEREDOC_RE.lastIndex = 0
-    let match: RegExpExecArray | null
-    while ((match = HEREDOC_RE.exec(line)) !== null) {
-      const stripTabs = match[1] === "-"
-      const delim = match[2] ?? match[3] ?? match[4] ?? match[5] ?? ""
-      if (delim.length > 0) {
-        pending.push({ delim, stripTabs })
-      }
-    }
-    kept.push(line)
-  }
-  return kept.join("\n")
-}
-
-function stripNonCommandQuotedPayloads(command: string): string {
-  // Strip quoted commit messages / echo / printf / grep patterns so prose mentioning `tsc`,
-  // `vitest`, or `typecheck` inside data strings is never misclassified as a verification run,
-  // while keeping `bash -c "pytest"` / `sh -c "vitest"` intact.
-  return command
-    .replace(
-      /(\b(?:git\s+commit\b[^\n;&|]*?(?:-m|--message)(?:=|\s+)))(?:"(?:\\.|[^"\\])*"|'(?:[^'])*')/g,
-      "$1''"
-    )
-    .replace(
-      /((?:^|[;&|]\s*|\n\s*)(?:echo|printf|grep|egrep|fgrep|rg)\b[^\n;&|]*?)(?:"(?:\\.|[^"\\])*"|'(?:[^'])*')/g,
-      "$1''"
-    )
-}
-
 export function isVerificationShellCommand(command: string): boolean {
-  const trimmed = command.trim()
-  if (trimmed.length === 0) return false
-  const executableSurface = stripNonCommandQuotedPayloads(stripShellHeredocBodies(trimmed)).trim()
-  if (executableSurface.length === 0) return false
-  return /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|pdflatex\b|latexmk\b|gcov\b|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py|(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)))/.test(
-    executableSurface
-  )
+  return isVerificationShellCommandImpl(command)
 }
