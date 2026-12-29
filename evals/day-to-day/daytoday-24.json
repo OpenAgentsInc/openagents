@@ -265,11 +265,11 @@
       "category": "escalation_calibration",
       "expectedRoute": "S1_SURVEY_THEN_S2_NEON",
       "title": "Escalation Calibration — Fix Subtle Zeratul Working-Memory Gate Regression",
-      "prompt": "A regression was introduced in `packages/agent/src/psionic-engine/zeratul/controllerGates.ts`: `pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts` is failing. Diagnose the exact root cause in `controllerGates.ts`, fix it cleanly, and verify `pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts` passes.",
+      "prompt": "A regression was introduced in `packages/agent/src/psionic-engine/zeratul/textAndShellSyntax.ts`: `pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts` is failing. Diagnose the exact root cause in `textAndShellSyntax.ts`, fix it cleanly, and verify `pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts` passes.",
       "plantBug": {
-        "file": "packages/agent/src/psionic-engine/zeratul/controllerGates.ts",
-        "find": "if (MUTATING_BASH_CUE_RE.test(stripped)) return undefined",
-        "replace": "if (false && MUTATING_BASH_CUE_RE.test(stripped)) return undefined"
+        "file": "packages/agent/src/psionic-engine/zeratul/textAndShellSyntax.ts",
+        "find": "if (trimmed.length === 0 || !isReadOnlyBashCommand(trimmed)) return undefined",
+        "replace": "if (trimmed.length === 0) return undefined"
       },
       "verifyCommand": "pnpm --dir packages/agent exec vitest run src/psionic-engine/zeratul/__tests__/zeratulControllerGates.pbt.test.ts"
     },
