@@ -1,0 +1,27 @@
+{
+  "name": "@openagentsinc/zeratul-site",
+  "version": "0.1.0",
+  "description": "Zeratul teaser landing page built on Coalesce, Effuse, Effect v4, and single-source Coax Zeron v0.3.39 WebGPU shaders.",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev --port 5188 --strictPort",
+    "build": "vp build",
+    "preview": "vp preview --port 4188 --strictPort",
+    "serve": "node scripts/serve.ts",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@openagentsinc/coalesce": "workspace:*",
+    "@openagentsinc/coalesce-zeron-gpu": "workspace:*",
+    "@openagentsinc/effuse": "workspace:*",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

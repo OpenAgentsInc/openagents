@@ -224,3 +224,7 @@ export const ZERON_GPU_SHADERS = {
   glyph: "runtime/local/ui/zeron_kit/shaders/zeron_glyph.coax",
   compiler: "runtime/local/ui/zeron_kit/shaders/compile-zeron-shaders.sh",
 } as const;
+
+export * from "./shaders.ts";
+export * from "./tokens.ts";
+export * from "./webgpuHost.ts";
