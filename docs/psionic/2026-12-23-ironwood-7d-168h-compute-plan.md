@@ -902,3 +902,18 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
     - **LIVE & AUTO-QUEUED (100% Dual-TPU Utilization):**
       - **Chip #1:** Wave 86 Stage 2 live C11-VM proof (`PID 2809913`) → **auto-queued Wave 87 (`PID 2827670`)**: **`Zealot-PRM v4.13-True2048-R21`** across all **`59,310` `R1..R21` executions** + GCS upload + Quad-Suite `Bo8` Showdown.
       - **Chip #2:** Wave 42 Stage 3 **`PQ4A v70`** (`PID 298085`, `3,265` pairs) → **auto-queued Wave 43 (`PID 299543`)**: **`Round 22 High-Yield 2-Turn Self-Repair`** (`--seed-base 85000`, strictly `< 90000` train seed range disjoint from held-out eval seeds!) → **`PQ4A v71-2048ctx-R22`** (`~3,800+` pairs + 200-problem eval + 3 SVD soups).
+62. **NEW ALL-TIME `Zealot-PRM v4.13-True2048-R21` RECORDS (`+21.30 pp` Unseen Lift, `55/80 = 68.8%` `v68 r3_80` `Bo8`), `PQ4A v70` TIES `124/200` RECORD, & UNIFIED `oa.zealot.verify.v3.7.zct1` FULL `SEQ = 768` (`100%` Vitest Shards / `92.3%` Raw CLI) → Chip #1 Wave 89 (`Compact v6.4-ServeAligned` Fixing `TOOL_OUT_ID` Mismatch + `Apply v4.7-CleanShort` `#15072`) & Chip #2 Wave 43 (`Round 22 -> PQ4A v71`) LIVE:**
+    - **Chip #1 Wave 87 (`Zealot-PRM v4.13-True2048-R21` across `59,310` verified execs / `70,956` pairs -> `gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-prm-v413-true2048-r21/`, Quad `Bo8` showdown `539.1s`):**
+      - **NEW ALL-TIME UNSEEN LIFT RECORD:** **`+21.30 pp`** at step 3000 (`half_1408 = +20.99 pp`; final `AUC = 0.8769`, `Brier = 0.1427`, `+20.88 pp` across `964` unseen problems).
+      - **`pq4a_v68_r3_80` (`80` synthesis problems):** **NEW ALL-TIME RECORD `55 / 80 (68.8%, +27.50 pp lift!)`** (`v4.13_1408` `~220 MB` CPU-only hit `53 / 80 = 66.2%, +25.00 pp`).
+      - **`pq4a_v68_r6_40`:** **NEW ALL-TIME `AUC = 0.8346`** (`v4.13_1408`, `+20.00 pp` lift).
+      - **`pq4a_v69_ultra_r3_80`:** **NEW ALL-TIME single-model `AUC = 0.8673`**.
+    - **Chip #2 Wave 42 Stage 3 (`PQ4A v70-2048ctx-R21`):** **`ultra_v70best_55_45 = 124 / 200 (62.0%)`** (`57/80` + `44/80` + `23/40`), tying `v69`'s all-time world record at full `2048ctx`.
+    - **Chip #1 Wave 88 (`oa.zealot.verify.v3.7.zct1` for `#15158` -> `gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v3.7/oa.zealot.verify.v3.7.zct1`, `1,750,264` B, `sha256: 738489bad81cef85...`, `185.7s`):**
+      - Trained at **full `SEQ = 768`** (eliminating `v3.6`'s `SEQ = 256` head+tail truncation mismatch) on `7,137` rows including `750×2` multi-file Vitest `✓`/`×` shards:
+      - `verify_val_raw_cli` (`N=456`): **`92.32%` acc**, `0.9215` macro-F1, **`1.91%` false-verified**.
+      - `vitest_mixed_shards_heldout` (`N=60`): **PERFECT `100.0%` acc**, `1.0000` macro-F1, **`0.00%` false-verified**.
+      - `verify_v34_tuples_heldout_full768` (`N=20`): **`80.0%` acc** (up from `43.5%` on `v3.6`), `0.6889` macro-F1.
+    - **LIVE NOW (100% Dual-TPU Utilization):**
+      - **Chip #1 Wave 89 (RUNNING, `#15072`):** Stage 1 **`Dragoon-Compact-300M v6.4-ServeAligned-2048ctx`** (fixes exact train/serve `md3.FILE_ID` → `md3.TOOL_OUT_ID` mismatch vs. `dragoon-serve.c:364` + `64/960` input framing + `<= 72`-token output budget for `< 80 ms` Metal 4 decode) → Stage 2 **`Dragoon-Apply-300M v4.7-CleanShort-2048ctx`** (warm-started from `v4.5` `13/16`, drops `v4.6`'s synthetic `UPPER_SNAKE` noise, aligns `extract_real_repo_edits` 1:1 with `dg_run_apply_single` unified-diff/ellipsis sketches, `2×` upsamples real `<= 25`-line short-file edits).
+      - **Chip #2 Wave 43 (RUNNING):** Stage 1 **`Round 22 High-Yield 2-Turn Self-Repair`** (`--seed-base 85000`, `20/domain × K=16`, `24` workers) → Stage 2 **`PQ4A v71-2048ctx-R22`** (`~3,800+` pairs + 200-problem eval + 3 SVD soups).
