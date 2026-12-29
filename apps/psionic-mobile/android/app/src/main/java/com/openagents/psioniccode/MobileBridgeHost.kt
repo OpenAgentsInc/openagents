@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
 import android.provider.CalendarContract
-import android.provider.ContactsContract
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -1521,20 +1520,6 @@ class MobileBridgeHost(
                     }
                     capReply("list").put("events", events)
                 }
-            }
-            "contacts" -> {
-                val query = args.optTrimmed("query") ?: ""
-                val limit = args.optInt("limit", 10).coerceIn(1, 25)
-                val matches = JSONArray()
-                if (query.isNotEmpty() && ctx != null && ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-                    val uri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI, Uri.encode(query))
-                    ctx.contentResolver.query(uri, arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { c ->
-                        while (c.moveToNext() && matches.length() < limit) {
-                            matches.put(JSONObject().put("name", c.getString(0) ?: ""))
-                        }
-                    }
-                }
-                capReply("search").put("contacts", matches)
             }
             "location" -> {
                 val accuracy = args.optTrimmed("accuracy") ?: "coarse"

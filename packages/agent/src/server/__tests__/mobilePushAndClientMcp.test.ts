@@ -250,16 +250,14 @@ describe("Issue #15127 Part B — Zero-DB E2EE Local-Model Ready Push & Capabili
     expect(MOBILE_OPT_IN_CAPABILITY_TOOL_NAMES).toEqual([
       "mobile.calendar",
       "mobile.reminders",
-      "mobile.contacts",
       "mobile.location",
       "mobile.timers"
     ])
-    expect(ALL_MOBILE_CLIENT_MCP_TOOL_NAMES.length).toBe(8)
-    expect(MOBILE_CLIENT_MCP_LLM_TOOL_SPECS.length).toBe(8)
+    expect(ALL_MOBILE_CLIENT_MCP_TOOL_NAMES.length).toBe(7)
+    expect(MOBILE_CLIENT_MCP_LLM_TOOL_SPECS.length).toBe(7)
     expect(MOBILE_OPT_IN_LLM_TOOL_SPECS.map((s) => s.llmToolName)).toEqual([
       "mobile_calendar",
       "mobile_reminders",
-      "mobile_contacts",
       "mobile_location",
       "mobile_timers"
     ])
@@ -286,7 +284,7 @@ describe("Issue #15127 Part B — Zero-DB E2EE Local-Model Ready Push & Capabili
       grants: [
         {
           via: ["session/mcp"],
-          capabilities: ["calendar", "reminders", "contacts", "location", "timers"]
+          capabilities: ["calendar", "reminders", "location", "timers"]
         }
       ]
     })
@@ -296,8 +294,8 @@ describe("Issue #15127 Part B — Zero-DB E2EE Local-Model Ready Push & Capabili
     const deniedHop = await Effect.runPromise(
       broker.requestToolEffect({
         sessionID: "ses_cap_1",
-        toolName: "mobile.contacts",
-        args: { query: "Alice" },
+        toolName: "mobile.calendar",
+        args: { action: "list" },
         via: ["plugin/untrusted"]
       })
     )
@@ -321,11 +319,6 @@ describe("Issue #15127 Part B — Zero-DB E2EE Local-Model Ready Push & Capabili
         tool: "mobile.reminders",
         args: { action: "create", title: "Review release notes" },
         mockResult: { id: "rem_1" }
-      },
-      {
-        tool: "mobile.contacts",
-        args: { query: "Chris", limit: 5 },
-        mockResult: { matches: [{ name: "Chris" }] }
       },
       {
         tool: "mobile.location",
@@ -370,11 +363,11 @@ describe("Issue #15127 Part B — Zero-DB E2EE Local-Model Ready Push & Capabili
     }
 
     // 3. Verify 24-hour settled result pruning
-    expect(broker.settledCount(t0 + CLIENT_MCP_SETTLED_RETENTION_TTL_MS - 1)).toBe(5)
+    expect(broker.settledCount(t0 + CLIENT_MCP_SETTLED_RETENTION_TTL_MS - 1)).toBe(4)
     expect(broker.getSettled(settledIds[0]!, t0 + CLIENT_MCP_SETTLED_RETENTION_TTL_MS - 1)).toBeDefined()
 
     const pruned = broker.pruneSettled(t0 + CLIENT_MCP_SETTLED_RETENTION_TTL_MS + 1_000)
-    expect(pruned).toBe(5)
+    expect(pruned).toBe(4)
     expect(broker.settledCount(t0 + CLIENT_MCP_SETTLED_RETENTION_TTL_MS + 1_000)).toBe(0)
     expect(broker.getSettled(settledIds[0]!, t0 + CLIENT_MCP_SETTLED_RETENTION_TTL_MS + 1_000)).toBeUndefined()
     } finally {

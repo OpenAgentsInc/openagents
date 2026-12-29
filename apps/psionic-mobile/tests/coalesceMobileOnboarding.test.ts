@@ -177,11 +177,10 @@ describe("Coalesce Mobile 3-Path Onboarding, Remote Host Quickstart & Offline Lo
     expect(airplaneReady.networkCallsRequired).toBe(0)
   })
 
-  it("renders consent prompts for all 5 opt-in capability-granted OS hardware tools", async () => {
+  it("renders consent prompts for all 4 opt-in capability-granted OS hardware tools", async () => {
     const tools: ReadonlyArray<MobileClientMcpTool> = [
       "mobile.calendar",
       "mobile.reminders",
-      "mobile.contacts",
       "mobile.location",
       "mobile.timers"
     ]
@@ -214,8 +213,8 @@ describe("Coalesce Mobile 3-Path Onboarding, Remote Host Quickstart & Offline Lo
     }
   })
 
-  it("lands unpaired first-run PsionicMobileApp on the 3-Path Coalesce Setup Sheet and dispatches all 5 opt-in MCP capabilities without touching capturePhoto", async () => {
-    expect(ALL_MOBILE_CLIENT_MCP_TOOLS).toHaveLength(8)
+  it("lands unpaired first-run PsionicMobileApp on the 3-Path Coalesce Setup Sheet and dispatches all 4 opt-in MCP capabilities without touching capturePhoto", async () => {
+    expect(ALL_MOBILE_CLIENT_MCP_TOOLS).toHaveLength(7)
 
     // 1. Live unpaired first-run boot (no presetModel) renders the 3-Path Coalesce Setup Sheet
     await Effect.runPromise(
@@ -275,7 +274,6 @@ describe("Coalesce Mobile 3-Path Onboarding, Remote Host Quickstart & Offline Lo
         args: { action: "create", title: "Ship Gate 2" },
         expectedCap: "reminders"
       },
-      { toolName: "mobile.contacts", args: { query: "Alice" }, expectedCap: "contacts" },
       { toolName: "mobile.location", args: { accuracy: "coarse" }, expectedCap: "location" },
       {
         toolName: "mobile.timers",
@@ -313,7 +311,7 @@ describe("Coalesce Mobile 3-Path Onboarding, Remote Host Quickstart & Offline Lo
     }
 
     expect(capturePhotoCalls).toBe(0)
-    expect(invokedCapabilities).toEqual(["calendar", "reminders", "contacts", "location", "timers"])
+    expect(invokedCapabilities).toEqual(["calendar", "reminders", "location", "timers"])
     expect(settledReplies.every((r) => r.approved)).toBe(true)
   })
 })

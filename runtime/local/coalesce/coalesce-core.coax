@@ -154,19 +154,17 @@ coalesce_admit_capability_grant :: (
 coalesce_admit_personal_capability :: (cap: string) -> bool #export_c #effects(reads, traps) {
   return cap == "calendar"
     || cap == "reminders"
-    || cap == "contacts"
     || cap == "location"
     || cap == "timers";
 }
 
-// Closed allowlist of all 8 consent-gated reverse mobile MCP tools (`#15047` + `#15127`).
+// Closed allowlist of all 7 consent-gated reverse mobile MCP tools (`#15047` + `#15127`).
 coalesce_admit_mobile_mcp_tool :: (tool_name: string) -> bool #export_c #effects(reads, traps) {
   return tool_name == "mobile.capture_photo"
     || tool_name == "mobile.open_url"
     || tool_name == "mobile.share_file"
     || tool_name == "mobile.calendar"
     || tool_name == "mobile.reminders"
-    || tool_name == "mobile.contacts"
     || tool_name == "mobile.location"
     || tool_name == "mobile.timers";
 }
@@ -312,29 +310,31 @@ coalesce_admit_gpu_underlay_frame :: (
 }
 
 #test "coalesce_admit_personal_capability and coalesce_admit_mobile_mcp_tool admit all 5 capabilities and 8 MCP tools" {
-  caps := [5]string.["calendar", "reminders", "contacts", "location", "timers"];
+  caps := [4]string.["calendar", "reminders", "location", "timers"];
   for cap: caps {
     #assert coalesce_admit_personal_capability(cap);
     #assert coalesce_admit_capability_grant(
       "session/mcp",
-      "calendar,reminders,contacts,location,timers",
+      "calendar,reminders,location,timers",
       "session/mcp",
       cap
     );
   }
   #assert !coalesce_admit_personal_capability("");
+  #assert !coalesce_admit_personal_capability("contacts");
   #assert !coalesce_admit_personal_capability("shell");
   #assert !coalesce_admit_personal_capability("camera");
 
-  tools := [8]string.[
+  tools := [7]string.[
     "mobile.capture_photo", "mobile.open_url", "mobile.share_file",
-    "mobile.calendar", "mobile.reminders", "mobile.contacts",
+    "mobile.calendar", "mobile.reminders",
     "mobile.location", "mobile.timers"
   ];
   for tool: tools {
     #assert coalesce_admit_mobile_mcp_tool(tool);
   }
   #assert !coalesce_admit_mobile_mcp_tool("");
+  #assert !coalesce_admit_mobile_mcp_tool("mobile.contacts");
   #assert !coalesce_admit_mobile_mcp_tool("mobile.exec");
   #assert !coalesce_admit_mobile_mcp_tool("calendar");
 }

@@ -26,7 +26,6 @@ export const MOBILE_CLIENT_MCP_TOOL_NAMES = [
 export const MOBILE_OPT_IN_CAPABILITY_TOOL_NAMES = [
   "mobile.calendar",
   "mobile.reminders",
-  "mobile.contacts",
   "mobile.location",
   "mobile.timers"
 ] as const
@@ -56,7 +55,6 @@ export const MOBILE_TOOL_REQUIRED_CAPABILITY: Readonly<
 > = {
   "mobile.calendar": "calendar",
   "mobile.reminders": "reminders",
-  "mobile.contacts": "contacts",
   "mobile.location": "location",
   "mobile.timers": "timers"
 }
@@ -64,7 +62,7 @@ export const MOBILE_TOOL_REQUIRED_CAPABILITY: Readonly<
 export const DEFAULT_SESSION_HOST_MOBILE_CAPABILITY_GRANTS: ReadonlyArray<MobileCapabilityGrant> = [
   {
     via: ["session/mcp"],
-    capabilities: ["calendar", "reminders", "contacts", "location", "timers"]
+    capabilities: ["calendar", "reminders", "location", "timers"]
   }
 ]
 
@@ -137,7 +135,6 @@ export type MobileClientMcpLlmToolName =
   | "mobile_share_file"
   | "mobile_calendar"
   | "mobile_reminders"
-  | "mobile_contacts"
   | "mobile_location"
   | "mobile_timers"
 
@@ -259,28 +256,6 @@ export const MOBILE_CLIENT_MCP_LLM_TOOL_SPECS: ReadonlyArray<MobileClientMcpLlmT
       }
     },
     defaultSummary: "Access reminders on paired mobile device"
-  },
-  {
-    llmToolName: "mobile_contacts",
-    canonicalToolName: "mobile.contacts",
-    optInCapability: "contacts",
-    description:
-      "Request explicit on-device user consent (with root Grant { via }) on a paired mobile device to search contacts.",
-    parameters: {
-      type: "object",
-      properties: {
-        query: {
-          type: "string",
-          description: "Non-empty contact search query (<= 160 chars)."
-        },
-        limit: {
-          type: "number",
-          description: "Maximum contacts to return (1..25, default: 10)."
-        }
-      },
-      required: ["query"]
-    },
-    defaultSummary: "Search contacts on paired mobile device"
   },
   {
     llmToolName: "mobile_location",
@@ -406,7 +381,6 @@ export function isOptInCapabilityMobileToolName(
   return (
     value === "mobile.calendar" ||
     value === "mobile.reminders" ||
-    value === "mobile.contacts" ||
     value === "mobile.location" ||
     value === "mobile.timers"
   )
@@ -543,26 +517,6 @@ export function validateMobileClientMcpInvocation(
         ...args,
         action,
         ...(title ? { title } : {})
-      }
-    }
-  }
-
-  if (rawToolName === "mobile.contacts") {
-    const query = typeof args["query"] === "string" ? args["query"].trim() : ""
-    if (!query || query.length > 160) {
-      return {
-        ok: false,
-        message: "mobile.contacts requires a non-empty search query (<= 160 chars)"
-      }
-    }
-    const limitRaw = typeof args["limit"] === "number" ? Math.trunc(args["limit"]) : 10
-    const limit = Math.max(1, Math.min(25, Number.isFinite(limitRaw) ? limitRaw : 10))
-    return {
-      ok: true,
-      toolName: rawToolName,
-      args: {
-        query,
-        limit
       }
     }
   }

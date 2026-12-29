@@ -59,7 +59,7 @@ export const MOBILE_ROOT_CAPABILITY_GRANTS: ReadonlyArray<CoalesceCapabilityGran
   },
   {
     via: ["session/mcp"],
-    capabilities: ["calendar", "reminders", "contacts", "location", "timers"]
+    capabilities: ["calendar", "reminders", "location", "timers"]
   }
 ]
 

@@ -50,12 +50,8 @@ export function normalizePersonalCapabilityParams(
       )
     }
   }
-  if (cap === "contacts") {
-    const query = typeof args["query"] === "string" ? args["query"].trim() : ""
-    if (!query) throw new Error("Contacts search requires a non-empty query")
-  }
   const defaultAction =
-    cap === "contacts" ? "search" : cap === "location" ? "read" : cap === "timers" ? "set" : "list"
+    cap === "location" ? "read" : cap === "timers" ? "set" : "list"
   return {
     capability: cap,
     normalizedParams: {
@@ -132,17 +128,6 @@ export function handleBrowserPersonalCapability(
       capability: "reminders",
       action: "list",
       reminders: [...browserReminders],
-      source: sourceOverride
-    }
-  }
-
-  if (capability === "contacts") {
-    const query = typeof args["query"] === "string" ? args["query"].trim() : ""
-    if (!query) throw new Error("Contacts search requires a non-empty query")
-    return {
-      capability: "contacts",
-      action: "search",
-      contacts: [],
       source: sourceOverride
     }
   }

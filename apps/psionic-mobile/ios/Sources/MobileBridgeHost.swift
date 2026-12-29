@@ -1,7 +1,4 @@
 import AuthenticationServices
-#if canImport(Contacts)
-import Contacts
-#endif
 #if canImport(CoreLocation)
 import CoreLocation
 #endif
@@ -1551,24 +1548,6 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             return ["capability": "reminders", "action": op, "reminders": items, "source": "ios_native"]
             #else
             return ["capability": "reminders", "action": op, "reminders": [], "source": "ios_native"]
-            #endif
-
-        case "contacts":
-            let query = ((args["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let limit = max(1, min(25, (args["limit"] as? Int) ?? 10))
-            #if canImport(Contacts)
-            let store = CNContactStore()
-            guard (try? await store.requestAccess(for: .contacts)) ?? false else {
-                throw mcpErr(403, "Contacts permission denied on device")
-            }
-            let keys: [CNKeyDescriptor] = [CNContactGivenNameKey as CNKeyDescriptor, CNContactFamilyNameKey as CNKeyDescriptor, CNContactEmailAddressesKey as CNKeyDescriptor]
-            let matches = (try? store.unifiedContacts(matching: CNContact.predicateForContacts(matchingName: query), keysToFetch: keys)) ?? []
-            let serialized = matches.prefix(limit).map { c -> [String: Any] in
-                ["name": "\(c.givenName) \(c.familyName)".trimmingCharacters(in: .whitespaces), "email": (c.emailAddresses.first?.value as String?) ?? ""]
-            }
-            return ["capability": "contacts", "action": "search", "contacts": serialized, "source": "ios_native"]
-            #else
-            return ["capability": "contacts", "action": "search", "contacts": [], "source": "ios_native"]
             #endif
 
         case "location":

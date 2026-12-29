@@ -81,6 +81,14 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/voice_call_policy.h" \
   > "$ios_dir/Generated/voice_call_policy.c"
+"$coax_bin" c "$repo_dir/runtime/local/fenix/fenix-ns-policy.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/fenix_ns_policy.h" \
+  > "$ios_dir/Generated/fenix_ns_policy.c"
+"$coax_bin" c "$repo_dir/runtime/local/fenix/fenix-wasm-cartridge.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/fenix_wasm_cartridge.h" \
+  > "$ios_dir/Generated/fenix_wasm_cartridge.c"
 (
   cd "$repo_dir/vendor/psionic"
   "$coax_bin" c psionic/lib/parakeet/rescore.coax \
@@ -370,6 +378,16 @@ for appex in "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.a
     exit 1
   fi
 done
+app_bin="$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app/PsionicMobile"
+if otool -L "$app_bin" | grep -Eqi 'Contacts\.framework|AddressBook'; then
+  echo "Forbidden Contacts/AddressBook framework linked into archived PsionicMobile binary" >&2
+  exit 1
+fi
+if nm -u "$app_bin" | grep -Eq 'CNContact|ABAddressBook'; then
+  echo "Forbidden Contacts/AddressBook symbol referenced in archived PsionicMobile binary" >&2
+  exit 1
+fi
+echo "Verified archived binary links 0 Contacts/AddressBook frameworks or symbols."
 
 echo "==> [5/6] Exporting signed IPA..."
 python3 - "$out/ExportOptions.plist" "$sha1" "${export_profiles_args[@]}" <<'PY'

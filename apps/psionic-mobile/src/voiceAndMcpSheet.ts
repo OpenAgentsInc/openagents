@@ -31,7 +31,6 @@ export type MobileClientMcpTool =
   | "mobile.share_file"
   | "mobile.calendar"
   | "mobile.reminders"
-  | "mobile.contacts"
   | "mobile.location"
   | "mobile.timers"
 
@@ -41,7 +40,6 @@ export const ALL_MOBILE_CLIENT_MCP_TOOLS: ReadonlyArray<MobileClientMcpTool> = [
   "mobile.share_file",
   "mobile.calendar",
   "mobile.reminders",
-  "mobile.contacts",
   "mobile.location",
   "mobile.timers"
 ]
@@ -53,7 +51,6 @@ export function isSupportedMobileClientMcpTool(value: unknown): value is MobileC
     value === "mobile.share_file" ||
     value === "mobile.calendar" ||
     value === "mobile.reminders" ||
-    value === "mobile.contacts" ||
     value === "mobile.location" ||
     value === "mobile.timers"
   )
@@ -70,7 +67,6 @@ const PERSONAL_CAPABILITY_BY_TOOL: Readonly<
 > = {
   "mobile.calendar": "calendar",
   "mobile.reminders": "reminders",
-  "mobile.contacts": "contacts",
   "mobile.location": "location",
   "mobile.timers": "timers"
 }
@@ -695,7 +691,6 @@ export class MobileClientMcpConsentCoordinator {
       } else if (
         item.toolName === "mobile.calendar" ||
         item.toolName === "mobile.reminders" ||
-        item.toolName === "mobile.contacts" ||
         item.toolName === "mobile.location" ||
         item.toolName === "mobile.timers"
       ) {
@@ -921,8 +916,6 @@ function describeClientMcpAction(toolName: MobileClientMcpTool): string {
       return "Calendar access"
     case "mobile.reminders":
       return "Reminders"
-    case "mobile.contacts":
-      return "Contacts lookup"
     case "mobile.location":
       return "Current location"
     case "mobile.timers":
@@ -949,10 +942,6 @@ function summarizeClientMcpTarget(item: PendingClientMcpConsentItem): string {
   if (item.toolName === "mobile.reminders") {
     const title = typeof item.args["title"] === "string" ? item.args["title"].trim() : ""
     return title ? title : "Read active reminders"
-  }
-  if (item.toolName === "mobile.contacts") {
-    const query = typeof item.args["query"] === "string" ? item.args["query"].trim() : ""
-    return query ? `Find ${query}` : "Search device contacts"
   }
   if (item.toolName === "mobile.location") {
     return item.args["accuracy"] === "precise" ? "Share precise location" : "Share coarse location"

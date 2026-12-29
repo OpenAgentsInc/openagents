@@ -59,7 +59,6 @@ export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
 export const PSIONIC_MOBILE_PERSONAL_CAPABILITIES = [
   "calendar",
   "reminders",
-  "contacts",
   "location",
   "timers"
 ] as const
@@ -73,7 +72,6 @@ export interface MobilePersonalCapabilityResult {
   readonly event?: Readonly<Record<string, unknown>> | undefined
   readonly reminders?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
   readonly reminder?: Readonly<Record<string, unknown>> | undefined
-  readonly contacts?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
   readonly location?: Readonly<Record<string, unknown>> | undefined
   readonly timers?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined
   readonly timer?: Readonly<Record<string, unknown>> | undefined
