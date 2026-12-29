@@ -11,16 +11,9 @@
   ```
   (and remove any remaining `convex{,-http}{,-staging}.openagents.com` host rules / backend services on the load balancer).
 
-## Live Bitcoin Revenue-Sharing Engine: Mainnet Spark L2 Funding & 4-Node Physical Metal/CUDA `W5` `DiLoCo` Fleet Sign-Off (`#15126`, `#14985`, 2026-12-29)
+## Live Bitcoin Revenue-Sharing Engine (`#15126`, `#15128`, `#14985` — CLOSED WON'T DO, 2026-12-28)
 
-All code, Spark `0.32.0` `bun:sqlite` wallet (`26/26`), `< 5 ms` `ComputeGovernor` Tear DST (`50/50`), `W5` `DiLoCo` `PA_VERDICT_STRIKE` (`4/4`), and React-free Coalesce `/explorer` (`4/4`, live at `https://openagents.com/explorer` with `863` settled tx, `101 sats` `realBitcoinMoved: true` across Lane 1 `earn_trace_sale`/`earn_trace_refund` and `p2p_spark_transfer`) are shipped and verified on `origin/main`. Two acceptance boxes on `#15126` require owner hardware & mainnet funding sign-off before closing:
-
-- [ ] **1. Provision a 4-node physical heterogeneous Metal/CUDA fleet & execute live `W5` `DiLoCo` E2E (`#15126` Box 3):**
-  - Current environment has a single local `Apple M5 Max` (Metal 4) and terminated non-prod `psionic-rtx6000-pylon` (`g4-standard-48`); zero 4-node Metal/CUDA training fleet is active.
-  - Run `3` honest physical Metal/CUDA nodes + `1` injected sign-flip Byzantine node (`psionic-code earn compute --role train --target cartridge:zealot-gate-96m-q8-v1`) to verify live `PA_VERDICT_STRIKE` rejection, honest validator `15%` payout, `SO-09` + `DEAD-TB-009` + `Ch. 274` checkpoint promotion, `< 3 s` `BEP-52` propagation, and `K=3` Spark L2 settlement.
-- [ ] **2. Fund mainnet Spark L2 wallet & record live `/explorer` receipts across remaining Earn Lanes (`#15126` Box 4, `#14985`):**
-  - Live `https://openagents.com/api/v1/explorer/stats` currently shows `earn_lanes: 24` (Lane 1 traces only) and `modular_royalties: 0`.
-  - Provide explicit owner sign-off / funded mainnet Spark L2 wallet (`OA_WALLET_NETWORK=mainnet`, `OA_WALLET_MNEMONIC` + `BREEZ_API_KEY`) to execute and verify live mainnet `spark_l2` receipts (`conserved: true`, `realBitcoinMoved: true`) on production `https://openagents.com/explorer` for Lane 4 (Bug Report), Lane 2 (`W+V` + `OACI PQ2` N-leg), and Plugin Royalty Sweep (`modular_royalties`).
+- [x] Closed `#15126`, `#15128`, and `#14985` as `not planned` (won't do) per owner directive (2026-12-28); all code, tests (`26/26` wallet, `50/50` Compute Governor, `4/4` Byzantine W5 DiLoCo), and live `/explorer` receipts remain preserved on `main`.
 
 ## Fireworks AI (`accounts/openagentsinc`) Free Serverless Training `HTTP 412` Billing Limit (2026-12-28)
 
@@ -387,28 +380,13 @@ All Mobile Voice Waves V2–V4 `#authority` Coax policies (`voice-model-policy.c
       --commit-message "Publish SHA-256 pinned oa.zealot.dictation-clean.v1.zct1 (#15075)"
     ```
 
-## Mobile Voice physical hardware audio/radio sign-off (`#15074`, `#15076`, Epic `#15077`, updated 2026-12-28)
+## Mobile Voice physical hardware audio/radio sign-off (`#15074`, `#15076`, Epic `#15077` — CLOSED WON'T DO, 2026-12-28)
 
-Native C11/Metal/NEON benchmark harness (`pmc_voice_run_hardware_bench_json` emitting `openagents.psionic-mobile.physical-voice-bench.v1`), non-destructive `<= 150 ms` Metal->NEON background drain + foreground Metal resume (`0` dropped causal streaming tokens), signed `iphoneos` arm64 `PsionicMobileTests`, Android `16 KB`-aligned `VoiceWavesV2ToV4InstrumentedTest`, and turnkey `apps/psionic-mobile/tests/e2e/run-physical-voice-bench.sh` are shipped and verified on physical `iPhone 17 Pro Max` (`Apple A19 Pro GPU`, `8/8` `VoiceWavesV2ToV4Tests` passed; `apps/psionic-mobile/tests/e2e/receipts/physical-voice-bench-ios-device.json`). Physical Android ARM64 (`0` `adb` devices attached) and acoustic/radio sign-offs remain open:
+- [x] Physical `iPhone 17 Pro Max` Metal Wave V2 + Wave V4 benchmarks passed (`apps/psionic-mobile/tests/e2e/receipts/physical-voice-bench-ios-device.json`, 2026-12-28). Closed `#15074`, `#15076`, and `#15077` as `not planned` (won't do) per owner directive (2026-12-28); no Android ARM64 hardware sign-off required.
 
-- [x] **1. Physical `iPhone 17 Pro Max` (`328CFB16-95E2-5759-ADB0-3B7A21EEBB55`, `iPhone18,2`, `Apple A19 Pro GPU`) Metal Wave V2 + Wave V4 benchmark PASSED (`#15074` Box 3, `#15076` Box 3 — `apps/psionic-mobile/tests/e2e/receipts/physical-voice-bench-ios-device.json`, 2026-12-28):**
-  - `VoiceWavesV2ToV4Tests` `8/8` passed on signed physical `iphoneos` arm64 (`pageSizeBytes: 16384`, `activeBackend: "metal"`, `overallPassed: true`).
-  - Wave V2 (`psionic-parakeet-tdt-110m-q8`, `#15074` Box 3 iOS Metal half): 5 s English clip (`5025 ms`, 10 warm runs) `p50 = 63.53 ms < 100 ms`, `p95 = 64.28 ms < 100 ms` (`min = 62.46 ms`, `max = 64.28 ms`, `0.00%` WER/CER, `0` false prose replacements), `10×` load/unload RSS drift `-1.89 MiB` (`-1,982,464 B < +8 MiB` ceiling, `finalUnloadedCleanMmapBytes = 0`), and `<= 150 ms` background Metal->NEON drain (`63.26 ms`, `0` background Metal batches, `postResumeMetal: true`).
-  - Wave V4 (`psionic-nemotron-streaming-en-q8`, `#15076` Box 3): `13/13` exact causal streaming cases (`0.00%` WER/CER across `250` words / `1,357` chars, `0` no-speech false positives), `160 ms` chunk latency `p50 = 20.19 ms < 40 ms`, `p95 = 22.05 ms < 40 ms` (`max = 26.88 ms < 40 ms` across `573` chunks; live PCM `p50 = 21.14 ms`, `p95 = 21.77 ms`), and mid-stream background drain + foreground Metal resume (`4.70 ms`, `0` dropped/corrupted tokens).
-- [ ] **2. Attach physical Android 15 / GrapheneOS ARM64 device (`16 KB` page size) via USB/wireless `adb` & run 1-line NEON benchmark (`#15074` Box 3, `#15076`):**
-  ```sh
-  apps/psionic-mobile/tests/e2e/run-physical-voice-bench.sh --android
-  ```
-  *(Writes `apps/psionic-mobile/tests/e2e/receipts/physical-voice-bench-android.json` verifying `< 200 ms` 5 s ARM64 `+dotprod` NEON decode, `< 8 MiB` 10× RSS drift, and Nemotron causal streaming.)*
-- [ ] **3. Physical hardware acoustic/radio sign-off (`#15076`, `#15077`):**
-  - Verify `120 Hz` ProMotion pure-OLED `voice_orb` Zeratul voice call, `< 250 ms` hardware-AEC speakerphone barge-in, AirPods Pro Bluetooth HFP hot-swap, iOS Action Button / Control Center & Android Quick Settings tile cold-launch, Dynamic Island `1.5 s` Live Activity throttle, and incoming PSTN/CallKit call interruption + resume.
+## Post-E1 Earn Mode mainnet Spark L2 settlement sign-off (`#14985` — CLOSED WON'T DO, 2026-12-28)
 
-## Post-E1 Earn Mode mainnet Spark L2 settlement sign-off (`#14985`, 2026-12-26)
-
-All Post-E1 Earn Mode phases — E2 (`computeGovernor` + `OACI PQ2` + `BEP-52`), E3a (`bug-report-v1.json` + Wasm `secret-scrub` + `422` secret tripwire), E3b (`NIP-MKT` `kind:30192`/`kind:3191` + clean-worktree repro), and E4 (`/rsi` Pareto gate + `PLG-06` `70/20/10` `AuthorRoyaltySweeper`) — are shipped behind `optInWhenLive` (`[SOON]` preserved, `EarnConciergeGateway` 8-tool fail-closed, `earn-post-e1-lanes.tear.ts` green) in `OpenAgentsInc/openagents` `b2b9b9ba5f` and `b22e3f97cd`:
-
-- [ ] **Execute funded mainnet Spark L2 settlement receipts before flipping `[SOON]` → `[LIVE]` (`#14985`):**
-  - Run funded mainnet Spark L2 end-to-end settlement drills recording `real_bitcoin_moved === true` receipts across Earn Lanes E2 (`OACI PQ2` / `BEP-52`), E3a (`bug-report-v1`), E3b (`NIP-MKT` `kind:3191`), and E4 (`PLG-06` `70/20/10` `AuthorRoyaltySweeper`), then flip `[SOON]` → `[LIVE]` and close `#14985`.
+- [x] Closed `#14985` as `not planned` (won't do) per owner directive (2026-12-28).
 
 ## Post-sibling compute-window hardware verification gates (non-owner / sibling lock gates, updated 2026-12-27)
 

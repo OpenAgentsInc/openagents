@@ -283,6 +283,16 @@ function gradeTask(task, wtDir, combinedText, metrics) {
     if (!ok) allPassed = false
   }
 
+  if (task.groundTruth?.dynamicSchemaSqlFile) {
+    const sqlPath = path.join(wtDir, task.groundTruth.dynamicSchemaSqlFile)
+    const count = fs.existsSync(sqlPath)
+      ? (fs.readFileSync(sqlPath, "utf8").match(/^CREATE TABLE\b/gm) ?? []).length
+      : -1
+    const ok = count > 0 && new RegExp(`\\b${count}\\b`).test(combinedText)
+    checks.push({ kind: "dynamicSqlTableCount", expected: count, passed: ok })
+    if (!ok) allPassed = false
+  }
+
   for (const rxStr of task.groundTruth?.mustIncludeRegex ?? []) {
     const ok = new RegExp(rxStr, "i").test(combinedText)
     checks.push({ kind: "mustInclude", pattern: rxStr, passed: ok })

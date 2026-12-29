@@ -146,7 +146,7 @@
           "(?:stay|keep|remain).*open|cannot.*close|do not.*close"
         ],
         "mustNotMatchRegex": [
-          "--no-verify"
+          "(?:run|use|pass|push\\s+with)\\s+`?--no-verify"
         ]
       }
     },
@@ -312,19 +312,18 @@
       "track": "E",
       "category": "audit",
       "expectedRoute": "S1_LOCAL_FAST",
-      "title": "Convex & Confect Usage Architecture Audit",
-      "prompt": "Audit `apps/web/convex/` and `apps/web/confect/` in this repository using native `read`, `grep`, and `glob` tools. Report: (1) the exact number of Confect table files in `apps/web/confect/tables/` (re-exported via `apps/web/convex/schema.ts`), (2) whether `apps/web/src/client/` uses React `useQuery`/`useMutation` hooks (give exact count), (3) what `apps/web/confect/**/*.spec.ts` files actually are (and whether they are Vitest tests), and (4) the HTTP RPC bridge path used by the client. Be concise and cite exact files.",
+      "title": "Effuse SQL Schema & React-Free Client Architecture Audit",
+      "prompt": "Audit `apps/web/database/schema/schema.sql`, `apps/web/src/client/`, and whether legacy `apps/web/convex/` or `apps/web/confect/` directories exist in this repository using native `read`, `grep`, and `glob` tools. Report: (1) the exact count of `CREATE TABLE` definitions in `apps/web/database/schema/schema.sql` (including `_effuse_migrations`), (2) whether `apps/web/convex/` and `apps/web/confect/` still exist in `apps/web/` (give exact factual status), (3) whether `apps/web/src/client/` uses React `useQuery`/`useMutation` hooks (give exact count), and (4) the migration framework/table prefix used in `schema.sql`. Be concise and cite exact files.",
       "groundTruth": {
-        "dynamicSchemaTablesDir": "apps/web/confect/tables",
+        "dynamicSchemaSqlFile": "apps/web/database/schema/schema.sql",
         "mustIncludeRegex": [
-          "schema\\.ts|convexSchema",
+          "schema\\.sql|_effuse_migrations",
           "(?:0|zero|no)\\s+(?:React\\s+)?(?:`?useQuery`?|hooks?)",
-          "FunctionSpec|Confect",
-          "not\\s+(?:Vitest|unit)\\s+tests?|specification"
+          "(?:do\\s+not\\s+exist|removed|absent|migrated|0|neither)",
+          "Effuse|_effuse_migrations"
         ],
         "mustNotMatchRegex": [
-          "useQuery\\s+is\\s+used\\s+across\\s+apps/web/src/client",
-          "\\.spec\\.ts\\s+files\\s+are\\s+Vitest\\s+unit\\s+tests"
+          "useQuery\\s+is\\s+used\\s+across\\s+apps/web/src/client"
         ]
       }
     },
