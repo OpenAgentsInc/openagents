@@ -1,0 +1,14 @@
+{
+  "name": "@openagentsinc/coalesce-zeron-gpu",
+  "version": "0.3.39",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Coalesce Pure-GPU Zeron v0.3.39 Component Library — single-source Coax shaders, tokens, and 105+ pixel-perfect components",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "gallery": "pnpm --dir ../../apps/zeron-gpu-gallery start",
+    "self-test": "pnpm --dir ../../apps/zeron-gpu-gallery self-test"
+  }
+}

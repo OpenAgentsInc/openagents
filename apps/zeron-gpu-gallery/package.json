@@ -1,0 +1,12 @@
+{
+  "name": "@openagentsinc/zeron-gpu-gallery",
+  "version": "0.3.39",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Coalesce Pure-GPU Zeron v0.3.39 Component Library Gallery (single-source Coax C11 + Metal/SPIR-V/WGSL shaders)",
+  "scripts": {
+    "build": "bash ./build.sh",
+    "start": "bash ./build.sh && ./build/ZeronGpuGallery.app/Contents/MacOS/ZeronGpuGallery",
+    "self-test": "bash ./build.sh && ./build/ZeronGpuGallery.app/Contents/MacOS/ZeronGpuGallery --self-test --out-png ./build/self-test.png --out-json ./build/self-test.json"
+  }
+}

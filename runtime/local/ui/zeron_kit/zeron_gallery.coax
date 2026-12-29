@@ -1,0 +1,351 @@
+// Zeron Coalesce GPU Component Library — Standalone Interactive Pure-GPU Gallery Kernel (`zeron_gallery.coax`).
+// Compiles cleanly to C11 (`coax c --release --library --header ...`) with zero heap allocations.
+// Mirrors Zeron's `apps/zgx/ui/gallery.luau` shell: 220px grouped sidebar, 48px header with theme/material controls,
+// scrollable canvas hosting all 20 component pages (105+ Zeron v0.3.39 components), and full interactive hit-testing.
+
+#load "zeron_fam_code_brand.coax";
+#load "../ui3d/audit.coax";
+#run_steps 100000000;
+
+zk_page_title :: (page: u32) -> string #pure {
+  if page == 0  { return "Type"; }
+  if page == 1  { return "Palette & Appearance"; }
+  if page == 2  { return "Buttons & Actions"; }
+  if page == 3  { return "Choices & Sliders"; }
+  if page == 4  { return "Fields & Inputs"; }
+  if page == 5  { return "Pickers"; }
+  if page == 6  { return "Surfaces & Layout"; }
+  if page == 7  { return "Navigation & Chrome"; }
+  if page == 8  { return "Badges & Tags"; }
+  if page == 9  { return "Statuses, People & Loaders"; }
+  if page == 10 { return "Notices, Progress & Shaders"; }
+  if page == 11 { return "Menus & Popovers"; }
+  if page == 12 { return "Overlays"; }
+  if page == 13 { return "Composer & Model Picker"; }
+  if page == 14 { return "Transcript & Activity"; }
+  if page == 15 { return "App Shell & Sidebar"; }
+  if page == 16 { return "Code Editor & Files"; }
+  if page == 17 { return "Git, Data & Comments"; }
+  if page == 18 { return "Brand & Member Card"; }
+  return "Onboarding & Settings";
+}
+
+zk_page_slug :: (page: u32) -> string #pure {
+  if page == 0  { return "01-type"; }
+  if page == 1  { return "02-palette"; }
+  if page == 2  { return "03-buttons"; }
+  if page == 3  { return "04-choices"; }
+  if page == 4  { return "05-fields"; }
+  if page == 5  { return "06-pickers"; }
+  if page == 6  { return "07-surfaces"; }
+  if page == 7  { return "08-navigation"; }
+  if page == 8  { return "09-badges"; }
+  if page == 9  { return "10-statuses"; }
+  if page == 10 { return "11-notices"; }
+  if page == 11 { return "12-menus"; }
+  if page == 12 { return "13-overlays"; }
+  if page == 13 { return "14-composer"; }
+  if page == 14 { return "15-transcript"; }
+  if page == 15 { return "16-shell"; }
+  if page == 16 { return "17-code-files"; }
+  if page == 17 { return "18-git-data"; }
+  if page == 18 { return "19-brand"; }
+  return "20-onboarding-settings";
+}
+
+zk_page_about :: (page: u32) -> string #pure {
+  if page == 0  { return "Every piece of text is one of these styles, in five tones, plus Kbd, PrivateText, Math and Ascii."; }
+  if page == 1  { return "18 perceptually uniform Tailwind hues, Zeron Dark/Light tokens, ThemeSwatch and AppearancePicker."; }
+  if page == 2  { return "One primary per screen; secondary beside it; ghost for the way back; icon, toggle, split and fold buttons."; }
+  if page == 3  { return "Segmented spring thumb, 40×24 switches, checkboxes, radio groups, slider, stepper and 7-level WGSL EffortSlider."; }
+  if page == 4  { return "Sunken glass fields with concentric inner controls, clear/password toggles, TextArea dictation, TokenField and AddressLine."; }
+  if page == 5  { return "Glass Select menus, 6-week DatePicker with today dot and time selector, and categorized EmojiPicker."; }
+  if page == 6  { return "Plain, raised, sunken and overlay glass surfaces, Tiles, Dividers, Links, Breadcrumbs, KeyValue and Rail."; }
+  if page == 7  { return "Underline and pill Tabs, macOS TitleBar with floating glass islands, Toolbar groups and EmptyState."; }
+  if page == 8  { return "6-tone soft/solid/outline Badges, Tags, Counts, pulse Dots, PR/Review/Checks, FileStatus, DiffStat and KPI Stats."; }
+  if page == 9  { return "10 agent states with 8-dash elastic WGSL Spinner, WAVES Avatars with AvatarStack cutouts, OrgList, AgentLoader and VoiceWave."; }
+  if page == 10 { return "Callouts, Banners, glass Toasts, ProgressBar/ProgressRing, Skeleton rows, DropOverlay and procedural Wallpaper shaders."; }
+  if page == 11 { return "Frosted glass Menu, ContextMenu with safe-triangle submenu, searchable Dropdowns, HoverCard and Tooltips."; }
+  if page == 12 { return "Glass Dialog, side Sheet drawer, 640px searchable CommandPalette, and Lightbox with floating glass toolbar."; }
+  if page == 13 { return "Compact 49px & expanded Composer, Cargo chips, Dock pill/deck, Ask Question & Approval, ModelPicker and ContextUsage."; }
+  if page == 14 { return "UserMessage bubbles, Activity bezier TreeLine, inline ToolDetail shell/diff/output, and syntax-highlighted Markdown."; }
+  if page == 15 { return "256px inset card Sidebar, compact/tall SessionRows with PR badges, AccountRow footer, SessionLanes and SessionCard."; }
+  if page == 16 { return "FilesPane combining indented FileTree with git status letters, FileViewer crumbs and guttered CodeEditor."; }
+  if page == 17 { return "Unified/split Git Diff cards, aligned DataTable, 6-series Bar+Line Chart with legend, and CommentThread."; }
+  if page == 18 { return "Exact 300×420 5:7 MemberCard on #f1efe8 paper with twilight character sky shader, CardActions and 40×40 Marks."; }
+  return "Onboarding Hero, Steps, 2-column OptionCards with 2px accent ring, ProviderCard usage meters and 640px Settings.";
+}
+
+// ---- Exported C11 Entry Points ----
+
+cui3d_zk_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.zeron-gpu-gallery.v1";
+}
+
+cui3d_zk_state_init :: (st: [] ZeronGalleryState) #export_c #effects(writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 { return; }
+  st[0] = zk_state_default();
+}
+
+cui3d_zk_page_count :: () -> u32 #export_c #pure {
+  return ZK_PAGE_COUNT;
+}
+
+cui3d_zk_window_bg :: (theme_id: u32, frosted: u32) -> V4 #export_c #pure {
+  pal := zk_palette_for(theme_id, frosted);
+  return pal.window;
+}
+
+cui3d_zk_accent_color :: (theme_id: u32, frosted: u32) -> V4 #export_c #pure {
+  pal := zk_palette_for(theme_id, frosted);
+  return pal.accent;
+}
+
+cui3d_zk_emit_frame :: (
+  st: [] ZeronGalleryState,
+  cur: [] Ui3dFrameCursors,
+  hdr: [] GpuDrawSlabHeader,
+  slabs: [] Ui3dInstance,
+  runs: [] Ui3dTextRun,
+  hits: [] Ui3dHitRect,
+  a11y: [] A11yNodeRect,
+  utf8_buf: [] u8,
+  vw: f32,
+  vh: f32,
+  frame_seq: u32
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 || vw < 100.0 || vh < 100.0 { return 0; }
+  cui3d_frame_begin(cur, hdr, frame_seq, GPU_DIRTY_NEEDS_REDRAW);
+
+  s := st[0];
+  pal := zk_palette_for(s.theme_id, s.frosted);
+  full_clip := v4(0.0, 0.0, vw, vh);
+
+  ctx := ZeronDrawCtx.{
+    cur = cur,
+    hdr = hdr,
+    slabs = slabs,
+    runs = runs,
+    hits = hits,
+    a11y = a11y,
+    utf8 = utf8_buf,
+    pal = pal,
+    clip = full_clip,
+    layer = 0,
+    hover_id = s.hover_hit_id,
+    pressed_id = s.pressed_hit_id
+  };
+
+  // Full-bleed Zeron window background
+  zk_box(ctx, 0.0, 0.0, vw, vh, 0.0, pal.window, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+
+  sb_w: f32 = ifx s.sidebar_open != 0 then 224.0 else 0.0;
+
+  // ---- Left Gallery Sidebar (`w=224`, inset card matching Zeron `gallery.luau`) ----
+  if s.sidebar_open != 0 {
+    sb_ctx := ctx;
+    sb_ctx.clip = v4(8.0, 8.0, 216.0, vh - 8.0);
+    zk_box(sb_ctx, 8.0, 8.0, 208.0, vh - 16.0, ZK_R_XL, pal.sidebar_tint, pal.border_subtle, 1.0);
+
+    // Brand header (clears macOS traffic lights when top=38)
+    zk_icon(sb_ctx, 20.0, 42.0, 15.0, ZK_ICO_SPARKLE, pal.accent);
+    zk_text_in(sb_ctx, 40.0, 38.0, 22.0, ZK_FONT_BODY_SEMI, pal.text_primary, "Zeron GPU Kit");
+    _ = zk_badge(sb_ctx, 148.0, 41.0, "v0.3.39", 1, 0, 0, 0, 0, -1);
+
+    // 20 grouped nav items (compact `h=24`, tight `gap=2` so all 20 fit cleanly in 780px+ window!)
+    nav_labels := [20]string.[
+      "Type", "Palette & Look", "Buttons", "Choices & Sliders",
+      "Fields & Inputs", "Pickers", "Surfaces & Layout", "Navigation",
+      "Badges & Tags", "Statuses & People", "Notices & Shaders", "Menus & Popovers",
+      "Overlays", "Composer & Model", "Transcript", "App Shell",
+      "Code & Files", "Git, Data & Chart", "Brand & Card", "Onboarding & Settings"
+    ];
+    ny: f32 = 72.0;
+    for pi: 0..<20 {
+      if pi == 0 {
+        zk_text_in(sb_ctx, 20.0, ny, 16.0, ZK_FONT_LABEL, pal.text_tertiary, "FOUNDATIONS"); ny = ny + 18.0;
+      } else if pi == 2 {
+        ny = ny + 6.0; zk_text_in(sb_ctx, 20.0, ny, 16.0, ZK_FONT_LABEL, pal.text_tertiary, "CONTROLS & INPUTS"); ny = ny + 18.0;
+      } else if pi == 6 {
+        ny = ny + 6.0; zk_text_in(sb_ctx, 20.0, ny, 16.0, ZK_FONT_LABEL, pal.text_tertiary, "CONTAINERS & STATUS"); ny = ny + 18.0;
+      } else if pi == 11 {
+        ny = ny + 6.0; zk_text_in(sb_ctx, 20.0, ny, 16.0, ZK_FONT_LABEL, pal.text_tertiary, "OVERLAYS & CHAT"); ny = ny + 18.0;
+      } else if pi == 16 {
+        ny = ny + 6.0; zk_text_in(sb_ctx, 20.0, ny, 16.0, ZK_FONT_LABEL, pal.text_tertiary, "CODE, BRAND & SETTINGS"); ny = ny + 18.0;
+      }
+      act := cast(u32)pi == s.active_page;
+      hov := zk_is_hover(sb_ctx, ZK_HIT_PAGE, cast(s32)pi);
+      if act || hov {
+        zk_box(sb_ctx, 14.0, ny, 196.0, 24.0, ZK_R_MD, ifx act then pal.selected_flat else pal.hover, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+      }
+      zk_text_in(sb_ctx, 22.0, ny, 24.0, ifx act then ZK_FONT_CAPTION_MED else ZK_FONT_CAPTION, ifx act then pal.text_primary else pal.text_secondary, nav_labels[pi]);
+      zk_hit(sb_ctx, 14.0, ny, 196.0, 24.0, ZK_HIT_PAGE, cast(s32)pi, nav_labels[pi]);
+      ny = ny + 25.0;
+    }
+
+    // Sidebar footer summary
+    zk_text_in(sb_ctx, 20.0, vh - 32.0, 16.0, ZK_FONT_MONO_XS, pal.text_tertiary, "105+ components · Coax GPU");
+  }
+
+  // ---- Top Header Bar (`h=56`, sidebar toggle + theme pills + frosted/solid toggle) ----
+  main_x := sb_w;
+  main_w := vw - sb_w;
+  hdr_ctx := ctx;
+  hdr_ctx.layer = 1;
+  hdr_ctx.clip = v4(main_x, 0.0, vw, 56.0);
+
+  _ = zk_icon_button(hdr_ctx, main_x + 16.0, 14.0, 2, 0, ZK_ICO_SIDEBAR, ZK_HIT_SIDEBAR_TOGGLE, 0);
+  zk_text_in(hdr_ctx, main_x + 54.0, 12.0, 32.0, ZK_FONT_H2, pal.text_primary, zk_page_title(s.active_page));
+
+  // Right controls: Theme pills (`Zeron Dark`, `Zeron Light`, `Psionic`, `UNN`) + `Frosted` toggle
+  th_lbl := [4]string.["Zeron Dark", "Zeron Light", "Psionic", "UNN"];
+  th_w   := [4]f32.[84.0, 86.0, 62.0, 48.0];
+  rx := vw - 16.0 - 76.0;
+  // Frosted toggle pill
+  zk_box(hdr_ctx, rx, 15.0, 76.0, 26.0, ZK_R_MD, ifx s.frosted != 0 then pal.accent_wash else pal.secondary_bg, ifx s.frosted != 0 then pal.accent_edge else pal.border_subtle, 1.0);
+  zk_text_center(hdr_ctx, rx, 15.0, 76.0, 26.0, ZK_FONT_CAPTION_MED, ifx s.frosted != 0 then pal.accent_ink else pal.text_secondary, ifx s.frosted != 0 then "Frosted" else "Solid");
+  zk_hit(hdr_ctx, rx, 15.0, 76.0, 26.0, ZK_HIT_FROSTED, ifx s.frosted != 0 then 0 else 1, "Toggle Frosted");
+
+  // Theme segmented strip (`4` themes)
+  tot_th_w := th_w[0] + th_w[1] + th_w[2] + th_w[3] + 4.0;
+  tx0 := rx - tot_th_w - 10.0;
+  zk_box(hdr_ctx, tx0, 15.0, tot_th_w, 26.0, ZK_R_MD, pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  tx := tx0 + 2.0;
+  for ti: 0..<4 {
+    act := cast(u32)ti == s.theme_id;
+    if act {
+      zk_box_shadow(hdr_ctx, tx, 17.0, th_w[ti], 22.0, ZK_R_SM, pal.segmented_thumb, v4(0.0, 0.0, 0.0, 0.0), 0.0, pal.shadow_sm);
+    }
+    zk_text_center(hdr_ctx, tx, 17.0, th_w[ti], 22.0, ZK_FONT_CAPTION_MED, ifx act then pal.text_primary else pal.text_secondary, th_lbl[ti]);
+    zk_hit(hdr_ctx, tx, 17.0, th_w[ti], 22.0, ZK_HIT_THEME, cast(s32)ti, th_lbl[ti]);
+    tx = tx + th_w[ti];
+  }
+  zk_box(hdr_ctx, main_x + 16.0, 55.0, main_w - 32.0, 1.0, 0.0, pal.border_subtle, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+
+  // ---- Scrollable Content Canvas ----
+  page_ctx := ctx;
+  page_ctx.layer = 0;
+  page_ctx.clip = v4(main_x, 56.0, vw, vh);
+  pad_x: f32 = 36.0;
+  content_x := main_x + pad_x;
+  content_w := max_f32(min_f32(main_w - pad_x * 2.0, 820.0), 560.0);
+  y_start := 72.0 - s.scroll_y;
+
+  // Page description subtitle
+  zk_text_in(page_ctx, content_x, y_start, 20.0, ZK_FONT_BODY, pal.text_secondary, zk_page_about(s.active_page));
+  y_body := y_start + 34.0;
+  y_end := y_body;
+
+  p := s.active_page;
+  if p == 0       { y_end = zk_page_type(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 1  { y_end = zk_page_palette(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 2  { y_end = zk_page_buttons(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 3  { y_end = zk_page_choices(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 4  { y_end = zk_page_fields(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 5  { y_end = zk_page_pickers(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 6  { y_end = zk_page_surfaces(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 7  { y_end = zk_page_navigation(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 8  { y_end = zk_page_badges(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 9  { y_end = zk_page_statuses(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 10 { y_end = zk_page_notices(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 11 { y_end = zk_page_menus(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 12 { y_end = zk_page_overlays(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 13 { y_end = zk_page_composer(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 14 { y_end = zk_page_transcript(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 15 { y_end = zk_page_shell(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 16 { y_end = zk_page_code_files(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 17 { y_end = zk_page_git_data(page_ctx, s, content_x, y_body, content_w); }
+  else if p == 18 { y_end = zk_page_brand(page_ctx, s, content_x, y_body, content_w); }
+  else            { y_end = zk_page_onboarding_settings(page_ctx, s, content_x, y_body, content_w); }
+
+  st[0].content_height = max_f32((y_end + s.scroll_y) - 56.0 + 32.0, vh - 56.0);
+  return 1;
+}
+
+cui3d_zk_handle_pointer :: (
+  st: [] ZeronGalleryState,
+  hits: [] const Ui3dHitRect,
+  hit_count: u32,
+  event_kind: u32,
+  x_pt: f32,
+  y_pt: f32,
+  delta_y: f32,
+  vh: f32
+) -> u32 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 { return 0; }
+  if event_kind == UI3D_EVT_SCROLL_WHEEL {
+    max_s := max_f32(st[0].content_height - (vh - 56.0), 0.0);
+    ns := clamp_f32(st[0].scroll_y - delta_y, 0.0, max_s);
+    if abs(ns - st[0].scroll_y) > 0.1 {
+      st[0].scroll_y = ns;
+      return 1;
+    }
+    return 0;
+  }
+  idx := cui3d_hit_test_point(hits, hit_count, x_pt, y_pt, 0.0);
+  if event_kind == UI3D_EVT_MOUSE_MOVE {
+    nid: u64 = ifx idx >= 0 then hits[idx].target_id_hash else 0;
+    if nid != st[0].hover_hit_id {
+      st[0].hover_hit_id = nid;
+      return 1;
+    }
+    return 0;
+  }
+  if event_kind == UI3D_EVT_MOUSE_DOWN && idx >= 0 {
+    h := hits[idx];
+    if zk_state_apply_click(st, h.target_kind, h.target_index) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+cui3d_zk_audit_current :: (
+  cur: [] const Ui3dFrameCursors,
+  slabs: [] const Ui3dInstance,
+  runs: [] const Ui3dTextRun,
+  hits: [] const Ui3dHitRect,
+  vw: f32,
+  vh: f32
+) -> Ui3dAuditReport #export_c #effects(reads, traps) #budget(heap_allocs = 0) {
+  sc := cast(int)cur[0].slab_count;
+  rc := cast(int)cur[0].text_run_count;
+  hc := cast(int)cur[0].hit_count;
+  if sc > slabs.count { sc = slabs.count; }
+  if rc > runs.count { rc = runs.count; }
+  if hc > hits.count { hc = hits.count; }
+  no_adv: [1]f32;
+  return cui3d_audit_frame(
+    slabs[0..<sc], runs[0..<rc], no_adv[0..<0], hits[0..<hc],
+    vw, vh, 0, 0
+  );
+}
+
+#test "ALL 20 Zeron GPU Gallery pages emit cleanly with ZERO hit overlaps and ZERO clipped hits in Dark & Light" {
+  st: [1]ZeronGalleryState;
+  cur: [1]Ui3dFrameCursors;
+  hdr: [1]GpuDrawSlabHeader;
+  slabs: [512]Ui3dInstance;
+  runs: [512]Ui3dTextRun;
+  hits: [128]Ui3dHitRect;
+  a11y: [128]A11yNodeRect;
+  utf8: [16384]u8;
+
+  cui3d_zk_state_init(st[..]);
+  #assert cui3d_zk_page_count() == 20;
+
+  for th: 0..<2 {
+    st[0].theme_id = cast(u32)th;
+    for pi: 0..<20 {
+      st[0].active_page = cast(u32)pi;
+      st[0].scroll_y = 0.0;
+      ok := cui3d_zk_emit_frame(st[..], cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], 1280.0, 820.0, cast(u32)(pi + 1));
+      #assert ok == 1;
+      #assert cur[0].slab_count > 5 && cur[0].text_run_count > 5;
+      aud := cui3d_zk_audit_current(cur[..], slabs[..], runs[..], hits[..], 1280.0, 820.0);
+      #assert aud.hit_overlap_count == 0;
+      #assert aud.hit_clipped_out_count == 0;
+      #assert aud.canvas_overflow_count == 0;
+    }
+  }
+}

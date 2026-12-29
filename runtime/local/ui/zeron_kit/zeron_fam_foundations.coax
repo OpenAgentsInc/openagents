@@ -1,0 +1,607 @@
+// Zeron Coalesce GPU Component Library — Pages 01..04:
+//   01: Type (Text, SectionTitle, Hint, Kbd, FadeText, PrivateText, RollText, Math, Ascii)
+//   02: Palette & Appearance (18-Hue Tailwind Palette, Semantic Tokens, ThemeSwatch, AppearancePicker)
+//   03: Buttons & Actions (Button, IconButton, ToggleButton, SplitButton, FoldButton, ShortcutRecorder)
+//   04: Choices & Sliders (Segmented, Switch, Checkbox, RadioGroup, Slider, EffortSlider, NumberStepper)
+
+#load "zeron_prim.coax";
+
+// ---- Reusable Component Emitters ----
+
+// Exact `kbd.luau` (`sm=18`, `md=20`, `px=4`, `r=4`, `cap` or `plain`)
+zk_kbd :: (ctx: ZeronDrawCtx, x: f32, y: f32, label: string, md: u32, plain: u32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  h: f32 = ifx md != 0 then 20.0 else 18.0;
+  st: u32 = ifx md != 0 then ZK_FONT_CAPTION_MED else ZK_FONT_LABEL;
+  tw := zk_text_w(st, label);
+  w := max_f32(h, tw + 8.0);
+  if plain == 0 {
+    zk_box(ctx, x, y, w, h, ZK_R_SM, ctx.pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_text_center(ctx, x, y, w, h, st, ctx.pal.text_secondary, label);
+  } else {
+    w = tw;
+    zk_text_in(ctx, x, y, h, ifx md != 0 then ZK_FONT_CAPTION else ZK_FONT_LABEL, ctx.pal.text_tertiary, label);
+  }
+  return w;
+}
+
+// Exact `button.luau`
+// tone: 0=primary, 1=secondary, 2=ghost, 3=accent, 4=danger
+// size: 0=xs(24), 1=sm(28), 2=md(32), 3=lg(40)
+zk_button :: (
+  ctx: ZeronDrawCtx,
+  x: f32, y: f32,
+  label: string,
+  tone: u32, size: u32, pill: u32,
+  disabled: u32, busy: u32,
+  icon_id: s32,
+  hit_kind: u32, hit_idx: s32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  h: f32 = ZK_H_MD;
+  px: f32 = 12.0;
+  r: f32 = ZK_R_LG;
+  fst: u32 = ZK_FONT_BODY_MED;
+  isz: f32 = 16.0;
+  if size == 0 { h = 24.0; px = 6.0; r = ZK_R_LG; fst = ZK_FONT_CAPTION_MED; isz = 14.0; }
+  else if size == 1 { h = 28.0; px = 10.0; r = ZK_R_MD; fst = ZK_FONT_CAPTION_MED; isz = 14.0; }
+  else if size == 3 { h = 40.0; px = 24.0; r = ZK_R_LG; fst = ZK_FONT_HEADING; isz = 18.0; }
+  if pill != 0 { r = ZK_R_PILL; }
+
+  tw := zk_text_w(fst, label);
+  icon_w: f32 = ifx icon_id >= 0 then (isz + (ifx label.count > 0 then 8.0 else 0.0)) else 0.0;
+  w := ifx label.count == 0 then h else (px * 2.0 + icon_w + tw);
+
+  hov := disabled == 0 && hit_kind != ZK_HIT_NONE && zk_is_hover(ctx, hit_kind, hit_idx);
+  bg := ctx.pal.primary_bg;
+  fg := ctx.pal.primary_text;
+  if tone == 0 {
+    bg = ifx hov then ctx.pal.primary_hover else ctx.pal.primary_bg;
+    fg = ctx.pal.primary_text;
+  } else if tone == 1 {
+    bg = ifx hov then ctx.pal.secondary_hover else ctx.pal.secondary_bg;
+    fg = ctx.pal.text_primary;
+  } else if tone == 2 {
+    bg = ifx hov then ctx.pal.secondary_bg else v4(0.0, 0.0, 0.0, 0.0);
+    fg = ifx hov then ctx.pal.text_primary else ctx.pal.text_secondary;
+  } else if tone == 3 {
+    bg = ifx hov then ctx.pal.accent_hover else ctx.pal.accent;
+    fg = ctx.pal.accent_text;
+  } else {
+    bg = ifx hov then ctx.pal.destructive_hover else ctx.pal.destructive_bg;
+    fg = ctx.pal.accent_text;
+  }
+  if disabled != 0 {
+    bg = zk_alpha(bg, 0.40);
+    fg = zk_alpha(fg, 0.40);
+  }
+
+  zk_box(ctx, x, y, w, h, r, bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  if busy != 0 {
+    sp_sz: f32 = ifx size <= 1 then 12.0 else (ifx size == 2 then 14.0 else 16.0);
+    zk_spinner(ctx, x + (w - sp_sz) * 0.5, y + (h - sp_sz) * 0.5, sp_sz, 0.2, fg);
+  } else {
+    cx := x + (ifx label.count == 0 then (w - isz) * 0.5 else px);
+    if icon_id >= 0 {
+      zk_icon(ctx, cx, y + (h - isz) * 0.5, isz, cast(u32)icon_id, fg);
+      cx = cx + isz + 8.0;
+    }
+    if label.count > 0 {
+      zk_text_in(ctx, cx, y, h, fst, fg, label);
+    }
+  }
+  if disabled == 0 && hit_kind != ZK_HIT_NONE {
+    zk_hit(ctx, x, y, w, h, hit_kind, hit_idx, label);
+  }
+  return w;
+}
+
+// Exact `icon_button.luau` (`sm=22`, `md=24`, `lg=28`, `r=8`, tone: 0=normal, 1=quiet, 2=danger, 3=lit)
+zk_icon_button :: (
+  ctx: ZeronDrawCtx,
+  x: f32, y: f32,
+  size: u32, tone: u32,
+  icon_id: u32,
+  hit_kind: u32, hit_idx: s32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  box: f32 = ifx size == 0 then 22.0 else (ifx size == 1 then 24.0 else 28.0);
+  gsz: f32 = ifx size == 0 then 14.0 else 16.0;
+  hov := hit_kind != ZK_HIT_NONE && zk_is_hover(ctx, hit_kind, hit_idx);
+  bg := v4(0.0, 0.0, 0.0, 0.0);
+  fg := ctx.pal.text_secondary;
+  if tone == 1 { fg = ctx.pal.text_tertiary; }
+  else if tone == 2 { fg = ctx.pal.text_tertiary; }
+  else if tone == 3 { bg = ctx.pal.hover; fg = ctx.pal.text_primary; }
+  if hov {
+    bg = ifx tone == 2 then ctx.pal.danger_wash else ctx.pal.hover;
+    fg = ifx tone == 2 then ctx.pal.danger_ink else ctx.pal.text_primary;
+  }
+  if bg.w > 0.001 {
+    zk_box(ctx, x, y, box, box, ZK_R_LG, bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+  zk_icon(ctx, x + (box - gsz) * 0.5, y + (box - gsz) * 0.5, gsz, icon_id, fg);
+  if hit_kind != ZK_HIT_NONE {
+    zk_hit(ctx, x, y, box, box, hit_kind, hit_idx, "IconButton");
+  }
+  return box;
+}
+
+// Exact `toggle_button.luau`
+zk_toggle_button :: (
+  ctx: ZeronDrawCtx,
+  x: f32, y: f32,
+  size: u32, on: u32,
+  icon_id: s32, text: string,
+  hit_kind: u32, hit_idx: s32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  box: f32 = ifx size == 0 then 22.0 else (ifx size == 1 then 24.0 else 28.0);
+  gsz: f32 = ifx size == 0 then 14.0 else 16.0;
+  hov := hit_kind != ZK_HIT_NONE && zk_is_hover(ctx, hit_kind, hit_idx);
+  bg := ifx on != 0 then ctx.pal.selected_flat else (ifx hov then ctx.pal.hover else v4(0.0, 0.0, 0.0, 0.0));
+  fg := ifx on != 0 || hov then ctx.pal.text_primary else ctx.pal.text_secondary;
+  if bg.w > 0.001 {
+    zk_box(ctx, x, y, box, box, ZK_R_LG, bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+  if icon_id >= 0 {
+    zk_icon(ctx, x + (box - gsz) * 0.5, y + (box - gsz) * 0.5, gsz, cast(u32)icon_id, fg);
+  } else {
+    zk_text_center(ctx, x, y, box, box, ZK_FONT_MONO_SM, fg, text);
+  }
+  if hit_kind != ZK_HIT_NONE {
+    zk_hit(ctx, x, y, box, box, hit_kind, hit_idx, "ToggleButton");
+  }
+  return box;
+}
+
+// Exact `fold_button.luau` (`h=20`, `px=6`, `r=4`)
+zk_fold_button :: (ctx: ZeronDrawCtx, x: f32, y: f32, label: string, hit_kind: u32, hit_idx: s32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  tw := zk_text_w(ZK_FONT_LABEL, label);
+  w := tw + 12.0;
+  hov := hit_kind != ZK_HIT_NONE && zk_is_hover(ctx, hit_kind, hit_idx);
+  bg := ifx hov then ctx.pal.secondary_hover else ctx.pal.secondary_bg;
+  fg := ifx hov then ctx.pal.text_primary else ctx.pal.text_secondary;
+  zk_box(ctx, x, y, w, 20.0, ZK_R_SM, bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_text_center(ctx, x, y, w, 20.0, ZK_FONT_LABEL, fg, label);
+  if hit_kind != ZK_HIT_NONE {
+    zk_hit(ctx, x, y, w, 20.0, hit_kind, hit_idx, label);
+  }
+  return w;
+}
+
+// Exact `switch.luau` (`40x24`, `knob=18x18`, `inset=3`, `travel=16`)
+zk_switch :: (ctx: ZeronDrawCtx, x: f32, y: f32, on: u32, disabled: u32, hit_kind: u32, hit_idx: s32) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  tr_bg := ifx on != 0 then ctx.pal.switch_on else ctx.pal.switch_track;
+  kn_bg := v4(1.0, 1.0, 1.0, 1.0);
+  if disabled != 0 {
+    tr_bg = zk_alpha(tr_bg, 0.40);
+    kn_bg = zk_alpha(kn_bg, 0.50);
+  }
+  zk_box(ctx, x, y, 40.0, 24.0, ZK_R_PILL, tr_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  koff: f32 = ifx on != 0 then 19.0 else 3.0;
+  kx := x + koff;
+  zk_box_shadow(ctx, kx, y + 3.0, 18.0, 18.0, ZK_R_PILL, kn_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0, ctx.pal.shadow_sm);
+  if disabled == 0 && hit_kind != ZK_HIT_NONE {
+    zk_hit(ctx, x, y, 40.0, 24.0, hit_kind, hit_idx, "Switch");
+  }
+}
+
+// Exact `checkbox.luau` (`16x16`, `r=4`, `border=1`, state: 0=off, 1=on, 2=mixed)
+zk_checkbox :: (
+  ctx: ZeronDrawCtx,
+  x: f32, y: f32,
+  state: u32, disabled: u32,
+  label: string, desc: string,
+  hit_kind: u32, hit_idx: s32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  bg := ifx state != 0 then ctx.pal.accent else ctx.pal.check_bg;
+  bd := ifx state != 0 then ctx.pal.accent else ctx.pal.check_edge;
+  mk := ctx.pal.accent_text;
+  fg := ctx.pal.text_primary;
+  dg := ctx.pal.text_tertiary;
+  if disabled != 0 {
+    bg = zk_alpha(bg, 0.40);
+    bd = zk_alpha(bd, 0.40);
+    fg = zk_alpha(fg, 0.40);
+    dg = zk_alpha(dg, 0.40);
+  }
+  zk_box(ctx, x, y + 1.0, 16.0, 16.0, ZK_R_SM, bg, bd, 1.0);
+  if state == 1 {
+    zk_icon(ctx, x + 2.0, y + 3.0, 12.0, ZK_ICO_CHECK, mk);
+  } else if state == 2 {
+    zk_box(ctx, x + 4.0, y + 8.0, 8.0, 2.0, ZK_R_PILL, mk, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+  zk_text_in(ctx, x + 24.0, y, 18.0, ZK_FONT_BODY, fg, label);
+  row_h: f32 = 20.0;
+  if desc.count > 0 {
+    zk_text_in(ctx, x + 24.0, y + 20.0, 16.0, ZK_FONT_CAPTION, dg, desc);
+    row_h = 38.0;
+  }
+  if disabled == 0 && hit_kind != ZK_HIT_NONE {
+    zk_hit(ctx, x, y, 24.0 + max_f32(zk_text_w(ZK_FONT_BODY, label), zk_text_w(ZK_FONT_CAPTION, desc)), row_h, hit_kind, hit_idx, label);
+  }
+  return row_h;
+}
+
+// Exact `radio.luau` (`16x16` circle, inner `6x6` dot)
+zk_radio :: (
+  ctx: ZeronDrawCtx,
+  x: f32, y: f32,
+  selected: u32,
+  label: string, desc: string,
+  hit_kind: u32, hit_idx: s32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  bg := ifx selected != 0 then ctx.pal.accent else ctx.pal.check_bg;
+  bd := ifx selected != 0 then ctx.pal.accent else ctx.pal.check_edge;
+  zk_box(ctx, x, y + 1.0, 16.0, 16.0, ZK_R_PILL, bg, bd, 1.0);
+  if selected != 0 {
+    zk_box(ctx, x + 5.0, y + 6.0, 6.0, 6.0, ZK_R_PILL, ctx.pal.accent_text, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+  zk_text_in(ctx, x + 24.0, y, 18.0, ZK_FONT_BODY, ctx.pal.text_primary, label);
+  row_h: f32 = 20.0;
+  if desc.count > 0 {
+    zk_text_in(ctx, x + 24.0, y + 20.0, 16.0, ZK_FONT_CAPTION, ctx.pal.text_tertiary, desc);
+    row_h = 38.0;
+  }
+  if hit_kind != ZK_HIT_NONE {
+    zk_hit(ctx, x, y, 24.0 + max_f32(zk_text_w(ZK_FONT_BODY, label), 140.0), row_h, hit_kind, hit_idx, label);
+  }
+  return row_h;
+}
+
+// Exact `segmented.luau` (`h=26`, `p=2`, `r=6`, concentric thumb `h=22`, `r=4`)
+zk_segmented_3 :: (
+  ctx: ZeronDrawCtx,
+  x: f32, y: f32,
+  seg_w: f32,
+  selected: u32,
+  l0: string, l1: string, l2: string,
+  hit_kind: u32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  total_w := seg_w * 3.0 + 4.0;
+  zk_box(ctx, x, y, total_w, 26.0, ZK_R_MD, ctx.pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  thumb_r := zk_nest(ZK_R_MD, 2.0, 0.0); // exact 4px concentric!
+  tx := x + 2.0 + cast(f32)selected * seg_w;
+  zk_box_shadow(ctx, tx, y + 2.0, seg_w, 22.0, thumb_r, ctx.pal.segmented_thumb, v4(0.0, 0.0, 0.0, 0.0), 0.0, ctx.pal.shadow_sm);
+
+  labels := [3]string.[l0, l1, l2];
+  for i: 0..<3 {
+    sx := x + 2.0 + cast(f32)i * seg_w;
+    fg := ifx cast(u32)i == selected then ctx.pal.text_primary else ctx.pal.text_secondary;
+    zk_text_center(ctx, sx, y + 2.0, seg_w, 22.0, ZK_FONT_CAPTION_MED, fg, labels[i]);
+    if hit_kind != ZK_HIT_NONE {
+      zk_hit(ctx, sx, y + 2.0, seg_w, 22.0, hit_kind, cast(s32)i, labels[i]);
+    }
+  }
+  return total_w;
+}
+
+// Exact `effort_slider.luau` (`h=24`, `r=6`, `inset=2`, `thumb=18x22`, WGSL FIELD glyph fill, 7 levels)
+zk_effort_slider :: (ctx: ZeronDrawCtx, x: f32, y: f32, w: f32, level: u32, interactive: u32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  lv_names := [7]string.["None", "Minimal", "Low", "Medium", "High", "Extra high", "Max"];
+  clv := ifx level > 6 then 6 else level;
+  ink := zk_effort_color(clv, ctx.pal.is_light);
+  dens := zk_effort_density(clv);
+
+  // Header row: mono uppercase title + RollText value
+  zk_text_in(ctx, x, y, 14.0, ZK_FONT_MONO_XS, ctx.pal.text_tertiary, "REASONING EFFORT");
+  zk_text_right(ctx, x + w, y, 16.0, ZK_FONT_CAPTION_MED, ctx.pal.text_primary, lv_names[clv]);
+
+  ty := y + 22.0;
+  // Track (`h=24`, `r=6`, `border=1`, sunken track)
+  zk_box(ctx, x, ty, w, 24.0, ZK_R_MD, ctx.pal.surface_sunken, ctx.pal.border, 1.0);
+
+  // 7 notches (`2x6`, `r=full`)
+  for i: 0..<7 {
+    nx := x + 12.0 + (cast(f32)i / 6.0) * (w - 24.0);
+    zk_box(ctx, nx - 1.0, ty + 9.0, 2.0, 6.0, ZK_R_PILL, ctx.pal.border_strong, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+
+  // Animated 5x7 glyph-field fill (`inset=2`, concentric `r=4`)
+  frac := cast(f32)clv / 6.0;
+  thumb_cx := x + 12.0 + frac * (w - 24.0);
+  fill_w := max_f32(18.0, (thumb_cx - x) + 6.0);
+  zk_effort_field(ctx, x + 2.0, ty + 2.0, min_f32(fill_w, w - 4.0), 20.0, zk_nest(ZK_R_MD, 2.0, 0.0), dens, ink);
+
+  // Thumb (`18x22`, outer `r=6` = level ink, inner `14x18` `r=4` = primary_bg, grip `2x8` = primary_text)
+  th_x := clamp_f32(thumb_cx - 9.0, x + 1.0, x + w - 19.0);
+  zk_box_shadow(ctx, th_x, ty + 1.0, 18.0, 22.0, ZK_R_MD, ink, v4(0.0, 0.0, 0.0, 0.0), 0.0, ctx.pal.shadow_sm);
+  zk_box(ctx, th_x + 2.0, ty + 3.0, 14.0, 18.0, ZK_R_SM, ctx.pal.primary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_box(ctx, th_x + 8.0, ty + 8.0, 2.0, 8.0, ZK_R_PILL, ctx.pal.primary_text, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+
+  if interactive != 0 {
+    step_w := w / 7.0;
+    for i: 0..<7 {
+      zk_hit(ctx, x + cast(f32)i * step_w, ty, step_w - 1.0, 24.0, ZK_HIT_EFFORT, cast(s32)i, lv_names[i]);
+    }
+  }
+  return 50.0;
+}
+
+// Exact `theme_swatch.luau` (`48x32`, `r=6`, `border=1`, header `h=6`, 2 bars `h=3`, 4 syntax dots `4x4`)
+zk_theme_swatch :: (ctx: ZeronDrawCtx, x: f32, y: f32, theme_a: u32, theme_b: s32) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  pa := zk_palette_for(theme_a, 1);
+  zk_box(ctx, x, y, 48.0, 32.0, ZK_R_MD, pa.window, ctx.pal.settings_edge, 1.0);
+  if theme_b < 0 {
+    zk_box(ctx, x + 2.0, y + 2.0, 44.0, 6.0, 3.0, pa.popover_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 4.0, y + 11.0, 30.0, 3.0, 1.5, pa.text_primary, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 4.0, y + 16.0, 20.0, 3.0, 1.5, pa.text_secondary, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 4.0, y + 23.0, 4.0, 4.0, 2.0, pa.accent, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 10.0, y + 23.0, 4.0, 4.0, 2.0, pa.syn_keyword, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 16.0, y + 23.0, 4.0, 4.0, 2.0, pa.syn_string, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 22.0, y + 23.0, 4.0, 4.0, 2.0, pa.syn_function, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  } else {
+    pb := zk_palette_for(cast(u32)theme_b, 1);
+    zk_box(ctx, x + 24.0, y + 1.0, 23.0, 30.0, 4.0, pb.window, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 3.0, y + 3.0, 19.0, 5.0, 2.0, pa.popover_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 26.0, y + 3.0, 19.0, 5.0, 2.0, pb.popover_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 4.0, y + 12.0, 14.0, 3.0, 1.5, pa.text_primary, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 27.0, y + 12.0, 14.0, 3.0, 1.5, pb.text_primary, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 4.0, y + 23.0, 4.0, 4.0, 2.0, pa.accent, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, x + 27.0, y + 23.0, 4.0, 4.0, 2.0, pb.accent, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+}
+
+// ---- Page 01: Type ----
+
+zk_page_type :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "STYLES");
+  zk_text_in(ctx, x, y, 46.0, ZK_FONT_DISPLAY, ctx.pal.text_primary, "Welcome to Zeron"); y = y + 52.0;
+  zk_text_in(ctx, x, y, 34.0, ZK_FONT_TITLE, ctx.pal.text_primary, "Choose a look"); y = y + 40.0;
+  zk_text_in(ctx, x, y, 20.0, ZK_FONT_HEADING, ctx.pal.text_primary, "Heading"); y = y + 26.0;
+  zk_text_in(ctx, x, y, 18.0, ZK_FONT_BODY, ctx.pal.text_primary, "Body copy sits at thirteen points, crisp across dark and light glass."); y = y + 24.0;
+  zk_text_in(ctx, x, y, 16.0, ZK_FONT_CAPTION, ctx.pal.text_secondary, "A caption at twelve points."); y = y + 22.0;
+  zk_text_in(ctx, x, y, 14.0, ZK_FONT_LABEL, ctx.pal.text_tertiary, "LABEL"); y = y + 20.0;
+  zk_text_in(ctx, x, y, 16.0, ZK_FONT_MONO_SM, ctx.pal.text_primary, "cargo run -- gallery"); y = y + 36.0;
+
+  y = zk_section_title(ctx, x, y, "TONES");
+  tx := x;
+  zk_text_in(ctx, tx, y, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, "Primary"); tx = tx + 86.0;
+  zk_text_in(ctx, tx, y, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_secondary, "Secondary"); tx = tx + 104.0;
+  zk_text_in(ctx, tx, y, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_tertiary, "Tertiary"); tx = tx + 86.0;
+  zk_text_in(ctx, tx, y, 18.0, ZK_FONT_BODY_MED, ctx.pal.accent, "Accent"); tx = tx + 82.0;
+  zk_text_in(ctx, tx, y, 18.0, ZK_FONT_BODY_MED, ctx.pal.danger_ink, "Danger");
+  y = y + 36.0;
+
+  y = zk_section_title(ctx, x, y, "KBD, HINT & PRIVATE TEXT");
+  kx := x;
+  kx = kx + zk_kbd(ctx, kx, y, "⌘", 1, 0) + 2.0;
+  kx = kx + zk_kbd(ctx, kx, y, "K", 1, 0) + 16.0;
+  kx = kx + zk_kbd(ctx, kx, y, "⇧", 1, 0) + 2.0;
+  kx = kx + zk_kbd(ctx, kx, y, "⌘", 1, 0) + 2.0;
+  kx = kx + zk_kbd(ctx, kx, y, "P", 1, 0) + 16.0;
+  kx = kx + zk_kbd(ctx, kx, y, "esc", 0, 0) + 16.0;
+  kx = kx + zk_kbd(ctx, kx, y, "⌘↵", 1, 1) + 24.0;
+  zk_text_in(ctx, kx, y + 2.0, 16.0, ZK_FONT_CAPTION, ctx.pal.text_tertiary, "Hint: press ⌘K to search any command.");
+  y = y + 36.0;
+
+  // PrivateText card (click to reveal/hide)
+  zk_box(ctx, x, y, 360.0, 38.0, ZK_R_LG, ctx.pal.surface_base, ctx.pal.border_subtle, 1.0);
+  zk_text_in(ctx, x + 12.0, y + 10.0, 18.0, ZK_FONT_BODY, ctx.pal.text_secondary, "API email:");
+  priv_txt := ifx st.private_revealed != 0 then "chris@openagents.com" else "•••••@••••••••••.com";
+  priv_col := ifx st.private_revealed != 0 then ctx.pal.text_primary else ctx.pal.text_tertiary;
+  zk_text_in(ctx, x + 90.0, y + 10.0, 18.0, ZK_FONT_MONO_SM, priv_col, priv_txt);
+  zk_icon(ctx, x + 332.0, y + 11.0, 16.0, ifx st.private_revealed != 0 then ZK_ICO_EYE else ZK_ICO_EYE_CLOSED, ctx.pal.text_tertiary);
+  zk_hit(ctx, x, y, 360.0, 38.0, ZK_HIT_PRIVATE_TOGGLE, 0, "Toggle PrivateText");
+  y = y + 56.0;
+
+  // Math & Ascii shader preview
+  y = zk_section_title(ctx, x, y, "MATH & ASCII SHADER FIELD");
+  zk_box(ctx, x, y, 320.0, 56.0, ZK_R_XL, ctx.pal.surface_base, ctx.pal.border_subtle, 1.0);
+  zk_text_center(ctx, x, y, 320.0, 56.0, ZK_FONT_H2, ctx.pal.text_primary, "E = mc²   ·   ∫₀^∞ e⁻ˣ dx = 1");
+
+  ax := x + 340.0;
+  aw := max_f32(w - 340.0, 260.0);
+  zk_box(ctx, ax, y, aw, 92.0, ZK_R_XL, ctx.pal.surface_sunken, ctx.pal.border_subtle, 1.0);
+  zk_ascii_field(ctx, ax, y, aw, 92.0, ZK_R_XL, ctx.pal.text_secondary, 72.0, 20.0);
+  zk_text_center(ctx, ax, y, aw, 92.0, ZK_FONT_MONO_XS, ctx.pal.text_primary, "NO MATCHING COMMANDS");
+  return y + 112.0;
+}
+
+// ---- Page 02: Palette & Appearance ----
+
+zk_page_palette :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "TAILWIND 18-HUE PALETTE (STEPS 300 — 700)");
+  hues := [18]string.[
+    "gray", "red", "orange", "amber", "yellow", "lime",
+    "green", "emerald", "teal", "cyan", "sky", "blue",
+    "indigo", "violet", "purple", "fuchsia", "pink", "rose"
+  ];
+  cols: u32 = 6;
+  cell_w := (w - 50.0) / 6.0;
+  for h: 0..<18 {
+    col := cast(u32)h % cols;
+    row := cast(u32)h / cols;
+    cx := x + cast(f32)col * (cell_w + 10.0);
+    cy := y + cast(f32)row * 44.0;
+    zk_text_in(ctx, cx, cy, 14.0, ZK_FONT_LABEL, ctx.pal.text_tertiary, hues[h]);
+    sw := (cell_w - 8.0) / 5.0;
+    for s: 0..<5 {
+      zk_box(ctx, cx + cast(f32)s * (sw + 2.0), cy + 16.0, sw, 20.0, ZK_R_SM, zk_tailwind_color(cast(u32)h, cast(u32)s), v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    }
+  }
+  y = y + 3.0 * 44.0 + 24.0;
+
+  // Theme Swatches
+  y = zk_section_title(ctx, x, y, "THEME SWATCHES (48×32)");
+  zk_theme_swatch(ctx, x, y, ZK_THEME_ZERON_DARK, -1);
+  zk_text_in(ctx, x, y + 36.0, 14.0, ZK_FONT_LABEL, ctx.pal.text_secondary, "Zeron Dark");
+  zk_theme_swatch(ctx, x + 84.0, y, ZK_THEME_ZERON_LIGHT, -1);
+  zk_text_in(ctx, x + 84.0, y + 36.0, 14.0, ZK_FONT_LABEL, ctx.pal.text_secondary, "Zeron Light");
+  zk_theme_swatch(ctx, x + 174.0, y, ZK_THEME_ZERON_LIGHT, cast(s32)ZK_THEME_ZERON_DARK);
+  zk_text_in(ctx, x + 174.0, y + 36.0, 14.0, ZK_FONT_LABEL, ctx.pal.text_secondary, "System");
+  zk_theme_swatch(ctx, x + 252.0, y, ZK_THEME_PSIONIC, -1);
+  zk_text_in(ctx, x + 252.0, y + 36.0, 14.0, ZK_FONT_LABEL, ctx.pal.text_secondary, "Psionic");
+  zk_theme_swatch(ctx, x + 332.0, y, ZK_THEME_PSIONIC_UNN, -1);
+  zk_text_in(ctx, x + 332.0, y + 36.0, 14.0, ZK_FONT_LABEL, ctx.pal.text_secondary, "Psionic UNN");
+  y = y + 72.0;
+
+  // AppearancePicker (`152px` scheme cards + `142x72` mini window preview + 8 Accent presets!)
+  y = zk_section_title(ctx, x, y, "APPEARANCE PICKER");
+  scheme_names := [3]string.["System", "Light", "Dark"];
+  for si: 0..<3 {
+    sx := x + cast(f32)si * 164.0;
+    sel := cast(u32)si == st.scheme_idx;
+    bd := ifx sel then ctx.pal.accent else ctx.pal.border;
+    bw: f32 = ifx sel then 2.0 else 1.0;
+    zk_box(ctx, sx, y, 152.0, 102.0, ZK_R_XL, ctx.pal.settings_card, bd, bw);
+    // Mini 142x72 window preview inside card
+    pv_pal := zk_palette_for(ifx si == 1 then ZK_THEME_ZERON_LIGHT else ZK_THEME_ZERON_DARK, 1);
+    zk_box(ctx, sx + 5.0, y + 5.0, 142.0, 70.0, ZK_R_LG, pv_pal.window, pv_pal.border_subtle, 1.0);
+    zk_box(ctx, sx + 8.0, y + 8.0, 42.0, 64.0, ZK_R_SM, pv_pal.sidebar_tint, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, sx + 12.0, y + 14.0, 32.0, 8.0, 3.0, pv_pal.selected_flat, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, sx + 12.0, y + 26.0, 26.0, 5.0, 2.0, pv_pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_box(ctx, sx + 56.0, y + 54.0, 84.0, 14.0, 7.0, pv_pal.composer_bg, pv_pal.composer_edge, 1.0);
+    if si == 0 {
+      // Clean vertical split: right half light with crisp straight center seam
+      lp := zk_palette_for(ZK_THEME_ZERON_LIGHT, 1);
+      zk_box(ctx, sx + 76.0, y + 6.0, 70.0, 68.0, 0.0, lp.window, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+      zk_box(ctx, sx + 76.0, y + 6.0, 1.0, 68.0, 0.0, ctx.pal.border, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+      zk_box(ctx, sx + 84.0, y + 54.0, 56.0, 14.0, 7.0, lp.composer_bg, lp.composer_edge, 1.0);
+    }
+    zk_text_center(ctx, sx, y + 77.0, 152.0, 22.0, ZK_FONT_CAPTION_MED, ifx sel then ctx.pal.text_primary else ctx.pal.text_secondary, scheme_names[si]);
+    zk_hit(ctx, sx, y, 152.0, 102.0, ZK_HIT_SCHEME, cast(s32)si, scheme_names[si]);
+  }
+  y = y + 118.0;
+
+  // 8 Accent swatches (`16x16` inside `24x24` hit ring)
+  zk_box(ctx, x, y, 480.0, 52.0, ZK_R_XL, ctx.pal.settings_card, ctx.pal.settings_edge, 1.0);
+  zk_text_in(ctx, x + 16.0, y, 52.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, "Accent color");
+  acc_hues := [8]u32.[13, 14, 2, 3, 6, 9, 11, 16];
+  for ai: 0..<8 {
+    ax := x + 236.0 + cast(f32)ai * 28.0;
+    ay := y + 14.0;
+    sel := cast(u32)ai == st.accent_idx;
+    if sel {
+      zk_box(ctx, ax, ay, 24.0, 24.0, ZK_R_PILL, v4(0.0, 0.0, 0.0, 0.0), ctx.pal.text_secondary, 2.0);
+    }
+    ac := ifx ai == 0 then ctx.pal.accent else zk_tailwind_color(acc_hues[ai], ifx ctx.pal.is_light != 0 then 3 else 1);
+    zk_box(ctx, ax + 4.0, ay + 4.0, 16.0, 16.0, ZK_R_PILL, ac, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_hit(ctx, ax, ay, 24.0, 24.0, ZK_HIT_ACCENT, cast(s32)ai, "Accent");
+  }
+  return y + 72.0;
+}
+
+// ---- Page 03: Buttons & Actions ----
+
+zk_page_buttons :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "TONES (PRIMARY, SECONDARY, GHOST, ACCENT, DANGER)");
+  bx := x;
+  bx = bx + zk_button(ctx, bx, y, "Continue", 0, 2, 0, 0, 0, -1, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y, "Cancel", 1, 2, 0, 0, 0, -1, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y, "Back", 2, 2, 0, 0, 0, -1, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y, "Upgrade", 3, 2, 0, 0, 0, ZK_ICO_SPARKLE, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y, "Delete", 4, 2, 0, 0, 0, ZK_ICO_TRASH, ZK_HIT_NONE, 0);
+  y = y + 54.0;
+
+  y = zk_section_title(ctx, x, y, "SIZES (XS 24, SM 28, MD 32, LG 40) & PILL SHAPE");
+  bx = x;
+  bx = bx + zk_button(ctx, bx, y + 8.0, "Extra small", 1, 0, 0, 0, 0, -1, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y + 6.0, "Small", 1, 1, 0, 0, 0, -1, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y + 4.0, "Medium", 0, 2, 0, 0, 0, -1, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y, "Large action", 0, 3, 0, 0, 0, -1, ZK_HIT_NONE, 0) + 16.0;
+  bx = bx + zk_button(ctx, bx, y + 4.0, "Pill primary", 0, 2, 1, 0, 0, -1, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y + 4.0, "Pill secondary", 1, 2, 1, 0, 0, -1, ZK_HIT_NONE, 0);
+  y = y + 60.0;
+
+  y = zk_section_title(ctx, x, y, "STATES (DISABLED, BUSY SPINNER, SPLIT BUTTON, FOLD BUTTON)");
+  bx = x;
+  bx = bx + zk_button(ctx, bx, y, "Disabled", 0, 2, 0, 1, 0, -1, ZK_HIT_NONE, 0) + 12.0;
+  bx = bx + zk_button(ctx, bx, y, "Saving...", 0, 2, 0, 0, ifx st.busy_btn != 0 then 0 else 1, -1, ZK_HIT_BUSY_BTN, 0) + 16.0;
+
+  // SplitButton (`md=32`, 1px divider @ 0.25 ink + 28px chevron)
+  sb_w: f32 = 128.0;
+  zk_box(ctx, bx, y, sb_w, 32.0, ZK_R_LG, ctx.pal.primary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_text_center(ctx, bx, y, sb_w - 29.0, 32.0, ZK_FONT_BODY_MED, ctx.pal.primary_text, "Merge PR");
+  zk_box(ctx, bx + sb_w - 29.0, y + 8.0, 1.0, 16.0, 0.0, zk_alpha(ctx.pal.primary_text, 0.25), v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_icon(ctx, bx + sb_w - 21.0, y + 9.0, 14.0, ZK_ICO_CHEVRON_DOWN, ctx.pal.primary_text);
+  bx = bx + sb_w + 16.0;
+
+  bx = bx + zk_fold_button(ctx, bx, y + 6.0, "Show 12 more lines", ZK_HIT_NONE, 0) + 12.0;
+  // ShortcutRecorder (`secondary sm h=28`)
+  _ = zk_button(ctx, bx, y + 2.0, "⇧⌘P", 1, 1, 0, 0, 0, -1, ZK_HIT_NONE, 0);
+  y = y + 58.0;
+
+  y = zk_section_title(ctx, x, y, "ICON BUTTONS (SM 22, MD 24, LG 28) & TOGGLE BUTTONS");
+  bx = x;
+  bx = bx + zk_icon_button(ctx, bx, y + 3.0, 0, 0, ZK_ICO_COPY, ZK_HIT_NONE, 0) + 8.0;
+  bx = bx + zk_icon_button(ctx, bx, y + 2.0, 1, 0, ZK_ICO_EDIT, ZK_HIT_NONE, 0) + 8.0;
+  bx = bx + zk_icon_button(ctx, bx, y, 2, 0, ZK_ICO_SETTINGS, ZK_HIT_NONE, 0) + 8.0;
+  bx = bx + zk_icon_button(ctx, bx, y, 2, 1, ZK_ICO_DOTS, ZK_HIT_NONE, 0) + 8.0;
+  bx = bx + zk_icon_button(ctx, bx, y, 2, 2, ZK_ICO_TRASH, ZK_HIT_NONE, 0) + 8.0;
+  bx = bx + zk_icon_button(ctx, bx, y, 2, 3, ZK_ICO_SIDEBAR, ZK_HIT_NONE, 0) + 24.0;
+  bx = bx + zk_toggle_button(ctx, bx, y, 2, st.toggle_a, ZK_ICO_STAR_FILLED, "", ZK_HIT_TOGGLE_BTN, 0) + 8.0;
+  bx = bx + zk_toggle_button(ctx, bx, y, 2, st.toggle_b, -1, "Aa", ZK_HIT_TOGGLE_BTN, 1);
+  return y + 48.0;
+}
+
+// ---- Page 04: Choices & Sliders ----
+
+zk_page_choices :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "SEGMENTED CONTROL (H=26, CONCENTRIC THUMB R=4)");
+  _ = zk_segmented_3(ctx, x, y, 92.0, st.seg_idx % 3, "Compact", "Regular", "Spacious", ZK_HIT_SEGMENTED);
+  y = y + 50.0;
+
+  y = zk_section_title(ctx, x, y, "SWITCH (40×24 GROOVE, 18×18 KNOB)");
+  zk_switch(ctx, x, y, st.switch_a, 0, ZK_HIT_SWITCH, 0);
+  zk_text_in(ctx, x + 50.0, y, 24.0, ZK_FONT_BODY, ctx.pal.text_primary, "Auto-save sessions");
+  zk_switch(ctx, x + 220.0, y, st.switch_b, 0, ZK_HIT_SWITCH, 1);
+  zk_text_in(ctx, x + 270.0, y, 24.0, ZK_FONT_BODY, ctx.pal.text_primary, "Sound effects");
+  zk_switch(ctx, x + 410.0, y, 1, 1, ZK_HIT_NONE, 0);
+  zk_text_in(ctx, x + 460.0, y, 24.0, ZK_FONT_BODY, ctx.pal.text_disabled, "Disabled");
+  y = y + 48.0;
+
+  // Two-column Checkbox + RadioGroup
+  _ = zk_section_title(ctx, x, y, "CHECKBOX");
+  _ = zk_section_title(ctx, x + 330.0, y, "RADIO GROUP");
+  cy := y + 26.0;
+  cy = cy + zk_checkbox(ctx, x, cy, st.check_a, 0, "Include hidden files", "Show dotfiles in the workspace file tree.", ZK_HIT_CHECKBOX, 0) + 10.0;
+  cy = cy + zk_checkbox(ctx, x, cy, st.check_b, 0, "Stream tool outputs", "", ZK_HIT_CHECKBOX, 1) + 10.0;
+  cy = cy + zk_checkbox(ctx, x, cy, st.check_mixed, 0, "Select all repositories (mixed)", "", ZK_HIT_CHECKBOX, 2) + 10.0;
+  cy = cy + zk_checkbox(ctx, x, cy, 1, 1, "Managed by organization", "", ZK_HIT_NONE, 0);
+
+  ry := y + 26.0;
+  ry = ry + zk_radio(ctx, x + 330.0, ry, ifx st.radio_idx == 0 then 1 else 0, "Worktree", "Isolated git worktree per session.", ZK_HIT_RADIO, 0) + 10.0;
+  ry = ry + zk_radio(ctx, x + 330.0, ry, ifx st.radio_idx == 1 then 1 else 0, "Local branch", "Work directly in the current checkout.", ZK_HIT_RADIO, 1) + 10.0;
+  ry = ry + zk_radio(ctx, x + 330.0, ry, ifx st.radio_idx == 2 then 1 else 0, "Cloud sandbox", "", ZK_HIT_RADIO, 2);
+  y = max_f32(cy, ry) + 28.0;
+
+  // Slider (`w=280`, track `h=4`, knob `16x16`, marks + readout)
+  y = zk_section_title(ctx, x, y, "SLIDER & NUMBER STEPPER");
+  sw: f32 = 280.0;
+  zk_box(ctx, x, y + 6.0, sw, 4.0, ZK_R_PILL, ctx.pal.switch_track, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  fill_w := sw * saturate_f32(st.slider_pct);
+  zk_box(ctx, x, y + 6.0, fill_w, 4.0, ZK_R_PILL, ctx.pal.switch_on, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  for mi: 0..<5 {
+    mx := x + (cast(f32)mi / 4.0) * sw;
+    filled := (cast(f32)mi / 4.0) <= st.slider_pct;
+    zk_box(ctx, mx - 2.0, y + 6.0, 4.0, 4.0, ZK_R_PILL, ifx filled then ctx.pal.accent_text else ctx.pal.text_tertiary, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+  zk_box_shadow(ctx, x + fill_w - 8.0, y, 16.0, 16.0, ZK_R_PILL, v4(1.0, 1.0, 1.0, 1.0), ctx.pal.border_subtle, 1.0, ctx.pal.shadow_sm);
+  for si: 0..<11 {
+    zk_hit(ctx, x + cast(f32)si * (sw / 11.0), y - 2.0, sw / 11.0 - 1.0, 20.0, ZK_HIT_SLIDER_STEP, cast(s32)si, "Slider");
+  }
+  pct_lbl := ifx st.slider_pct >= 0.95 then "100%" else (ifx st.slider_pct >= 0.75 then "80%" else (ifx st.slider_pct >= 0.55 then "65%" else (ifx st.slider_pct >= 0.35 then "40%" else "20%")));
+  zk_text_in(ctx, x + sw + 14.0, y, 16.0, ZK_FONT_MONO_SM, ctx.pal.text_secondary, pct_lbl);
+
+  // NumberStepper (`w=140`, `h=32`, concentric buttons `26x26`)
+  stx := x + 360.0;
+  zk_box(ctx, stx, y - 8.0, 140.0, 32.0, ZK_R_LG, ctx.pal.field_bg, ctx.pal.field_edge, 1.0);
+  zk_box(ctx, stx + 3.0, y - 5.0, 26.0, 26.0, zk_nest(ZK_R_LG, 3.0, 0.0), ctx.pal.hover, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_icon(ctx, stx + 9.0, y + 1.0, 14.0, ZK_ICO_MINUS, ctx.pal.text_secondary);
+  zk_hit(ctx, stx + 3.0, y - 5.0, 26.0, 26.0, ZK_HIT_STEPPER, -1, "Decrease");
+  zk_text_center(ctx, stx + 30.0, y - 8.0, 56.0, 32.0, ZK_FONT_MONO_SM, ctx.pal.text_primary, ifx st.stepper_val == 24 then "24" else (ifx st.stepper_val > 24 then "25" else "23"));
+  zk_text_in(ctx, stx + 86.0, y - 8.0, 32.0, ZK_FONT_CAPTION, ctx.pal.text_tertiary, "px");
+  zk_box(ctx, stx + 111.0, y - 5.0, 26.0, 26.0, zk_nest(ZK_R_LG, 3.0, 0.0), ctx.pal.hover, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_icon(ctx, stx + 117.0, y + 1.0, 14.0, ZK_ICO_PLUS, ctx.pal.text_secondary);
+  zk_hit(ctx, stx + 111.0, y - 5.0, 26.0, 26.0, ZK_HIT_STEPPER, 1, "Increase");
+  y = y + 48.0;
+
+  // EffortSlider (`effort_slider.luau` WGSL FIELD shader) — interactive + all 7 levels showcase!
+  y = zk_section_title(ctx, x, y, "EFFORT SLIDER (WGSL 12FPS GLYPH-FIELD SHADER — CLICK TO STEP)");
+  y = y + zk_effort_slider(ctx, x, y, min_f32(w, 420.0), st.effort_level, 1) + 18.0;
+  // Compact 7-level color ramp preview
+  rw := (min_f32(w, 560.0) - 36.0) / 7.0;
+  for lv: 0..<7 {
+    rx := x + cast(f32)lv * (rw + 6.0);
+    zk_effort_field(ctx, rx, y, rw, 18.0, ZK_R_SM, zk_effort_density(cast(u32)lv), zk_effort_color(cast(u32)lv, ctx.pal.is_light));
+  }
+  return y + 36.0;
+}

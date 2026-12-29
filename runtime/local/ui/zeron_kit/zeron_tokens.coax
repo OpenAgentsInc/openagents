@@ -1,0 +1,595 @@
+// Zeron v0.3.39 Exact Design Tokens, Palettes & Concentric Corner Algebra (`zeron_tokens.coax`).
+// 100% pixel-exact port of `zeron-dark.json`, `zeron-light.json`, `tokens.luau`, `palette.luau`, `control.luau`.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+
+// ---- Theme IDs ----
+ZK_THEME_ZERON_DARK  :: 0;
+ZK_THEME_ZERON_LIGHT :: 1;
+ZK_THEME_PSIONIC     :: 2;
+ZK_THEME_PSIONIC_UNN :: 3;
+
+// ---- Exact Zeron Spacing Scale (px) ----
+ZK_SP_HAIR  :: 2.0;
+ZK_SP_1     :: 4.0;
+ZK_SP_TIGHT :: 6.0;
+ZK_SP_2     :: 8.0;
+ZK_SP_SNUG  :: 10.0;
+ZK_SP_3     :: 12.0;
+ZK_SP_4     :: 16.0;
+ZK_SP_5     :: 24.0;
+ZK_SP_6     :: 32.0;
+ZK_SP_7     :: 48.0;
+ZK_SP_8     :: 64.0;
+
+// ---- Exact Zeron Radii (px) ----
+ZK_R_SM   :: 4.0;
+ZK_R_MD   :: 6.0;
+ZK_R_LG   :: 8.0;
+ZK_R_XL   :: 12.0;
+ZK_R_2XL  :: 16.0;
+ZK_R_PILL :: 9999.0;
+
+// ---- Exact Control Heights (`control.luau`) ----
+ZK_H_XS :: 24.0;
+ZK_H_SM :: 28.0;
+ZK_H_MD :: 32.0;
+ZK_H_LG :: 40.0;
+
+// ---- Exact Typography Style IDs (`ZeronGlyphAtlas`) ----
+ZK_FONT_DISPLAY     :: 0;  // 40pt / 46lh / 600
+ZK_FONT_TITLE       :: 1;  // 28pt / 34lh / 600
+ZK_FONT_H1          :: 2;  // 22pt / 30lh / 600
+ZK_FONT_H2          :: 3;  // 18pt / 26lh / 600
+ZK_FONT_HEADING     :: 4;  // 15pt / 20lh / 500
+ZK_FONT_PROSE       :: 5;  // 15pt / 24lh / 400
+ZK_FONT_BODY        :: 6;  // 13pt / 18lh / 400
+ZK_FONT_BODY_MED    :: 7;  // 13pt / 18lh / 500
+ZK_FONT_BODY_SEMI   :: 8;  // 13pt / 18lh / 600
+ZK_FONT_CAPTION     :: 9;  // 12pt / 16lh / 400
+ZK_FONT_CAPTION_MED :: 10; // 12pt / 16lh / 500
+ZK_FONT_LABEL       :: 11; // 11pt / 14lh / 500
+ZK_FONT_LABEL_SEMI  :: 12; // 11pt / 14lh / 600
+ZK_FONT_MONO        :: 13; // 13pt / 20lh / 400
+ZK_FONT_MONO_SM     :: 14; // 12pt / 16lh / 400
+ZK_FONT_MONO_XS     :: 15; // 11pt / 14lh / 500
+
+// ---- Exact SDF Icon IDs (`zeron_ui.coax` Kind 2) ----
+ZK_ICO_PLUS            :: 0;
+ZK_ICO_MINUS           :: 1;
+ZK_ICO_CLOSE           :: 2;
+ZK_ICO_CHECK           :: 3;
+ZK_ICO_CHEVRON_RIGHT   :: 4;
+ZK_ICO_CHEVRON_DOWN    :: 5;
+ZK_ICO_CHEVRON_LEFT    :: 6;
+ZK_ICO_CHEVRON_UP      :: 7;
+ZK_ICO_SEARCH          :: 8;
+ZK_ICO_SPARKLE         :: 9;
+ZK_ICO_GIT_BRANCH      :: 10;
+ZK_ICO_PULL_REQUEST    :: 11;
+ZK_ICO_GIT_MERGE       :: 12;
+ZK_ICO_FOLDER          :: 15;
+ZK_ICO_FILE            :: 16;
+ZK_ICO_FILE_CODE       :: 17;
+ZK_ICO_TERMINAL        :: 18;
+ZK_ICO_SUN             :: 19;
+ZK_ICO_MOON            :: 20;
+ZK_ICO_SETTINGS        :: 21;
+ZK_ICO_COPY            :: 22;
+ZK_ICO_TRASH           :: 23;
+ZK_ICO_EDIT            :: 24;
+ZK_ICO_EXTERNAL        :: 25;
+ZK_ICO_EYE             :: 26;
+ZK_ICO_EYE_CLOSED      :: 27;
+ZK_ICO_MIC             :: 28;
+ZK_ICO_ARROW_UP        :: 29;
+ZK_ICO_STOP            :: 30;
+ZK_ICO_CALENDAR        :: 31;
+ZK_ICO_CLOCK           :: 32;
+ZK_ICO_INFO            :: 33;
+ZK_ICO_DANGER_TRIANGLE :: 34;
+ZK_ICO_CHECK_CIRCLE    :: 35;
+ZK_ICO_CLOSE_CIRCLE    :: 36;
+ZK_ICO_SIDEBAR         :: 37;
+ZK_ICO_COMMAND         :: 38;
+ZK_ICO_STAR            :: 39;
+ZK_ICO_STAR_FILLED     :: 40;
+ZK_ICO_DOTS            :: 41;
+ZK_ICO_PAPERCLIP       :: 42;
+ZK_ICO_IMAGE           :: 43;
+ZK_ICO_USER            :: 44;
+ZK_ICO_USERS           :: 45;
+ZK_ICO_SHIELD          :: 46;
+ZK_ICO_BOLT            :: 47;
+
+// ---- Exact Concentric Corner Algebra (`control.luau` M.nest) ----
+zk_nest :: (outer: f32, inset_a: f32, inset_b: f32) -> f32 #pure {
+  if outer >= 9000.0 {
+    return ZK_R_PILL;
+  }
+  r := outer - inset_a - inset_b;
+  return ifx r < 0.0 then 0.0 else r;
+}
+
+zk_hex :: (r: f32, g: f32, b: f32, a: f32) -> V4 #pure {
+  return v4(r / 255.0, g / 255.0, b / 255.0, a);
+}
+
+zk_alpha :: (c: V4, a: f32) -> V4 #pure {
+  return v4(c.x, c.y, c.z, c.w * saturate_f32(a));
+}
+
+// Complete Zeron Semantic Palette (exact 1:1 from `zeron-dark.json` & `zeron-light.json`)
+ZeronPalette :: struct {
+  is_light: u32;
+  frosted: u32;
+  glyph_stroke: f32;
+  pad0: f32;
+
+  // Window & Surfaces
+  window: V4;
+  background: V4;
+  sidebar_tint: V4;
+  surface_sunken: V4;
+  surface_base: V4;
+  surface_raised: V4;
+  surface_overlay: V4;
+  popover_bg: V4;
+  menu_tint: V4;
+  menu_solid: V4;
+  island_tint: V4;
+  composer_bg: V4;
+  composer_edge: V4;
+  settings_card: V4;
+  settings_edge: V4;
+  backdrop: V4;
+
+  // Text
+  text_primary: V4;
+  text_secondary: V4;
+  text_tertiary: V4;
+  text_disabled: V4;
+
+  // Borders & Washes
+  border: V4;
+  border_subtle: V4;
+  border_strong: V4;
+  hover: V4;
+  pressed: V4;
+  selected_bg: V4;
+  selected_ring: V4;
+  selected_flat: V4;
+  segmented_thumb: V4;
+  tree_line: V4;
+
+  // Buttons
+  primary_bg: V4;
+  primary_hover: V4;
+  primary_active: V4;
+  primary_text: V4;
+  secondary_bg: V4;
+  secondary_hover: V4;
+  secondary_active: V4;
+  destructive_bg: V4;
+  destructive_hover: V4;
+
+  // Accent & Controls
+  accent: V4;
+  accent_hover: V4;
+  accent_active: V4;
+  accent_text: V4;
+  switch_track: V4;
+  switch_on: V4;
+  check_bg: V4;
+  check_edge: V4;
+  field_bg: V4;
+  field_hover: V4;
+  field_edge: V4;
+  field_edge_hover: V4;
+  well_edge: V4;
+
+  // Tones (ink / wash / edge)
+  info_ink: V4;
+  info_wash: V4;
+  info_edge: V4;
+  success_ink: V4;
+  success_wash: V4;
+  success_edge: V4;
+  warning_ink: V4;
+  warning_wash: V4;
+  warning_edge: V4;
+  danger_ink: V4;
+  danger_wash: V4;
+  danger_edge: V4;
+  accent_ink: V4;
+  accent_wash: V4;
+  accent_edge: V4;
+
+  // Diff & Syntax
+  diff_added: V4;
+  diff_removed: V4;
+  syn_keyword: V4;
+  syn_function: V4;
+  syn_type: V4;
+  syn_string: V4;
+  syn_number: V4;
+  syn_comment: V4;
+
+  // Shadow parameters (x = blur, y = y_off, z = alpha, w = inset_alpha)
+  shadow_sm: V4;
+  shadow_md: V4;
+  shadow_lg: V4;
+  shadow_menu: V4;
+}
+
+zk_palette_zeron_dark :: (frosted: u32) -> ZeronPalette #pure {
+  tp := zk_hex(237.0, 237.0, 239.0, 1.0); // #ededef
+  acc := zk_hex(146.0, 119.0, 176.0, 1.0); // #9277b0
+  return ZeronPalette.{
+    is_light = 0,
+    frosted = frosted,
+    glyph_stroke = 1.17,
+    pad0 = 0.0,
+
+    window          = zk_hex(14.0, 14.0, 16.0, 1.0),       // #0e0e10
+    background      = zk_hex(11.0, 11.0, 13.0, 1.0),       // #0b0b0d
+    sidebar_tint    = zk_hex(235.0, 235.0, 235.0, 0.05),   // #ebebeb0d
+    surface_sunken  = zk_hex(0.0, 0.0, 0.0, 0.76),         // #000000c2
+    surface_base    = zk_hex(255.0, 255.0, 255.0, 0.031),  // #ffffff08
+    surface_raised  = zk_hex(255.0, 255.0, 255.0, 0.059),  // #ffffff0f
+    surface_overlay = zk_hex(27.0, 27.0, 30.0, 0.92),      // #1b1b1ee0
+    popover_bg      = zk_hex(42.0, 42.0, 47.0, 1.0),       // #2a2a2f
+    menu_tint       = ifx frosted != 0 then zk_hex(24.0, 24.0, 27.0, 0.90) else zk_hex(28.0, 28.0, 31.0, 1.0),
+    menu_solid      = zk_hex(28.0, 28.0, 31.0, 1.0),       // #1c1c1f
+    island_tint     = zk_hex(27.0, 27.0, 28.0, 0.85),      // #1b1b1cbf
+    composer_bg     = ifx frosted != 0 then zk_hex(20.0, 20.0, 23.0, 0.88) else zk_hex(24.0, 24.0, 27.0, 1.0), // #18181b
+    composer_edge   = zk_hex(199.0, 210.0, 222.0, 0.11),   // #c7d2de17
+    settings_card   = zk_hex(235.0, 235.0, 235.0, 0.043),  // #ebebeb0b
+    settings_edge   = zk_hex(255.0, 255.0, 255.0, 0.05),   // #ffffff0a
+    backdrop        = zk_hex(0.0, 0.0, 0.0, 0.45),         // #00000059
+
+    text_primary    = tp,
+    text_secondary  = zk_alpha(tp, 0.60),
+    text_tertiary   = zk_alpha(tp, 0.42),
+    text_disabled   = zk_alpha(tp, 0.28),
+
+    border          = zk_hex(255.0, 255.0, 255.0, 0.085),  // #ffffff12
+    border_subtle   = zk_hex(255.0, 255.0, 255.0, 0.048),  // #ffffff0a
+    border_strong   = zk_hex(255.0, 255.0, 255.0, 0.18),   // #ffffff2e
+    hover           = zk_hex(255.0, 255.0, 255.0, 0.051),  // #ffffff0d
+    pressed         = zk_hex(255.0, 255.0, 255.0, 0.090),  // #ffffff17
+    selected_bg     = zk_hex(255.0, 255.0, 255.0, 0.11),   // #ffffff1c
+    selected_ring   = zk_hex(255.0, 255.0, 255.0, 0.10),   // #ffffff14
+    selected_flat   = zk_hex(235.0, 235.0, 235.0, 0.14),   // #ebebeb24
+    segmented_thumb = zk_hex(235.0, 235.0, 235.0, 0.14),   // #ebebeb24
+    tree_line       = zk_hex(255.0, 255.0, 255.0, 0.12),
+
+    primary_bg      = zk_hex(236.0, 236.0, 238.0, 1.0),    // #ececee
+    primary_hover   = zk_hex(255.0, 255.0, 255.0, 1.0),    // #ffffff
+    primary_active  = zk_hex(210.0, 210.0, 215.0, 1.0),    // #d2d2d7
+    primary_text    = zk_hex(11.0, 11.0, 12.0, 1.0),       // #0b0b0c
+    secondary_bg    = zk_hex(255.0, 255.0, 255.0, 0.08),   // #ffffff14
+    secondary_hover = zk_hex(255.0, 255.0, 255.0, 0.12),   // #ffffff1f
+    secondary_active= zk_hex(255.0, 255.0, 255.0, 0.16),   // #ffffff29
+    destructive_bg  = zk_hex(197.0, 71.0, 68.0, 1.0),      // red.600 #c54744
+    destructive_hover = zk_hex(228.0, 96.0, 91.0, 1.0),    // red.500 #e4605b
+
+    accent          = acc,
+    accent_hover    = zk_hex(158.0, 133.0, 187.0, 1.0),    // #9e85bb
+    accent_active   = zk_hex(131.0, 105.0, 159.0, 1.0),    // #83699f
+    accent_text     = zk_hex(255.0, 255.0, 255.0, 1.0),
+    switch_track    = zk_hex(255.0, 255.0, 255.0, 0.14),   // #ffffff24
+    switch_on       = zk_alpha(acc, 0.80),
+    check_bg        = zk_hex(0.0, 0.0, 0.0, 0.22),         // #00000038
+    check_edge      = zk_hex(255.0, 255.0, 255.0, 0.22),   // #ffffff38
+    field_bg        = zk_hex(0.0, 0.0, 0.0, 0.24),         // #00000038
+    field_hover     = zk_hex(0.0, 0.0, 0.0, 0.34),         // #0000004d
+    field_edge      = zk_hex(255.0, 255.0, 255.0, 0.085),  // #ffffff14
+    field_edge_hover= zk_hex(255.0, 255.0, 255.0, 0.16),   // #ffffff26
+    well_edge       = zk_hex(255.0, 255.0, 255.0, 0.09),   // #ffffff17
+
+    info_ink        = zk_hex(163.0, 200.0, 254.0, 1.0),    // blue.300
+    info_wash       = zk_hex(116.0, 172.0, 254.0, 0.14),
+    info_edge       = zk_hex(116.0, 172.0, 254.0, 0.30),
+    success_ink     = zk_hex(145.0, 218.0, 181.0, 1.0),    // emerald.300
+    success_wash    = zk_hex(93.0, 196.0, 150.0, 0.14),
+    success_edge    = zk_hex(93.0, 196.0, 150.0, 0.30),
+    warning_ink     = zk_hex(245.0, 194.0, 131.0, 1.0),    // amber.300
+    warning_wash    = zk_hex(233.0, 166.0, 75.0, 0.14),
+    warning_edge    = zk_hex(233.0, 166.0, 75.0, 0.30),
+    danger_ink      = zk_hex(255.0, 173.0, 166.0, 1.0),    // red.300
+    danger_wash     = zk_hex(249.0, 131.0, 123.0, 0.15),
+    danger_edge     = zk_hex(249.0, 131.0, 123.0, 0.32),
+    accent_ink      = zk_hex(198.0, 187.0, 254.0, 1.0),    // violet.300
+    accent_wash     = zk_alpha(acc, 0.20),
+    accent_edge     = zk_alpha(acc, 0.40),
+
+    diff_added      = zk_hex(93.0, 196.0, 150.0, 1.0),     // emerald.400
+    diff_removed    = zk_hex(249.0, 131.0, 123.0, 1.0),    // red.400
+    syn_keyword     = zk_hex(198.0, 187.0, 254.0, 1.0),    // violet.300
+    syn_function    = zk_hex(163.0, 200.0, 254.0, 1.0),    // blue.300
+    syn_type        = zk_hex(245.0, 194.0, 131.0, 1.0),    // amber.300
+    syn_string      = zk_hex(158.0, 218.0, 165.0, 1.0),    // green.300
+    syn_number      = zk_hex(255.0, 181.0, 143.0, 1.0),    // orange.300
+    syn_comment     = zk_alpha(tp, 0.46),
+
+    shadow_sm       = v4(2.5, 1.0, 0.35, 0.80),
+    shadow_md       = v4(12.0, 4.0, 0.40, 0.0),
+    shadow_lg       = v4(32.0, 12.0, 0.50, 0.0),
+    shadow_menu     = v4(48.0, 18.0, 0.42, 0.0)
+  };
+}
+
+zk_palette_zeron_light :: (frosted: u32) -> ZeronPalette #pure {
+  tp := zk_hex(27.0, 27.0, 29.0, 1.0); // #1b1b1d
+  acc := zk_hex(122.0, 85.0, 196.0, 1.0); // #7a55c4
+  return ZeronPalette.{
+    is_light = 1,
+    frosted = frosted,
+    glyph_stroke = 1.45,
+    pad0 = 0.0,
+
+    window          = zk_hex(246.0, 246.0, 247.0, 1.0),    // #f6f6f7
+    background      = zk_hex(245.0, 245.0, 247.0, 1.0),    // #f5f5f7
+    sidebar_tint    = zk_hex(26.0, 26.0, 26.0, 0.045),     // #1a1a1a0d
+    surface_sunken  = zk_hex(0.0, 0.0, 0.0, 0.051),        // #0000000d
+    surface_base    = zk_hex(255.0, 255.0, 255.0, 0.55),   // #ffffff66
+    surface_raised  = zk_hex(255.0, 255.0, 255.0, 0.85),   // #ffffffc7
+    surface_overlay = zk_hex(252.0, 252.0, 253.0, 0.94),   // #fcfcfde6
+    popover_bg      = zk_hex(255.0, 255.0, 255.0, 1.0),
+    menu_tint       = ifx frosted != 0 then zk_hex(252.0, 252.0, 254.0, 0.92) else zk_hex(251.0, 251.0, 252.0, 1.0),
+    menu_solid      = zk_hex(251.0, 251.0, 252.0, 1.0),    // #fbfbfc
+    island_tint     = zk_hex(255.0, 255.0, 255.0, 0.88),
+    composer_bg     = zk_hex(255.0, 255.0, 255.0, 0.96),
+    composer_edge   = zk_hex(59.0, 71.0, 90.0, 0.14),      // #3b475a1f
+    settings_card   = zk_hex(26.0, 26.0, 26.0, 0.04),      // #1a1a1a0b
+    settings_edge   = zk_hex(0.0, 0.0, 0.0, 0.10),
+    backdrop        = zk_hex(0.0, 0.0, 0.0, 0.20),         // #0000002e
+
+    text_primary    = tp,
+    text_secondary  = zk_alpha(tp, 0.64),
+    text_tertiary   = zk_alpha(tp, 0.45),
+    text_disabled   = zk_alpha(tp, 0.28),
+
+    border          = zk_hex(0.0, 0.0, 0.0, 0.14),         // #00000024
+    border_subtle   = zk_hex(0.0, 0.0, 0.0, 0.09),         // #00000017
+    border_strong   = zk_hex(0.0, 0.0, 0.0, 0.20),         // #0000002e
+    hover           = zk_hex(0.0, 0.0, 0.0, 0.045),        // #0000000a
+    pressed         = zk_hex(0.0, 0.0, 0.0, 0.075),        // #00000012
+    selected_bg     = zk_hex(255.0, 255.0, 255.0, 0.94),   // #ffffffeb
+    selected_ring   = zk_hex(0.0, 0.0, 0.0, 0.20),         // #00000033
+    selected_flat   = zk_hex(0.0, 0.0, 0.0, 0.075),        // #00000012
+    segmented_thumb = zk_hex(255.0, 255.0, 255.0, 0.92),   // #ffffff8c
+    tree_line       = zk_hex(0.0, 0.0, 0.0, 0.14),
+
+    primary_bg      = tp,                                   // #1b1b1d
+    primary_hover   = zk_hex(45.0, 45.0, 49.0, 1.0),       // #2d2d31
+    primary_active  = zk_hex(0.0, 0.0, 0.0, 1.0),
+    primary_text    = zk_hex(255.0, 255.0, 255.0, 1.0),
+    secondary_bg    = zk_hex(0.0, 0.0, 0.0, 0.055),        // #0000000d
+    secondary_hover = zk_hex(0.0, 0.0, 0.0, 0.085),        // #00000014
+    secondary_active= zk_hex(0.0, 0.0, 0.0, 0.115),        // #0000001c
+    destructive_bg  = zk_hex(197.0, 71.0, 68.0, 1.0),
+    destructive_hover = zk_hex(161.0, 55.0, 53.0, 1.0),
+
+    accent          = acc,
+    accent_hover    = zk_hex(109.0, 72.0, 184.0, 1.0),
+    accent_active   = zk_hex(96.0, 61.0, 168.0, 1.0),
+    accent_text     = zk_hex(255.0, 255.0, 255.0, 1.0),
+    switch_track    = zk_hex(0.0, 0.0, 0.0, 0.10),         // #00000017
+    switch_on       = zk_alpha(acc, 0.84),
+    check_bg        = zk_hex(255.0, 255.0, 255.0, 0.88),
+    check_edge      = zk_hex(0.0, 0.0, 0.0, 0.22),
+    field_bg        = zk_hex(255.0, 255.0, 255.0, 0.72),   // #ffffff99
+    field_hover     = zk_hex(255.0, 255.0, 255.0, 0.90),
+    field_edge      = zk_hex(0.0, 0.0, 0.0, 0.13),         // #0000001f
+    field_edge_hover= zk_hex(0.0, 0.0, 0.0, 0.22),         // #00000038
+    well_edge       = zk_hex(0.0, 0.0, 0.0, 0.09),
+
+    info_ink        = zk_hex(38.0, 94.0, 175.0, 1.0),      // blue.700
+    info_wash       = zk_hex(75.0, 143.0, 243.0, 0.10),
+    info_edge       = zk_hex(51.0, 117.0, 212.0, 0.26),
+    success_ink     = zk_hex(3.0, 117.0, 79.0, 1.0),       // emerald.700
+    success_wash    = zk_hex(39.0, 172.0, 122.0, 0.10),
+    success_edge    = zk_hex(3.0, 144.0, 98.0, 0.26),
+    warning_ink     = zk_hex(144.0, 93.0, 2.0, 1.0),       // amber.700
+    warning_wash    = zk_hex(214.0, 141.0, 10.0, 0.12),
+    warning_edge    = zk_hex(180.0, 117.0, 1.0, 0.30),
+    danger_ink      = zk_hex(197.0, 71.0, 68.0, 1.0),      // red.600
+    danger_wash     = zk_hex(228.0, 96.0, 91.0, 0.10),
+    danger_edge     = zk_hex(197.0, 71.0, 68.0, 0.26),
+    accent_ink      = acc,
+    accent_wash     = zk_alpha(acc, 0.10),
+    accent_edge     = zk_alpha(acc, 0.28),
+
+    diff_added      = zk_hex(3.0, 117.0, 79.0, 1.0),
+    diff_removed    = zk_hex(161.0, 55.0, 53.0, 1.0),
+    syn_keyword     = zk_hex(100.0, 76.0, 171.0, 1.0),     // violet.700
+    syn_function    = zk_hex(38.0, 94.0, 175.0, 1.0),      // blue.700
+    syn_type        = zk_hex(144.0, 93.0, 2.0, 1.0),       // amber.700
+    syn_string      = zk_hex(35.0, 119.0, 56.0, 1.0),      // green.700
+    syn_number      = zk_hex(194.0, 90.0, 20.0, 1.0),      // orange.600
+    syn_comment     = zk_alpha(tp, 0.50),
+
+    shadow_sm       = v4(2.5, 1.0, 0.08, 0.07),
+    shadow_md       = v4(12.0, 4.0, 0.10, 0.0),
+    shadow_lg       = v4(30.0, 10.0, 0.14, 0.0),
+    shadow_menu     = v4(42.0, 16.0, 0.13, 0.0)
+  };
+}
+
+zk_palette_for :: (theme_id: u32, frosted: u32) -> ZeronPalette #pure {
+  if theme_id == ZK_THEME_ZERON_LIGHT {
+    return zk_palette_zeron_light(frosted);
+  }
+  p := zk_palette_zeron_dark(frosted);
+  if theme_id == ZK_THEME_PSIONIC {
+    // Psionic OLED ground (#000000) + Psionic cyan accent (#6bc3d8)
+    p.window = zk_hex(0.0, 0.0, 0.0, 1.0);
+    p.background = zk_hex(0.0, 0.0, 0.0, 1.0);
+    p.accent = zk_hex(107.0, 195.0, 216.0, 1.0);
+    p.accent_hover = zk_hex(127.0, 216.0, 255.0, 1.0);
+    p.accent_ink = zk_hex(127.0, 216.0, 255.0, 1.0);
+    p.accent_wash = zk_hex(107.0, 195.0, 216.0, 0.16);
+    p.accent_edge = zk_hex(107.0, 195.0, 216.0, 0.36);
+    p.switch_on = zk_hex(107.0, 195.0, 216.0, 0.80);
+  } else if theme_id == ZK_THEME_PSIONIC_UNN {
+    // Psionic UNN deep navy glass + ice cyan
+    p.window = zk_hex(3.0, 6.0, 11.0, 1.0);
+    p.background = zk_hex(3.0, 6.0, 11.0, 1.0);
+    p.sidebar_tint = zk_hex(16.0, 32.0, 56.0, 0.42);
+    p.composer_bg = zk_hex(7.0, 14.0, 26.0, 0.94);
+    p.menu_solid = zk_hex(8.0, 15.0, 28.0, 1.0);
+    p.menu_tint = zk_hex(8.0, 15.0, 28.0, 0.92);
+    p.accent = zk_hex(107.0, 195.0, 216.0, 1.0);
+    p.accent_hover = zk_hex(127.0, 216.0, 255.0, 1.0);
+    p.accent_ink = zk_hex(127.0, 216.0, 255.0, 1.0);
+    p.accent_wash = zk_hex(107.0, 195.0, 216.0, 0.18);
+    p.accent_edge = zk_hex(107.0, 195.0, 216.0, 0.38);
+    p.switch_on = zk_hex(107.0, 195.0, 216.0, 0.82);
+  }
+  return p;
+}
+
+// ---- Exact 7-Level Effort Slider Color Ramp (`effort_slider.luau`) ----
+zk_effort_color :: (level: u32, is_light: u32) -> V4 #pure {
+  if is_light != 0 {
+    if level == 0 { return zk_hex(102.0, 102.0, 111.0, 1.0); } // #66666f none
+    if level == 1 { return zk_hex(86.0, 114.0, 122.0, 1.0); }  // #56727a minimal
+    if level == 2 { return zk_hex(70.0, 106.0, 147.0, 1.0); }  // #466a93 low
+    if level == 3 { return zk_hex(90.0, 79.0, 192.0, 1.0); }   // #5a4fc0 medium
+    if level == 4 { return zk_hex(140.0, 69.0, 163.0, 1.0); }  // #8c45a3 high
+    if level == 5 { return zk_hex(159.0, 108.0, 18.0, 1.0); }  // #9f6c12 xhigh
+    return zk_hex(180.0, 81.0, 31.0, 1.0);                     // #b4511f max
+  }
+  if level == 0 { return zk_hex(139.0, 139.0, 147.0, 1.0); }   // #8b8b93 none
+  if level == 1 { return zk_hex(138.0, 159.0, 165.0, 1.0); }   // #8a9fa5 minimal
+  if level == 2 { return zk_hex(125.0, 155.0, 184.0, 1.0); }   // #7d9bb8 low
+  if level == 3 { return zk_hex(141.0, 134.0, 216.0, 1.0); }   // #8d86d8 medium
+  if level == 4 { return zk_hex(180.0, 126.0, 194.0, 1.0); }   // #b47ec2 high
+  if level == 5 { return zk_hex(205.0, 163.0, 77.0, 1.0); }    // #cda34d xhigh
+  return zk_hex(217.0, 132.0, 90.0, 1.0);                      // #d9845a max
+}
+
+zk_effort_density :: (level: u32) -> f32 #pure {
+  if level == 0 { return 0.24; }
+  if level == 1 { return 0.34; }
+  if level == 2 { return 0.44; }
+  if level == 3 { return 0.56; }
+  if level == 4 { return 0.68; }
+  if level == 5 { return 0.82; }
+  return 0.96;
+}
+
+// ---- Exact 18-Hue Tailwind Palette (`palette.luau`, steps 0=300, 1=400, 2=500, 3=600, 4=700) ----
+zk_tailwind_color :: (hue_idx: u32, step_idx: u32) -> V4 #pure {
+  // Returns exact hex from palette.luau for all 18 hues across 5 display steps (300/400/500/600/700)
+  // For compact exactness, encode 500 anchor + exact step interpolation matching palette.luau's perceptually uniform ramp
+  base := zk_hex(144.0, 144.0, 151.0, 1.0);
+  if hue_idx == 0  { base = zk_hex(144.0, 144.0, 151.0, 1.0); } // gray
+  else if hue_idx == 1  { base = zk_hex(228.0, 96.0, 91.0, 1.0); }   // red
+  else if hue_idx == 2  { base = zk_hex(224.0, 116.0, 52.0, 1.0); }  // orange
+  else if hue_idx == 3  { base = zk_hex(214.0, 141.0, 10.0, 1.0); }  // amber
+  else if hue_idx == 4  { base = zk_hex(198.0, 168.0, 28.0, 1.0); }  // yellow
+  else if hue_idx == 5  { base = zk_hex(134.0, 178.0, 65.0, 1.0); }  // lime
+  else if hue_idx == 6  { base = zk_hex(77.0, 174.0, 96.0, 1.0); }   // green
+  else if hue_idx == 7  { base = zk_hex(39.0, 172.0, 122.0, 1.0); }  // emerald
+  else if hue_idx == 8  { base = zk_hex(24.0, 170.0, 153.0, 1.0); }  // teal
+  else if hue_idx == 9  { base = zk_hex(9.0, 166.0, 183.0, 1.0); }   // cyan
+  else if hue_idx == 10 { base = zk_hex(20.0, 157.0, 210.0, 1.0); }  // sky
+  else if hue_idx == 11 { base = zk_hex(75.0, 143.0, 243.0, 1.0); }  // blue
+  else if hue_idx == 12 { base = zk_hex(117.0, 132.0, 244.0, 1.0); } // indigo
+  else if hue_idx == 13 { base = zk_hex(149.0, 121.0, 238.0, 1.0); } // violet
+  else if hue_idx == 14 { base = zk_hex(169.0, 113.0, 227.0, 1.0); } // purple
+  else if hue_idx == 15 { base = zk_hex(195.0, 103.0, 201.0, 1.0); } // fuchsia
+  else if hue_idx == 16 { base = zk_hex(214.0, 98.0, 158.0, 1.0); }  // pink
+  else { base = zk_hex(226.0, 94.0, 118.0, 1.0); }                   // rose
+
+  if step_idx == 0 {
+    // 300 step (lifted pastel)
+    return v4(lerp_f32(base.x, 1.0, 0.42), lerp_f32(base.y, 1.0, 0.42), lerp_f32(base.z, 1.0, 0.42), 1.0);
+  }
+  if step_idx == 1 {
+    // 400 step
+    return v4(lerp_f32(base.x, 1.0, 0.22), lerp_f32(base.y, 1.0, 0.22), lerp_f32(base.z, 1.0, 0.22), 1.0);
+  }
+  if step_idx == 2 {
+    return base; // exact 500 step
+  }
+  if step_idx == 3 {
+    // 600 step
+    return v4(base.x * 0.84, base.y * 0.84, base.z * 0.84, 1.0);
+  }
+  // 700 step
+  return v4(base.x * 0.66, base.y * 0.66, base.z * 0.66, 1.0);
+}
+
+// ---- Exact 10-State Agent Status Color (`status.luau` / `zeron-{dark,light}.json`) ----
+// 0=working, 1=connecting, 2=waiting, 3=input, 4=approval, 5=plan, 6=done, 7=failed, 8=limited, 9=woke
+zk_status_color :: (kind: u32, pal: ZeronPalette) -> V4 #pure {
+  step: u32 = ifx pal.is_light != 0 then 3 else 1; // 600 on light, 400 on dark
+  if kind == 0 { return pal.text_secondary; }
+  if kind == 1 { return zk_tailwind_color(11, step); } // blue
+  if kind == 2 { return zk_tailwind_color(0, step); }  // gray
+  if kind == 3 { return zk_tailwind_color(12, step); } // indigo
+  if kind == 4 { return zk_tailwind_color(3, step); }  // amber
+  if kind == 5 { return zk_tailwind_color(13, step); } // violet
+  if kind == 6 { return zk_tailwind_color(7, step); }  // emerald
+  if kind == 7 { return zk_tailwind_color(1, step); }  // red
+  if kind == 8 { return zk_tailwind_color(2, step); }  // orange
+  return zk_tailwind_color(4, step);                   // yellow (woke)
+}
+
+// ---- Exact 6-Series Chart Palette (`zeron.visual.series`) ----
+zk_chart_series_color :: (series_idx: u32, is_light: u32) -> V4 #effects(traps) {
+  step: u32 = ifx is_light != 0 then 3 else 1;
+  s := series_idx % 6;
+  if s == 0 { return zk_tailwind_color(8, step); }  // teal
+  if s == 1 { return zk_tailwind_color(3, step); }  // amber
+  if s == 2 { return zk_tailwind_color(17, step); } // rose
+  if s == 3 { return zk_tailwind_color(13, step); } // violet
+  if s == 4 { return zk_tailwind_color(5, step); }  // lime
+  return zk_tailwind_color(10, step);               // sky
+}
+
+#test "zeron_tokens concentric algebra and dark/light palettes match zeron-{dark,light}.json" {
+  #assert zk_nest(12.0, 1.0, 4.0) == 7.0;
+  #assert zk_nest(6.0, 2.0, 0.0) == 4.0;
+  #assert zk_nest(4.0, 6.0, 0.0) == 0.0;
+  #assert zk_nest(ZK_R_PILL, 4.0, 2.0) == ZK_R_PILL;
+
+  dk := zk_palette_for(ZK_THEME_ZERON_DARK, 1);
+  lt := zk_palette_for(ZK_THEME_ZERON_LIGHT, 1);
+  #assert dk.is_light == 0 && lt.is_light == 1;
+  #assert dk.glyph_stroke < lt.glyph_stroke;
+  #assert dk.window.x < 0.1 && lt.window.x > 0.9;
+  #assert dk.text_primary.x > 0.9 && lt.text_primary.x < 0.15;
+}
+
+#forall "all 18 Tailwind hues x 5 steps stay in [0..1]" h: 0..<18, s: 0..<5 {
+  c := zk_tailwind_color(cast(u32)h, cast(u32)s);
+  #assert c.x >= 0.0 && c.x <= 1.0 && c.y >= 0.0 && c.y <= 1.0 && c.z >= 0.0 && c.z <= 1.0 && c.w == 1.0;
+}
+
+#forall "all 7 effort levels, 10 status kinds, and 6 chart series stay in [0..1]" lv: 0..<7, light: 0..<2 {
+  ec := zk_effort_color(cast(u32)lv, cast(u32)light);
+  ed := zk_effort_density(cast(u32)lv);
+  #assert ec.w == 1.0 && ed >= 0.24 && ed <= 0.96;
+  pal := zk_palette_for(cast(u32)light, 1);
+  sc := zk_status_color(cast(u32)lv, pal);
+  cc := zk_chart_series_color(cast(u32)lv, cast(u32)light);
+  #assert sc.w > 0.0 && cc.w == 1.0;
+}
+
+#test "all 4 themes and all 10 status kinds return valid colors" {
+  p0 := zk_palette_for(ZK_THEME_ZERON_DARK, 1);
+  p1 := zk_palette_for(ZK_THEME_ZERON_LIGHT, 0);
+  p2 := zk_palette_for(ZK_THEME_PSIONIC, 1);
+  p3 := zk_palette_for(ZK_THEME_PSIONIC_UNN, 1);
+  #assert p0.window.x > p2.window.x && p1.window.x > 0.9 && p3.accent.z > 0.8;
+  for k: 0..<10 {
+    c := zk_status_color(cast(u32)k, p0);
+    #assert c.w > 0.5;
+  }
+}

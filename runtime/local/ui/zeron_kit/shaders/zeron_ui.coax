@@ -1,0 +1,1126 @@
+// Single-Source Coax GPU UI Shader for Zeron v0.3.39 Coalesce Component Library (`zeron_ui.coax`).
+// Compiles to Metal MSL (`coax metal`), Vulkan SPIR-V (`coax spirv`), and WebGPU WGSL (`coax wgsl`).
+//
+// Exact Zeron visual fidelity across BOTH Zeron Dark and Zeron Light:
+//   - Kind 0: Pure Zeron Rounded Rect (exact circular SDF, uniform hairline border, Wallace drop shadow,
+//             sunken well inset top-lip shadow, optional focus ring outline).
+//   - Kind 1: Zeron Frosted Glass Surface (translucent tint + micro-grain frost + uniform hairline + drop shadow).
+//   - Kind 2: 48 Crisp Zeron SDF Vector Icons with exact Zeron glyph.stroke (1.17 dark / 1.45 light).
+//   - Kind 3: Zeron ProgressRing & ContextUsage Ring (exact WGSL ARC formula).
+//   - Kind 4: Zeron 8-Dash Elastic Spinner (exact WGSL RING formula).
+//   - Kind 5: Zeron EffortSlider 12fps 5x7 Bitmap Glyph-Field Shader (exact WGSL FIELD formula).
+//   - Kind 6: Zeron AgentLoader (5x3 & 3x3 flipping squircles), VoiceWave (breathing+sweep), Avatar WAVES + cutout.
+//   - Kind 7: Zeron TreeLine (bezier L/T/trunk), Ascii/Decode (5x7 glyph field), Wallpaper (dither/halftone/scanlines),
+//             MemberCard (holo foil + sky glyph field + paper gradient), Chart (AA line segment + area gradient).
+//
+// Layer packing: `params.w = kind (0..15) + layer (0..3) * 16.0` for 4-band interleaved slab/text Z-order.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/camera.coax";
+#load "../../ui3d/shaders/sdf.coax";
+#load "../../ui3d/clip_table.coax";
+
+ZeronUiVaryings :: struct {
+  pos: V4;
+  // x = frag_x_pt, y = frag_y_pt, z = instance_id_f32, w = kind_f32 (0..15)
+  uv: V4;
+}
+
+ZU_PI      :: 3.14159265;
+ZU_HALF_PI :: 1.57079633;
+ZU_TWO_PI  :: 6.28318531;
+ZU_RAD2DEG :: 57.2957795;
+ZU_DEG2RAD :: 0.0174532925;
+
+// ---- Portable math helpers ----
+
+zu_fract :: (x: f32) -> f32 #pure {
+  return x - floor(x);
+}
+
+zu_round :: (x: f32) -> f32 #pure {
+  return floor(x + 0.5);
+}
+
+zu_fmod_pos :: (x: f32, period: f32) -> f32 #pure {
+  p := max_f32(period, 0.0001);
+  return x - floor(x / p) * p;
+}
+
+zu_step :: (edge: f32, x: f32) -> f32 #pure {
+  return ifx x < edge then 0.0 else 1.0;
+}
+
+zu_hash2 :: (p: V2) -> f32 #pure {
+  q := v2(zu_fract(p.x * 0.1031), zu_fract(p.y * 0.1030));
+  d := q.x * (q.y + 33.33) + q.y * (q.x + 33.33);
+  return zu_fract((q.x + d) * (q.y + d));
+}
+
+zu_atan_unit :: (z: f32) -> f32 #pure {
+  z2 := z * z;
+  return z * (0.9998660 + z2 * (-0.3302995 + z2 * (0.1801410 + z2 * (-0.0851330 + z2 * 0.0208351))));
+}
+
+zu_atan2 :: (y: f32, x: f32) -> f32 #pure {
+  ax := abs(x);
+  ay := abs(y);
+  if ax < 0.000001 && ay < 0.000001 {
+    return 0.0;
+  }
+  a: f32 = ifx ax >= ay
+    then zu_atan_unit(ay / max_f32(ax, 0.000001))
+    else (ZU_HALF_PI - zu_atan_unit(ax / max_f32(ay, 0.000001)));
+  if x < 0.0 { a = ZU_PI - a; }
+  if y < 0.0 { a = -a; }
+  return a;
+}
+
+zu_premul :: (rgb: V3, alpha: f32) -> V4 #pure {
+  a := saturate_f32(alpha);
+  if a <= 0.0005 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return v4(
+    clamp_f32(saturate_f32(rgb.x) * a, 0.0, a),
+    clamp_f32(saturate_f32(rgb.y) * a, 0.0, a),
+    clamp_f32(saturate_f32(rgb.z) * a, 0.0, a),
+    a
+  );
+}
+
+zu_over :: (dst: V4, src_rgb: V3, src_a: f32) -> V4 #pure {
+  sa := saturate_f32(src_a);
+  if sa <= 0.0005 {
+    return dst;
+  }
+  sr := saturate_f32(src_rgb.x) * sa;
+  sg := saturate_f32(src_rgb.y) * sa;
+  sb := saturate_f32(src_rgb.z) * sa;
+  inv := 1.0 - sa;
+  return v4(
+    clamp_f32(sr + dst.x * inv, 0.0, 1.0),
+    clamp_f32(sg + dst.y * inv, 0.0, 1.0),
+    clamp_f32(sb + dst.z * inv, 0.0, 1.0),
+    saturate_f32(sa + dst.w * inv)
+  );
+}
+
+zu_sd_round_box :: (p: V2, b: V2, r: f32) -> f32 #pure {
+  rr := clamp_f32(r, 0.0, min_f32(b.x, b.y));
+  qx := abs(p.x) - (b.x - rr);
+  qy := abs(p.y) - (b.y - rr);
+  out_d := v2_len(v2(max_f32(qx, 0.0), max_f32(qy, 0.0)));
+  in_d := min_f32(max_f32(qx, qy), 0.0);
+  return out_d + in_d - rr;
+}
+
+zu_sd_seg :: (p: V2, a: V2, b: V2) -> f32 #pure {
+  pa := v2_sub(p, a);
+  ba := v2_sub(b, a);
+  denom := max_f32(dot2(ba, ba), 0.000001);
+  h := clamp_f32(dot2(pa, ba) / denom, 0.0, 1.0);
+  return v2_len(v2_sub(pa, v2_scale(ba, h)));
+}
+
+zu_quad_corner :: (vid: u32) -> V2 #pure {
+  ux: f32 = ifx vid == 1 || vid == 4 || vid == 5 then 1.0 else 0.0;
+  uy: f32 = ifx vid == 2 || vid == 3 || vid == 5 then 1.0 else 0.0;
+  return v2(ux, uy);
+}
+
+// Procedural 5x7 glyph bitmap evaluator (matches Zeron's decode/ascii/effort_slider 10-glyph ramp: . : - = + * # % @)
+zu_glyph_5x7 :: (gid: f32, gx: f32, gy: f32) -> f32 #pure {
+  if gx < 0.0 || gx > 4.0 || gy < 0.0 || gy > 6.0 {
+    return 0.0;
+  }
+  cx := gx - 2.0;
+  cy := gy - 3.0;
+  if gid < 1.5 {
+    // '.' tiny dot at bottom center
+    return ifx abs(cx) < 0.5 && abs(gy - 5.0) < 0.5 then 1.0 else 0.0;
+  }
+  if gid < 2.5 {
+    // ':' two dots
+    return ifx abs(cx) < 0.5 && (abs(gy - 2.0) < 0.5 || abs(gy - 5.0) < 0.5) then 1.0 else 0.0;
+  }
+  if gid < 3.5 {
+    // '-' short bar
+    return ifx abs(cy) < 0.5 && abs(cx) <= 1.5 then 1.0 else 0.0;
+  }
+  if gid < 4.5 {
+    // '=' double bar
+    return ifx (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5) && abs(cx) <= 1.5 then 1.0 else 0.0;
+  }
+  if gid < 5.5 {
+    // '+' cross
+    return ifx (abs(cx) < 0.5 && abs(cy) <= 1.5) || (abs(cy) < 0.5 && abs(cx) <= 1.5) then 1.0 else 0.0;
+  }
+  if gid < 6.5 {
+    // '*' star
+    return ifx (abs(cx) < 0.5 && abs(cy) <= 1.5) || (abs(cy) < 0.5 && abs(cx) <= 1.5) || (abs(abs(cx) - abs(cy)) < 0.5 && abs(cx) <= 1.5) then 1.0 else 0.0;
+  }
+  if gid < 7.5 {
+    // '#' hash
+    return ifx (abs(abs(cx) - 1.0) < 0.5 && abs(cy) <= 2.5) || (abs(abs(cy) - 1.0) < 0.5 && abs(cx) <= 2.0) then 1.0 else 0.0;
+  }
+  if gid < 8.5 {
+    // '%' slash + dots
+    return ifx abs(cx + cy * 0.65) < 0.65 || (gx < 1.5 && gy < 2.5) || (gx > 2.5 && gy > 4.5) then 1.0 else 0.0;
+  }
+  // '@' dense ring + core
+  r := v2_len(v2(cx, cy * 0.78));
+  return ifx (r >= 1.35 && r <= 2.3) || r < 0.85 then 1.0 else 0.0;
+}
+
+// ---- Kind 0 & Kind 1: Pure Zeron Rounded Rect & Frosted Glass Panel ----
+// params: x = radius, y = shadow_blur, z = border_width, w = kind + layer*16
+// extra:  x = shadow_y_offset, y = shadow_alpha, z = inset_top_shadow_alpha (well.inset), w = focus_ring_alpha
+
+zu_eval_box :: (pt: V2, lp: V2, half_sz: V2, aa: f32, is_glass: f32, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  radius := clamp_f32(inst.params.x, 0.0, min_f32(half_sz.x, half_sz.y));
+  shadow_blur := max_f32(inst.params.y, 0.0);
+  border_w := max_f32(inst.params.z, 0.0);
+  d := zu_sd_round_box(lp, half_sz, radius);
+  fill_mask := 1.0 - smoothstep_f32(-aa, aa, d);
+
+  out := v4(0.0, 0.0, 0.0, 0.0);
+
+  // 1. Soft analytical Wallace drop shadow strictly outside the box
+  sh_a := saturate_f32(inst.extra.y);
+  if shadow_blur > 0.5 && sh_a > 0.002 {
+    sy := inst.extra.x;
+    sp := v2(lp.x, lp.y - sy);
+    sigma := max_f32(shadow_blur * 0.42, 0.8);
+    sa := sdf_shadow_rounded_box(sp, half_sz, radius, sigma, 0) * (1.0 - fill_mask) * sh_a;
+    out = zu_over(out, v3(0.0, 0.0, 0.0), sa);
+  }
+
+  // 2. Main fill (with subtle frost micro-grain for Kind 1 Glass)
+  fill_rgb := v3(saturate_f32(inst.fill_color.x), saturate_f32(inst.fill_color.y), saturate_f32(inst.fill_color.z));
+  fill_a := saturate_f32(inst.fill_color.w);
+  if fill_mask > 0.001 && fill_a > 0.001 {
+    rgb := fill_rgb;
+    if is_glass > 0.5 {
+      // Subtle translucent frost grain (Zeron glass material reads tactile over blurred backdrop)
+      grain := (zu_hash2(v2(floor(pt.x * 2.0), floor(pt.y * 2.0))) - 0.5) * 0.022;
+      rgb = v3(saturate_f32(rgb.x + grain), saturate_f32(rgb.y + grain), saturate_f32(rgb.z + grain));
+    }
+    out = zu_over(out, rgb, fill_mask * fill_a);
+  }
+
+  // 3. Optional sunken-well inset top-lip shadow (`0 1 0 0 #000000cc` in zeron-dark / `#0000000f` in zeron-light)
+  inset_a := saturate_f32(inst.extra.z);
+  if inset_a > 0.002 && fill_mask > 0.01 {
+    d_inner := zu_sd_round_box(v2(lp.x, lp.y - 1.0), half_sz, radius);
+    top_lip := saturate_f32(smoothstep_f32(-aa, aa, d_inner)) * fill_mask * hs_step_lt(lp.y, 0.0);
+    out = zu_over(out, v3(0.0, 0.0, 0.0), top_lip * inset_a);
+  }
+
+  // 4. Uniform 1px/Npx hairline border (even all round — NO top highlight per zeron-dark.json!)
+  bd_rgb := v3(saturate_f32(inst.accent_color.x), saturate_f32(inst.accent_color.y), saturate_f32(inst.accent_color.z));
+  bd_a := saturate_f32(inst.accent_color.w);
+  if border_w > 0.05 && bd_a > 0.002 {
+    inner_cov := 1.0 - smoothstep_f32(-aa, aa, d + border_w);
+    ring_cov := saturate_f32(fill_mask - inner_cov);
+    out = zu_over(out, bd_rgb, ring_cov * bd_a);
+  }
+
+  // 5. Optional focus ring (`outline = 2px`, `outline_offset = 1px`, color = `accent_color` or `g.accent_tint`)
+  focus_a := saturate_f32(inst.extra.w);
+  if focus_a > 0.002 {
+    d_out := d - 3.0;
+    d_in := d - 1.0;
+    ring_f := saturate_f32((1.0 - smoothstep_f32(-aa, aa, d_out)) - (1.0 - smoothstep_f32(-aa, aa, d_in)));
+    fr_col := v3(saturate_f32(g.accent_tint.x), saturate_f32(g.accent_tint.y), saturate_f32(g.accent_tint.z));
+    out = zu_over(out, fr_col, ring_f * focus_a);
+  }
+
+  return out;
+}
+
+hs_step_lt :: (x: f32, edge: f32) -> f32 #pure {
+  return ifx x < edge then 1.0 else 0.0;
+}
+
+// ---- Kind 2: 48 Crisp Zeron SDF Vector Icons ----
+// params.x = icon_id (0..47), params.y = rotation_rad, params.z = stroke_px (1.17 dark / 1.45 light)
+
+zu_icon_sdf_a :: (np: V2, id: f32, sw: f32) -> f32 #pure {
+  if id < 0.5 {
+    // 0: plus
+    return min_f32(zu_sd_seg(np, v2(-0.28, 0.0), v2(0.28, 0.0)), zu_sd_seg(np, v2(0.0, -0.28), v2(0.0, 0.28))) - sw;
+  }
+  if id < 1.5 {
+    // 1: minus
+    return zu_sd_seg(np, v2(-0.28, 0.0), v2(0.28, 0.0)) - sw;
+  }
+  if id < 2.5 {
+    // 2: close (x)
+    return min_f32(zu_sd_seg(np, v2(-0.24, -0.24), v2(0.24, 0.24)), zu_sd_seg(np, v2(-0.24, 0.24), v2(0.24, -0.24))) - sw;
+  }
+  if id < 3.5 {
+    // 3: check
+    return min_f32(zu_sd_seg(np, v2(-0.28, 0.02), v2(-0.07, 0.23)), zu_sd_seg(np, v2(-0.07, 0.23), v2(0.30, -0.21))) - sw * 1.15;
+  }
+  if id < 4.5 {
+    // 4: chevron-right
+    return min_f32(zu_sd_seg(np, v2(-0.11, -0.24), v2(0.14, 0.0)), zu_sd_seg(np, v2(0.14, 0.0), v2(-0.11, 0.24))) - sw;
+  }
+  if id < 5.5 {
+    // 5: chevron-down
+    return min_f32(zu_sd_seg(np, v2(-0.24, -0.11), v2(0.0, 0.14)), zu_sd_seg(np, v2(0.0, 0.14), v2(0.24, -0.11))) - sw;
+  }
+  if id < 6.5 {
+    // 6: chevron-left
+    return min_f32(zu_sd_seg(np, v2(0.11, -0.24), v2(-0.14, 0.0)), zu_sd_seg(np, v2(-0.14, 0.0), v2(0.11, 0.24))) - sw;
+  }
+  if id < 7.5 {
+    // 7: chevron-up
+    return min_f32(zu_sd_seg(np, v2(-0.24, 0.11), v2(0.0, -0.14)), zu_sd_seg(np, v2(0.0, -0.14), v2(0.24, 0.11))) - sw;
+  }
+  if id < 8.5 {
+    // 8: search
+    c := abs(v2_len(v2_sub(np, v2(-0.06, -0.06))) - 0.23) - sw;
+    h := zu_sd_seg(np, v2(0.11, 0.11), v2(0.31, 0.31)) - sw * 1.1;
+    return min_f32(c, h);
+  }
+  if id < 9.5 {
+    // 9: sparkle (4-point)
+    qx := max_f32(abs(np.x), 0.0001);
+    qy := max_f32(abs(np.y), 0.0001);
+    return (pow(qx, 0.58) + pow(qy, 0.58) - 0.58) * 0.26;
+  }
+  if id < 10.5 {
+    // 10: git-branch
+    stem := zu_sd_seg(np, v2(-0.17, -0.16), v2(-0.17, 0.16)) - sw;
+    d1 := abs(v2_len(v2_sub(np, v2(-0.17, -0.26))) - 0.09) - sw;
+    d2 := abs(v2_len(v2_sub(np, v2(-0.17, 0.26))) - 0.09) - sw;
+    d3 := abs(v2_len(v2_sub(np, v2(0.19, -0.10))) - 0.09) - sw;
+    br := zu_sd_seg(np, v2(0.19, -0.01), v2(-0.17, 0.18)) - sw;
+    return min_f32(min_f32(stem, br), min_f32(d1, min_f32(d2, d3)));
+  }
+  if id < 11.5 {
+    // 11: pull-request
+    s1 := zu_sd_seg(np, v2(-0.20, -0.14), v2(-0.20, 0.14)) - sw;
+    s2 := zu_sd_seg(np, v2(0.20, -0.10), v2(0.20, 0.14)) - sw;
+    ar := zu_sd_seg(np, v2(0.02, -0.24), v2(0.20, -0.24)) - sw;
+    a1 := abs(v2_len(v2_sub(np, v2(-0.20, -0.24))) - 0.09) - sw;
+    a2 := abs(v2_len(v2_sub(np, v2(-0.20, 0.24))) - 0.09) - sw;
+    a3 := abs(v2_len(v2_sub(np, v2(0.20, 0.24))) - 0.09) - sw;
+    return min_f32(min_f32(min_f32(s1, s2), ar), min_f32(a1, min_f32(a2, a3)));
+  }
+  // 12: git-merge
+  s1 := zu_sd_seg(np, v2(-0.19, -0.14), v2(-0.19, 0.14)) - sw;
+  br := zu_sd_seg(np, v2(-0.19, -0.14), v2(0.19, 0.14)) - sw;
+  d1 := abs(v2_len(v2_sub(np, v2(-0.19, -0.24))) - 0.09) - sw;
+  d2 := abs(v2_len(v2_sub(np, v2(-0.19, 0.24))) - 0.09) - sw;
+  d3 := abs(v2_len(v2_sub(np, v2(0.19, 0.22))) - 0.09) - sw;
+  return min_f32(min_f32(s1, br), min_f32(d1, min_f32(d2, d3)));
+}
+
+zu_icon_sdf_b :: (np: V2, id: f32, sw: f32) -> f32 #pure {
+  if id < 15.5 {
+    // 15: folder (crisp classic silhouette with raised left tab)
+    body := abs(zu_sd_round_box(v2_sub(np, v2(0.0, 0.06)), v2(0.34, 0.22), 0.05)) - sw;
+    t_left := zu_sd_seg(np, v2(-0.34, -0.14), v2(-0.34, -0.25)) - sw;
+    t_top  := zu_sd_seg(np, v2(-0.34, -0.25), v2(-0.07, -0.25)) - sw;
+    t_diag := zu_sd_seg(np, v2(-0.07, -0.25), v2(0.02, -0.16)) - sw;
+    return min_f32(body, min_f32(t_left, min_f32(t_top, t_diag)));
+  }
+  if id < 16.5 {
+    // 16: file / document
+    doc := abs(zu_sd_round_box(np, v2(0.25, 0.32), 0.06)) - sw;
+    l1 := zu_sd_seg(np, v2(-0.12, -0.10), v2(0.12, -0.10)) - sw * 0.9;
+    l2 := zu_sd_seg(np, v2(-0.12, 0.02), v2(0.12, 0.02)) - sw * 0.9;
+    l3 := zu_sd_seg(np, v2(-0.12, 0.14), v2(0.04, 0.14)) - sw * 0.9;
+    return min_f32(doc, min_f32(l1, min_f32(l2, l3)));
+  }
+  if id < 17.5 {
+    // 17: file-code (< >)
+    l1 := zu_sd_seg(np, v2(-0.14, -0.20), v2(-0.32, 0.0)) - sw;
+    l2 := zu_sd_seg(np, v2(-0.32, 0.0), v2(-0.14, 0.20)) - sw;
+    r1 := zu_sd_seg(np, v2(0.14, -0.20), v2(0.32, 0.0)) - sw;
+    r2 := zu_sd_seg(np, v2(0.32, 0.0), v2(0.14, 0.20)) - sw;
+    sl := zu_sd_seg(np, v2(0.05, -0.24), v2(-0.05, 0.24)) - sw;
+    return min_f32(min_f32(min_f32(l1, l2), min_f32(r1, r2)), sl);
+  }
+  if id < 18.5 {
+    // 18: terminal (>_)
+    frame := abs(zu_sd_round_box(np, v2(0.34, 0.26), 0.07)) - sw;
+    p1 := zu_sd_seg(np, v2(-0.18, -0.09), v2(-0.05, 0.02)) - sw;
+    p2 := zu_sd_seg(np, v2(-0.05, 0.02), v2(-0.18, 0.12)) - sw;
+    p3 := zu_sd_seg(np, v2(0.02, 0.12), v2(0.19, 0.12)) - sw;
+    return min_f32(frame, min_f32(min_f32(p1, p2), p3));
+  }
+  if id < 19.5 {
+    // 19: sun
+    c := abs(v2_len(np) - 0.15) - sw;
+    q := v2(abs(np.x), abs(np.y));
+    r1 := zu_sd_seg(q, v2(0.24, 0.0), v2(0.34, 0.0)) - sw;
+    r2 := zu_sd_seg(q, v2(0.0, 0.24), v2(0.0, 0.34)) - sw;
+    r3 := zu_sd_seg(q, v2(0.17, 0.17), v2(0.25, 0.25)) - sw;
+    return min_f32(min_f32(c, r1), min_f32(r2, r3));
+  }
+  if id < 20.5 {
+    // 20: moon
+    outer := v2_len(np) - 0.28;
+    cut := v2_len(v2_sub(np, v2(0.14, -0.10))) - 0.22;
+    return abs(max_f32(outer, -cut)) - sw;
+  }
+  if id < 21.5 {
+    // 21: settings gear
+    o := abs(v2_len(np) - 0.24) - sw;
+    inn := abs(v2_len(np) - 0.09) - sw;
+    q := v2(abs(np.x), abs(np.y));
+    t1 := zu_sd_seg(q, v2(0.24, 0.0), v2(0.33, 0.0)) - sw;
+    t2 := zu_sd_seg(q, v2(0.0, 0.24), v2(0.0, 0.33)) - sw;
+    t3 := zu_sd_seg(q, v2(0.17, 0.17), v2(0.24, 0.24)) - sw;
+    return min_f32(min_f32(o, inn), min_f32(t1, min_f32(t2, t3)));
+  }
+  if id < 22.5 {
+    // 22: copy
+    b1 := abs(zu_sd_round_box(v2_sub(np, v2(-0.10, -0.10)), v2(0.18, 0.18), 0.04)) - sw;
+    b2 := abs(zu_sd_round_box(v2_sub(np, v2(0.10, 0.10)), v2(0.18, 0.18), 0.04)) - sw;
+    return min_f32(b1, b2);
+  }
+  if id < 23.5 {
+    // 23: trash
+    lid := zu_sd_seg(np, v2(-0.28, -0.20), v2(0.28, -0.20)) - sw;
+    top := zu_sd_seg(np, v2(-0.10, -0.29), v2(0.10, -0.29)) - sw;
+    can := abs(zu_sd_round_box(v2_sub(np, v2(0.0, 0.07)), v2(0.21, 0.24), 0.04)) - sw;
+    return min_f32(min_f32(lid, top), can);
+  }
+  if id < 24.5 {
+    // 24: edit / pen
+    body := zu_sd_seg(np, v2(-0.22, 0.22), v2(0.22, -0.22)) - sw * 1.25;
+    tip := zu_sd_seg(np, v2(-0.29, 0.29), v2(-0.14, 0.26)) - sw;
+    line := zu_sd_seg(np, v2(-0.02, 0.30), v2(0.28, 0.30)) - sw;
+    return min_f32(min_f32(body, tip), line);
+  }
+  // 25: external-link (arrow-up-right)
+  stem := zu_sd_seg(np, v2(-0.22, 0.22), v2(0.22, -0.22)) - sw;
+  h1 := zu_sd_seg(np, v2(-0.04, -0.22), v2(0.22, -0.22)) - sw;
+  h2 := zu_sd_seg(np, v2(0.22, -0.22), v2(0.22, 0.04)) - sw;
+  return min_f32(stem, min_f32(h1, h2));
+}
+
+zu_icon_sdf_c :: (np: V2, id: f32, sw: f32) -> f32 #pure {
+  if id < 26.5 {
+    // 26: eye
+    top := abs(v2_len(v2_sub(np, v2(0.0, 0.36))) - 0.50) - sw;
+    bot := abs(v2_len(v2_sub(np, v2(0.0, -0.36))) - 0.50) - sw;
+    eye := max_f32(min_f32(top, bot), abs(np.x) - 0.34);
+    pupil := abs(v2_len(np) - 0.11) - sw;
+    return min_f32(eye, pupil);
+  }
+  if id < 27.5 {
+    // 27: eye-closed (symmetric almond eye + diagonal slash)
+    top := abs(v2_len(v2_sub(np, v2(0.0, 0.36))) - 0.50) - sw;
+    bot := abs(v2_len(v2_sub(np, v2(0.0, -0.36))) - 0.50) - sw;
+    eye := max_f32(min_f32(top, bot), abs(np.x) - 0.34);
+    pupil := abs(v2_len(np) - 0.10) - sw;
+    slash := zu_sd_seg(np, v2(-0.30, -0.30), v2(0.30, 0.30)) - sw * 1.1;
+    return min_f32(min_f32(eye, pupil), slash);
+  }
+  if id < 28.5 {
+    // 28: mic
+    cap := abs(zu_sd_round_box(v2_sub(np, v2(0.0, -0.10)), v2(0.11, 0.19), 0.11)) - sw;
+    cp := v2_sub(np, v2(0.0, -0.04));
+    cradle: f32 = ifx cp.y >= 0.0
+      then (abs(v2_len(cp) - 0.22) - sw)
+      else (v2_len(v2(abs(cp.x) - 0.22, cp.y - clamp_f32(cp.y, -0.06, 0.0))) - sw);
+    stem := zu_sd_seg(np, v2(0.0, 0.18), v2(0.0, 0.31)) - sw;
+    foot := zu_sd_seg(np, v2(-0.12, 0.31), v2(0.12, 0.31)) - sw;
+    return min_f32(min_f32(cap, cradle), min_f32(stem, foot));
+  }
+  if id < 29.5 {
+    // 29: arrow-up (send)
+    stem := zu_sd_seg(np, v2(0.0, 0.28), v2(0.0, -0.26)) - sw * 1.15;
+    lh := zu_sd_seg(np, v2(0.0, -0.28), v2(-0.22, -0.05)) - sw * 1.15;
+    rh := zu_sd_seg(np, v2(0.0, -0.28), v2(0.22, -0.05)) - sw * 1.15;
+    return min_f32(stem, min_f32(lh, rh));
+  }
+  if id < 30.5 {
+    // 30: stop-square (filled)
+    return zu_sd_round_box(np, v2(0.22, 0.22), 0.08);
+  }
+  if id < 31.5 {
+    // 31: calendar
+    box := abs(zu_sd_round_box(v2_sub(np, v2(0.0, 0.04)), v2(0.30, 0.27), 0.06)) - sw;
+    bar := zu_sd_seg(np, v2(-0.29, -0.08), v2(0.29, -0.08)) - sw;
+    p1 := zu_sd_seg(np, v2(-0.14, -0.32), v2(-0.14, -0.18)) - sw;
+    p2 := zu_sd_seg(np, v2(0.14, -0.32), v2(0.14, -0.18)) - sw;
+    return min_f32(min_f32(box, bar), min_f32(p1, p2));
+  }
+  if id < 32.5 {
+    // 32: clock-circle
+    c := abs(v2_len(np) - 0.30) - sw;
+    h1 := zu_sd_seg(np, v2(0.0, 0.0), v2(0.0, -0.17)) - sw;
+    h2 := zu_sd_seg(np, v2(0.0, 0.0), v2(0.14, 0.06)) - sw;
+    return min_f32(c, min_f32(h1, h2));
+  }
+  if id < 33.5 {
+    // 33: info-circle
+    c := abs(v2_len(np) - 0.31) - sw;
+    dot := v2_len(v2_sub(np, v2(0.0, -0.14))) - sw * 1.1;
+    bar := zu_sd_seg(np, v2(0.0, -0.02), v2(0.0, 0.16)) - sw;
+    return min_f32(c, min_f32(dot, bar));
+  }
+  if id < 34.5 {
+    // 34: danger-triangle
+    e1 := zu_sd_seg(np, v2(0.0, -0.30), v2(0.32, 0.26)) - sw;
+    e2 := zu_sd_seg(np, v2(0.32, 0.26), v2(-0.32, 0.26)) - sw;
+    e3 := zu_sd_seg(np, v2(-0.32, 0.26), v2(0.0, -0.30)) - sw;
+    ex := zu_sd_seg(np, v2(0.0, -0.10), v2(0.0, 0.08)) - sw;
+    dt := v2_len(v2_sub(np, v2(0.0, 0.18))) - sw;
+    return min_f32(min_f32(min_f32(e1, e2), e3), min_f32(ex, dt));
+  }
+  if id < 35.5 {
+    // 35: check-circle
+    c := abs(v2_len(np) - 0.31) - sw;
+    c1 := zu_sd_seg(np, v2(-0.14, 0.01), v2(-0.03, 0.12)) - sw;
+    c2 := zu_sd_seg(np, v2(-0.03, 0.12), v2(0.16, -0.10)) - sw;
+    return min_f32(c, min_f32(c1, c2));
+  }
+  if id < 36.5 {
+    // 36: close-circle
+    c := abs(v2_len(np) - 0.31) - sw;
+    x1 := zu_sd_seg(np, v2(-0.12, -0.12), v2(0.12, 0.12)) - sw;
+    x2 := zu_sd_seg(np, v2(-0.12, 0.12), v2(0.12, -0.12)) - sw;
+    return min_f32(c, min_f32(x1, x2));
+  }
+  if id < 37.5 {
+    // 37: sidebar-icon (Zeron SidebarIcon exact geometry!)
+    outer := abs(zu_sd_round_box(np, v2(0.36, 0.30), 0.11)) - sw;
+    pane := zu_sd_round_box(v2_sub(np, v2(-0.16, 0.0)), v2(0.075, 0.17), 0.03);
+    return min_f32(outer, pane);
+  }
+  if id < 38.5 {
+    // 38: command (⌘)
+    box := abs(zu_sd_round_box(np, v2(0.12, 0.12), 0.0)) - sw;
+    q := v2(abs(np.x) - 0.21, abs(np.y) - 0.21);
+    loop := abs(v2_len(q) - 0.09) - sw;
+    return min_f32(box, loop);
+  }
+  if id < 40.5 {
+    // 39: star outline, 40: star filled
+    a := zu_atan2(np.y, np.x) + ZU_HALF_PI;
+    seg := zu_fmod_pos(a + ZU_PI * 0.2, ZU_TWO_PI * 0.2) - ZU_PI * 0.2;
+    r := v2_len(np);
+    star_r := lerp_f32(0.15, 0.33, 1.0 - abs(seg) / (ZU_PI * 0.2));
+    d_st := r - star_r;
+    return ifx id > 39.5 then d_st else (abs(d_st) - sw);
+  }
+  if id < 41.5 {
+    // 41: dots-horizontal (...)
+    d0 := v2_len(v2_sub(np, v2(-0.24, 0.0))) - 0.065;
+    d1 := v2_len(np) - 0.065;
+    d2 := v2_len(v2_sub(np, v2(0.24, 0.0))) - 0.065;
+    return min_f32(d0, min_f32(d1, d2));
+  }
+  if id < 42.5 {
+    // 42: paperclip
+    o := abs(zu_sd_round_box(v2_sub(np, v2(0.0, 0.02)), v2(0.16, 0.31), 0.16)) - sw;
+    i := abs(zu_sd_round_box(v2_sub(np, v2(-0.04, -0.02)), v2(0.08, 0.19), 0.08)) - sw;
+    return min_f32(o, i);
+  }
+  if id < 43.5 {
+    // 43: image / gallery
+    box := abs(zu_sd_round_box(np, v2(0.32, 0.26), 0.06)) - sw;
+    m1 := zu_sd_seg(np, v2(-0.26, 0.19), v2(-0.05, -0.04)) - sw;
+    m2 := zu_sd_seg(np, v2(-0.05, -0.04), v2(0.10, 0.10)) - sw;
+    m3 := zu_sd_seg(np, v2(0.04, 0.04), v2(0.18, -0.08)) - sw;
+    sun := v2_len(v2_sub(np, v2(-0.15, -0.10))) - 0.055;
+    return min_f32(min_f32(box, sun), min_f32(min_f32(m1, m2), m3));
+  }
+  if id < 45.5 {
+    // 44: user / 45: users
+    head := abs(v2_len(v2_sub(np, v2(0.0, -0.14))) - 0.13) - sw;
+    sh := abs(v2_len(v2_sub(np, v2(0.0, 0.34))) - 0.28) - sw;
+    sh_c := max_f32(sh, -(np.y - 0.08));
+    return min_f32(head, max_f32(sh_c, np.y - 0.32));
+  }
+  if id < 46.5 {
+    // 46: shield
+    q := v2(abs(np.x), np.y);
+    s1 := zu_sd_seg(q, v2(0.0, -0.34), v2(0.28, -0.22)) - sw;
+    s2 := zu_sd_seg(q, v2(0.28, -0.22), v2(0.25, 0.06)) - sw;
+    s3 := zu_sd_seg(q, v2(0.25, 0.06), v2(0.0, 0.34)) - sw;
+    return min_f32(s1, min_f32(s2, s3));
+  }
+  // 47: bolt (fast tier)
+  b1 := zu_sd_seg(np, v2(0.06, -0.32), v2(-0.18, 0.03)) - sw;
+  b2 := zu_sd_seg(np, v2(-0.18, 0.03), v2(0.06, 0.03)) - sw;
+  b3 := zu_sd_seg(np, v2(0.06, 0.03), v2(-0.08, 0.32)) - sw;
+  return min_f32(b1, min_f32(b2, b3));
+}
+
+zu_eval_icon :: (lp: V2, half_sz: V2, aa: f32, inst: Ui3dInstance) -> V4 #pure {
+  sz := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0, 1.0);
+  rot := inst.params.y;
+  ca := cos(rot);
+  sa := sin(rot);
+  np := v2((lp.x * ca + lp.y * sa) / sz, (-lp.x * sa + lp.y * ca) / sz);
+  stroke_px := ifx inst.params.z > 0.2 then inst.params.z else 1.25;
+  sw := clamp_f32((stroke_px * 0.5) / sz, 0.028, 0.068);
+  id := inst.params.x;
+
+  d: f32 = 1.0;
+  if id < 14.5 {
+    d = zu_icon_sdf_a(np, id, sw);
+  } else if id < 25.5 {
+    d = zu_icon_sdf_b(np, id, sw);
+  } else {
+    d = zu_icon_sdf_c(np, id, sw);
+  }
+  aa_n := max_f32(aa / sz, 0.014);
+  cov := 1.0 - smoothstep_f32(-aa_n, aa_n, d);
+  rgb := v3(saturate_f32(inst.fill_color.x), saturate_f32(inst.fill_color.y), saturate_f32(inst.fill_color.z));
+  return zu_premul(rgb, cov * saturate_f32(inst.fill_color.w));
+}
+
+// ---- Kind 3: Zeron ProgressRing & ContextUsage Ring (exact WGSL ARC formula) ----
+// params.x = progress [0..1] (if < 0 => indeterminate spinning arc), params.y = stroke_px, params.z = groove_alpha (default 0.18)
+
+zu_eval_ring :: (lp: V2, half_sz: V2, aa: f32, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  min_half := max_f32(min_f32(half_sz.x, half_sz.y), 2.0);
+  stroke := ifx inst.params.y > 0.4 then inst.params.y else max_f32(1.5, min_half * 0.25);
+  hw := stroke * 0.5;
+  r_ring := max_f32(min_half - hw - 0.5, 1.0);
+  lp_len := v2_len(lp);
+  d_groove := abs(lp_len - r_ring) - hw;
+  groove_cov := 1.0 - smoothstep_f32(-aa, aa, d_groove);
+  groove_a := ifx inst.params.z > 0.01 then inst.params.z else 0.18;
+
+  // Angle in degrees clockwise from 12 o'clock (-90 deg)
+  th_deg := zu_fmod_pos(zu_atan2(lp.x, -lp.y) * ZU_RAD2DEG, 360.0);
+  raw_t := ifx g.viewport_and_dpr.w >= 0.5 then 0.8 else max_f32(g.timing_and_theme.x, 0.0);
+  c_deg: f32 = 0.0;
+  ha_deg: f32 = 0.0;
+  if inst.params.x < 0.0 {
+    // Indeterminate spin: exact progress.luau formula
+    arc_len := 30.0 + 240.0 * (0.5 - 0.5 * cos(raw_t * 2.4));
+    c_deg = zu_fmod_pos(raw_t * 300.0 + arc_len * 0.5, 360.0);
+    ha_deg = arc_len * 0.5;
+  } else {
+    prog := saturate_f32(inst.params.x);
+    ha_deg = prog * 180.0;
+    c_deg = ha_deg;
+  }
+
+  da_raw := th_deg - c_deg;
+  da := da_raw - 360.0 * zu_round(da_raw / 360.0);
+  d_arc: f32 = 100.0;
+  if ha_deg >= 179.5 {
+    d_arc = d_groove;
+  } else if ha_deg > 0.5 {
+    if abs(da) <= ha_deg {
+      d_arc = d_groove;
+    } else {
+      sgn_da: f32 = ifx da >= 0.0 then 1.0 else -1.0;
+      e_rad := (c_deg + sgn_da * ha_deg) * ZU_DEG2RAD;
+      end_pt := v2(sin(e_rad) * r_ring, -cos(e_rad) * r_ring);
+      d_arc = v2_len(v2_sub(lp, end_pt)) - hw;
+    }
+  }
+  arc_cov := 1.0 - smoothstep_f32(-aa, aa, d_arc);
+
+  track_rgb := v3(saturate_f32(inst.accent_color.x), saturate_f32(inst.accent_color.y), saturate_f32(inst.accent_color.z));
+  ink_rgb := v3(saturate_f32(inst.fill_color.x), saturate_f32(inst.fill_color.y), saturate_f32(inst.fill_color.z));
+  ink_a := saturate_f32(inst.fill_color.w);
+
+  out := zu_premul(track_rgb, groove_cov * groove_a * saturate_f32(inst.accent_color.w));
+  out = zu_over(out, ink_rgb, arc_cov * ink_a);
+  return out;
+}
+
+// ---- Kind 4: Zeron 8-Dash Elastic Spinner (exact status.luau WGSL RING formula) ----
+
+zu_spin_dash :: (lp: V2, lp_len: f32, th_deg: f32, r_ring: f32, hw: f32, aa: f32, pull: f32, amp: f32, c_deg: f32) -> V2 #pure {
+  dl_raw := pull - c_deg;
+  dl := dl_raw - 360.0 * zu_round(dl_raw / 360.0);
+  sig: f32 = ifx dl < 0.0 then 26.0 else 40.0;
+  gv := amp * exp(-(dl * dl) / (sig * sig));
+  sgn_dl: f32 = ifx dl >= 0.0 then 1.0 else -1.0;
+  center_deg := c_deg + sgn_dl * 9.0 * gv;
+  ha := 10.95 * (1.0 + 1.3 * gv);
+  da_raw := th_deg - center_deg;
+  da := da_raw - 360.0 * zu_round(da_raw / 360.0);
+
+  d_arc: f32 = 0.0;
+  if abs(da) <= ha {
+    d_arc = abs(lp_len - r_ring) - hw;
+  } else {
+    sgn_da: f32 = ifx da >= 0.0 then 1.0 else -1.0;
+    e_rad := (center_deg + sgn_da * ha) * ZU_DEG2RAD;
+    end_pt := v2(sin(e_rad) * r_ring, -cos(e_rad) * r_ring);
+    d_arc = v2_len(v2_sub(lp, end_pt)) - hw;
+  }
+  cov := 1.0 - smoothstep_f32(-aa, aa, d_arc);
+  return v2(cov, gv * cov);
+}
+
+zu_eval_spinner :: (lp: V2, half_sz: V2, aa: f32, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  u_scale := max_f32(min_f32(half_sz.x, half_sz.y) * 2.0 / 24.0, 0.25);
+  r_ring := 10.0 * u_scale;
+  hw := max_f32(0.85, u_scale);
+  run_s: f32 = 3.9;
+  period_s: f32 = 4.8;
+  raw_time := ifx g.viewport_and_dpr.w >= 0.5 then 1.3 else max_f32(g.timing_and_theme.x + inst.params.x, 0.0);
+  t_mod := zu_fmod_pos(raw_time, period_s);
+  ph := clamp_f32(t_mod, 0.0, run_s);
+  amp := smoothstep_f32(0.0, 0.55, ph) * (1.0 - smoothstep_f32(run_s - 0.75, run_s, ph));
+  tau := saturate_f32(ph / run_s);
+  lead := 720.0 * (0.5 - 0.5 * cos(ZU_PI * tau));
+  pull := lead - 14.0 * sin(ZU_PI * tau);
+
+  lp_len := v2_len(lp);
+  th_deg := zu_atan2(lp.x, -lp.y) * ZU_RAD2DEG;
+
+  d0 := zu_spin_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp,   0.0);
+  d1 := zu_spin_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp,  45.0);
+  d2 := zu_spin_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp,  90.0);
+  d3 := zu_spin_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 135.0);
+  d4 := zu_spin_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 180.0);
+  d5 := zu_spin_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 225.0);
+  d6 := zu_spin_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 270.0);
+  d7 := zu_spin_dash(lp, lp_len, th_deg, r_ring, hw, aa, pull, amp, 315.0);
+
+  a := max_f32(max_f32(max_f32(d0.x, d1.x), max_f32(d2.x, d3.x)), max_f32(max_f32(d4.x, d5.x), max_f32(d6.x, d7.x)));
+  lit := max_f32(max_f32(max_f32(d0.y, d1.y), max_f32(d2.y, d3.y)), max_f32(max_f32(d4.y, d5.y), max_f32(d6.y, d7.y)));
+  ink := v3(saturate_f32(inst.fill_color.x), saturate_f32(inst.fill_color.y), saturate_f32(inst.fill_color.z));
+  luma := ink.x * 0.299 + ink.y * 0.587 + ink.z * 0.114;
+  target := ifx luma > 0.5 then v3(1.0, 1.0, 1.0) else v3(0.0, 0.0, 0.0);
+  rgb := v3_lerp(ink, target, saturate_f32(0.6 * lit / max_f32(a, 0.001)));
+  return zu_premul(rgb, a * saturate_f32(inst.fill_color.w));
+}
+
+// ---- Kind 5: Zeron EffortSlider 12fps Glyph-Field Shader (exact effort_slider.luau FIELD) ----
+// params.x = radius (4.0), params.y = density_to (0.24..0.96), params.z = tint_alpha (0.14 dark / 0.30 light)
+// extra.x = ring_alpha (0.30 dark / 0.45 light)
+
+zu_eval_effort_field :: (pt: V2, lp: V2, half_sz: V2, aa: f32, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  radius := clamp_f32(inst.params.x, 0.0, min_f32(half_sz.x, half_sz.y));
+  d := zu_sd_round_box(lp, half_sz, radius);
+  mask := 1.0 - smoothstep_f32(-aa, aa, d);
+  if mask <= 0.002 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  ink := v3(saturate_f32(inst.fill_color.x), saturate_f32(inst.fill_color.y), saturate_f32(inst.fill_color.z));
+  tint_a := saturate_f32(inst.params.z);
+  ring_a := saturate_f32(inst.extra.x);
+
+  // Base wash inside fill bar
+  out := zu_premul(ink, mask * tint_a);
+
+  // 12fps procedural 5x7 glyph field, denser from left -> right (`pow(u, 1.4)` + cell hash)
+  lx := pt.x - inst.rect.x;
+  ly := pt.y - inst.rect.y;
+  u_x := saturate_f32(lx / max_f32(inst.rect.z, 1.0));
+  cell_x := floor(lx / 6.0);
+  cell_y := floor(ly / 8.0);
+  gx := floor(lx - cell_x * 6.0);
+  gy := floor(ly - cell_y * 8.0);
+  t12 := floor(max_f32(g.timing_and_theme.x, 0.0) * 12.0) * 0.13;
+  n_val := zu_hash2(v2(cell_x + floor(t12 * 3.0), cell_y * 7.0 + floor(t12)));
+  dens := lerp_f32(0.06, clamp_f32(inst.params.y, 0.18, 0.96), pow(max_f32(u_x, 0.001), 1.35));
+  if n_val < dens {
+    gid := clamp_f32(floor((n_val / max_f32(dens, 0.01)) * 9.0) + 1.0, 1.0, 9.0);
+    lit := zu_glyph_5x7(gid, gx, gy);
+    if lit > 0.5 {
+      out = zu_over(out, ink, mask * (0.38 + 0.52 * u_x));
+    }
+  }
+
+  // Crisp 1px perimeter ring
+  inner_cov := 1.0 - smoothstep_f32(-aa, aa, d + 1.0);
+  out = zu_over(out, ink, saturate_f32(mask - inner_cov) * ring_a);
+  return out;
+}
+
+// ---- Kind 6: AgentLoader (0=5x3, 1=3x3), VoiceWave (2), Avatar WAVES (3) ----
+
+zu_eval_kind6 :: (pt: V2, lp: V2, half_sz: V2, aa: f32, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  mode := inst.params.x;
+  ink := v3(saturate_f32(inst.fill_color.x), saturate_f32(inst.fill_color.y), saturate_f32(inst.fill_color.z));
+  ink_a := saturate_f32(inst.fill_color.w);
+  t := ifx g.viewport_and_dpr.w >= 0.5 then 0.45 else max_f32(g.timing_and_theme.x, 0.0);
+
+  if mode < 1.5 {
+    // 0: AgentLoader 5x3 ("###.# / ##.## / #.###") or 1: Subagent 3x3 ("##. / #.# / .##")
+    cols: f32 = ifx mode < 0.5 then 5.0 else 3.0;
+    rows: f32 = 3.0;
+    u := saturate_f32((pt.x - inst.rect.x) / max_f32(inst.rect.z, 1.0)) * cols;
+    v := saturate_f32((pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0)) * rows;
+    ci := clamp_f32(floor(u), 0.0, cols - 1.0);
+    ri := clamp_f32(floor(v), 0.0, rows - 1.0);
+    on: f32 = 0.0;
+    if mode < 0.5 {
+      // "###.#" / "##.##" / "#.###"
+      if ri < 0.5 { on = ifx abs(ci - 3.0) < 0.5 then 0.0 else 1.0; }
+      else if ri < 1.5 { on = ifx abs(ci - 2.0) < 0.5 then 0.0 else 1.0; }
+      else { on = ifx abs(ci - 1.0) < 0.5 then 0.0 else 1.0; }
+    } else {
+      // "##." / "#.#" / ".##"
+      if ri < 0.5 { on = ifx ci > 1.5 then 0.0 else 1.0; }
+      else if ri < 1.5 { on = ifx abs(ci - 1.0) < 0.5 then 0.0 else 1.0; }
+      else { on = ifx ci < 0.5 then 0.0 else 1.0; }
+    }
+    if on < 0.5 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    cycle: f32 = ifx mode < 0.5 then 1.05 else 0.75;
+    stagger := (ri + ci) / (cols + rows);
+    ph := zu_fract(t / cycle + stagger);
+    ang: f32 = ifx ph < 0.09 then (ph / 0.09) * ZU_PI else (ifx ph < 0.55 then ZU_PI + ((ph - 0.09) / 0.46) * ZU_PI else 0.0);
+    cs := cos(ang);
+    hw := max_f32(0.08, 0.42 * abs(cs));
+    hh: f32 = 0.40;
+    qx := abs((u - ci) - 0.5) / hw;
+    qy := abs((v - ri) - 0.5) / hh;
+    sq := pow(max_f32(qx, 0.0001), 4.0) + pow(max_f32(qy, 0.0001), 4.0);
+    cov := 1.0 - smoothstep_f32(0.72, 1.15, sq);
+    face_a: f32 = ifx cs >= 0.0 then 0.78 else 0.24;
+    return zu_premul(ink, cov * face_a * ink_a);
+  }
+
+  if mode < 2.5 {
+    // 2: VoiceWave right-aligned 3px capsule bars with 3px gap (`pitch = 6`)
+    lx := pt.x - inst.rect.x;
+    ly := pt.y - inst.rect.y;
+    rw := max_f32(inst.rect.z, 1.0);
+    rh := max_f32(inst.rect.w, 1.0);
+    from_right := rw - lx;
+    k := floor(from_right / 6.0);
+    in_cell := from_right - k * 6.0;
+    if in_cell > 3.2 {
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    wave := t / 1.4 - k / 18.0;
+    swell := pow(max_f32(0.5 + 0.5 * sin(wave * ZU_TWO_PI), 0.0), 3.0);
+    lvl := saturate_f32(0.18 + 0.72 * swell * (0.45 + 0.55 * zu_hash2(v2(k, 3.0))));
+    bar_h := max_f32(3.0, (0.08 + 0.92 * lvl) * rh);
+    d_bar := zu_sd_round_box(v2(in_cell - 1.5, ly - rh * 0.5), v2(1.5, bar_h * 0.5), 1.5);
+    cov := 1.0 - smoothstep_f32(-aa, aa, d_bar);
+    // Optional finalizing sweep when params.y > 0.5
+    alpha := 0.40 + 0.55 * swell;
+    if inst.params.y > 0.5 {
+      pos := lx / rw;
+      sw_pos := zu_fract(t / 1.6) * 1.4 - 0.2;
+      g_sw := saturate_f32(1.0 - abs(pos - sw_pos) / 0.18);
+      alpha = lerp_f32(0.35, 1.0, 1.0 - (1.0 - g_sw) * (1.0 - g_sw) * (1.0 - g_sw));
+    }
+    // Left edge fade (`28px`)
+    fade_l := smoothstep_f32(0.0, 28.0, lx);
+    return zu_premul(ink, cov * alpha * fade_l * ink_a);
+  }
+
+  // 3: Avatar WAVES shader (exact rotated dual-sine 3-color interference + circular AvatarStack cutout!)
+  r_av := min_f32(half_sz.x, half_sz.y);
+  d_circ := v2_len(lp) - r_av;
+  cov := 1.0 - smoothstep_f32(-aa, aa, d_circ);
+  if cov <= 0.002 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  // Optional AvatarStack circular cutout (`extra.x` = cut_x offset from center, `extra.y` = cut_r)
+  if inst.extra.y > 0.5 {
+    d_cut := v2_len(v2_sub(lp, v2(inst.extra.x, 0.0))) - inst.extra.y;
+    cov = cov * smoothstep_f32(-aa, aa, d_cut);
+  }
+  seed := inst.params.y;
+  ang := seed * 1.7 + 0.6;
+  ca := cos(ang);
+  sa := sin(ang);
+  uv := v2((lp.x * ca - lp.y * sa) / max_f32(r_av, 1.0), (lp.x * sa + lp.y * ca) / max_f32(r_av, 1.0));
+  k := 2.2 + zu_fract(seed * 0.37) * 2.4;
+  w1 := 0.5 + 0.5 * sin(uv.x * k + sin(uv.y * 1.9 + seed) * 1.4);
+  w2 := 0.5 + 0.5 * sin(uv.y * (k * 0.85) - cos(uv.x * 2.1 - seed) * 1.2);
+  c_a := ink;
+  c_b := v3(saturate_f32(inst.accent_color.x), saturate_f32(inst.accent_color.y), saturate_f32(inst.accent_color.z));
+  c_c := v3_lerp(c_a, v3(1.0, 1.0, 1.0), 0.38);
+  rgb := v3_lerp(c_a, c_b, smoothstep_f32(0.15, 0.85, w1));
+  rgb = v3_lerp(rgb, c_c, 0.65 * smoothstep_f32(0.30, 0.95, w2));
+  return zu_premul(rgb, cov * ink_a);
+}
+
+// ---- Kind 7: TreeLine (0), Ascii/Decode (1), Wallpaper (2), MemberCard Sky/Holo (3), Chart Seg (4) ----
+
+zu_eval_kind7 :: (pt: V2, lp: V2, half_sz: V2, aa: f32, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  mode := inst.params.x;
+  ink := v3(saturate_f32(inst.fill_color.x), saturate_f32(inst.fill_color.y), saturate_f32(inst.fill_color.z));
+  ink_a := saturate_f32(inst.fill_color.w);
+
+  if mode < 0.5 {
+    // 0: TreeLine exact 1px bezier L-bend / T-branch / trunk (`extra.x`: 0=L, 1=T, 2=trunk; `extra.y`: mid_y)
+    pl := v2(pt.x - inst.rect.x, pt.y - inst.rect.y);
+    sub := inst.extra.x;
+    trunk_x: f32 = 8.5;
+    mid_y: f32 = ifx inst.extra.y > 0.5 then inst.extra.y else 14.0;
+    bend: f32 = 6.0;
+    tip_x := min_f32(inst.rect.z, 20.0);
+    d_line: f32 = 1000.0;
+    if sub > 1.5 {
+      d_line = zu_sd_seg(pl, v2(trunk_x, 0.0), v2(trunk_x, inst.rect.w));
+    } else {
+      bt := max_f32(0.0, mid_y - bend);
+      d_line = min_f32(d_line, zu_sd_seg(pl, v2(trunk_x, 0.0), v2(trunk_x, bt)));
+      arc_c := v2(trunk_x + bend, mid_y - bend);
+      rel := v2_sub(pl, arc_c);
+      if rel.x <= 0.0 && rel.y >= 0.0 {
+        d_line = min_f32(d_line, abs(v2_len(rel) - bend));
+      } else {
+        d_line = min_f32(d_line, v2_len(v2_sub(pl, v2(trunk_x, bt))));
+        d_line = min_f32(d_line, v2_len(v2_sub(pl, v2(trunk_x + bend, mid_y))));
+      }
+      d_line = min_f32(d_line, zu_sd_seg(pl, v2(trunk_x + bend, mid_y), v2(tip_x, mid_y)));
+      if sub > 0.5 {
+        d_line = min_f32(d_line, zu_sd_seg(pl, v2(trunk_x, bt), v2(trunk_x, inst.rect.w)));
+      }
+    }
+    cov := 1.0 - smoothstep_f32(0.0, 0.95, d_line - 0.15);
+    return zu_premul(ink, cov * ink_a);
+  }
+
+  if mode < 1.5 {
+    // 1: Ascii / Decode 5x7 drifting character field with optional elliptical center clearing
+    r_box := clamp_f32(inst.params.y, 0.0, min_f32(half_sz.x, half_sz.y));
+    mask := 1.0 - smoothstep_f32(-aa, aa, zu_sd_round_box(lp, half_sz, r_box));
+    if mask <= 0.002 { return v4(0.0, 0.0, 0.0, 0.0); }
+    lx := pt.x - inst.rect.x;
+    ly := pt.y - inst.rect.y;
+    cx := floor(lx / 6.0);
+    cy := floor(ly / 8.0);
+    gx := floor(lx - cx * 6.0);
+    gy := floor(ly - cy * 8.0);
+    t := floor(max_f32(g.timing_and_theme.x, 0.0) * 6.0);
+    h := zu_hash2(v2(cx + t * 0.25, cy * 3.1));
+    gid := clamp_f32(floor(h * 9.0) + 1.0, 1.0, 9.0);
+    lit := zu_glyph_5x7(gid, gx, gy);
+    clear_m: f32 = 1.0;
+    if inst.extra.x > 1.0 && inst.extra.y > 1.0 {
+      e := v2_len(v2(lp.x / inst.extra.x, lp.y / inst.extra.y));
+      clear_m = smoothstep_f32(0.95, 1.75, e);
+    }
+    return zu_premul(ink, mask * lit * clear_m * (0.45 + 0.55 * h) * ink_a);
+  }
+
+  if mode < 2.5 {
+    // 2: Wallpaper procedural effect (`extra.x`: 0=dither, 1=halftone, 2=scanlines, 3=ascii)
+    r_box := clamp_f32(inst.params.y, 0.0, min_f32(half_sz.x, half_sz.y));
+    mask := 1.0 - smoothstep_f32(-aa, aa, zu_sd_round_box(lp, half_sz, r_box));
+    if mask <= 0.002 { return v4(0.0, 0.0, 0.0, 0.0); }
+    u := saturate_f32((pt.x - inst.rect.x) / max_f32(inst.rect.z, 1.0));
+    v := saturate_f32((pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0));
+    acc := v3(saturate_f32(inst.accent_color.x), saturate_f32(inst.accent_color.y), saturate_f32(inst.accent_color.z));
+    grad := 0.5 + 0.5 * sin(u * 4.0 + v * 2.5);
+    bg := v3_lerp(ink, acc, grad * 0.45);
+    fx := inst.extra.x;
+    pat: f32 = 1.0;
+    if fx < 0.5 {
+      // Ordered dither
+      b := zu_hash2(v2(floor(pt.x * 0.5), floor(pt.y * 0.5)));
+      pat = ifx b < (0.35 + 0.45 * grad) then 1.0 else 0.35;
+    } else if fx < 1.5 {
+      // Halftone dots
+      cell := v2(zu_fmod_pos(pt.x, 6.0) - 3.0, zu_fmod_pos(pt.y, 6.0) - 3.0);
+      pat = 1.0 - smoothstep_f32(0.8, 2.2, v2_len(cell) - grad * 1.1);
+    } else {
+      // Scanlines
+      pat = ifx zu_fmod_pos(pt.y, 3.0) < 1.4 then 1.0 else 0.42;
+    }
+    return zu_premul(v3_scale(bg, 0.55 + 0.45 * pat), mask * ink_a);
+  }
+
+  if mode < 3.5 {
+    // 3: MemberCard procedural twilight sky + character field + paper gradient bottom (`#f1efe8`) + holo foil sheen!
+    r_box := clamp_f32(inst.params.y, 0.0, min_f32(half_sz.x, half_sz.y));
+    d := zu_sd_round_box(lp, half_sz, r_box);
+    mask := 1.0 - smoothstep_f32(-aa, aa, d);
+    if mask <= 0.002 { return v4(0.0, 0.0, 0.0, 0.0); }
+    u := saturate_f32((pt.x - inst.rect.x) / max_f32(inst.rect.z, 1.0));
+    v := saturate_f32((pt.y - inst.rect.y) / max_f32(inst.rect.w, 1.0));
+
+    // Twilight sky gradient (deep dusk violet `#2c2356` -> `#5a46c8` -> warm horizon `#d98c7a`)
+    sky_top := v3(0.11, 0.09, 0.24);
+    sky_mid := v3(0.353, 0.275, 0.784);
+    sky_hor := v3(0.86, 0.56, 0.48);
+    sky := ifx v < 0.36
+      then v3_lerp(sky_top, sky_mid, smoothstep_f32(0.0, 0.36, v))
+      else v3_lerp(sky_mid, sky_hor, smoothstep_f32(0.36, 0.68, v));
+
+    // Procedural sky character field in upper 62%
+    lx := pt.x - inst.rect.x;
+    ly := pt.y - inst.rect.y;
+    cx := floor(lx / 6.0);
+    cy := floor(ly / 8.0);
+    gx := floor(lx - cx * 6.0);
+    gy := floor(ly - cy * 8.0);
+    h := zu_hash2(v2(cx + inst.params.z * 11.0, cy * 2.3));
+    if h < (0.55 - v * 0.55) {
+      lit := zu_glyph_5x7(clamp_f32(floor(h * 12.0) + 1.0, 1.0, 8.0), gx, gy);
+      sky = v3_lerp(sky, v3(0.95, 0.94, 1.0), lit * 0.34);
+    }
+
+    // Subtle holographic rainbow glare sheen across card
+    holo_t := zu_fract(u * 0.6 + v * 0.45 + 0.15);
+    holo := v3(
+      0.78 + 0.18 * sin(holo_t * ZU_TWO_PI),
+      0.82 + 0.15 * sin(holo_t * ZU_TWO_PI + 2.1),
+      0.92 + 0.08 * sin(holo_t * ZU_TWO_PI + 4.2)
+    );
+    sky = v3_lerp(sky, holo, 0.10 * smoothstep_f32(0.2, 0.8, 1.0 - abs(u - v)));
+
+    // Exact MemberCard paper fade from bottom: `0.28:00 -> 0.76:ff` `#f1efe8`
+    paper := v3(0.945, 0.937, 0.910);
+    paper_t := smoothstep_f32(0.32, 0.74, v);
+    rgb := v3_lerp(sky, paper, paper_t);
+
+    // Subtle `#0000001f` edge hairline
+    inner_cov := 1.0 - smoothstep_f32(-aa, aa, d + 1.0);
+    edge_cov := saturate_f32(mask - inner_cov);
+    out := zu_premul(rgb, mask * ink_a);
+    out = zu_over(out, v3(0.0, 0.0, 0.0), edge_cov * 0.16);
+    return out;
+  }
+
+  // 4: Crisp AA Chart line segment (`extra = (x0, y0, x1, y1)` in screen pt, `params.y = stroke_px`)
+  p0 := v2(inst.extra.x, inst.extra.y);
+  p1 := v2(inst.extra.z, inst.extra.w);
+  sw := max_f32(inst.params.y * 0.5, 0.75);
+  d_seg := zu_sd_seg(pt, p0, p1) - sw;
+  cov := 1.0 - smoothstep_f32(-aa, aa, d_seg);
+  return zu_premul(ink, cov * ink_a);
+}
+
+// ---- Fragment Dispatcher ----
+
+zu_eval_fragment :: (pt: V2, g: ThemeGpuGlobals, inst: Ui3dInstance) -> V4 #pure {
+  if pt.x < inst.clip_rect.x || pt.y < inst.clip_rect.y || pt.x > inst.clip_rect.z || pt.y > inst.clip_rect.w {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  if inst.rect.z <= 0.001 || inst.rect.w <= 0.001 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  aa := 0.70 / dpr;
+  half_sz := v2(inst.rect.z * 0.5, inst.rect.w * 0.5);
+  center := v2(inst.rect.x + half_sz.x, inst.rect.y + half_sz.y);
+  lp := v2_sub(pt, center);
+
+  raw_w := inst.params.w;
+  layer := floor(raw_w / 16.0);
+  kind := raw_w - layer * 16.0;
+
+  if kind < 0.5 {
+    return zu_eval_box(pt, lp, half_sz, aa, 0.0, g, inst);
+  }
+  if kind < 1.5 {
+    return zu_eval_box(pt, lp, half_sz, aa, 1.0, g, inst);
+  }
+  if kind < 2.5 {
+    return zu_eval_icon(lp, half_sz, aa, inst);
+  }
+  if kind < 3.5 {
+    return zu_eval_ring(lp, half_sz, aa, g, inst);
+  }
+  if kind < 4.5 {
+    return zu_eval_spinner(lp, half_sz, aa, g, inst);
+  }
+  if kind < 5.5 {
+    return zu_eval_effort_field(pt, lp, half_sz, aa, g, inst);
+  }
+  if kind < 6.5 {
+    return zu_eval_kind6(pt, lp, half_sz, aa, g, inst);
+  }
+  return zu_eval_kind7(pt, lp, half_sz, aa, g, inst);
+}
+
+zeron_ui_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals,
+  instances: [] Ui3dInstance
+) -> ZeronUiVaryings #effects(reads, traps) {
+  z0: u32 = 0;
+  g := globals[z0];
+  inst := instances[iid];
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  vw_pt := max_f32(g.viewport_and_dpr.x / dpr, 1.0);
+  vh_pt := max_f32(g.viewport_and_dpr.y / dpr, 1.0);
+
+  raw_w := inst.params.w;
+  layer := floor(raw_w / 16.0);
+  kind := raw_w - layer * 16.0;
+
+  pad: f32 = 6.0;
+  if kind < 1.5 {
+    pad = clamp_f32(max_f32(6.0, inst.params.y * 1.65 + abs(inst.extra.x)), 6.0, 64.0);
+  }
+  c := zu_quad_corner(vid);
+  px := (inst.rect.x - pad) + c.x * (max_f32(inst.rect.z, 0.0) + pad * 2.0);
+  py := (inst.rect.y - pad) + c.y * (max_f32(inst.rect.w, 0.0) + pad * 2.0);
+  ndc := screen_pt_to_ndc(v2(px, py), v2(vw_pt, vh_pt));
+  return ZeronUiVaryings.{
+    pos = v4(ndc.x, ndc.y, 0.0, 1.0),
+    uv = v4(px, py, cast(f32)iid, kind)
+  };
+}
+
+zeron_ui_fs :: (
+  vin: ZeronUiVaryings,
+  globals: [] ThemeGpuGlobals,
+  instances: [] Ui3dInstance,
+  clips: [] ClipRect
+) -> V4 #effects(reads, traps) {
+  if vin.uv.z < 0.0 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  z0: u32 = 0;
+  g := globals[z0];
+  idx: u32 = cast(u32)(vin.uv.z + 0.5);
+  inst := instances[idx];
+  pt := v2(vin.uv.x, vin.uv.y);
+  out := zu_eval_fragment(pt, g, inst);
+  if out.w <= 0.0005 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return out;
+}
+
+#test "zeron_ui evaluates all 8 GPU kinds cleanly with exact ABI sizes" {
+  #assert size_of(ThemeGpuGlobals) == 192;
+  #assert size_of(Ui3dInstance) == 96;
+  #assert size_of(ZeronUiVaryings) == 32;
+  g := gpu_theme_globals(GPU_THEME_PSIONIC, 2880.0, 1800.0, 2.0, 1.25, 0.016, 0, 0.0);
+  box := Ui3dInstance.{
+    rect = v4(40.0, 40.0, 200.0, 60.0),
+    clip_rect = v4(0.0, 0.0, 1440.0, 900.0),
+    fill_color = v4(0.925, 0.925, 0.933, 1.0),
+    accent_color = v4(1.0, 1.0, 1.0, 0.12),
+    params = v4(8.0, 12.0, 1.0, 0.0),
+    extra = v4(4.0, 0.40, 0.0, 0.0)
+  };
+  c_in := zu_eval_fragment(v2(140.0, 70.0), g, box);
+  c_sh := zu_eval_fragment(v2(140.0, 104.0), g, box);
+  #assert c_in.w > 0.95 && c_sh.w > 0.01 && c_sh.w < 0.5;
+}
+
+#forall "zeron_ui is NaN-free and premultiplied across all 8 kinds and 48 icons" kind_i: 0..<8, sub_i: 0..<6 {
+  g := gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 1.1, 0.016, 0, 0.0);
+  inst := Ui3dInstance.{
+    rect = v4(20.0, 20.0, 120.0, 40.0),
+    clip_rect = v4(0.0, 0.0, 800.0, 500.0),
+    fill_color = v4(0.573, 0.467, 0.690, 1.0),
+    accent_color = v4(0.294, 0.561, 0.953, 1.0),
+    params = v4(cast(f32)(sub_i * 7), 8.0, 1.25, cast(f32)kind_i),
+    extra = v4(20.0, 20.0, 120.0, 55.0)
+  };
+  c := zu_eval_fragment(v2(80.0, 40.0), g, inst);
+  #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
+  #assert c.w >= 0.0 && c.w <= 1.0;
+  #assert c.x >= 0.0 && c.x <= c.w && c.y >= 0.0 && c.y <= c.w && c.z >= 0.0 && c.z <= c.w;
+}

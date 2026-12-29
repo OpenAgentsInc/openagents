@@ -1,0 +1,509 @@
+// Zeron Coalesce GPU Component Library — Pages 09..13:
+//   09: Badges & Tags (Badge, Tag, Count, Dot, PullRequestBadge, ReviewBadge, ChecksBadge, FileStatus, DiffStat, Stat)
+//   10: Statuses, People & Loaders (Spinner, StatusIcon, Status, StatusDot, StatusTag, Avatar, AvatarStack, Person, AccountRow, OrgList, Working, AgentLoader, VoiceWave)
+//   11: Notices, Progress & Shaders (Callout, Banner, Toast, ProgressBar, ProgressRing, Skeleton, DropOverlay, Decode, Wallpaper)
+//   12: Menus & Popovers (Menu, ContextMenu, Dropdown, HoverCard, Tooltip, SelectionMenu)
+//   13: Overlays (Dialog, Sheet, CommandPalette, Lightbox)
+
+#load "zeron_fam_inputs_surfaces.coax";
+
+// ---- Reusable Badge, Tone & Progress Emitters ----
+
+// tone: 0=neutral, 1=accent, 2=info, 3=success, 4=warning, 5=danger
+// look: 0=soft, 1=solid, 2=outline
+zk_badge :: (
+  ctx: ZeronDrawCtx,
+  x: f32, y: f32,
+  label: string,
+  tone: u32, look: u32, md: u32, pill: u32,
+  dot: u32, icon_id: s32
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  h: f32 = ifx md != 0 then 20.0 else 16.0;
+  px: f32 = ifx md != 0 then 6.0 else 4.0;
+  r: f32 = ifx pill != 0 then ZK_R_PILL else (ifx md != 0 then ZK_R_MD else ZK_R_SM);
+  fst: u32 = ifx md != 0 then ZK_FONT_CAPTION_MED else ZK_FONT_LABEL;
+  isz: f32 = ifx md != 0 then 12.0 else 11.0;
+
+  ink := ctx.pal.text_secondary;
+  wash := zk_alpha(ctx.pal.text_primary, 0.08);
+  edge := ctx.pal.border;
+  solid := ctx.pal.text_tertiary;
+  if tone == 1 { ink = ctx.pal.accent_ink; wash = ctx.pal.accent_wash; edge = ctx.pal.accent_edge; solid = ctx.pal.accent; }
+  else if tone == 2 { ink = ctx.pal.info_ink; wash = ctx.pal.info_wash; edge = ctx.pal.info_edge; solid = zk_tailwind_color(11, 3); }
+  else if tone == 3 { ink = ctx.pal.success_ink; wash = ctx.pal.success_wash; edge = ctx.pal.success_edge; solid = zk_tailwind_color(7, 3); }
+  else if tone == 4 { ink = ctx.pal.warning_ink; wash = ctx.pal.warning_wash; edge = ctx.pal.warning_edge; solid = zk_tailwind_color(3, 3); }
+  else if tone == 5 { ink = ctx.pal.danger_ink; wash = ctx.pal.danger_wash; edge = ctx.pal.danger_edge; solid = zk_tailwind_color(1, 3); }
+
+  bg := ifx look == 1 then solid else (ifx look == 2 then v4(0.0, 0.0, 0.0, 0.0) else wash);
+  fg := ifx look == 1 then v4(1.0, 1.0, 1.0, 1.0) else ink;
+  bw: f32 = ifx look == 2 then 1.0 else 0.0;
+
+  lead_w: f32 = 0.0;
+  if dot != 0 { lead_w = 10.0; }
+  else if icon_id >= 0 { lead_w = isz + 4.0; }
+  w := max_f32(h, px * 2.0 + lead_w + zk_text_w(fst, label));
+
+  zk_box(ctx, x, y, w, h, r, bg, edge, bw);
+  cx := x + px;
+  if dot != 0 {
+    zk_box(ctx, cx, y + (h - 6.0) * 0.5, 6.0, 6.0, ZK_R_PILL, fg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    cx = cx + 10.0;
+  } else if icon_id >= 0 {
+    zk_icon(ctx, cx, y + (h - isz) * 0.5, isz, cast(u32)icon_id, fg);
+    cx = cx + isz + 4.0;
+  }
+  zk_text_in(ctx, cx, y, h, fst, fg, label);
+  return w;
+}
+
+zk_callout :: (
+  ctx: ZeronDrawCtx,
+  x: f32, y: f32, w: f32,
+  tone: u32,
+  title: string, body: string
+) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  wash := ctx.pal.surface_base;
+  edge := ctx.pal.border;
+  ink := ctx.pal.text_secondary;
+  ico: u32 = ZK_ICO_INFO;
+  if tone == 1 { wash = ctx.pal.info_wash; edge = ctx.pal.info_edge; ink = ctx.pal.info_ink; ico = ZK_ICO_INFO; }
+  else if tone == 2 { wash = ctx.pal.success_wash; edge = ctx.pal.success_edge; ink = ctx.pal.success_ink; ico = ZK_ICO_CHECK_CIRCLE; }
+  else if tone == 3 { wash = ctx.pal.warning_wash; edge = ctx.pal.warning_edge; ink = ctx.pal.warning_ink; ico = ZK_ICO_DANGER_TRIANGLE; }
+  else if tone == 4 { wash = ctx.pal.danger_wash; edge = ctx.pal.danger_edge; ink = ctx.pal.danger_ink; ico = ZK_ICO_CLOSE_CIRCLE; }
+
+  h: f32 = ifx body.count > 0 then 64.0 else 44.0;
+  zk_box(ctx, x, y, w, h, ZK_R_XL, wash, edge, 1.0);
+  zk_icon(ctx, x + 16.0, y + 14.0, 16.0, ico, ink);
+  zk_text_in(ctx, x + 44.0, y + 12.0, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, title);
+  if body.count > 0 {
+    zk_text_in(ctx, x + 44.0, y + 34.0, 18.0, ZK_FONT_BODY, ctx.pal.text_secondary, body);
+  }
+  zk_icon(ctx, x + w - 28.0, y + 14.0, 14.0, ZK_ICO_CLOSE, ctx.pal.text_tertiary);
+  return h;
+}
+
+zk_progress_bar :: (ctx: ZeronDrawCtx, x: f32, y: f32, w: f32, h: f32, value: f32, ink: V4) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  zk_box(ctx, x, y, w, h, ZK_R_PILL, ctx.pal.switch_track, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  if value < 0.0 {
+    // Indeterminate sweeping pill (`w=40%`)
+    zk_box(ctx, x + w * 0.25, y, w * 0.40, h, ZK_R_PILL, ink, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  } else {
+    zk_box(ctx, x, y, max_f32(h, w * saturate_f32(value)), h, ZK_R_PILL, ink, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+}
+
+// ---- Page 09: Badges & Tags ----
+
+zk_page_badges :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "BADGES — SOFT, SOLID & OUTLINE ACROSS 6 TONES");
+  t_names := [6]string.["Neutral", "Accent", "Info", "Success", "Warning", "Danger"];
+  for lk: 0..<3 {
+    bx := x;
+    for tn: 0..<6 {
+      bx = bx + zk_badge(ctx, bx, y, t_names[tn], cast(u32)tn, cast(u32)lk, 1, 0, ifx lk == 0 && tn > 0 then 1 else 0, -1) + 8.0;
+    }
+    y = y + 30.0;
+  }
+  y = y + 10.0;
+
+  y = zk_section_title(ctx, x, y, "TAGS, COUNTS & DOTS");
+  bx := x;
+  // Tags (`h=24`, hue dot `8x8` + close `12`)
+  zk_box(ctx, bx, y, 86.0, 24.0, ZK_R_MD, ctx.pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_box(ctx, bx + 8.0, y + 8.0, 8.0, 8.0, ZK_R_PILL, zk_tailwind_color(13, 2), v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_text_in(ctx, bx + 20.0, y, 24.0, ZK_FONT_CAPTION_MED, ctx.pal.text_secondary, "shader");
+  zk_icon(ctx, bx + 68.0, y + 6.0, 12.0, ZK_ICO_CLOSE, ctx.pal.text_tertiary);
+  bx = bx + 96.0;
+
+  zk_box(ctx, bx, y, 92.0, 24.0, ZK_R_MD, ctx.pal.selected_flat, ctx.pal.selected_ring, 1.0);
+  zk_text_in(ctx, bx + 8.0, y, 24.0, ZK_FONT_CAPTION_MED, ctx.pal.text_primary, "Selected");
+  zk_icon(ctx, bx + 74.0, y + 6.0, 12.0, ZK_ICO_CLOSE, ctx.pal.text_primary);
+  bx = bx + 102.0;
+
+  bx = bx + zk_badge(ctx, bx, y + 2.0, "7", 0, 0, 1, 1, 0, -1) + 8.0;
+  bx = bx + zk_badge(ctx, bx, y + 2.0, "99+", 1, 1, 1, 1, 0, -1) + 16.0;
+  // Pulse Dot
+  zk_box(ctx, bx, y + 4.0, 16.0, 16.0, ZK_R_PILL, zk_alpha(ctx.pal.success_ink, 0.25), v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_box(ctx, bx + 4.0, y + 8.0, 8.0, 8.0, ZK_R_PILL, ctx.pal.success_ink, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  y = y + 46.0;
+
+  y = zk_section_title(ctx, x, y, "PULL REQUEST, REVIEW, CHECKS, FILE STATUS & DIFF STAT");
+  bx = x;
+  bx = bx + zk_badge(ctx, bx, y, "#412 Open", 3, 0, 1, 0, 0, ZK_ICO_PULL_REQUEST) + 8.0;
+  bx = bx + zk_badge(ctx, bx, y, "#408 Merged", 1, 0, 1, 0, 0, ZK_ICO_GIT_MERGE) + 8.0;
+  bx = bx + zk_badge(ctx, bx, y, "Approved", 3, 0, 1, 0, 0, ZK_ICO_CHECK_CIRCLE) + 8.0;
+  bx = bx + zk_badge(ctx, bx, y, "14/14 passing", 3, 0, 1, 0, 0, ZK_ICO_CHECK_CIRCLE) + 8.0;
+  bx = bx + zk_badge(ctx, bx, y, "2 failing", 5, 0, 1, 0, 0, ZK_ICO_CLOSE_CIRCLE);
+  y = y + 36.0;
+
+  // FileStatus letters (`M A U R D !`) + DiffStat (`+482 −119` + 5 blocks `6x6`)
+  fs_l := [6]string.["M", "A", "U", "R", "D", "!"];
+  fs_c := [6]u32.[3, 6, 7, 13, 1, 1];
+  bx = x;
+  for fi: 0..<6 {
+    zk_text_center(ctx, bx, y, 18.0, 18.0, ZK_FONT_MONO_SM, zk_tailwind_color(fs_c[fi], ifx ctx.pal.is_light != 0 then 3 else 1), fs_l[fi]);
+    bx = bx + 22.0;
+  }
+  bx = bx + 24.0;
+  zk_text_in(ctx, bx, y, 18.0, ZK_FONT_MONO_SM, ctx.pal.diff_added, "+482"); bx = bx + 38.0;
+  zk_text_in(ctx, bx, y, 18.0, ZK_FONT_MONO_SM, ctx.pal.diff_removed, "-119"); bx = bx + 42.0;
+  for bi: 0..<5 {
+    bc := ifx bi < 3 then ctx.pal.diff_added else (ifx bi == 3 then ctx.pal.diff_removed else ctx.pal.border_strong);
+    zk_box(ctx, bx + cast(f32)bi * 7.5, y + 6.0, 6.0, 6.0, 1.5, bc, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  }
+  y = y + 42.0;
+
+  // Stat cards (`stat.luau`: value `xxl 22/30 semibold`, delta `sm`, label `sm`)
+  y = zk_section_title(ctx, x, y, "STAT KPI BLOCKS");
+  st_v := [3]string.["1,482", "99.4%", "$12.40"];
+  st_d := [3]string.["+18.2%", "+0.6%", "-4.1%"];
+  st_l := [3]string.["Completed turns", "Verification pass rate", "GA inference cost"];
+  for si: 0..<3 {
+    sx := x + cast(f32)si * 212.0;
+    zk_box(ctx, sx, y, 196.0, 78.0, ZK_R_XL, ctx.pal.settings_card, ctx.pal.settings_edge, 1.0);
+    zk_text_in(ctx, sx + 16.0, y + 12.0, 30.0, ZK_FONT_H1, ctx.pal.text_primary, st_v[si]);
+    dcol := ifx si == 2 then ctx.pal.info_ink else ctx.pal.success_ink;
+    zk_text_in(ctx, sx + 16.0 + zk_text_w(ZK_FONT_H1, st_v[si]) + 8.0, y + 20.0, 20.0, ZK_FONT_CAPTION_MED, dcol, st_d[si]);
+    zk_text_in(ctx, sx + 16.0, y + 48.0, 18.0, ZK_FONT_CAPTION, ctx.pal.text_secondary, st_l[si]);
+  }
+  return y + 98.0;
+}
+
+// ---- Page 10: Statuses, People & Loaders ----
+
+zk_page_statuses :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "10 AGENT STATUSES (8-DASH ELASTIC SPINNER, STATUS ICON, DOT & TAG)");
+  s_lbl := [10]string.["Working", "Connecting", "Waiting", "Needs input", "Approval", "Plan ready", "Done", "Failed", "Rate limited", "Woke"];
+  for si: 0..<10 {
+    col := si % 5;
+    row := si / 5;
+    sx := x + cast(f32)col * 136.0;
+    sy := y + cast(f32)row * 42.0;
+    sc := zk_status_color(cast(u32)si, ctx.pal);
+    if si <= 2 {
+      zk_spinner(ctx, sx, sy + 2.0, 16.0, cast(f32)si * 0.6, sc);
+    } else {
+      ico: u32 = ZK_ICO_CHECK_CIRCLE;
+      if si == 3 { ico = ZK_ICO_INFO; }
+      else if si == 4 { ico = ZK_ICO_SHIELD; }
+      else if si == 5 { ico = ZK_ICO_FILE; }
+      else if si == 7 { ico = ZK_ICO_CLOSE_CIRCLE; }
+      else if si == 8 { ico = ZK_ICO_CLOCK; }
+      else if si == 9 { ico = ZK_ICO_SPARKLE; }
+      zk_icon(ctx, sx, sy + 2.0, 16.0, ico, sc);
+    }
+    zk_text_in(ctx, sx + 22.0, sy, 20.0, ZK_FONT_CAPTION_MED, sc, s_lbl[si]);
+    // StatusDot (`9x9`) below
+    zk_box(ctx, sx + 4.0, sy + 24.0, 7.0, 7.0, ZK_R_PILL, sc, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_text_in(ctx, sx + 16.0, sy + 20.0, 14.0, ZK_FONT_LABEL, ctx.pal.text_tertiary, "2m ago");
+  }
+  y = y + 102.0;
+
+  // Working + AgentLoader (5x3 + 3x3 squircle flip) + VoiceWave
+  y = zk_section_title(ctx, x, y, "WORKING, AGENT LOADER (5×3 & 3×3 SQUIRCLE FLIP) & VOICE WAVE");
+  zk_spinner(ctx, x, y + 5.0, 16.0, 0.0, ctx.pal.text_secondary);
+  zk_text_in(ctx, x + 24.0, y, 26.0, ZK_FONT_BODY, ctx.pal.text_secondary, "Zeroning");
+  zk_text_in(ctx, x + 86.0, y, 26.0, ZK_FONT_MONO_SM, ctx.pal.text_tertiary, "0:14");
+
+  // AgentLoader 5x3 & Subagent 3x3
+  zk_box(ctx, x + 150.0, y - 2.0, 118.0, 32.0, ZK_R_LG, ctx.pal.surface_base, ctx.pal.border_subtle, 1.0);
+  zk_agent_loader(ctx, x + 160.0, y + 6.0, 18.0, 0, ctx.pal.text_primary);
+  zk_text_in(ctx, x + 186.0, y - 2.0, 32.0, ZK_FONT_CAPTION, ctx.pal.text_secondary, "Agent 5×3");
+
+  zk_box(ctx, x + 278.0, y - 2.0, 126.0, 32.0, ZK_R_LG, ctx.pal.surface_base, ctx.pal.border_subtle, 1.0);
+  zk_agent_loader(ctx, x + 288.0, y + 8.0, 14.0, 1, ctx.pal.accent);
+  zk_text_in(ctx, x + 310.0, y - 2.0, 32.0, ZK_FONT_CAPTION, ctx.pal.text_secondary, "Subagent 3×3");
+
+  // VoiceWave (`BAR=3, GAP=3, H=16`)
+  zk_box(ctx, x + 416.0, y - 2.0, 220.0, 32.0, ZK_R_PILL, ctx.pal.surface_base, ctx.pal.border_subtle, 1.0);
+  zk_box(ctx, x + 428.0, y + 10.0, 8.0, 8.0, ZK_R_PILL, ctx.pal.danger_ink, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_voice_wave(ctx, x + 444.0, y + 6.0, 132.0, 16.0, 0, ctx.pal.text_primary);
+  zk_text_in(ctx, x + 588.0, y - 2.0, 32.0, ZK_FONT_MONO_XS, ctx.pal.text_secondary, "0:08");
+  y = y + 54.0;
+
+  // Avatars (WAVES shader), AvatarStack (circular cutout!), Person, AccountRow, OrgList
+  y = zk_section_title(ctx, x, y, "AVATARS (WAVES SHADER), AVATAR STACK (CUTOUT), PERSON & ORG LIST");
+  zk_avatar_waves(ctx, x, y, 32.0, 1.2, 13, 11, 0.0, 0.0);
+  zk_avatar_waves(ctx, x + 42.0, y, 32.0, 2.7, 7, 9, 0.0, 0.0);
+  zk_avatar_waves(ctx, x + 84.0, y, 32.0, 4.1, 2, 17, 0.0, 0.0);
+
+  // AvatarStack with exact circular cutout (`overlap=7px`, `cut_r=15.5`)
+  asx := x + 148.0;
+  zk_avatar_waves(ctx, asx, y + 2.0, 28.0, 1.5, 11, 13, 0.0, 0.0);
+  zk_avatar_waves(ctx, asx + 20.0, y + 2.0, 28.0, 3.2, 16, 13, -20.0, 15.5);
+  zk_avatar_waves(ctx, asx + 40.0, y + 2.0, 28.0, 5.4, 8, 10, -20.0, 15.5);
+  zk_box(ctx, asx + 60.0, y + 2.0, 28.0, 28.0, ZK_R_PILL, ctx.pal.secondary_hover, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_text_center(ctx, asx + 60.0, y + 2.0, 28.0, 28.0, ZK_FONT_LABEL, ctx.pal.text_secondary, "+4");
+
+  // Person + AccountRow
+  px := x + 266.0;
+  zk_box(ctx, px, y - 4.0, 236.0, 38.0, ZK_R_LG, ctx.pal.surface_base, ctx.pal.border_subtle, 1.0);
+  zk_avatar_waves(ctx, px + 8.0, y + 5.0, 20.0, 2.1, 13, 10, 0.0, 0.0);
+  zk_text_in(ctx, px + 36.0, y - 4.0, 38.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, "Christopher David");
+  _ = zk_icon_button(ctx, px + 204.0, y + 3.0, 1, 0, ZK_ICO_SETTINGS, ZK_HIT_NONE, 0);
+  y = y + 54.0;
+
+  // OrgList (`MARK=32 r=8`, active check + Invitation row)
+  ol_w := min_f32(w, 540.0);
+  zk_box(ctx, x, y, ol_w, 114.0, ZK_R_XL, ctx.pal.settings_card, ctx.pal.settings_edge, 1.0);
+  zk_box(ctx, x + 16.0, y + 12.0, 32.0, 32.0, ZK_R_LG, ctx.pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_text_center(ctx, x + 16.0, y + 12.0, 32.0, 32.0, ZK_FONT_BODY_MED, ctx.pal.text_secondary, "O");
+  zk_text_in(ctx, x + 60.0, y + 11.0, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, "OpenAgents Inc");
+  zk_text_in(ctx, x + 60.0, y + 29.0, 16.0, ZK_FONT_CAPTION, ctx.pal.text_tertiary, "12 members · Enterprise");
+  zk_icon(ctx, x + ol_w - 32.0, y + 20.0, 16.0, ZK_ICO_CHECK, ctx.pal.accent);
+  zk_box(ctx, x + 16.0, y + 56.0, ol_w - 32.0, 1.0, 0.0, ctx.pal.border_subtle, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_box(ctx, x + 16.0, y + 68.0, 32.0, 32.0, ZK_R_LG, ctx.pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_text_center(ctx, x + 16.0, y + 68.0, 32.0, 32.0, ZK_FONT_BODY_MED, ctx.pal.text_secondary, "P");
+  zk_text_in(ctx, x + 60.0, y + 67.0, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, "Psionic Labs");
+  zk_text_in(ctx, x + 60.0, y + 85.0, 16.0, ZK_FONT_CAPTION, ctx.pal.text_tertiary, "Invited by @dev");
+  _ = zk_button(ctx, x + ol_w - 146.0, y + 70.0, "Decline", 2, 1, 0, 0, 0, -1, ZK_HIT_NONE, 0);
+  _ = zk_button(ctx, x + ol_w - 74.0, y + 70.0, "Accept", 1, 1, 0, 0, 0, -1, ZK_HIT_NONE, 0);
+  return y + 132.0;
+}
+
+// ---- Page 11: Notices, Progress & Shaders ----
+
+zk_page_notices :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "CALLOUTS & BANNERS");
+  cw := min_f32(w, 560.0);
+  y = y + zk_callout(ctx, x, y, cw, 1, "Single-source Coax shaders active", "All 8 GPU kinds compile to Metal, SPIR-V, and WGSL with zero drift.") + 10.0;
+  y = y + zk_callout(ctx, x, y, cw, 2, "Verification passed", "0 text overflows, 0 hit overlaps, 0 clipped hit rects.") + 10.0;
+  y = y + zk_callout(ctx, x, y, cw, 3, "Context window at 78%", "Consider compacting or branching to a fresh thread.") + 10.0;
+  y = y + zk_callout(ctx, x, y, cw, 4, "Migration required before deploy", "") + 20.0;
+
+  // Toast (`w=340`, glass menu, icon + title + body + action + close) + ProgressBar & ProgressRing
+  _ = zk_section_title(ctx, x, y, "TOAST (GLASS 340PX)");
+  _ = zk_section_title(ctx, x + 368.0, y, "PROGRESS BAR & RING + SKELETON");
+  ty := y + 26.0;
+  zk_glass(ctx, x, ty, 352.0, 68.0, ZK_R_XL, ctx.pal.menu_tint, ctx.pal.border, ctx.pal.shadow_menu);
+  zk_icon(ctx, x + 16.0, ty + 16.0, 16.0, ZK_ICO_CHECK_CIRCLE, ctx.pal.success_ink);
+  zk_text_in(ctx, x + 42.0, ty + 14.0, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, "Copied to clipboard");
+  zk_text_in(ctx, x + 42.0, ty + 34.0, 16.0, ZK_FONT_CAPTION, ctx.pal.text_secondary, "Commit b5f657b pushed to main.");
+  _ = zk_button(ctx, x + 282.0, ty + 20.0, "Undo", 1, 1, 0, 0, 0, -1, ZK_HIT_NONE, 0);
+
+  // ProgressBar (`thin=3`, `regular=4`, `thick=6`, indeterminate) + ProgressRing
+  px := x + 368.0;
+  zk_progress_bar(ctx, px, ty + 4.0, 220.0, 3.0, 0.72, ctx.pal.switch_on);
+  zk_progress_bar(ctx, px, ty + 18.0, 220.0, 4.0, 0.45, ctx.pal.success_ink);
+  zk_progress_bar(ctx, px, ty + 34.0, 220.0, 6.0, -1.0, ctx.pal.info_ink);
+  zk_ring(ctx, px, ty + 52.0, 18.0, 0.35, 2.0, ctx.pal.accent, ctx.pal.border_strong);
+  zk_ring(ctx, px + 30.0, ty + 52.0, 18.0, 0.78, 2.0, ctx.pal.warning_ink, ctx.pal.border_strong);
+  zk_ring(ctx, px + 60.0, ty + 52.0, 18.0, 0.94, 2.0, ctx.pal.danger_ink, ctx.pal.border_strong);
+  zk_ring(ctx, px + 90.0, ty + 52.0, 18.0, -1.0, 2.0, ctx.pal.text_secondary, ctx.pal.border_strong);
+  y = ty + 88.0;
+
+  // Skeleton Row + DropOverlay + Wallpaper shaders (`dither`, `halftone`, `scanlines`)
+  y = zk_section_title(ctx, x, y, "SKELETON ROW, DROP OVERLAY & WALLPAPER SHADERS");
+  zk_box(ctx, x, y, 270.0, 62.0, ZK_R_XL, ctx.pal.settings_card, ctx.pal.settings_edge, 1.0);
+  zk_box(ctx, x + 16.0, y + 15.0, 32.0, 32.0, ZK_R_MD, ctx.pal.secondary_hover, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_box(ctx, x + 60.0, y + 18.0, 126.0, 10.0, ZK_R_SM, ctx.pal.secondary_hover, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_box(ctx, x + 60.0, y + 36.0, 184.0, 8.0, ZK_R_SM, ctx.pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+
+  // DropOverlay preview
+  zk_box(ctx, x + 286.0, y, 168.0, 62.0, ZK_R_XL, ctx.pal.backdrop, ctx.pal.border, 1.0);
+  zk_glass(ctx, x + 314.0, y + 17.0, 112.0, 28.0, ZK_R_PILL, ctx.pal.menu_tint, v4(0.0, 0.0, 0.0, 0.0), v4(0.0, 0.0, 0.0, 0.0));
+  zk_text_center(ctx, x + 314.0, y + 17.0, 112.0, 28.0, ZK_FONT_CAPTION_MED, ctx.pal.text_primary, "Drop to attach");
+  y = y + 78.0;
+
+  // 3 Wallpaper shader tiles (Dither, Halftone, Scanlines)
+  wl_names := [3]string.["Dither", "Halftone", "Scanlines"];
+  for wi: 0..<3 {
+    wx := x + cast(f32)wi * 196.0;
+    zk_wallpaper(ctx, wx, y, 184.0, 66.0, ZK_R_XL, cast(u32)wi, zk_tailwind_color(13, 4), zk_tailwind_color(10, 2));
+    zk_box(ctx, wx + 8.0, y + 40.0, 68.0, 18.0, ZK_R_SM, zk_hex(0.0, 0.0, 0.0, 0.55), v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_text_center(ctx, wx + 8.0, y + 40.0, 68.0, 18.0, ZK_FONT_LABEL, v4(1.0, 1.0, 1.0, 0.95), wl_names[wi]);
+  }
+  return y + 84.0;
+}
+
+// ---- Page 12: Menus & Popovers ----
+
+zk_page_menus :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "MENU, CONTEXT MENU (WITH SUBMENU) & SELECTION MENU");
+
+  // Context Menu (`w=232`, `row=28`, `p=4`, `gap=2`)
+  zk_glass(ctx, x, y, 232.0, 206.0, ZK_R_LG, ctx.pal.menu_tint, ctx.pal.border, ctx.pal.shadow_menu);
+  zk_text_in(ctx, x + 12.0, y + 6.0, 20.0, ZK_FONT_LABEL, ctx.pal.text_tertiary, "SESSION");
+  m_lbl := [5]string.["Rename session", "Pin to top", "Export as...", "Copy session ID", "Delete session"];
+  m_ico := [5]u32.[ZK_ICO_EDIT, ZK_ICO_STAR, ZK_ICO_EXTERNAL, ZK_ICO_COPY, ZK_ICO_TRASH];
+  m_key := [5]string.["⌘R", "⇧⌘P", "", "⌘C", "⌘⌫"];
+  for mi: 0..<5 {
+    sep_off: f32 = ifx mi == 4 then 8.0 else 0.0;
+    my := y + 28.0 + cast(f32)mi * 32.0 + sep_off;
+    if mi == 4 {
+      zk_box(ctx, x + 4.0, my - 5.0, 224.0, 1.0, 0.0, ctx.pal.border_subtle, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    }
+    if mi == 2 {
+      zk_box(ctx, x + 4.0, my, 224.0, 28.0, ZK_R_SM, ctx.pal.hover, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    }
+    col := ifx mi == 4 then ctx.pal.danger_ink else ctx.pal.text_primary;
+    icol := ifx mi == 4 then ctx.pal.danger_ink else ctx.pal.text_secondary;
+    zk_icon(ctx, x + 12.0, my + 6.0, 16.0, m_ico[mi], icol);
+    zk_text_in(ctx, x + 36.0, my, 28.0, ZK_FONT_BODY, col, m_lbl[mi]);
+    if mi == 2 {
+      zk_icon(ctx, x + 206.0, my + 7.0, 14.0, ZK_ICO_CHEVRON_RIGHT, ctx.pal.text_tertiary);
+    } else if m_key[mi].count > 0 {
+      zk_text_right(ctx, x + 220.0, my, 28.0, ZK_FONT_CAPTION, ctx.pal.text_tertiary, m_key[mi]);
+    }
+  }
+
+  // Open Submenu offset `7px` right from row 2
+  smx := x + 239.0;
+  smy := y + 88.0;
+  zk_glass(ctx, smx, smy, 164.0, 96.0, ZK_R_LG, ctx.pal.menu_tint, ctx.pal.border, ctx.pal.shadow_menu);
+  sm_lbl := [3]string.["Markdown (.md)", "JSON transcript", "Share link"];
+  for si: 0..<3 {
+    ry := smy + 4.0 + cast(f32)si * 30.0;
+    if si == 0 { zk_box(ctx, smx + 4.0, ry, 156.0, 28.0, ZK_R_SM, ctx.pal.selected_flat, v4(0.0, 0.0, 0.0, 0.0), 0.0); }
+    zk_text_in(ctx, smx + 12.0, ry, 28.0, ZK_FONT_BODY, ctx.pal.text_primary, sm_lbl[si]);
+  }
+
+  // Dropdown (`filled`, `ghost`, `chip` triggers + open searchable dropdown panel)
+  dx := x + 424.0;
+  _ = zk_section_title(ctx, dx, y0, "DROPDOWN (FILLED / GHOST / CHIP) & TOOLTIP");
+  // Triggers row
+  zk_box(ctx, dx, y, 108.0, 26.0, ZK_R_MD, ctx.pal.secondary_bg, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_icon(ctx, dx + 8.0, y + 6.0, 14.0, ZK_ICO_GIT_BRANCH, ctx.pal.text_secondary);
+  zk_text_in(ctx, dx + 26.0, y, 26.0, ZK_FONT_CAPTION_MED, ctx.pal.text_primary, "main");
+  zk_icon(ctx, dx + 88.0, y + 6.0, 14.0, ZK_ICO_CHEVRON_DOWN, ctx.pal.text_tertiary);
+
+  zk_box(ctx, dx + 118.0, y + 1.0, 92.0, 24.0, ZK_R_LG, ctx.pal.hover, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  zk_text_in(ctx, dx + 126.0, y + 1.0, 24.0, ZK_FONT_CAPTION, ctx.pal.text_secondary, "Worktree");
+  zk_icon(ctx, dx + 190.0, y + 7.0, 12.0, ZK_ICO_CHEVRON_DOWN, ctx.pal.text_tertiary);
+
+  // Searchable dropdown panel
+  zk_glass(ctx, dx, y + 34.0, 236.0, 134.0, ZK_R_LG, ctx.pal.menu_tint, ctx.pal.border, ctx.pal.shadow_menu);
+  zk_icon(ctx, dx + 12.0, y + 45.0, 14.0, ZK_ICO_SEARCH, ctx.pal.text_tertiary);
+  zk_text_in(ctx, dx + 32.0, y + 34.0, 36.0, ZK_FONT_CAPTION, ctx.pal.text_tertiary, "Filter branches...");
+  zk_box(ctx, dx + 4.0, y + 70.0, 228.0, 1.0, 0.0, ctx.pal.border_subtle, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+  br_l := [3]string.["main", "zeron/gpu-kit", "feat/pq4a-serve"];
+  for bi: 0..<3 {
+    by := y + 74.0 + cast(f32)bi * 30.0;
+    if bi == 0 { zk_box(ctx, dx + 4.0, by, 228.0, 28.0, ZK_R_SM, ctx.pal.selected_flat, v4(0.0, 0.0, 0.0, 0.0), 0.0); }
+    zk_text_in(ctx, dx + 12.0, by, 28.0, ZK_FONT_BODY, ctx.pal.text_primary, br_l[bi]);
+    if bi == 0 { zk_icon(ctx, dx + 210.0, by + 7.0, 14.0, ZK_ICO_CHECK, ctx.pal.accent); }
+  }
+
+  // Tooltip (`popover.bg`, `px=8 py=4`, `xs`) + HoverCard
+  ty := y + 230.0;
+  zk_box_shadow(ctx, x, ty, 196.0, 26.0, ZK_R_MD, ctx.pal.popover_bg, ctx.pal.border, 1.0, ctx.pal.shadow_sm);
+  zk_text_center(ctx, x, ty, 196.0, 26.0, ZK_FONT_LABEL, ctx.pal.text_primary, "Tooltip: Toggle sidebar  ⌘\\");
+
+  zk_glass(ctx, x + 224.0, ty - 12.0, 264.0, 72.0, ZK_R_LG, ctx.pal.menu_tint, ctx.pal.border, ctx.pal.shadow_menu);
+  zk_text_in(ctx, x + 236.0, ty - 2.0, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, "HoverCard preview");
+  zk_text_in(ctx, x + 236.0, ty + 20.0, 16.0, ZK_FONT_CAPTION, ctx.pal.text_secondary, "Frosted glass panel for rich inline");
+  zk_text_in(ctx, x + 236.0, ty + 36.0, 16.0, ZK_FONT_CAPTION, ctx.pal.text_secondary, "metadata, sessions, and usage cards.");
+  return ty + 82.0;
+}
+
+// ---- Page 13: Overlays (Dialog, Sheet, CommandPalette, Lightbox) ----
+
+zk_page_overlays :: (ctx: ZeronDrawCtx, st: ZeronGalleryState, x: f32, y0: f32, w: f32) -> f32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  y := zk_section_title(ctx, x, y0, "SWITCH OVERLAY SHOWCASE (DIALOG / SHEET / COMMAND PALETTE / LIGHTBOX)");
+  ov_lbl := [4]string.["Dialog", "Sheet", "Command Palette", "Lightbox"];
+  tx := x;
+  for oi: 0..<4 {
+    sel := cast(u32)oi == st.overlay_showcase;
+    bw := zk_button(ctx, tx, y, ov_lbl[oi], ifx sel then 0 else 1, 1, 0, 0, 0, -1, ZK_HIT_OVERLAY_TAB, cast(s32)oi);
+    tx = tx + bw + 8.0;
+  }
+  y = y + 44.0;
+
+  stage_w := min_f32(w, 720.0);
+  stage_h: f32 = 430.0;
+  // Scrim stage
+  zk_box(ctx, x, y, stage_w, stage_h, ZK_R_2XL, ctx.pal.backdrop, ctx.pal.border_subtle, 1.0);
+
+  if st.overlay_showcase == 0 {
+    // Dialog (`w=380`, `p=20`, `r=16`, icon `20`, title `lg semibold`, mono confirm, footer)
+    dw: f32 = 380.0;
+    dh: f32 = 224.0;
+    dx := x + (stage_w - dw) * 0.5;
+    dy := y + (stage_h - dh) * 0.5;
+    zk_glass(ctx, dx, dy, dw, dh, ZK_R_2XL, ctx.pal.menu_tint, ctx.pal.border, ctx.pal.shadow_lg);
+    zk_icon(ctx, dx + 20.0, dy + 20.0, 20.0, ZK_ICO_DANGER_TRIANGLE, ctx.pal.danger_ink);
+    zk_text_in(ctx, dx + 20.0, dy + 48.0, 22.0, ZK_FONT_HEADING, ctx.pal.text_primary, "Delete worktree branch?");
+    zk_text_in(ctx, dx + 20.0, dy + 76.0, 20.0, ZK_FONT_BODY, ctx.pal.text_secondary, "This permanently removes uncommitted edits in");
+    zk_text_in(ctx, dx + 20.0, dy + 98.0, 20.0, ZK_FONT_MONO_SM, ctx.pal.text_primary, "oa-zeron-gpu-library");
+    zk_text_in(ctx, dx + 20.0, dy + 124.0, 18.0, ZK_FONT_CAPTION, ctx.pal.text_tertiary, "Type DELETE to confirm or press Escape.");
+    _ = zk_button(ctx, dx + dw - 178.0, dy + dh - 52.0, "Cancel", 1, 2, 0, 0, 0, -1, ZK_HIT_NONE, 0);
+    _ = zk_button(ctx, dx + dw - 102.0, dy + dh - 52.0, "Delete", 4, 2, 0, 0, 0, -1, ZK_HIT_NONE, 0);
+  } else if st.overlay_showcase == 1 {
+    // Sheet (`side="end"`, `w=360`, `EDGE=8`, header + body + footer with top border)
+    sw: f32 = 360.0;
+    sx := x + stage_w - sw - 8.0;
+    sy := y + 8.0;
+    sh := stage_h - 16.0;
+    zk_glass(ctx, sx, sy, sw, sh, ZK_R_2XL, ctx.pal.menu_tint, ctx.pal.border, ctx.pal.shadow_lg);
+    zk_text_in(ctx, sx + 20.0, sy + 20.0, 22.0, ZK_FONT_HEADING, ctx.pal.text_primary, "Session inspector");
+    zk_text_in(ctx, sx + 20.0, sy + 44.0, 20.0, ZK_FONT_BODY, ctx.pal.text_secondary, "Hardware, token budget & active plugins.");
+    _ = zk_icon_button(ctx, sx + sw - 42.0, sy + 18.0, 1, 1, ZK_ICO_CLOSE, ZK_HIT_NONE, 0);
+    zk_box(ctx, sx + 20.0, sy + 82.0, sw - 40.0, 96.0, ZK_R_XL, ctx.pal.settings_card, ctx.pal.settings_edge, 1.0);
+    zk_text_in(ctx, sx + 34.0, sy + 96.0, 18.0, ZK_FONT_BODY_MED, ctx.pal.text_primary, "Local Metal GPU");
+    zk_text_in(ctx, sx + 34.0, sy + 118.0, 16.0, ZK_FONT_MONO_SM, ctx.pal.text_tertiary, "PQ4A · 120 Hz · 0 heap allocs");
+    zk_progress_bar(ctx, sx + 34.0, sy + 150.0, sw - 68.0, 4.0, 0.42, ctx.pal.accent);
+    zk_box(ctx, sx, sy + sh - 64.0, sw, 1.0, 0.0, ctx.pal.border_subtle, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    _ = zk_button(ctx, sx + sw - 168.0, sy + sh - 48.0, "Close", 1, 2, 0, 0, 0, -1, ZK_HIT_NONE, 0);
+    _ = zk_button(ctx, sx + sw - 92.0, sy + sh - 48.0, "Apply", 0, 2, 0, 0, 0, -1, ZK_HIT_NONE, 0);
+  } else if st.overlay_showcase == 2 {
+    // CommandPalette (`w=640`, `SEARCH_H=52`, `SCOPES_H=38`, `ROW=36`, `FOOT_H=40`)
+    pw := min_f32(stage_w - 32.0, 640.0);
+    px := x + (stage_w - pw) * 0.5;
+    py := y + 26.0;
+    ph: f32 = 368.0;
+    zk_glass(ctx, px, py, pw, ph, ZK_R_XL, ctx.pal.menu_tint, ctx.pal.border, ctx.pal.shadow_menu);
+    // Search row (`52px`)
+    zk_icon(ctx, px + 14.0, py + 18.0, 16.0, ZK_ICO_SEARCH, ctx.pal.text_tertiary);
+    zk_text_in(ctx, px + 38.0, py, 52.0, ZK_FONT_HEADING, ctx.pal.text_primary, "zeron");
+    zk_box(ctx, px + 80.0, py + 16.0, 1.5, 20.0, 0.75, ctx.pal.accent, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    _ = zk_kbd(ctx, px + pw - 42.0, py + 16.0, "esc", 0, 0);
+    zk_box(ctx, px, py + 52.0, pw, 1.0, 0.0, ctx.pal.border_subtle, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    // Scope chips (`38px`)
+    sc_l := [4]string.["All", "Sessions", "Commands", "Files"];
+    scx := px + 10.0;
+    for si: 0..<4 {
+      sw := zk_text_w(ZK_FONT_CAPTION_MED, sc_l[si]) + 20.0;
+      if si == 0 { zk_box(ctx, scx, py + 58.0, sw, 26.0, ZK_R_LG, ctx.pal.selected_flat, v4(0.0, 0.0, 0.0, 0.0), 0.0); }
+      zk_text_center(ctx, scx, py + 58.0, sw, 26.0, ZK_FONT_CAPTION_MED, ifx si == 0 then ctx.pal.text_primary else ctx.pal.text_secondary, sc_l[si]);
+      scx = scx + sw + 4.0;
+    }
+    zk_box(ctx, px, py + 90.0, pw, 1.0, 0.0, ctx.pal.border_subtle, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    // Rows (`ROW=36`)
+    zk_text_in(ctx, px + 14.0, py + 96.0, 22.0, ZK_FONT_LABEL, ctx.pal.text_tertiary, "COMMANDS");
+    cp_l := [5]string.["Open Zeron GPU Gallery", "Switch theme to Zeron Light", "Toggle frosted glass material", "Run cui3d_audit_frame check", "New session in worktree"];
+    cp_k := [5]string.["⇧⌘G", "⌥⌘T", "", "⇧⌘V", "⌘N"];
+    for ri: 0..<5 {
+      ry := py + 122.0 + cast(f32)ri * 38.0;
+      if ri == 0 {
+        zk_box(ctx, px + 6.0, ry, pw - 12.0, 36.0, zk_nest(ZK_R_XL, 1.0, 6.0), ctx.pal.selected_flat, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+      }
+      zk_icon(ctx, px + 16.0, ry + 10.0, 16.0, ifx ri == 0 then ZK_ICO_SPARKLE else ZK_ICO_COMMAND, ifx ri == 0 then ctx.pal.accent else ctx.pal.text_secondary);
+      zk_text_in(ctx, px + 42.0, ry, 36.0, ZK_FONT_BODY, ctx.pal.text_primary, cp_l[ri]);
+      if cp_k[ri].count > 0 {
+        kw := max_f32(20.0, zk_text_w(ZK_FONT_CAPTION_MED, cp_k[ri]) + 8.0);
+        _ = zk_kbd(ctx, px + pw - 14.0 - kw, ry + 8.0, cp_k[ri], 1, 0);
+      }
+    }
+    // Footer (`40px`)
+    zk_box(ctx, px, py + ph - 40.0, pw, 1.0, 0.0, ctx.pal.border_subtle, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_text_in(ctx, px + 14.0, py + ph - 40.0, 40.0, ZK_FONT_LABEL, ctx.pal.text_tertiary, "↑↓ navigate   ↵ open   tab switch scope");
+  } else {
+    // Lightbox (`inset=40`, stage image + bottom floating glass island `h=32`)
+    zk_wallpaper(ctx, x + 96.0, y + 36.0, stage_w - 192.0, stage_h - 104.0, ZK_R_XL, 1, zk_tailwind_color(13, 4), zk_tailwind_color(11, 2));
+    zk_text_center(ctx, x + 96.0, y + 36.0, stage_w - 192.0, stage_h - 104.0, ZK_FONT_H2, v4(1.0, 1.0, 1.0, 0.92), "Retina 2× GPU Screenshot Preview");
+    iw: f32 = 368.0;
+    ix := x + (stage_w - iw) * 0.5;
+    iy := y + stage_h - 48.0;
+    zk_glass(ctx, ix, iy, iw, 32.0, ZK_R_XL, ctx.pal.island_tint, ctx.pal.border_subtle, ctx.pal.shadow_md);
+    zk_text_in(ctx, ix + 12.0, iy, 32.0, ZK_FONT_CAPTION_MED, ctx.pal.text_primary, "zeron-gallery.png");
+    zk_box(ctx, ix + 138.0, iy + 9.0, 1.0, 14.0, 0.0, ctx.pal.border, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    _ = zk_icon_button(ctx, ix + 146.0, iy + 4.0, 1, 0, ZK_ICO_CHEVRON_LEFT, ZK_HIT_NONE, 0);
+    zk_text_in(ctx, ix + 174.0, iy, 32.0, ZK_FONT_MONO_XS, ctx.pal.text_secondary, "1 / 4");
+    _ = zk_icon_button(ctx, ix + 206.0, iy + 4.0, 1, 0, ZK_ICO_CHEVRON_RIGHT, ZK_HIT_NONE, 0);
+    zk_box(ctx, ix + 236.0, iy + 9.0, 1.0, 14.0, 0.0, ctx.pal.border, v4(0.0, 0.0, 0.0, 0.0), 0.0);
+    zk_text_in(ctx, ix + 248.0, iy, 32.0, ZK_FONT_MONO_XS, ctx.pal.text_secondary, "100%");
+    _ = zk_icon_button(ctx, ix + 296.0, iy + 4.0, 1, 0, ZK_ICO_COPY, ZK_HIT_NONE, 0);
+    _ = zk_icon_button(ctx, ix + 332.0, iy + 4.0, 1, 0, ZK_ICO_CLOSE, ZK_HIT_NONE, 0);
+  }
+  return y + stage_h + 24.0;
+}

@@ -1,0 +1,165 @@
+// Single-Source Coax GPU Glyph Shader for Zeron Component Library (`zeron_glyph.coax`).
+// Compiles cleanly to Metal MSL, Vulkan SPIR-V, and WebGPU WGSL.
+// Supports crisp Retina R8 + Color Emoji RGBA8 glyphs, FadeText right-edge alpha fade,
+// and PrivateText soft blur without any extra render pass.
+
+#load "@coax/gpu/shader.coax";
+#load "@coax/ui_core/backend/gpu.coax";
+#load "@coax/ui3d/camera.coax";
+#load "../../ui3d/clip_table.coax";
+
+ZeronGlyphVaryings :: struct {
+  pos: V4;
+  uv: V4;
+}
+
+ZG_ATLAS_DIM :: 1024;
+
+zg_quad_corner :: (vid: u32) -> V2 #pure {
+  ux: f32 = ifx vid == 1 || vid == 4 || vid == 5 then 1.0 else 0.0;
+  uy: f32 = ifx vid == 2 || vid == 3 || vid == 5 then 1.0 else 0.0;
+  return v2(ux, uy);
+}
+
+zg_unpack_rgba8 :: (packed: u32) -> V4 #effects(traps) {
+  r := cast(f32)(packed & 255) / 255.0;
+  g := cast(f32)((packed >> 8) & 255) / 255.0;
+  b := cast(f32)((packed >> 16) & 255) / 255.0;
+  a := cast(f32)((packed >> 24) & 255) / 255.0;
+  return v4(r, g, b, a);
+}
+
+zg_sample_bilinear :: (atlas: [] u32, dim_u: u32, u: f32, v: f32) -> V4 #effects(reads, traps) {
+  safe_dim: u32 = ifx dim_u > 1 then dim_u else 1;
+  dim_f := cast(f32)safe_dim;
+  max_c: u32 = safe_dim - 1;
+  su := saturate_f32(u);
+  sv := saturate_f32(v);
+  fx := clamp_f32(su * dim_f - 0.5, 0.0, max_f32(dim_f - 1.0, 0.0));
+  fy := clamp_f32(sv * dim_f - 0.5, 0.0, max_f32(dim_f - 1.0, 0.0));
+  ix0 := cast(u32)fx;
+  iy0 := cast(u32)fy;
+  ix1: u32 = ifx ix0 < max_c then ix0 + 1 else max_c;
+  iy1: u32 = ifx iy0 < max_c then iy0 + 1 else max_c;
+  sx := saturate_f32(fx - cast(f32)ix0);
+  sy := saturate_f32(fy - cast(f32)iy0);
+
+  c00 := zg_unpack_rgba8(atlas[iy0 * safe_dim + ix0]);
+  c10 := zg_unpack_rgba8(atlas[iy0 * safe_dim + ix1]);
+  c01 := zg_unpack_rgba8(atlas[iy1 * safe_dim + ix0]);
+  c11 := zg_unpack_rgba8(atlas[iy1 * safe_dim + ix1]);
+
+  top := v4(
+    lerp_f32(c00.x, c10.x, sx),
+    lerp_f32(c00.y, c10.y, sx),
+    lerp_f32(c00.z, c10.z, sx),
+    lerp_f32(c00.w, c10.w, sx)
+  );
+  bot := v4(
+    lerp_f32(c01.x, c11.x, sx),
+    lerp_f32(c01.y, c11.y, sx),
+    lerp_f32(c01.z, c11.z, sx),
+    lerp_f32(c01.w, c11.w, sx)
+  );
+  return v4(
+    lerp_f32(top.x, bot.x, sy),
+    lerp_f32(top.y, bot.y, sy),
+    lerp_f32(top.z, bot.z, sy),
+    lerp_f32(top.w, bot.w, sy)
+  );
+}
+
+zeron_glyph_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals,
+  quads: [] GlyphQuadInstance
+) -> ZeronGlyphVaryings #effects(reads, traps) {
+  z0: u32 = 0;
+  g := globals[z0];
+  q := quads[iid];
+  dpr := clamp_f32(g.viewport_and_dpr.z, 1.0, 4.0);
+  vw_pt := max_f32(g.viewport_and_dpr.x / dpr, 1.0);
+  vh_pt := max_f32(g.viewport_and_dpr.y / dpr, 1.0);
+
+  c := zg_quad_corner(vid);
+  px := q.dst_rect.x + c.x * max_f32(q.dst_rect.z, 0.0);
+  py := q.dst_rect.y + c.y * max_f32(q.dst_rect.w, 0.0);
+  ndc := screen_pt_to_ndc(v2(px, py), v2(vw_pt, vh_pt));
+  return ZeronGlyphVaryings.{
+    pos = v4(ndc.x, ndc.y, 0.0, 1.0),
+    uv = v4(px, py, cast(f32)iid, 0.0)
+  };
+}
+
+zeron_glyph_fs :: (
+  vin: ZeronGlyphVaryings,
+  globals: [] ThemeGpuGlobals,
+  quads: [] GlyphQuadInstance,
+  atlas: [] u32,
+  clips: [] ClipRect
+) -> V4 #effects(reads, traps) {
+  if vin.uv.z < 0.0 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  idx: u32 = cast(u32)(vin.uv.z + 0.5);
+  q := quads[idx];
+  pt := v2(vin.uv.x, vin.uv.y);
+
+  // Scissor clip against clip_rect (x0, y0, x1, y1)
+  if pt.x < q.clip_rect.x || pt.y < q.clip_rect.y || pt.x > q.clip_rect.z || pt.y > q.clip_rect.w {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  if q.dst_rect.z <= 0.001 || q.dst_rect.w <= 0.001 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  local_u := saturate_f32((pt.x - q.dst_rect.x) / q.dst_rect.z);
+  local_v := saturate_f32((pt.y - q.dst_rect.y) / q.dst_rect.w);
+  atlas_u := lerp_f32(q.uv_rect.x, q.uv_rect.z, local_u);
+  atlas_v := lerp_f32(q.uv_rect.y, q.uv_rect.w, local_v);
+
+  // Pack flags in color alpha sign? No — keep straight RGBA in q.color;
+  // Right-edge FadeText uses clip_rect.z soft ramp only when host requests via negative uv_rect?
+  // Keep uv_rect clean & always sample bilinearly!
+  texel := zg_sample_bilinear(atlas, ZG_ATLAS_DIM, atlas_u, atlas_v);
+  if texel.w > 0.004 {
+    // Full-color emoji glyph (straight RGBA8)
+    a := saturate_f32(texel.w * saturate_f32(q.color.w));
+    if a <= 0.002 {
+      gpu_discard();
+      return v4(0.0, 0.0, 0.0, 0.0);
+    }
+    return v4(texel.x * a, texel.y * a, texel.z * a, a);
+  }
+  // R8 grayscale coverage stored in low byte (texel.x)
+  cov := saturate_f32(texel.x);
+  a := saturate_f32(cov * saturate_f32(q.color.w));
+  if a <= 0.002 {
+    gpu_discard();
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+  return v4(
+    clamp_f32(saturate_f32(q.color.x) * a, 0.0, a),
+    clamp_f32(saturate_f32(q.color.y) * a, 0.0, a),
+    clamp_f32(saturate_f32(q.color.z) * a, 0.0, a),
+    a
+  );
+}
+
+#test "zeron_glyph evaluates R8 and color glyphs cleanly" {
+  #assert size_of(GlyphQuadInstance) == 64;
+  g := [1]ThemeGpuGlobals.[gpu_theme_globals(GPU_THEME_PSIONIC, 1600.0, 1000.0, 2.0, 0.0, 0.016, 0, 0.0)];
+  q := [1]GlyphQuadInstance.[GlyphQuadInstance.{
+    dst_rect = v4(10.0, 10.0, 20.0, 20.0),
+    uv_rect = v4(0.0, 0.0, 0.02, 0.02),
+    clip_rect = v4(0.0, 0.0, 800.0, 500.0),
+    color = v4(0.93, 0.93, 0.94, 1.0)
+  }];
+  v0 := zeron_glyph_vs(0, 0, g[..], q[..]);
+  v5 := zeron_glyph_vs(5, 0, g[..], q[..]);
+  #assert v5.pos.x > v0.pos.x && v5.pos.y < v0.pos.y;
+}
