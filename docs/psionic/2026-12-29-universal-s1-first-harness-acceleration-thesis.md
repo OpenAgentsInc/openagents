@@ -40,7 +40,9 @@ Offloading control to `#authority` Coax + `2 ms` `Zealot-96M` cartridges (`1.75 
 
 Decompose any coding agent's total billed frontier spend on a developer workload into three multiplicative factors:
 
-$$\text{Cost}_{\text{Zeratul}} = (1 - p_{\text{local}}) \cdot \left(\frac{\bar{R}_{\text{S2}}}{\bar{R}_{\text{raw}}}\right) \cdot \left(\frac{\bar{C}_{\text{S2}}}{\bar{C}_{\text{raw}}}\right) \cdot \text{Cost}_{\text{raw}}$$
+$$
+\text{Cost}_{\text{Zeratul}} = (1 - p_{\text{local}}) \cdot \left(\frac{\bar{R}_{\text{S2}}}{\bar{R}_{\text{raw}}}\right) \cdot \left(\frac{\bar{C}_{\text{S2}}}{\bar{C}_{\text{raw}}}\right) \cdot \text{Cost}_{\text{raw}}
+$$
 
 Where:
 - **$p_{\text{local}}$** is the fraction of turns resolved completely locally at **`$0.00`** (`PQ4A` + `Zealot` + `Dragoon` + `Tassadar`).
@@ -57,11 +59,11 @@ Look at what happens when each factor improves modestly — they **multiply**:
 
 And notice the **wall-clock latency equation** for an escalated turn:
 
-$$T_{\text{Zeratul}} = T_{\text{S1\_triage}} + T_{\text{S1\_prefetch}} + \sum_{r=1}^{R_{\text{S2}}} \left(\text{TTFT}(\bar{C}_{\text{S2}}) + \frac{L_r}{\text{tps}_{\text{S2}}} + T_{\text{tool}, r}\right)$$
+$$T_{\text{Zeratul}} = T_{\text{S1\\_triage}} + T_{\text{S1\\_prefetch}} + \sum_{r=1}^{R_{\text{S2}}} \left(\text{TTFT}(\bar{C}_{\text{S2}}) + \frac{L_r}{\text{tps}_{\text{S2}}} + T_{\text{tool}, r}\right)$$
 
 This exposes the **most important speed rule in the entire design** (analyzed in §5.2 below):
-- If $T_{\text{S1\_triage}} = 2\text{ ms}$ (`oa.zealot.route-agy.v2`) and $T_{\text{S1\_prefetch}} = 50\text{ ms}$ (OS `read`/`git status` driven by `Zealot-Select`), then eliminating even **two** frontier discovery rounds saves **`6–20 seconds`** of frontier TTFT + decode — making Zeratul **strictly faster in wall-clock time** than calling raw Neon directly!
-- Conversely, if $T_{\text{S1\_prefetch}}$ wastes `25 seconds` running slow multi-round local 35B trial-and-error on a task that `route-agy.v2` already knew needed Neon/Carbon, Zeratul becomes **slower** than raw Neon even when it's cheaper.
+- If $T_{\text{S1\\_triage}} = 2\text{ ms}$ (`oa.zealot.route-agy.v2`) and $T_{\text{S1\\_prefetch}} = 50\text{ ms}$ (OS `read`/`git status` driven by `Zealot-Select`), then eliminating even **two** frontier discovery rounds saves **`6–20 seconds`** of frontier TTFT + decode — making Zeratul **strictly faster in wall-clock time** than calling raw Neon directly!
+- Conversely, if $T_{\text{S1\\_prefetch}}$ wastes `25 seconds` running slow multi-round local 35B trial-and-error on a task that `route-agy.v2` already knew needed Neon/Carbon, Zeratul becomes **slower** than raw Neon even when it's cheaper.
 
 **Speed and cost are only BOTH beaten when `Zealot` makes the routing & file-selection decision in milliseconds, not after slow local thrashing.**
 
