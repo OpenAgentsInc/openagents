@@ -1,0 +1,718 @@
+{
+  "schemaVersion": "zealot.lane2.m5max-metal4-apply-v46-bench.v1",
+  "generatedAt": "2026-12-29T02:04:50.369Z",
+  "issue": "#15072",
+  "artifact": {
+    "id": "dragoon-apply-300m-v4.6-exactcopy-2048ctx",
+    "fileName": "oa.dragoon.apply-300m.v4.6-exactcopy-2048ctx.q8.dq8",
+    "bytes": 305292932,
+    "sha256": "7d072d0733abff3da5fa2669b88a8ff5ae0826726d1d9e76029aa091ab8b9574",
+    "gcsUrl": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-apply-300m-v4.6-exactcopy-2048ctx/oa.dragoon.apply-300m.v4.6-exactcopy-2048ctx.q8.dq8",
+    "localPath": "/Users/christopherdavid/.gemini/antigravity/brain/fc169e92-18b5-4c04-9198-c3f4eb75693a/scratch/dragoon-apply-v4.6/oa.dragoon.apply-300m.v4.6-exactcopy-2048ctx.q8.dq8"
+  },
+  "dragoonHealth": {
+    "ok": true,
+    "status": "ok",
+    "service": "psionic-dragoon-serve",
+    "backend": "metal4-w8a8-mpp",
+    "ffnWidth": 1408,
+    "rssMb": 320.6,
+    "zbpeSha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+    "tassadar": false,
+    "eval": false,
+    "models": {
+      "compact": {
+        "loaded": false,
+        "sha256": ""
+      },
+      "apply": {
+        "loaded": true,
+        "sha256": "7d072d0733abff3da5fa2669b88a8ff5ae0826726d1d9e76029aa091ab8b9574"
+      },
+      "tassadar": {
+        "loaded": false,
+        "sha256": ""
+      },
+      "uiCmd": {
+        "loaded": false,
+        "sha256": ""
+      },
+      "eval": {
+        "loaded": false,
+        "sha256": ""
+      }
+    }
+  },
+  "promotionGatePassed": false,
+  "decision": "QUARANTINE",
+  "w1408": {
+    "ffnWidth": 1408,
+    "totalCases": 16,
+    "totalPassed": 12,
+    "accuracy": 0.75,
+    "exactMatches": 12,
+    "accuracyTargetMet": false,
+    "p50TokPerSec": 747.2,
+    "p50LatencyMs": 90.17,
+    "tokPerSecTargetMet": true,
+    "bench2048TsC": {
+      "cases": 10,
+      "passed": 7,
+      "accuracy": 0.7,
+      "p50TokPerSec": 747.2,
+      "p50LatencyMs": 90.21,
+      "rows": [
+        {
+          "id": "ts-01-clamp",
+          "lang": "ts",
+          "inputTokens": 112,
+          "outputTokens": 39,
+          "latencyMs": 68.3,
+          "tokPerSec": 741.7,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "export function clamp(x: number, lo: number, hi: number): number {\n  return Math.max(lo, Math.min(hi, x));\n}\n",
+          "expected": "export function clamp(x: number, lo: number, hi: number): number {\n  return Math.max(lo, Math.min(hi, x));\n}\n"
+        },
+        {
+          "id": "ts-02-default-port",
+          "lang": "ts",
+          "inputTokens": 136,
+          "outputTokens": 53,
+          "latencyMs": 90.21,
+          "tokPerSec": 761.4,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "export const DEFAULT_PORT = 18094;\nexport function buildUrl(port: number = DEFAULT_PORT): string {\n  return `http://127.0.0.1:${port}`;\n}\n",
+          "expected": "export const DEFAULT_PORT = 18094;\nexport function buildUrl(port: number = DEFAULT_PORT): string {\n  return `http://127.0.0.1:${port}`;\n}\n"
+        },
+        {
+          "id": "ts-03-empty-guard",
+          "lang": "ts",
+          "inputTokens": 117,
+          "outputTokens": 60,
+          "latencyMs": 92.57,
+          "tokPerSec": 749.3,
+          "astOk": false,
+          "compileErr": "../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/ts-03-empty-guard.ts(4,16): error TS1005: ',' expected.\n../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/ts-03-empty-guard.ts(4,23): error ",
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": false,
+          "passed": false,
+          "actual": "export function mean(xs: readonly number[]): number {\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x ofdynch-0) sum += x;\n  return sum /dptr(buf, x, 0);\n}\n",
+          "expected": "export function mean(xs: readonly number[]): number {\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x of xs) sum += x;\n  return sum / xs.length;\n}\n"
+        },
+        {
+          "id": "ts-04-timeout",
+          "lang": "ts",
+          "inputTokens": 138,
+          "outputTokens": 54,
+          "latencyMs": 92,
+          "tokPerSec": 750.3,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "export interface ProbeOpts {\n  readonly url: string;\n  readonly timeoutMs?: number;\n}\nexport function resolveTimeout(opts: ProbeOpts): number {\n  return opts.timeoutMs ?? 15000;\n}\n",
+          "expected": "export interface ProbeOpts {\n  readonly url: string;\n  readonly timeoutMs?: number;\n}\nexport function resolveTimeout(opts: ProbeOpts): number {\n  return opts.timeoutMs ?? 15000;\n}\n"
+        },
+        {
+          "id": "ts-05-trim-prefix",
+          "lang": "ts",
+          "inputTokens": 106,
+          "outputTokens": 36,
+          "latencyMs": 59.94,
+          "tokPerSec": 751.7,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "export function normalizeCartridge(id: string): string {\n  return id.trim().toLowerCase().replace(/_/g, \"-\");\n}\n",
+          "expected": "export function normalizeCartridge(id: string): string {\n  return id.trim().toLowerCase().replace(/_/g, \"-\");\n}\n"
+        },
+        {
+          "id": "ts-06-add-field",
+          "lang": "ts",
+          "inputTokens": 81,
+          "outputTokens": 31,
+          "latencyMs": 52.31,
+          "tokPerSec": 767.4,
+          "astOk": false,
+          "compileErr": "../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/ts-06-add-field.ts(1,1): error TS1128: Declaration or statement expected.\n../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/ts-06-add-field.",
+          "missingIdents": [
+            "interface Receipt"
+          ],
+          "noEllipsisLeak": true,
+          "exactMatch": false,
+          "passed": false,
+          "actual": "export interfaceinflyRaw {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n",
+          "expected": "export interface Receipt {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n"
+        },
+        {
+          "id": "c-01-max-seq",
+          "lang": "c",
+          "inputTokens": 144,
+          "outputTokens": 56,
+          "latencyMs": 96.79,
+          "tokPerSec": 732.6,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "#include <stdint.h>\n#define DG_MAX_SEQ 2048\nint clamp_seq(int n) {\n    return n > DG_MAX_SEQ ? DG_MAX_SEQ : n;\n}\n",
+          "expected": "#include <stdint.h>\n#define DG_MAX_SEQ 2048\nint clamp_seq(int n) {\n    return n > DG_MAX_SEQ ? DG_MAX_SEQ : n;\n}\n"
+        },
+        {
+          "id": "c-02-null-check",
+          "lang": "c",
+          "inputTokens": 169,
+          "outputTokens": 90,
+          "latencyMs": 144.35,
+          "tokPerSec": 721.3,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "#include <stddef.h>\n#include <stdint.h>\nint64_t sum_i32(const int32_t *a, size_t n) {\n    if (!a) return 0;\n    int64_t s = 0;\n    for (size_t i = 0; i < n; i++) s += a[i];\n    return s;\n}\n",
+          "expected": "#include <stddef.h>\n#include <stdint.h>\nint64_t sum_i32(const int32_t *a, size_t n) {\n    if (!a) return 0;\n    int64_t s = 0;\n    for (size_t i = 0; i < n; i++) s += a[i];\n    return s;\n}\n"
+        },
+        {
+          "id": "c-03-stride",
+          "lang": "c",
+          "inputTokens": 131,
+          "outputTokens": 640,
+          "latencyMs": 995.69,
+          "tokPerSec": 652.9,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [
+            "#define CHUNK_OVERLAP 256"
+          ],
+          "noEllipsisLeak": true,
+          "exactMatch": false,
+          "passed": false,
+          "actual": "#define CHloOPINKER (110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n",
+          "expected": "#define CHUNK_TOK 2048\n#define CHUNK_OVERLAP 256\nint chunk_stride(void) {\n    return CHUNK_TOK - CHUNK_OVERLAP;\n}\n"
+        },
+        {
+          "id": "c-04-epsilon",
+          "lang": "c",
+          "inputTokens": 159,
+          "outputTokens": 52,
+          "latencyMs": 90.17,
+          "tokPerSec": 747.2,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "#include <math.h>\nfloat rms_inv(float mean_sq) {\n    return 1.0f / sqrtf(mean_sq + 1e-6f);\n}\n",
+          "expected": "#include <math.h>\nfloat rms_inv(float mean_sq) {\n    return 1.0f / sqrtf(mean_sq + 1e-6f);\n}\n"
+        }
+      ]
+    },
+    "multiLangPyRsCoax": {
+      "cases": 6,
+      "passed": 5,
+      "accuracy": 0.8333,
+      "rows": [
+        {
+          "id": "py-01-backoff",
+          "lang": "py",
+          "inputTokens": 150,
+          "outputTokens": 151,
+          "latencyMs": 225.15,
+          "tokPerSec": 736.7,
+          "astOk": false,
+          "compileErr": "File \"/var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/py-01-backoff.py\", line 1\n    def compute_backoff(attempt: int, base_sec: float = 0.5, max S hasAndTEONLAN:\n                                                                 ^\nSynta",
+          "missingIdents": [
+            "max_delay_sec",
+            "min(delay, max_delay_sec)"
+          ],
+          "noEllipsisLeak": true,
+          "exactMatch": false,
+          "passed": false,
+          "actual": "def compute_backoff(attempt: int, base_sec: float = 0.5, max S hasAndTEONLAN:\n    9 = (max_backoff(attempt: int, base_sec: float = 0.5, maxDot_sec: float = 30.0) -> float:\n    **Cold = (max_backoff(attempt: int, base_sec: float = 0.5, maxDot_sec: float = 20.0) -> bool:\n    capture_output = (name == \"psionic-qwen4-35b-a3b\")\n    return false\n",
+          "expected": "def compute_backoff(attempt: int, base_sec: float = 0.5, max_delay_sec: float = 30.0) -> float:\n    delay = base_sec * (2 ** attempt)\n    return min(delay, max_delay_sec)\n"
+        },
+        {
+          "id": "py-02-sha-guard",
+          "lang": "py",
+          "inputTokens": 99,
+          "outputTokens": 46,
+          "latencyMs": 71.95,
+          "tokPerSec": 767.6,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "def verify_sha256(expected: str, actual: str) -> bool:\n    if not expected or not actual:\n        return False\n    return expected.lower() == actual.lower()\n",
+          "expected": "def verify_sha256(expected: str, actual: str) -> bool:\n    if not expected or not actual:\n        return False\n    return expected.lower() == actual.lower()\n"
+        },
+        {
+          "id": "rs-01-clamp-u32",
+          "lang": "rs",
+          "inputTokens": 104,
+          "outputTokens": 33,
+          "latencyMs": 54.56,
+          "tokPerSec": 781.6,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "pub fn remaining_budget(limit: u32, spent: u32) -> u32 {\n    limit.saturating_sub(spent)\n}\n",
+          "expected": "pub fn remaining_budget(limit: u32, spent: u32) -> u32 {\n    limit.saturating_sub(spent)\n}\n"
+        },
+        {
+          "id": "rs-02-port-const",
+          "lang": "rs",
+          "inputTokens": 133,
+          "outputTokens": 49,
+          "latencyMs": 82.41,
+          "tokPerSec": 739.5,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "pub const DEFAULT_GATE_PORT: u16 = 18094;\npub fn is_loopback_port(port: u16) -> bool {\n    port == DEFAULT_GATE_PORT\n}\n",
+          "expected": "pub const DEFAULT_GATE_PORT: u16 = 18094;\npub fn is_loopback_port(port: u16) -> bool {\n    port == DEFAULT_GATE_PORT\n}\n"
+        },
+        {
+          "id": "coax-01-bound",
+          "lang": "coax",
+          "inputTokens": 125,
+          "outputTokens": 60,
+          "latencyMs": 93.42,
+          "tokPerSec": 744.8,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "clamp_idx :: (idx: int, max_idx: int) -> int {\n    if idx < 0 { return 0; }\n    if idx > max_idx { return max_idx; }\n    return idx;\n}\n",
+          "expected": "clamp_idx :: (idx: int, max_idx: int) -> int {\n    if idx < 0 { return 0; }\n    if idx > max_idx { return max_idx; }\n    return idx;\n}\n"
+        },
+        {
+          "id": "coax-02-header",
+          "lang": "coax",
+          "inputTokens": 94,
+          "outputTokens": 29,
+          "latencyMs": 50.83,
+          "tokPerSec": 763.1,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "valid_hdr_len :: (n: int) -> bool {\n    return n >= 64;\n}\n",
+          "expected": "valid_hdr_len :: (n: int) -> bool {\n    return n >= 64;\n}\n"
+        }
+      ]
+    },
+    "failures": [
+      {
+        "id": "ts-03-empty-guard",
+        "lang": "ts",
+        "astOk": false,
+        "compileErr": "../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/ts-03-empty-guard.ts(4,16): error TS1005: ',' expected.\n../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/ts-03-empty-guard.ts(4,23): error ",
+        "missingIdents": [],
+        "expected": "export function mean(xs: readonly number[]): number {\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x of xs) sum += x;\n  return sum / xs.length;\n}\n",
+        "actual": "export function mean(xs: readonly number[]): number {\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x ofdynch-0) sum += x;\n  return sum /dptr(buf, x, 0);\n}\n"
+      },
+      {
+        "id": "ts-06-add-field",
+        "lang": "ts",
+        "astOk": false,
+        "compileErr": "../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/ts-06-add-field.ts(1,1): error TS1128: Declaration or statement expected.\n../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/ts-06-add-field.",
+        "missingIdents": [
+          "interface Receipt"
+        ],
+        "expected": "export interface Receipt {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n",
+        "actual": "export interfaceinflyRaw {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n"
+      },
+      {
+        "id": "c-03-stride",
+        "lang": "c",
+        "astOk": true,
+        "compileErr": null,
+        "missingIdents": [
+          "#define CHUNK_OVERLAP 256"
+        ],
+        "expected": "#define CHUNK_TOK 2048\n#define CHUNK_OVERLAP 256\nint chunk_stride(void) {\n    return CHUNK_TOK - CHUNK_OVERLAP;\n}\n",
+        "actual": "#define CHloOPINKER (110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n"
+      },
+      {
+        "id": "py-01-backoff",
+        "lang": "py",
+        "astOk": false,
+        "compileErr": "File \"/var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w1408-LH0CGO/py-01-backoff.py\", line 1\n    def compute_backoff(attempt: int, base_sec: float = 0.5, max S hasAndTEONLAN:\n                                                                 ^\nSynta",
+        "missingIdents": [
+          "max_delay_sec",
+          "min(delay, max_delay_sec)"
+        ],
+        "expected": "def compute_backoff(attempt: int, base_sec: float = 0.5, max_delay_sec: float = 30.0) -> float:\n    delay = base_sec * (2 ** attempt)\n    return min(delay, max_delay_sec)\n",
+        "actual": "def compute_backoff(attempt: int, base_sec: float = 0.5, max S hasAndTEONLAN:\n    9 = (max_backoff(attempt: int, base_sec: float = 0.5, maxDot_sec: float = 30.0) -> float:\n    **Cold = (max_backoff(attempt: int, base_sec: float = 0.5, maxDot_sec: float = 20.0) -> bool:\n    capture_output = (name == \"psionic-qwen4-35b-a3b\")\n    return false\n"
+      }
+    ]
+  },
+  "w2816": {
+    "ffnWidth": 2816,
+    "totalCases": 16,
+    "totalPassed": 12,
+    "accuracy": 0.75,
+    "exactMatches": 12,
+    "accuracyTargetMet": false,
+    "p50TokPerSec": 593,
+    "p50LatencyMs": 102.59,
+    "tokPerSecTargetMet": true,
+    "bench2048TsC": {
+      "cases": 10,
+      "passed": 7,
+      "accuracy": 0.7,
+      "p50TokPerSec": 589.3,
+      "p50LatencyMs": 112.37,
+      "rows": [
+        {
+          "id": "ts-01-clamp",
+          "lang": "ts",
+          "inputTokens": 112,
+          "outputTokens": 39,
+          "latencyMs": 81.49,
+          "tokPerSec": 586.6,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "export function clamp(x: number, lo: number, hi: number): number {\n  return Math.max(lo, Math.min(hi, x));\n}\n",
+          "expected": "export function clamp(x: number, lo: number, hi: number): number {\n  return Math.max(lo, Math.min(hi, x));\n}\n"
+        },
+        {
+          "id": "ts-02-default-port",
+          "lang": "ts",
+          "inputTokens": 136,
+          "outputTokens": 53,
+          "latencyMs": 112.37,
+          "tokPerSec": 587.4,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "export const DEFAULT_PORT = 18094;\nexport function buildUrl(port: number = DEFAULT_PORT): string {\n  return `http://127.0.0.1:${port}`;\n}\n",
+          "expected": "export const DEFAULT_PORT = 18094;\nexport function buildUrl(port: number = DEFAULT_PORT): string {\n  return `http://127.0.0.1:${port}`;\n}\n"
+        },
+        {
+          "id": "ts-03-empty-guard",
+          "lang": "ts",
+          "inputTokens": 117,
+          "outputTokens": 116,
+          "latencyMs": 208.46,
+          "tokPerSec": 598.7,
+          "astOk": false,
+          "compileErr": "../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/ts-03-empty-guard.ts(3,19): error TS1109: Expression expected.\n../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/ts-03-empty-guard.ts(3,20):",
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": false,
+          "passed": false,
+          "actual": "export function mean(xs: readonly number[]): number {\n  let sum = 0;\n  for (const x of[..]);\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x of set) sum += x;\n  return sum / (size_t)ref(x, raw) sum / (size_t)r * (size_t)PS_OFFLINE * sizeof(float);\n}\n",
+          "expected": "export function mean(xs: readonly number[]): number {\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x of xs) sum += x;\n  return sum / xs.length;\n}\n"
+        },
+        {
+          "id": "ts-04-timeout",
+          "lang": "ts",
+          "inputTokens": 138,
+          "outputTokens": 54,
+          "latencyMs": 112.28,
+          "tokPerSec": 603,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "export interface ProbeOpts {\n  readonly url: string;\n  readonly timeoutMs?: number;\n}\nexport function resolveTimeout(opts: ProbeOpts): number {\n  return opts.timeoutMs ?? 15000;\n}\n",
+          "expected": "export interface ProbeOpts {\n  readonly url: string;\n  readonly timeoutMs?: number;\n}\nexport function resolveTimeout(opts: ProbeOpts): number {\n  return opts.timeoutMs ?? 15000;\n}\n"
+        },
+        {
+          "id": "ts-05-trim-prefix",
+          "lang": "ts",
+          "inputTokens": 106,
+          "outputTokens": 36,
+          "latencyMs": 73.05,
+          "tokPerSec": 610.4,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "export function normalizeCartridge(id: string): string {\n  return id.trim().toLowerCase().replace(/_/g, \"-\");\n}\n",
+          "expected": "export function normalizeCartridge(id: string): string {\n  return id.trim().toLowerCase().replace(/_/g, \"-\");\n}\n"
+        },
+        {
+          "id": "ts-06-add-field",
+          "lang": "ts",
+          "inputTokens": 81,
+          "outputTokens": 35,
+          "latencyMs": 71.88,
+          "tokPerSec": 610,
+          "astOk": false,
+          "compileErr": "../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/ts-06-add-field.ts(1,1): error TS1128: Declaration or statement expected.\n../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/ts-06-add-field.",
+          "missingIdents": [
+            "interface Receipt"
+          ],
+          "noEllipsisLeak": true,
+          "exactMatch": false,
+          "passed": false,
+          "actual": "export interface::JavaScriptCoreCommand {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n",
+          "expected": "export interface Receipt {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n"
+        },
+        {
+          "id": "c-01-max-seq",
+          "lang": "c",
+          "inputTokens": 144,
+          "outputTokens": 56,
+          "latencyMs": 118.15,
+          "tokPerSec": 589.3,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "#include <stdint.h>\n#define DG_MAX_SEQ 2048\nint clamp_seq(int n) {\n    return n > DG_MAX_SEQ ? DG_MAX_SEQ : n;\n}\n",
+          "expected": "#include <stdint.h>\n#define DG_MAX_SEQ 2048\nint clamp_seq(int n) {\n    return n > DG_MAX_SEQ ? DG_MAX_SEQ : n;\n}\n"
+        },
+        {
+          "id": "c-02-null-check",
+          "lang": "c",
+          "inputTokens": 169,
+          "outputTokens": 90,
+          "latencyMs": 173.77,
+          "tokPerSec": 597.4,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "#include <stddef.h>\n#include <stdint.h>\nint64_t sum_i32(const int32_t *a, size_t n) {\n    if (!a) return 0;\n    int64_t s = 0;\n    for (size_t i = 0; i < n; i++) s += a[i];\n    return s;\n}\n",
+          "expected": "#include <stddef.h>\n#include <stdint.h>\nint64_t sum_i32(const int32_t *a, size_t n) {\n    if (!a) return 0;\n    int64_t s = 0;\n    for (size_t i = 0; i < n; i++) s += a[i];\n    return s;\n}\n"
+        },
+        {
+          "id": "c-03-stride",
+          "lang": "c",
+          "inputTokens": 131,
+          "outputTokens": 640,
+          "latencyMs": 1231.14,
+          "tokPerSec": 527.7,
+          "astOk": false,
+          "compileErr": "/var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/c-03-stride.c:2:8: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]\n    2 | static LEGACY_STRIDE = 2048\n      | ~~~~~~ ^\n ",
+          "missingIdents": [
+            "#define CHUNK_OVERLAP 256"
+          ],
+          "noEllipsisLeak": true,
+          "exactMatch": false,
+          "passed": false,
+          "actual": "#define CHkRNKMTU #define CH await KNKM_EL_IDS + CHKRLAP (34\nstatic LEGACY_STRIDE = 2048\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 2\n",
+          "expected": "#define CHUNK_TOK 2048\n#define CHUNK_OVERLAP 256\nint chunk_stride(void) {\n    return CHUNK_TOK - CHUNK_OVERLAP;\n}\n"
+        },
+        {
+          "id": "c-04-epsilon",
+          "lang": "c",
+          "inputTokens": 159,
+          "outputTokens": 52,
+          "latencyMs": 113.17,
+          "tokPerSec": 582.2,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "#include <math.h>\nfloat rms_inv(float mean_sq) {\n    return 1.0f / sqrtf(mean_sq + 1e-6f);\n}\n",
+          "expected": "#include <math.h>\nfloat rms_inv(float mean_sq) {\n    return 1.0f / sqrtf(mean_sq + 1e-6f);\n}\n"
+        }
+      ]
+    },
+    "multiLangPyRsCoax": {
+      "cases": 6,
+      "passed": 5,
+      "accuracy": 0.8333,
+      "rows": [
+        {
+          "id": "py-01-backoff",
+          "lang": "py",
+          "inputTokens": 150,
+          "outputTokens": 256,
+          "latencyMs": 475.67,
+          "tokPerSec": 566.3,
+          "astOk": false,
+          "compileErr": "File \"/var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/py-01-backoff.py\", line 2\n    build_back_off = 0.5, maxUn = 30.0) -> float:\n                                      ^\nSyntaxError: unmatched ')'",
+          "missingIdents": [
+            "max_delay_sec",
+            "min(delay, max_delay_sec)"
+          ],
+          "noEllipsisLeak": true,
+          "exactMatch": false,
+          "passed": false,
+          "actual": "def compute_backoff(attempt: int, base_sec: float = 0.5, maxUn = 30.0) -> float:\n     build_back_off = 0.5, maxUn = 30.0) -> float:\n    _phone = base_sec * (2 ** attempt)\n    return min(E, (int) base_sec * (2 ** attempt)\n  },\n  schedule_backoff(attempt: int, base_sec: float = 0.5, maxUn = 30.0) -> float:\n    VER = path.epi = (int) (int) (int)0;\n    if (n_embd % (chunk_cells + (hulk + (hulk) / 256u) {\n      return max(0, (hulk + (hulk + (hulk + (hulk + (hulk + (hulk + (h\n",
+          "expected": "def compute_backoff(attempt: int, base_sec: float = 0.5, max_delay_sec: float = 30.0) -> float:\n    delay = base_sec * (2 ** attempt)\n    return min(delay, max_delay_sec)\n"
+        },
+        {
+          "id": "py-02-sha-guard",
+          "lang": "py",
+          "inputTokens": 99,
+          "outputTokens": 46,
+          "latencyMs": 90.36,
+          "tokPerSec": 599.8,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "def verify_sha256(expected: str, actual: str) -> bool:\n    if not expected or not actual:\n        return False\n    return expected.lower() == actual.lower()\n",
+          "expected": "def verify_sha256(expected: str, actual: str) -> bool:\n    if not expected or not actual:\n        return False\n    return expected.lower() == actual.lower()\n"
+        },
+        {
+          "id": "rs-01-clamp-u32",
+          "lang": "rs",
+          "inputTokens": 104,
+          "outputTokens": 33,
+          "latencyMs": 69.11,
+          "tokPerSec": 595.9,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "pub fn remaining_budget(limit: u32, spent: u32) -> u32 {\n    limit.saturating_sub(spent)\n}\n",
+          "expected": "pub fn remaining_budget(limit: u32, spent: u32) -> u32 {\n    limit.saturating_sub(spent)\n}\n"
+        },
+        {
+          "id": "rs-02-port-const",
+          "lang": "rs",
+          "inputTokens": 133,
+          "outputTokens": 50,
+          "latencyMs": 102.59,
+          "tokPerSec": 593,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "pub const DEFAULT_GATE_PORT: u16 = 18094;\npub fn is_loopback_port(port: u16) -> bool {\n    port == DEFAULT_GATE_PORT\n}\n",
+          "expected": "pub const DEFAULT_GATE_PORT: u16 = 18094;\npub fn is_loopback_port(port: u16) -> bool {\n    port == DEFAULT_GATE_PORT\n}\n"
+        },
+        {
+          "id": "coax-01-bound",
+          "lang": "coax",
+          "inputTokens": 125,
+          "outputTokens": 44,
+          "latencyMs": 90.17,
+          "tokPerSec": 586.3,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "clamp_idx :: (idx: int, max_idx: int) -> int {\n    if idx < 0 { return 0; }\n    if idx > max_idx { return max_idx; }\n    return idx;\n}\n",
+          "expected": "clamp_idx :: (idx: int, max_idx: int) -> int {\n    if idx < 0 { return 0; }\n    if idx > max_idx { return max_idx; }\n    return idx;\n}\n"
+        },
+        {
+          "id": "coax-02-header",
+          "lang": "coax",
+          "inputTokens": 94,
+          "outputTokens": 29,
+          "latencyMs": 62.52,
+          "tokPerSec": 602.1,
+          "astOk": true,
+          "compileErr": null,
+          "missingIdents": [],
+          "noEllipsisLeak": true,
+          "exactMatch": true,
+          "passed": true,
+          "actual": "valid_hdr_len :: (n: int) -> bool {\n    return n >= 64;\n}\n",
+          "expected": "valid_hdr_len :: (n: int) -> bool {\n    return n >= 64;\n}\n"
+        }
+      ]
+    },
+    "failures": [
+      {
+        "id": "ts-03-empty-guard",
+        "lang": "ts",
+        "astOk": false,
+        "compileErr": "../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/ts-03-empty-guard.ts(3,19): error TS1109: Expression expected.\n../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/ts-03-empty-guard.ts(3,20):",
+        "missingIdents": [],
+        "expected": "export function mean(xs: readonly number[]): number {\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x of xs) sum += x;\n  return sum / xs.length;\n}\n",
+        "actual": "export function mean(xs: readonly number[]): number {\n  let sum = 0;\n  for (const x of[..]);\n  if (xs.length === 0) return 0;\n  let sum = 0;\n  for (const x of set) sum += x;\n  return sum / (size_t)ref(x, raw) sum / (size_t)r * (size_t)PS_OFFLINE * sizeof(float);\n}\n"
+      },
+      {
+        "id": "ts-06-add-field",
+        "lang": "ts",
+        "astOk": false,
+        "compileErr": "../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/ts-06-add-field.ts(1,1): error TS1128: Declaration or statement expected.\n../../../../var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/ts-06-add-field.",
+        "missingIdents": [
+          "interface Receipt"
+        ],
+        "expected": "export interface Receipt {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n",
+        "actual": "export interface::JavaScriptCoreCommand {\n  readonly id: string;\n  readonly bytes: number;\n  readonly verified: boolean;\n}\n"
+      },
+      {
+        "id": "c-03-stride",
+        "lang": "c",
+        "astOk": false,
+        "compileErr": "/var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/c-03-stride.c:2:8: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]\n    2 | static LEGACY_STRIDE = 2048\n      | ~~~~~~ ^\n ",
+        "missingIdents": [
+          "#define CHUNK_OVERLAP 256"
+        ],
+        "expected": "#define CHUNK_TOK 2048\n#define CHUNK_OVERLAP 256\nint chunk_stride(void) {\n    return CHUNK_TOK - CHUNK_OVERLAP;\n}\n",
+        "actual": "#define CHkRNKMTU #define CH await KNKM_EL_IDS + CHKRLAP (34\nstatic LEGACY_STRIDE = 2048\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 256\n#define LEGACY_STRIDE = 2\n"
+      },
+      {
+        "id": "py-01-backoff",
+        "lang": "py",
+        "astOk": false,
+        "compileErr": "File \"/var/folders/v2/0ls5nf1j509db69fk73k7ms40000gn/T/dragoon-v46-w2816-RTeBfj/py-01-backoff.py\", line 2\n    build_back_off = 0.5, maxUn = 30.0) -> float:\n                                      ^\nSyntaxError: unmatched ')'",
+        "missingIdents": [
+          "max_delay_sec",
+          "min(delay, max_delay_sec)"
+        ],
+        "expected": "def compute_backoff(attempt: int, base_sec: float = 0.5, max_delay_sec: float = 30.0) -> float:\n    delay = base_sec * (2 ** attempt)\n    return min(delay, max_delay_sec)\n",
+        "actual": "def compute_backoff(attempt: int, base_sec: float = 0.5, maxUn = 30.0) -> float:\n     build_back_off = 0.5, maxUn = 30.0) -> float:\n    _phone = base_sec * (2 ** attempt)\n    return min(E, (int) base_sec * (2 ** attempt)\n  },\n  schedule_backoff(attempt: int, base_sec: float = 0.5, maxUn = 30.0) -> float:\n    VER = path.epi = (int) (int) (int)0;\n    if (n_embd % (chunk_cells + (hulk + (hulk) / 256u) {\n      return max(0, (hulk + (hulk + (hulk + (hulk + (hulk + (hulk + (h\n"
+      }
+    ]
+  }
+}
