@@ -125,11 +125,11 @@ export function buildPeonModelsManifest(options?: {
         status: "active"
       },
       tier2: {
-        id: "Qwen3-0.6B-Q8_0",
+        id: "Qwen3-0.6B-Q4_0",
         ggufUrl: local
           ? `${local}/Qwen3-0.6B-Q8_0.gguf`
-          : "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf",
-        expectedBytes: 639_446_688,
+          : "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_0.gguf",
+        expectedBytes: local ? 639_446_688 : 382_156_480,
         status: "active"
       }
     }

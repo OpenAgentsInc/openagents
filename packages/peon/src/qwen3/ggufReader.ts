@@ -6,6 +6,7 @@ export const GGML_TYPE = {
   F32: 0,
   F16: 1,
   Q4_0: 2,
+  Q4_1: 3,
   Q8_0: 8,
   Q6_K: 14
 } as const
@@ -50,6 +51,8 @@ export function ggmlTensorByteSize(type: number, dims: ReadonlyArray<number>): n
       return ne * 2
     case GGML_TYPE.Q4_0:
       return Math.ceil(ne / 32) * 18
+    case GGML_TYPE.Q4_1:
+      return Math.ceil(ne / 32) * 20
     case GGML_TYPE.Q8_0:
       return Math.ceil(ne / 32) * 34
     case GGML_TYPE.Q6_K:

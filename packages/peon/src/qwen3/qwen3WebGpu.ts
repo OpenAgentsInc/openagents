@@ -124,6 +124,20 @@ function dequantRowCpu(raw: Uint8Array, type: number, cols: number): Float32Arra
     }
     return out
   }
+  if (type === GGML_TYPE.Q4_1) {
+    const blocks = cols >> 5
+    for (let b = 0; b < blocks; b++) {
+      const bo = b * 20
+      const d = f16ToF32(dv.getUint16(bo, true))
+      const m = f16ToF32(dv.getUint16(bo + 2, true))
+      for (let j = 0; j < 16; j++) {
+        const qb = raw[bo + 4 + j]!
+        out[b * 32 + j] = d * (qb & 0x0f) + m
+        out[b * 32 + 16 + j] = d * (qb >> 4) + m
+      }
+    }
+    return out
+  }
   if (type === GGML_TYPE.Q6_K) {
     const blocks = cols >> 8
     for (let b = 0; b < blocks; b++) {
@@ -156,6 +170,8 @@ function rowByteStride(type: number, cols: number): number {
       return cols * 2
     case GGML_TYPE.Q4_0:
       return (cols >> 5) * 18
+    case GGML_TYPE.Q4_1:
+      return (cols >> 5) * 20
     case GGML_TYPE.Q8_0:
       return (cols >> 5) * 34
     case GGML_TYPE.Q6_K:
@@ -168,6 +184,8 @@ function rowByteStride(type: number, cols: number): number {
 export interface Qwen3GenerateOptions {
   readonly maxNewTokens?: number
   readonly forbidToolOpen?: boolean
+  readonly noThink?: boolean
+  readonly repetitionPenalty?: number
   readonly stopStrings?: ReadonlyArray<string>
   readonly onToken?: (piece: string, tokenId: number) => void
   readonly core?: PeonCoreWasm
@@ -337,6 +355,7 @@ export class PeonQwen3WebGpuEngine {
       rmsnorm: makePipe("q3_rmsnorm"),
       mv_q8_0: makePipe("q3_matvec_q8_0"),
       mv_q4_0: makePipe("q3_matvec_q4_0"),
+      mv_q4_1: makePipe("q3_matvec_q4_1"),
       mv_q6_k: makePipe("q3_matvec_q6_k"),
       qkRope: makePipe("q3_qk_norm_rope_store"),
       attn: makePipe("q3_gqa_attention"),
@@ -475,6 +494,7 @@ export class PeonQwen3WebGpuEngine {
   private matvecPipe(type: number) {
     if (type === GGML_TYPE.Q8_0) return this.pipes["mv_q8_0"]
     if (type === GGML_TYPE.Q4_0) return this.pipes["mv_q4_0"]
+    if (type === GGML_TYPE.Q4_1) return this.pipes["mv_q4_1"]
     if (type === GGML_TYPE.Q6_K) return this.pipes["mv_q6_k"]
     throw new Error(`No WebGPU matvec kernel for GGML type ${type}`)
   }
@@ -752,13 +772,20 @@ export class PeonQwen3WebGpuEngine {
     const tDec0 = performance.now()
     let pos = promptIds.length
 
+    const repPen = options.repetitionPenalty ?? 1.12
+    const recentSet = new Set<number>()
+
     for (let step = 0; step < maxNew && pos < this.maxCtx; step++) {
-      // Greedy argmax with Stage C `forbid_tool_open` mask
+      // Greedy argmax with Stage C `forbid_tool_open`, optional `noThink`, and light repetition penalty
       let bestId = this.config.idImEnd
       let bestVal = -Infinity
       for (let i = 0; i < logits.length; i++) {
         if (options.forbidToolOpen && this.tokenizer.toolFragMask[i] === 1) continue
-        const v = logits[i]!
+        if (options.noThink && (i === this.config.idThinkOpen || i === this.config.idThinkClose)) continue
+        let v = logits[i]!
+        if (repPen > 1.0 && recentSet.has(i)) {
+          v = v > 0 ? v / repPen : v * repPen
+        }
         if (v > bestVal) {
           bestVal = v
           bestId = i
@@ -766,6 +793,11 @@ export class PeonQwen3WebGpuEngine {
       }
       if (bestId === this.config.idImEnd || bestId === this.config.idEndOfText) break
       generated.push(bestId)
+      recentSet.add(bestId)
+      if (generated.length > 64) {
+        recentSet.clear()
+        for (let k = generated.length - 64; k < generated.length; k++) recentSet.add(generated[k]!)
+      }
       const piece = this.tokenizer.decodeToken(bestId)
       text += piece
       options.onToken?.(piece, bestId)

@@ -98,6 +98,7 @@ export class PeonRuntime {
   private readonly storage: PeonStorageAdapter
   private readonly steeringPayloads = new Map<number, string>()
   private readonly recentFacts: string[] = []
+  private readonly chatHistory: Array<{ readonly role: "user" | "assistant"; readonly content: string }> = []
   private activeTurnRunning = false
   private activeToolName: string | null = null
   private currentRoundIdx = 0
@@ -132,7 +133,7 @@ export class PeonRuntime {
 
   currentEngineLabel(): string {
     if (this.mode === "offline" && this.qwen3) {
-      return `Peon Offline · ${this.qwen3.config.modelName} (${this.qwen3.deviceLabel})`
+      return `Peon Local · ${this.qwen3.config.modelName} (${this.qwen3.deviceLabel})`
     }
     if (this.mode === "hybrid") {
       return this.zealot
@@ -310,7 +311,7 @@ export class PeonRuntime {
     })
   }
 
-  private planDeterministicCalls(prompt: string): ReadonlyArray<PeonToolCallSpec> {
+  private planExplicitToolCalls(prompt: string): ReadonlyArray<PeonToolCallSpec> {
     const trimmed = prompt.trim()
     const lower = trimmed.toLowerCase()
     const mk = (idx: number, name: string, args: Record<string, unknown>): PeonToolCallSpec => ({
@@ -372,15 +373,42 @@ export class PeonRuntime {
     if (writeMatch) {
       return [mk(1, "write", { path: writeMatch[1]!, content: writeMatch[2]! })]
     }
+    return []
+  }
 
-    const tokens = trimmed
+  private isCodebaseQuestion(prompt: string): boolean {
+    const lower = prompt.trim().toLowerCase()
+    if (/\b(?:repo|repository|codebase|file|files|folder|directory|directories|readme|agents\.md|package\.json|packages|runtime|apps|wasm|coax|zealot|oarp1|diff|patch|commit|commits|grep|search|find|symbol|module|modules|structure|architecture|workspace)\b/.test(lower)) {
+      return true
+    }
+    const words = prompt.split(/[^A-Za-z0-9_./-]+/).filter((w) => w.length >= 4)
+    for (const w of words) {
+      if (w.includes("/") || w.includes(".")) {
+        if (this.workspace.globPaths(w, 1).length > 0) return true
+      }
+    }
+    return false
+  }
+
+  private planDeterministicCalls(prompt: string): ReadonlyArray<PeonToolCallSpec> {
+    const explicit = this.planExplicitToolCalls(prompt)
+    if (explicit.length > 0) return explicit
+
+    const mk = (idx: number, name: string, args: Record<string, unknown>): PeonToolCallSpec => ({
+      id: `peon_tc_${this.turnSeq}_${idx}`,
+      name,
+      arguments: args
+    })
+    const tokens = prompt
+      .trim()
       .split(/[^A-Za-z0-9_./-]+/)
       .filter(
         (w) =>
           w.length >= 3 &&
-          !["the", "and", "how", "does", "what", "where", "show", "find", "explain", "files", "this", "repo"].includes(
-            w.toLowerCase()
-          )
+          ![
+            "the", "and", "how", "does", "what", "where", "show", "find", "explain", "files", "this", "repo",
+            "who", "are", "you", "can", "with", "for", "from", "into", "about", "that", "have", "your"
+          ].includes(w.toLowerCase())
       )
     const topTerm = tokens[0] ?? "peon"
     const topMatches = this.workspace.globPaths(topTerm, 3)
@@ -530,34 +558,65 @@ export class PeonRuntime {
           }
         }
       }
-      // ---- Mode B: Peon Offline (100% Local Qwen3 WebGPU, Stage A/B/C Constrained) ----
+      // ---- Mode B: Peon Local / Offline (100% Local Qwen3 WebGPU, Stage A/B/C Constrained) ----
       else if (this.mode === "offline" && this.qwen3) {
         await this.checkAndArmSaveBeforeSend("qwen3_turn")
         try {
-          // Stage A: closed-enum tool selection + deterministic tool grounding
-          const plannedCalls = this.planDeterministicCalls(scrubbed)
-          const batchRes = await this.executeAdmittedBatch(turnId, 0, allowedMask, plannedCalls, emit)
-          allResults.push(...batchRes)
+          // Only run repo tools when the prompt is an explicit tool command OR actually asks about the codebase.
+          const explicitCalls = this.planExplicitToolCalls(scrubbed)
+          const plannedCalls =
+            explicitCalls.length > 0
+              ? explicitCalls
+              : this.isCodebaseQuestion(scrubbed)
+                ? this.planDeterministicCalls(scrubbed)
+                : []
 
-          // Stage C: `#authority zll_compile_micro_context` -> WebGPU Qwen3 synthesis with `forbidToolOpen: true`
-          const microCtx = this.core.zllCompilePrompt({
-            stage: ZLL_STAGE_FORCE_ANSWER,
-            allowedMask,
-            maxPromptBytes: 1200
-          })
-          const chatPrompt =
-            `<|im_start|>system\nYou are Peon, a concise browser coding agent. Summarize the tool results accurately in 2-3 plain sentences without code fences.<|im_end|>\n` +
-            `<|im_start|>user\n${microCtx}\n\nQuestion: ${scrubbed}<|im_end|>\n` +
-            `<|im_start|>assistant\n<think>\n</think>\n`
+          let batchRes: ReadonlyArray<PeonToolExecutionResult> = []
+          if (plannedCalls.length > 0) {
+            batchRes = await this.executeAdmittedBatch(turnId, 0, allowedMask, plannedCalls, emit)
+            allResults.push(...batchRes)
+          }
+
+          const recentTurns = this.chatHistory
+            .slice(-6)
+            .map((m) => `<|im_start|>${m.role}\n${m.content.slice(0, 320)}<|im_end|>\n`)
+            .join("")
+
+          let chatPrompt: string
+          if (batchRes.length > 0) {
+            const toolDigest = batchRes
+              .map((r) => `[${r.preview} (${r.ok ? "ok" : "error"})]\n${r.content.slice(0, 650)}`)
+              .join("\n\n")
+              .slice(0, 1400)
+            chatPrompt =
+              `<|im_start|>system\nYou are Peon, the tiny coding agent built by OpenAgents running locally in the browser on WebGPU and peon-core.wasm. Answer the user's question concisely and accurately using only the tool results below.<|im_end|>\n` +
+              recentTurns +
+              `<|im_start|>user\nTool results:\n${toolDigest}\n\nUser request: ${scrubbed}<|im_end|>\n` +
+              `<|im_start|>assistant\n<think>\n\n</think>\n\n`
+          } else {
+            chatPrompt =
+              `<|im_start|>system\nYou are Peon, the tiny coding agent built by OpenAgents, running 100% locally inside the user's browser on WebGPU (Qwen3-0.6B) and #authority Coax WASM (peon-core.wasm). Active workspace: ${this.workspace.compactPromptSummary()}. You can inspect, search, edit, diff, and run JS on any mounted repo or public GitHub repo. Answer directly and concisely.<|im_end|>\n` +
+              recentTurns +
+              `<|im_start|>user\n${scrubbed}<|im_end|>\n` +
+              `<|im_start|>assistant\n<think>\n\n</think>\n\n`
+          }
 
           const gen = await this.qwen3.generate(chatPrompt, {
-            maxNewTokens: 128,
+            maxNewTokens: 256,
             forbidToolOpen: true,
+            noThink: true,
+            repetitionPenalty: 1.15,
             core: this.core,
             onToken: (piece) => emit({ _tag: "Delta", turnId, text: piece })
           })
           tokensPerSec = gen.tokensPerSec
-          finalText = gen.text || batchRes.map((r) => `**${r.preview}**\n${r.content.slice(0, 600)}`).join("\n\n")
+          const rawReply = gen.text.includes("</think>")
+            ? gen.text.split("</think>").pop()!.trim()
+            : gen.text
+          finalText = rawReply || batchRes.map((r) => `**${r.preview}**\n${r.content.slice(0, 600)}`).join("\n\n")
+          this.chatHistory.push({ role: "user", content: scrubbed })
+          this.chatHistory.push({ role: "assistant", content: finalText })
+          if (this.chatHistory.length > 8) this.chatHistory.splice(0, this.chatHistory.length - 8)
           await this.clearSaveBeforeSend()
         } catch (err) {
           throw err
@@ -614,7 +673,8 @@ export class PeonRuntime {
         elapsedMs,
         toolCount: allResults.length,
         compiledContextBytes: compiledPrompt.length,
-        lintFlags: lint.flags
+        lintFlags: lint.flags,
+        reply: finalText.slice(0, 1200)
       })
       this.core.recRecordCleanStop()
 

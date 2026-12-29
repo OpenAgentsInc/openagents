@@ -52,13 +52,14 @@ declare global {
 interface ThreadMessage {
   readonly id: string
   readonly role: "user" | "assistant"
-  readonly text: string
-  readonly showBody?: boolean
-  readonly engine?: string
-  readonly elapsedMs?: number
-  readonly redactedCount?: number
-  readonly compiledContextBytes?: number
-  readonly tools?: ReadonlyArray<PeonToolExecutionResult>
+  text: string
+  showBody?: boolean
+  streaming?: boolean
+  engine?: string
+  elapsedMs?: number
+  redactedCount?: number
+  compiledContextBytes?: number
+  tools?: ReadonlyArray<PeonToolExecutionResult>
 }
 
 function escapeHtml(raw: string): string {
@@ -262,13 +263,13 @@ const AttachPeonWorkbench = Mount.makeStream(
               if (m.redactedCount && m.redactedCount > 0) metaParts.push(`redacted ${m.redactedCount}`)
 
               const bodyHtml = m.showBody
-                ? `<div class="peon-assistant-body">${escapeHtml(m.text)}</div>`
+                ? `<div class="peon-assistant-body" data-msg-body="${escapeHtml(m.id)}">${escapeHtml(m.text)}</div>`
                 : toolsHtml
                   ? ""
                   : `<pre class="peon-tool-pre">${escapeHtml(m.text)}</pre>`
 
               return `
-                <article class="peon-msg is-assistant">
+                <article class="peon-msg is-assistant" data-msg-id="${escapeHtml(m.id)}">
                   ${toolsHtml}
                   ${bodyHtml}
                   <div class="peon-msg-meta">${escapeHtml(metaParts.join(" · "))}</div>
@@ -277,6 +278,102 @@ const AttachPeonWorkbench = Mount.makeStream(
             })
             .join("")
           threadEl.scrollTop = threadEl.scrollHeight
+        }
+
+        let cachedManifest: PeonModelsManifestV1 | null = null
+        let lastTokensPerSec = 0
+        let lastZealotMs = 0
+        let zealotLoadPromise: Promise<{ readonly backend: string; readonly cachedHit: boolean }> | null = null
+        let qwen3LoadPromise: Promise<{ readonly modelName: string; readonly cachedHit: boolean; readonly maxBufferBytes: number }> | null = null
+        const qwen3ProgressListeners = new Set<(stage: string, pct: number) => void>()
+
+        const fetchManifest = async (): Promise<PeonModelsManifestV1> => {
+          if (cachedManifest) return cachedManifest
+          const resp = await fetch("/api/peon/models/manifest.json")
+          if (!resp.ok) throw new Error(`Manifest HTTP ${resp.status}`)
+          cachedManifest = (await resp.json()) as PeonModelsManifestV1
+          return cachedManifest
+        }
+
+        const updateModeButtons = () => {
+          const active = runtime?.mode ?? "offline"
+          for (const btn of container.querySelectorAll<HTMLElement>("[data-peon-mode]")) {
+            btn.classList.toggle("is-active", btn.dataset["peonMode"] === active)
+          }
+          const zBtn = container.querySelector<HTMLButtonElement>("[data-peon-zealot-btn]")
+          if (zBtn) {
+            zBtn.textContent = runtime?.zealot
+              ? `S1 ${runtime.zealot.backend === "webgpu" ? "WebGPU" : "CPU"}`
+              : "Load S1"
+            zBtn.classList.toggle("is-active", Boolean(runtime?.zealot))
+          }
+        }
+
+        const ensureZealotLoaded = async () => {
+          if (!runtime) throw new Error("Runtime not ready")
+          if (zealotLoadPromise) return zealotLoadPromise
+          zealotLoadPromise = (async () => {
+            const man = await fetchManifest()
+            setStatus("Loading S1 Zealot-96M", "working")
+            const res = await runtime.loadZealotS1(man, (stage, pct) => {
+              setStatus(`${stage} (${pct}%)`, "working")
+            })
+            lastEngine = runtime.currentEngineLabel()
+            setStatus(lastEngine, "ready")
+            updateModeButtons()
+            return { backend: res.backend, cachedHit: res.cachedHit }
+          })().catch((err) => {
+            zealotLoadPromise = null
+            throw err
+          })
+          return zealotLoadPromise
+        }
+
+        const ensureQwen3Loaded = async (onProgress?: (stage: string, pct: number) => void) => {
+          if (!runtime) throw new Error("Runtime not ready")
+          if (onProgress) qwen3ProgressListeners.add(onProgress)
+          if (!qwen3LoadPromise) {
+            qwen3LoadPromise = (async () => {
+              const man = await fetchManifest()
+              setStatus("Downloading Qwen3-0.6B (0%)", "working")
+              const res = await runtime.loadQwen3S2(man, (stage, pct) => {
+                setStatus(`${stage} (${pct}%)`, "working")
+                for (const fn of qwen3ProgressListeners) fn(stage, pct)
+              })
+              lastEngine = runtime.currentEngineLabel()
+              setStatus(lastEngine, "ready")
+              updateModeButtons()
+              return {
+                modelName: res.modelName,
+                cachedHit: res.cachedHit,
+                maxBufferBytes: res.maxBufferBytes
+              }
+            })().catch((err) => {
+              qwen3LoadPromise = null
+              throw err
+            })
+          }
+          try {
+            return await qwen3LoadPromise
+          } finally {
+            if (onProgress) qwen3ProgressListeners.delete(onProgress)
+          }
+        }
+
+        const switchMode = async (next: PeonExecutionMode) => {
+          if (!runtime) return
+          runtime.setMode(next)
+          updateModeButtons()
+          try {
+            if (next === "offline" && !runtime.qwen3) {
+              await ensureQwen3Loaded()
+            } else {
+              lastEngine = runtime.currentEngineLabel()
+              setStatus(lastEngine, "ready")
+            }
+          } catch (err) {
+            setStatus(err instanceof Error ? err.message : "Model load failed", "error")
+          }
         }
 
         const executePrompt = async (raw: string) => {
@@ -297,24 +394,62 @@ const AttachPeonWorkbench = Mount.makeStream(
           }
 
           busy = true
-          setStatus("Working", "working")
+          setStatus("Thinking", "working")
           const collectedTools: PeonToolExecutionResult[] = []
           messages.push({ id: `u_${Date.now()}`, role: "user", text })
+          const liveMsgId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+          const liveMsg: ThreadMessage = {
+            id: liveMsgId,
+            role: "assistant",
+            text: "",
+            showBody: true,
+            streaming: true,
+            engine: runtime.currentEngineLabel()
+          }
+          messages.push(liveMsg)
           renderThread()
 
+          const updateLiveBody = (txt: string) => {
+            liveMsg.text = txt
+            const bodyEl = container.querySelector<HTMLElement>(`[data-msg-body="${liveMsgId}"]`)
+            if (bodyEl) {
+              bodyEl.textContent = txt
+              const threadEl = container.querySelector<HTMLElement>("[data-peon-thread]")
+              if (threadEl) threadEl.scrollTop = threadEl.scrollHeight
+            } else {
+              renderThread()
+            }
+          }
+
           try {
+            // If Local WebGPU mode is active and Qwen3 is still downloading/loading, wait for it so the user ALWAYS gets a real LLM response!
+            if (runtime.mode === "offline" && !runtime.qwen3) {
+              updateLiveBody("Loading local Qwen3-0.6B WebGPU model (cached in browser OPFS after first load)…")
+              await ensureQwen3Loaded((stage, pct) => {
+                updateLiveBody(`Loading local Qwen3-0.6B WebGPU — ${stage} (${pct}%)…`)
+              })
+              updateLiveBody("")
+            }
+
             const onEvent = (ev: PeonEvent) => {
               if (ev._tag === "ToolCallResult") {
                 collectedTools.push(ev.result)
+                liveMsg.tools = [...collectedTools]
                 if (ev.result.filePath && (ev.result.name === "read" || ev.result.name === "edit" || ev.result.name === "write")) {
                   selectedFile = ev.result.filePath
                   showDiffModal = false
+                }
+                renderThread()
+              } else if (ev._tag === "Delta") {
+                if (runtime?.mode === "offline" && runtime.qwen3) {
+                  updateLiveBody(liveMsg.text + ev.text)
                 }
               } else if (ev._tag === "FastTalkerReply") {
                 messages.push({
                   id: `ft_${Date.now()}`,
                   role: "assistant",
                   text: ev.decision.reply,
+                  showBody: true,
                   engine: `Peon Fast Talker (${ev.decision.intent})`,
                   elapsedMs: ev.decision.elapsedMs
                 })
@@ -323,27 +458,22 @@ const AttachPeonWorkbench = Mount.makeStream(
                 lastEngine = ev.engine
                 lastTokensPerSec = ev.tokensPerSec ?? lastTokensPerSec
                 if (ev.zealotGate) lastZealotMs = ev.zealotGate.elapsedMs
-                messages.push({
-                  id: ev.turnId,
-                  role: "assistant",
-                  text: ev.text,
-                  showBody: Boolean(ev.tokensPerSec) || runtime?.mode !== "sandbox" || collectedTools.length === 0,
-                  engine: ev.tokensPerSec ? `${ev.engine} · ${ev.tokensPerSec.toFixed(1)} tok/s` : ev.engine,
-                  elapsedMs: ev.elapsedMs,
-                  redactedCount: ev.redactedCount,
-                  compiledContextBytes: ev.compiledContextBytes,
-                  tools: collectedTools
-                })
+                liveMsg.text = ev.text
+                liveMsg.streaming = false
+                liveMsg.showBody = Boolean(ev.tokensPerSec) || runtime?.mode !== "sandbox" || collectedTools.length === 0
+                liveMsg.engine = ev.tokensPerSec ? `${ev.engine} · ${ev.tokensPerSec.toFixed(1)} tok/s` : ev.engine
+                liveMsg.elapsedMs = ev.elapsedMs
+                liveMsg.redactedCount = ev.redactedCount
+                liveMsg.compiledContextBytes = ev.compiledContextBytes
+                liveMsg.tools = collectedTools
               }
             }
             await runtime.runTurn(text, onEvent)
           } catch (err) {
-            messages.push({
-              id: `e_${Date.now()}`,
-              role: "assistant",
-              text: err instanceof Error ? err.message : String(err),
-              engine: "Peon Sandbox · Error"
-            })
+            liveMsg.text = err instanceof Error ? err.message : String(err)
+            liveMsg.streaming = false
+            liveMsg.showBody = true
+            liveMsg.engine = "Peon · Error"
           } finally {
             busy = false
             setStatus(lastEngine, "ready")
@@ -534,99 +664,46 @@ const AttachPeonWorkbench = Mount.makeStream(
                   text: String(entry.data["prompt"] ?? "")
                 })
               } else if (entry.kind === "turn_committed") {
+                const savedReply = typeof entry.data["reply"] === "string" && entry.data["reply"] ? entry.data["reply"] : null
                 messages.push({
                   id: `r_a_${entry.seq}`,
                   role: "assistant",
-                  text: `Restored from OPFS journal (seq ${entry.seq}, ${String(entry.data["toolCount"] ?? 0)} tools).`,
-                  engine: String(entry.data["engine"] ?? "Peon Sandbox")
+                  text: savedReply ?? `Restored from OPFS journal (seq ${entry.seq}, ${String(entry.data["toolCount"] ?? 0)} tools).`,
+                  showBody: true,
+                  engine: String(entry.data["engine"] ?? "Peon Local")
                 })
               }
             }
 
-            lastEngine = `Peon Sandbox · ${(core.wasmBytes / 1024).toFixed(1)} KiB wasm`
+            // Auto-load real local Qwen3-0.6B WebGPU model immediately on WebGPU-capable browsers!
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const hasWebGpu = Boolean(typeof navigator !== "undefined" && (navigator as any).gpu)
+            if (hasWebGpu) {
+              runtime.setMode("offline")
+              lastEngine = "Loading Qwen3-0.6B WebGPU…"
+            } else {
+              lastEngine = `Peon Tools · ${(core.wasmBytes / 1024).toFixed(1)} KiB wasm (no WebGPU)`
+            }
             ready = true
             container.dataset["peonReady"] = "true"
-            setStatus(lastEngine, "ready")
+            setStatus(lastEngine, hasWebGpu ? "working" : "ready")
+            updateModeButtons()
             renderHeader()
             renderFileTree()
             renderInspector()
             renderThread()
+
+            if (hasWebGpu) {
+              void ensureQwen3Loaded().catch((err) => {
+                if (disposed) return
+                lastEngine = err instanceof Error ? `WebGPU load error: ${err.message}` : "WebGPU load failed"
+                setStatus(lastEngine, "error")
+              })
+            }
           } catch (err) {
             setStatus(err instanceof Error ? err.message : "Boot error", "error")
           }
         })()
-
-        let cachedManifest: PeonModelsManifestV1 | null = null
-        let lastTokensPerSec = 0
-        let lastZealotMs = 0
-
-        const fetchManifest = async (): Promise<PeonModelsManifestV1> => {
-          if (cachedManifest) return cachedManifest
-          const resp = await fetch("/api/peon/models/manifest.json")
-          if (!resp.ok) throw new Error(`Manifest HTTP ${resp.status}`)
-          cachedManifest = (await resp.json()) as PeonModelsManifestV1
-          return cachedManifest
-        }
-
-        const updateModeButtons = () => {
-          const active = runtime?.mode ?? "sandbox"
-          for (const btn of container.querySelectorAll<HTMLElement>("[data-peon-mode]")) {
-            btn.classList.toggle("is-active", btn.dataset["peonMode"] === active)
-          }
-          const zBtn = container.querySelector<HTMLButtonElement>("[data-peon-zealot-btn]")
-          if (zBtn) {
-            zBtn.textContent = runtime?.zealot
-              ? `S1 ${runtime.zealot.backend === "webgpu" ? "WebGPU" : "CPU"}`
-              : "Load S1"
-            zBtn.classList.toggle("is-active", Boolean(runtime?.zealot))
-          }
-        }
-
-        const ensureZealotLoaded = async () => {
-          if (!runtime) throw new Error("Runtime not ready")
-          const man = await fetchManifest()
-          setStatus("Loading S1 Zealot-96M", "working")
-          const res = await runtime.loadZealotS1(man, (stage, pct) => {
-            setStatus(`${stage} (${pct}%)`, "working")
-          })
-          lastEngine = runtime.currentEngineLabel()
-          setStatus(lastEngine, "ready")
-          updateModeButtons()
-          return { backend: res.backend, cachedHit: res.cachedHit }
-        }
-
-        const ensureQwen3Loaded = async () => {
-          if (!runtime) throw new Error("Runtime not ready")
-          const man = await fetchManifest()
-          setStatus("Loading S2 Qwen3-0.6B", "working")
-          const res = await runtime.loadQwen3S2(man, (stage, pct) => {
-            setStatus(`${stage} (${pct}%)`, "working")
-          })
-          lastEngine = runtime.currentEngineLabel()
-          setStatus(lastEngine, "ready")
-          updateModeButtons()
-          return {
-            modelName: res.modelName,
-            cachedHit: res.cachedHit,
-            maxBufferBytes: res.maxBufferBytes
-          }
-        }
-
-        const switchMode = async (next: PeonExecutionMode) => {
-          if (!runtime) return
-          runtime.setMode(next)
-          updateModeButtons()
-          try {
-            if (next === "offline" && !runtime.qwen3) {
-              await ensureQwen3Loaded()
-            } else {
-              lastEngine = runtime.currentEngineLabel()
-              setStatus(lastEngine, "ready")
-            }
-          } catch (err) {
-            setStatus(err instanceof Error ? err.message : "Model load failed", "error")
-          }
-        }
 
         window.__PEON__ = {
           ready: () => ready,
@@ -702,9 +779,9 @@ export function renderPeonSiteView(h: Html.H<PeonMsg>, model: PeonModel) {
               h.span("Booting").class("peon-engine-pill").attrs({ "data-peon-engine": "true" }),
               h
                 .div([
-                  h.button("Sandbox").class("peon-mode-btn is-active").attrs({ type: "button", "data-peon-mode": "sandbox" }),
+                  h.button("Local").class("peon-mode-btn is-active").attrs({ type: "button", "data-peon-mode": "offline" }),
                   h.button("Hybrid").class("peon-mode-btn").attrs({ type: "button", "data-peon-mode": "hybrid" }),
-                  h.button("Offline").class("peon-mode-btn").attrs({ type: "button", "data-peon-mode": "offline" })
+                  h.button("Tools").class("peon-mode-btn").attrs({ type: "button", "data-peon-mode": "sandbox" })
                 ])
                 .class("peon-mode-group"),
               h.button("Load S1").class("peon-btn").attrs({ type: "button", "data-peon-zealot-btn": "true" }),

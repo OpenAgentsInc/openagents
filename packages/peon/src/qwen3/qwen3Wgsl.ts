@@ -194,6 +194,53 @@ fn q3_matvec_q4_0(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocatio
   }
 }
 
+// 2b2. Q4_1 GEMV (20 bytes per 32 elems: f16 d, f16 m, 16x split-half unsigned nibbles)
+@compute @workgroup_size(32)
+fn q3_matvec_q4_1(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+  let row = wg.x;
+  let tid = lid.x;
+  if (row >= p_mv.outDim) { return; }
+  let blocksPerRow = p_mv.inDim >> 5u;
+  let rowBytes = blocksPerRow * 20u;
+  let rowBase = p_mv.byteOff + row * rowBytes;
+
+  var sum = 0.0;
+  var b = tid;
+  while (b < blocksPerRow) {
+    let blkOff = rowBase + b * 20u;
+    let d = read_f16(&mv_w, blkOff);
+    let m = read_f16(&mv_w, blkOff + 2u);
+    let xBase = b * 32u;
+    var accQ = 0.0;
+    var accX = 0.0;
+    for (var j = 0u; j < 16u; j++) {
+      let qb = read_u8(&mv_w, blkOff + 4u + j);
+      let x0 = mv_x[xBase + j];
+      let x1 = mv_x[xBase + 16u + j];
+      accQ += f32(qb & 0x0fu) * x0 + f32(qb >> 4u) * x1;
+      accX += x0 + x1;
+    }
+    sum += d * accQ + m * accX;
+    b += 32u;
+  }
+  mv_red[tid] = sum;
+  workgroupBarrier();
+  if (tid < 16u) { mv_red[tid] += mv_red[tid + 16u]; }
+  workgroupBarrier();
+  if (tid < 8u) { mv_red[tid] += mv_red[tid + 8u]; }
+  workgroupBarrier();
+  if (tid < 4u) { mv_red[tid] += mv_red[tid + 4u]; }
+  workgroupBarrier();
+  if (tid < 2u) { mv_red[tid] += mv_red[tid + 2u]; }
+  workgroupBarrier();
+  if (tid == 0u) {
+    let tot = mv_red[0] + mv_red[1];
+    let dst = p_mv.addRes >> 1u;
+    if ((p_mv.addRes & 1u) != 0u) { mv_y[dst + row] += tot; }
+    else { mv_y[dst + row] = tot; }
+  }
+}
+
 // 2c. Q6_K GEMV (210 bytes per 256 elems: ql[128], qh[64], sc[16], f16 d)
 @compute @workgroup_size(32)
 fn q3_matvec_q6_k(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
