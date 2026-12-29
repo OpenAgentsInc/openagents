@@ -178,6 +178,11 @@ export const runAgentTurn = (input: {
         continue
       }
 
+      if (!fill.content.trim() && round < input.flags.maxRounds) {
+        renderer.warning("Empty filler output with no valid tool call — forcing answer next round")
+        wm = { ...wm, consecToolErrors: 2 }
+        continue
+      }
       if (!nudgedIntent && decision.zone !== "zone1_answer" && wm.evidenceRing.length === 0 && round < input.flags.maxRounds && isDeferredIntentWithoutTool(fill.content)) {
         nudgedIntent = true
         renderer.warning("Model promised an action without emitting a tool call — continuing next round")

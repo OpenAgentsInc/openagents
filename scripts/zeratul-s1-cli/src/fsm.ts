@@ -79,13 +79,7 @@ export function decideRoundControl(input: {
   const topToolProb = top1?.score ?? 0
   const margin = top1 ? top1.score - (top2?.score ?? 0) : 0
   const forceAnswer = (reason: string): RoundDecision => ({
-    zone: "zone1_answer",
-    reason,
-    tools: [],
-    toolChoice: "none",
-    answerProb,
-    topToolProb,
-    margin
+    zone: "zone1_answer", reason, tools: [], toolChoice: "none", answerProb, topToolProb, margin
   })
 
   if (wm.round >= maxRounds) return forceAnswer("final_round")
@@ -96,29 +90,11 @@ export function decideRoundControl(input: {
   if (answerProb >= t.tauAnswer && !hasUnverifiedEdits && !wm.verifyDirective) return forceAnswer("s1_tau_answer")
 
   if (top1 && top1.score >= t.tauHigh && margin >= t.marginDelta) {
-    return {
-      zone: "zone2_lock",
-      reason: "s1_lock_tool",
-      tools: [top1.action],
-      toolChoice: { type: "function", function: { name: top1.action } },
-      lockedTool: top1.action,
-      answerProb,
-      topToolProb,
-      margin
-    }
+    return { zone: "zone2_lock", reason: "s1_lock_tool", tools: [top1.action], toolChoice: { type: "function", function: { name: top1.action } }, lockedTool: top1.action, answerProb, topToolProb, margin }
   }
 
-  let top3: Array<ExecutableToolName> =
-    toolScores.length > 0 ? toolScores.slice(0, 3).map((s) => s.action) : ["read", "bash", "edit"]
+  let top3: Array<ExecutableToolName> = toolScores.length > 0 ? toolScores.slice(0, 3).map((s) => s.action) : ["read", "bash", "edit"]
   if (hasUnverifiedEdits && !top3.includes("bash")) top3 = [top3[0]!, top3[1]!, "bash"]
 
-  return {
-    zone: "zone3_abstain",
-    reason: scores && scores.length > 0 ? "s1_abstain_top3" : "s1_offline_top3",
-    tools: top3,
-    toolChoice: "auto",
-    answerProb,
-    topToolProb,
-    margin
-  }
+  return { zone: "zone3_abstain", reason: scores && scores.length > 0 ? "s1_abstain_top3" : "s1_offline_top3", tools: top3, toolChoice: "auto", answerProb, topToolProb, margin }
 }

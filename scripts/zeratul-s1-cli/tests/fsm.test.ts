@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect"
 import { describe, expect, it } from "vitest"
 import { isDeferredIntentWithoutTool, parseFlags, runAgentTurn } from "../src/cli.ts"
 import { evalCh226Asm } from "../src/dragoonClient.ts"
+import { streamFillerCompletion } from "../src/localFiller.ts"
 import {
   REANCHOR_THRESHOLDS,
   decideRoundControl,
@@ -160,6 +161,31 @@ describe("z1 Isolation, Ch. 226 VM & --s1-only NDJSON Pipeline", () => {
     expect(env).toContain("[GoalSpec] Read package.json")
     expect(env).toContain("[RoundState] round=0 editEpoch=0 consecReadOnly=0 failedVerify=0")
     expect(env).toContain("[WorkingMemory] none")
+  })
+
+  it("parses multi-index parallel SSE tool_calls by index instead of concatenating names", async () => {
+    const sse = [
+      `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "bash", arguments: '{"command":"ls"}' } }] } }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 1, function: { name: "bash", arguments: '{"command":"pwd"}' } }] } }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 2, function: { name: "bash", arguments: '{"command":"whoami"}' } }] } }] })}\n\n`,
+      "data: [DONE]\n\n"
+    ].join("")
+    const mockFetch: typeof fetch = async () =>
+      new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(sse)); c.close() } }), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" }
+      })
+    const res = await Effect.runPromise(
+      streamFillerCompletion({
+        baseUrl: "http://127.0.0.1:8093",
+        model: "qwen4-35b-a3b",
+        decision: { zone: "zone3_abstain", reason: "s1_abstain_top3", tools: ["bash", "read", "edit"], toolChoice: "auto", answerProb: 0.1, topToolProb: 0.4, margin: 0.1 },
+        microContext: "Goal: list",
+        fetchImpl: mockFetch
+      })
+    )
+    expect(res.ok).toBe(true)
+    expect(res.toolCall).toEqual({ name: "bash", args: { command: "ls" } })
   })
 
   it("evaluates Ch. 226 stack-VM bytecode deterministically", () => {

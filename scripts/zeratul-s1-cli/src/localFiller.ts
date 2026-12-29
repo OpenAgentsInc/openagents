@@ -43,9 +43,10 @@ export const streamFillerCompletion = (input: {
       model: input.model,
       stream: true,
       temperature: isAnswer ? 0.2 : 0.0,
-      max_tokens: isAnswer ? 768 : 384,
+      max_tokens: 768,
       tools: isAnswer ? [] : toOpenAiTools(input.decision.tools),
       tool_choice: input.decision.toolChoice,
+      ...(isAnswer ? {} : { parallel_tool_calls: false }),
       chat_template_kwargs: { enable_thinking: false },
       messages: [
         { role: "system", content: isAnswer ? SYS_ANSWER : SYS_TOOL },
@@ -64,14 +65,15 @@ export const streamFillerCompletion = (input: {
       }
       const reader = res.body.getReader()
       const dec = new TextDecoder()
-      let buf = "", content = "", tcName = "", tcArgs = ""
+      let buf = "", content = ""
+      const tcMap = new Map<number, { name: string; args: string }>()
       let ttftMs = 0, emittedFirst = false, completionTokens = 0, metricTtft = 0, metricTps = 0
 
       const handleLine = (line: string): void => {
         if (!line.startsWith("data:")) return
         const payload = line.slice(5).trim()
         if (!payload || payload === "[DONE]") return
-        let c: { choices?: Array<{ delta?: { content?: string; tool_calls?: Array<{ function?: { name?: string; arguments?: string } }> } }>; usage?: { completion_tokens?: number }; psionic_metrics?: { ttftMs?: number; decodeTokPerSec?: number } }
+        let c: { choices?: Array<{ delta?: { content?: string; tool_calls?: Array<{ index?: number; function?: { name?: string; arguments?: string } }> } }>; usage?: { completion_tokens?: number }; psionic_metrics?: { ttftMs?: number; decodeTokPerSec?: number } }
         try { c = JSON.parse(payload) } catch { return }
         if (c.usage?.completion_tokens) completionTokens = c.usage.completion_tokens
         if (c.psionic_metrics?.ttftMs) metricTtft = c.psionic_metrics.ttftMs
@@ -83,11 +85,15 @@ export const streamFillerCompletion = (input: {
           content += d.content
           input.onDelta?.(d.content)
         }
-        const tc = d?.tool_calls?.[0]?.function
-        if (tc) {
+        for (const item of d?.tool_calls ?? []) {
+          const fn = item.function
+          if (!fn) continue
           if (ttftMs === 0) ttftMs = performance.now() - t0
-          if (tc.name) tcName += tc.name
-          if (tc.arguments) tcArgs += tc.arguments
+          const idx = item.index ?? 0
+          const cur = tcMap.get(idx) ?? { name: "", args: "" }
+          if (fn.name) cur.name += fn.name
+          if (fn.arguments) cur.args += fn.arguments
+          tcMap.set(idx, cur)
         }
       }
 
@@ -104,12 +110,13 @@ export const streamFillerCompletion = (input: {
 
       const totalMs = performance.now() - t0
       const finalTtft = metricTtft > 0 ? metricTtft : ttftMs
-      const estTokens = completionTokens > 0 ? completionTokens : Math.max(1, Math.ceil((content.length + tcArgs.length) / 4))
+      const firstTc = [...tcMap.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]).find((t) => isExecutableTool(t.name))
+      const estTokens = completionTokens > 0 ? completionTokens : Math.max(1, Math.ceil((content.length + (firstTc?.args.length ?? 0)) / 4))
       const tokPerSec = metricTps > 0 ? metricTps : estTokens / Math.max(0.001, (totalMs - finalTtft) / 1000)
       let toolCall: StreamedToolCall | undefined
-      if (tcName && isExecutableTool(tcName)) {
-        try { const p = tcArgs.trim() ? JSON.parse(tcArgs) : {}; toolCall = { name: tcName, args: p && typeof p === "object" ? p : {} } }
-        catch { toolCall = { name: tcName, args: {} } }
+      if (firstTc && isExecutableTool(firstTc.name)) {
+        try { const p = firstTc.args.trim() ? JSON.parse(firstTc.args) : {}; toolCall = { name: firstTc.name, args: p && typeof p === "object" ? p : {} } }
+        catch { toolCall = { name: firstTc.name, args: {} } }
       }
       return { ok: true, content: content.trim(), toolCall, ttftMs: finalTtft, totalMs, completionTokens: estTokens, tokPerSec }
     } catch (e) {
