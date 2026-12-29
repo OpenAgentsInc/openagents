@@ -11,6 +11,17 @@
   ```
   (and remove any remaining `convex{,-http}{,-staging}.openagents.com` host rules / backend services on the load balancer).
 
+## Live Bitcoin Revenue-Sharing Engine: Mainnet Spark L2 Funding & 4-Node Physical Metal/CUDA `W5` `DiLoCo` Fleet Sign-Off (`#15126`, `#14985`, 2026-12-29)
+
+All code, Spark `0.32.0` `bun:sqlite` wallet (`26/26`), `< 5 ms` `ComputeGovernor` Tear DST (`50/50`), `W5` `DiLoCo` `PA_VERDICT_STRIKE` (`4/4`), and React-free Coalesce `/explorer` (`4/4`, live at `https://openagents.com/explorer` with `863` settled tx, `101 sats` `realBitcoinMoved: true` across Lane 1 `earn_trace_sale`/`earn_trace_refund` and `p2p_spark_transfer`) are shipped and verified on `origin/main`. Two acceptance boxes on `#15126` require owner hardware & mainnet funding sign-off before closing:
+
+- [ ] **1. Provision a 4-node physical heterogeneous Metal/CUDA fleet & execute live `W5` `DiLoCo` E2E (`#15126` Box 3):**
+  - Current environment has a single local `Apple M5 Max` (Metal 4) and terminated non-prod `psionic-rtx6000-pylon` (`g4-standard-48`); zero 4-node Metal/CUDA training fleet is active.
+  - Run `3` honest physical Metal/CUDA nodes + `1` injected sign-flip Byzantine node (`psionic-code earn compute --role train --target cartridge:zealot-gate-96m-q8-v1`) to verify live `PA_VERDICT_STRIKE` rejection, honest validator `15%` payout, `SO-09` + `DEAD-TB-009` + `Ch. 274` checkpoint promotion, `< 3 s` `BEP-52` propagation, and `K=3` Spark L2 settlement.
+- [ ] **2. Fund mainnet Spark L2 wallet & record live `/explorer` receipts across remaining Earn Lanes (`#15126` Box 4, `#14985`):**
+  - Live `https://openagents.com/api/v1/explorer/stats` currently shows `earn_lanes: 24` (Lane 1 traces only) and `modular_royalties: 0`.
+  - Provide explicit owner sign-off / funded mainnet Spark L2 wallet (`OA_WALLET_NETWORK=mainnet`, `OA_WALLET_MNEMONIC` + `BREEZ_API_KEY`) to execute and verify live mainnet `spark_l2` receipts (`conserved: true`, `realBitcoinMoved: true`) on production `https://openagents.com/explorer` for Lane 4 (Bug Report), Lane 2 (`W+V` + `OACI PQ2` N-leg), and Plugin Royalty Sweep (`modular_royalties`).
+
 ## Fireworks AI (`accounts/openagentsinc`) Free Serverless Training `HTTP 412` Billing Limit (2026-12-28)
 
 - [ ] After promoting **6 free `$0` models to `READY`** (`zeratul-glm53-flash-sft-v1`, `zeratul-inkling2-small-sft-v1`, `zeratul-inkling2-small-repoagent-sft-v2`, `zeratul-glm53-flash-dpo-v1`, `zeratul-glm53-flash-repoagent-sft-v2`, and `zeratul-inkling2-small-dpo-v1` @ `75/75` / `91.67%` held-out acc), Fireworks returned `HTTP 412: Account openagentsinc is suspended, possibly due to reaching the monthly spending limit` during DPO v2 runs #5 (`zeratul-glm53-flash-dpo-v2-hard14`, saved resumable checkpoint `openagentsinc/run-72a0ab4cd97c4c73b4235229e97c0476/step-45`, `margin = +90.41`) and #7 (`zeratul-inkling2-small-dpo-v2-hard14`, saved resumable checkpoint `openagentsinc/run-208074c5e66e4e648bdae0079c6150ef/step-30`, `margin = +50.66`). Check `https://fireworks.ai/account/billing` if you want to clear the monthly limit and resume both runs from their saved checkpoints.
