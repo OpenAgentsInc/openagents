@@ -99,7 +99,7 @@ export const runAgentTurn = (input: {
         if ((tool === "bash" || tool === "grep" || tool === "read") && needCompact) {
           const c = yield* compactWithDragoon(dragoonUrl, input.prompt, res.output, fetchImpl)
           dragoonTotalMs += c.latencyMs; compacted = true
-          summaryText = c.usedDragoon && res.exitCode === 0 && c.text.length < 220 ? `${c.text}\n${res.output.slice(0, 540)}` : c.text
+          summaryText = c.usedDragoon && res.exitCode === 0 && c.text.length < 220 ? `${c.text}\n${res.output.slice(0, 260)}\n...\n${res.output.slice(-300)}` : c.text
           compactMeta = { rawBytes: c.rawBytes, compactedBytes: Buffer.byteLength(summaryText, "utf8"), latencyMs: c.latencyMs, usedDragoon: c.usedDragoon }
         }
         renderer.toolExec(round, tool, res.latencyMs, res.detail, res.ok, compactMeta)
@@ -110,6 +110,7 @@ export const runAgentTurn = (input: {
           ...wm,
           editEpoch: res.editedFile ? wm.editEpoch + 1 : wm.editEpoch,
           editedFiles: res.editedFile && !wm.editedFiles.includes(res.editedFile) ? [...wm.editedFiles, res.editedFile] : wm.editedFiles,
+          recentCalls: res.editedFile ? [] : wm.recentCalls,
           consecReadOnly: isReadOnlyTool(tool) ? wm.consecReadOnly + 1 : 0,
           consecToolErrors: res.ok ? 0 : wm.consecToolErrors + 1,
           lastToolOk: res.ok,
@@ -175,8 +176,14 @@ export const runAgentTurn = (input: {
       if (!fill.ok) { renderer.warning(`Filler :8093 failed: ${fill.error}`); finalAnswer = `Local filler unavailable (${fill.error ?? "error"}).`; break }
 
       if (fill.toolCall && decision.zone !== "zone1_answer") {
-        const dup = decideRoundControl({ wm, maxRounds: input.flags.maxRounds, scores: act.scores, proposedSignature: toolCallSignature(fill.toolCall.name, fill.toolCall.args) })
-        if (dup.reason === "duplicate_call") { renderer.warning(`Duplicate tool call blocked (${fill.toolCall.name}); forcing answer next round`); wm = { ...wm, consecToolErrors: 2 }; continue }
+        const sig = toolCallSignature(fill.toolCall.name, fill.toolCall.args)
+        const dup = decideRoundControl({ wm, maxRounds: input.flags.maxRounds, scores: act.scores, proposedSignature: sig })
+        if (dup.reason === "duplicate_call") {
+          renderer.warning(`Duplicate tool call blocked (${fill.toolCall.name}) — nudging different action`)
+          wm = pushEvidence(wm, { tool: fill.toolCall.name, summary: `Blocked duplicate ${fill.toolCall.name} with identical args; use a different start_line, tool (bash/grep/write/edit), or synthesize answer.`, ok: false, compacted: false })
+          wm = { ...wm, consecToolErrors: wm.consecToolErrors + 1 }
+          continue
+        }
         yield* runAndRecordTool(round, fill.toolCall.name, fill.toolCall.args)
         continue
       }
@@ -194,12 +201,14 @@ export const runAgentTurn = (input: {
       }
 
       finalAnswer = fill.content
+      const hasFailedCheck = wm.lastVerification !== undefined && wm.lastVerification.exitCode !== 0
       const ver = zHealth.ok ? yield* verifyAnswerWithS1(zealotUrl, formatVerifyEnvelope(wm, finalAnswer), wm.editEpoch > 0 && !wm.lastVerification, fetchImpl) : { ok: false, cartridge: "oa.zealot.verify.v3.8", label: "OFFLINE" as const, confidence: 0, allowStop: true, latencyMs: 0 }
       s1TotalMs += ver.latencyMs
-      const allowStop = ver.allowStop || round >= input.flags.maxRounds
-      renderer.s1Verify({ round, latencyMs: ver.latencyMs, label: ver.label, allowStop, totalSec: (performance.now() - tStart) / 1000, s1TotalMs, dragoonTotalMs, tokPerSec: lastTps })
+      const allowStop = (ver.allowStop && !hasFailedCheck) || round >= input.flags.maxRounds
+      const directive = hasFailedCheck ? `Last check '${wm.lastVerification!.command}' exited ${wm.lastVerification!.exitCode}. Fix the failing code and re-run verification before stopping.` : ver.directive
+      renderer.s1Verify({ round, latencyMs: ver.latencyMs, label: hasFailedCheck ? "FAILED" : ver.label, allowStop, totalSec: (performance.now() - tStart) / 1000, s1TotalMs, dragoonTotalMs, tokPerSec: lastTps })
       if (allowStop) break
-      wm = { ...wm, consecToolErrors: 0, verifyDirective: ver.directive }
+      wm = { ...wm, consecToolErrors: 0, verifyDirective: directive }
     }
 
     const totalMs = performance.now() - tStart

@@ -88,14 +88,17 @@ export function decideRoundControl(input: {
 
   const hasUnverifiedEdits = wm.editEpoch > 0 && !wm.lastVerification
   const needsWorkspaceEvidence = wm.evidenceRing.length === 0 && /\b(repo|repository|codebase|project|files?|readme|package\.json|directory|folder|git|tests?|bugs?|errors?)\b/i.test(wm.goal)
-  if (answerProb >= t.tauAnswer && !hasUnverifiedEdits && !needsWorkspaceEvidence && !wm.verifyDirective) return forceAnswer("s1_tau_answer")
+  const needsFileMutation = wm.editEpoch === 0 && /\b(fix|write|create|resolve|clean|modify|patch|edit)\b/i.test(wm.goal) && /\.\w{1,6}\b/.test(wm.goal)
+  if (answerProb >= t.tauAnswer && !hasUnverifiedEdits && !needsWorkspaceEvidence && !needsFileMutation && !wm.verifyDirective) return forceAnswer("s1_tau_answer")
 
   if (top1 && top1.score >= t.tauHigh && margin >= t.marginDelta) {
     return { zone: "zone2_lock", reason: "s1_lock_tool", tools: [top1.action], toolChoice: { type: "function", function: { name: top1.action } }, lockedTool: top1.action, answerProb, topToolProb, margin }
   }
 
-  let top3: Array<ExecutableToolName> = toolScores.length > 0 ? toolScores.slice(0, 3).map((s) => s.action) : ["read", "bash", "edit"]
-  if (hasUnverifiedEdits && !top3.includes("bash")) top3 = [top3[0]!, top3[1]!, "bash"]
+  const wantsVm = /\b(checksum|offset|crc|sha|hex|asm|tassadar|exec_vm|compute|calculate|arithmetic|struct)\b/i.test(wm.goal)
+  const pool = wantsVm ? toolScores : toolScores.filter((s) => s.action !== "exec_vm")
+  let top3: Array<ExecutableToolName> = pool.length > 0 ? pool.slice(0, 3).map((s) => s.action) : ["read", "bash", "edit"]
+  if ((hasUnverifiedEdits || wm.consecReadOnly >= 2) && !top3.includes("bash")) top3 = [top3[0]!, top3[1]!, "bash"]
 
   return { zone: "zone3_abstain", reason: scores && scores.length > 0 ? "s1_abstain_top3" : "s1_offline_top3", tools: top3, toolChoice: "auto", answerProb, topToolProb, margin }
 }

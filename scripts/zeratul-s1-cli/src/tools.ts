@@ -19,6 +19,16 @@ export function fastBashCommand(command: string): string {
   return command
 }
 
+export function isSafeMergedEdit(original: string, merged: string): boolean {
+  if (!merged.trim() || (original.length > 80 && merged.length < original.length * 0.5)) return false
+  const bal = (s: string): boolean => {
+    let p = 0, b = 0, c = 0
+    for (const ch of s) { if (ch === "(") p++; else if (ch === ")") p--; else if (ch === "[") b++; else if (ch === "]") b--; else if (ch === "{") c++; else if (ch === "}") c-- }
+    return p === 0 && b === 0 && c === 0
+  }
+  return !bal(original) || bal(merged)
+}
+
 function rankGrepLines(raw: string): string {
   const lines = raw.trim().split("\n").filter(Boolean)
   lines.sort((a, b) => (SOURCE_DIR_RE.test(a) ? 0 : 1) - (SOURCE_DIR_RE.test(b) ? 0 : 1))
@@ -151,9 +161,17 @@ export const executeTool = (input: {
         const rel = String(args.path ?? "")
         const lines = fs.readFileSync(confinePath(cwd, rel), "utf8").split(/\r?\n/)
         const start = Math.max(1, Number(args.start_line) || 1)
-        const end = Math.min(lines.length, Math.max(start, Number(args.end_line) || start + 119))
-        const excerpt = lines.slice(start - 1, end).map((l, i) => `${start + i}: ${l}`).join("\n")
-        return { ok: true, tool, detail: `${rel} (${start}..${end})`, output: excerpt, latencyMs: performance.now() - t0, fileSlot: { path: rel, range: `${start}..${end}`, excerpt } }
+        const reqEnd = Math.min(lines.length, Math.max(start, Number(args.end_line) || start + 79))
+        const kept: Array<string> = []
+        let chars = 0, actualEnd = start - 1
+        for (let ln = start; ln <= reqEnd; ln += 1) {
+          const row = `${ln}: ${lines[ln - 1] ?? ""}`
+          if (kept.length > 0 && chars + row.length + 1 > 3200) break
+          kept.push(row); chars += row.length + 1; actualEnd = ln
+        }
+        const more = actualEnd < lines.length ? `\n[eof=${lines.length}; call read(path="${rel}", start_line=${actualEnd + 1}) for next lines]` : ""
+        const excerpt = `[lines ${start}..${actualEnd} of ${lines.length}]\n${kept.join("\n")}${more}`
+        return { ok: true, tool, detail: `${rel} (${start}..${actualEnd}/${lines.length})`, output: excerpt, latencyMs: performance.now() - t0, fileSlot: { path: rel, range: `${start}..${actualEnd}/${lines.length}`, excerpt } }
       }
       if (tool === "edit") {
         const rel = String(args.path ?? ""); const abs = confinePath(cwd, rel)
@@ -165,11 +183,11 @@ export const executeTool = (input: {
           return { ok: true, tool, detail: rel, output: `edited ${rel} (exact)`, latencyMs: performance.now() - t0, editedFile: rel, fileSlot: { path: rel, range: "edited", excerpt: updated } }
         }
         const applied = await Effect.runPromise(applyEditWithDragoon(input.dragoonUrl, { filePath: rel, originalFile: orig, editSketch: `-${oldStr}\n+${newStr}`, goal: input.goal }, input.fetchImpl))
-        if (applied.ok && applied.merged) {
+        if (applied.ok && applied.merged && isSafeMergedEdit(orig, applied.merged)) {
           fs.writeFileSync(abs, applied.merged, "utf8")
           return { ok: true, tool, detail: `${rel} (Dragoon-Apply)`, output: `edited ${rel} via Dragoon-Apply`, latencyMs: performance.now() - t0, editedFile: rel, fileSlot: { path: rel, range: "edited", excerpt: applied.merged } }
         }
-        return { ok: false, tool, detail: rel, output: `old_string not found in ${rel} (${applied.reason ?? "failed"})`, latencyMs: performance.now() - t0 }
+        return { ok: false, tool, detail: rel, output: `old_string not found in ${rel} (${applied.ok ? "rejected_corrupt_merge" : (applied.reason ?? "failed")})`, latencyMs: performance.now() - t0 }
       }
       if (tool === "write") {
         const rel = String(args.path ?? ""); const abs = confinePath(cwd, rel)

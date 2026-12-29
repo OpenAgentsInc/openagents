@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import { hasRawToolSpill, isDeferredIntentWithoutTool, parseFlags, runAgentTurn } from "../src/cli.ts"
 import { evalCh226Asm } from "../src/dragoonClient.ts"
 import { streamFillerCompletion } from "../src/localFiller.ts"
-import { discoverRepoFiles, fastBashCommand } from "../src/tools.ts"
+import { discoverRepoFiles, fastBashCommand, isSafeMergedEdit } from "../src/tools.ts"
 import {
   REANCHOR_THRESHOLDS,
   decideRoundControl,
@@ -80,6 +80,22 @@ describe("z1 Control FSM & Conformal 3-Zone Action Gate", () => {
     const dRepo = decideRoundControl({ wm: repoWm, maxRounds: 8, scores })
     expect(dRepo.zone).toBe("zone3_abstain")
     expect(dRepo.tools.length).toBeGreaterThan(0)
+
+    const writeWm = { ...pushEvidence({ ...createWorkingMemory("Write report.json from server.log", "/tmp/repo"), round: 2 }, { tool: "read", summary: "ok", ok: true, compacted: false }) }
+    const dWrite = decideRoundControl({ wm: writeWm, maxRounds: 8, scores })
+    expect(dWrite.zone).toBe("zone3_abstain")
+  })
+
+  it("deprioritizes exec_vm in Zone 3 on non-math tasks so core file tools stay available", () => {
+    const scores: ReadonlyArray<ActionScore> = [
+      { action: "ANSWER", score: 0.1, logit: -2 },
+      { action: "exec_vm", score: 0.6, logit: 0.4 },
+      { action: "write", score: 0.45, logit: -0.2 },
+      { action: "edit", score: 0.35, logit: -0.6 },
+      { action: "bash", score: 0.25, logit: -1.1 }
+    ]
+    const d = decideRoundControl({ wm: { ...createWorkingMemory("Fix router.mjs", "/tmp/repo"), round: 2 }, maxRounds: 8, scores })
+    expect(d.tools).toEqual(["write", "edit", "bash"])
   })
 
   it("enters Zone 2 (tools: [t*], toolChoice: named(t*)) when p(t*) >= tauHigh and margin >= marginDelta", () => {
@@ -204,6 +220,17 @@ describe("z1 Isolation, Ch. 226 VM & --s1-only NDJSON Pipeline", () => {
     expect(fastBashCommand("rg zeratul .")).toBe("rg zeratul .")
     const hits = discoverRepoFiles(path.resolve(CLI_ROOT, "../.."), 48, "Inspect zeratul-s1-cli fsm.ts")
     expect(hits.some((f) => f.includes("scripts/zeratul-s1-cli/src/fsm.ts"))).toBe(true)
+  })
+
+  it("keeps distinct line-range FileSlots for the same file and rejects corrupt Dragoon-Apply merges", () => {
+    let wm = { ...createWorkingMemory("Analyze server.log", "/tmp/repo"), round: 1 }
+    wm = upsertFileSlot(wm, { path: "server.log", range: "1..42/129", excerpt: "chunk1" })
+    wm = upsertFileSlot(wm, { path: "server.log", range: "43..84/129", excerpt: "chunk2" })
+    expect(wm.fileSlots.length).toBe(2)
+    wm = upsertFileSlot(wm, { path: "server.log", range: "edited", excerpt: "full" })
+    expect(wm.fileSlots.length).toBe(1)
+    expect(isSafeMergedEdit("function f() { return (1 + 2) }", "function f() { return (1 + 2")).toBe(false)
+    expect(isSafeMergedEdit("function f() { return (1 + 2) }", "function f() { return (1 + 3) }")).toBe(true)
   })
 
   it("evaluates Ch. 226 stack-VM bytecode deterministically", () => {

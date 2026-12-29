@@ -3,7 +3,7 @@ export const HARD_MAX_CONTEXT_TOKENS = 4096 as const
 export const FILE_SLOTS_MAX = 4 as const
 export const EVIDENCE_RING_MAX = 8 as const
 export const EVIDENCE_ITEM_MAX_BYTES = 1024 as const
-const FILE_SLOT_MAX_CHARS = 2200
+const FILE_SLOT_MAX_CHARS = 3600
 
 export interface FileSlot { readonly path: string; readonly range: string; readonly excerpt: string; readonly round: number }
 export interface EvidenceEntry { readonly round: number; readonly tool: string; readonly summary: string; readonly ok: boolean; readonly compacted: boolean }
@@ -42,7 +42,9 @@ export const setSelectedFiles = (wm: WorkingMemory, files: ReadonlyArray<string>
 
 export function upsertFileSlot(wm: WorkingMemory, slot: Omit<FileSlot, "round">): WorkingMemory {
   const bounded: FileSlot = { path: slot.path, range: slot.range, excerpt: truncateUtf8Bytes(slot.excerpt, FILE_SLOT_MAX_CHARS), round: wm.round }
-  return { ...wm, fileSlots: [...wm.fileSlots.filter((s) => s.path !== slot.path), bounded].slice(-FILE_SLOTS_MAX) }
+  const isWhole = slot.range === "edited" || slot.range === "written"
+  const kept = wm.fileSlots.filter((s) => (isWhole ? s.path !== slot.path : !(s.path === slot.path && s.range === slot.range)))
+  return { ...wm, fileSlots: [...kept, bounded].slice(-FILE_SLOTS_MAX) }
 }
 
 export function pushEvidence(wm: WorkingMemory, entry: Omit<EvidenceEntry, "round"> & { readonly signature?: string | undefined }): WorkingMemory {
@@ -84,30 +86,18 @@ function renderMicroContext(
 }
 
 export function compileMicroContext(wm: WorkingMemory): { readonly text: string; readonly tokens: number } {
-  let slots = [...wm.fileSlots]
-  let evidence = [...wm.evidenceRing]
-  let slotBudget = FILE_SLOT_MAX_CHARS
-  let text = renderMicroContext(wm, slots, evidence, slotBudget)
-  let tokens = estimateTokens(text)
+  let slots = [...wm.fileSlots], evidence = [...wm.evidenceRing], slotBudget = FILE_SLOT_MAX_CHARS
+  let text = renderMicroContext(wm, slots, evidence, slotBudget), tokens = estimateTokens(text)
   while (tokens > HARD_MAX_CONTEXT_TOKENS && slotBudget > 400) {
-    slotBudget = Math.floor(slotBudget * 0.65)
-    text = renderMicroContext(wm, slots, evidence, slotBudget)
-    tokens = estimateTokens(text)
+    slotBudget = Math.floor(slotBudget * 0.65); text = renderMicroContext(wm, slots, evidence, slotBudget); tokens = estimateTokens(text)
   }
   while (tokens > HARD_MAX_CONTEXT_TOKENS && evidence.length > 1) {
-    evidence = evidence.slice(1)
-    text = renderMicroContext(wm, slots, evidence, slotBudget)
-    tokens = estimateTokens(text)
+    evidence = evidence.slice(1); text = renderMicroContext(wm, slots, evidence, slotBudget); tokens = estimateTokens(text)
   }
   while (tokens > HARD_MAX_CONTEXT_TOKENS && slots.length > 1) {
-    slots = slots.slice(1)
-    text = renderMicroContext(wm, slots, evidence, slotBudget)
-    tokens = estimateTokens(text)
+    slots = slots.slice(1); text = renderMicroContext(wm, slots, evidence, slotBudget); tokens = estimateTokens(text)
   }
-  if (tokens > HARD_MAX_CONTEXT_TOKENS) {
-    text = truncateUtf8Bytes(text, HARD_MAX_CONTEXT_TOKENS * 4 - 32)
-    tokens = estimateTokens(text)
-  }
+  if (tokens > HARD_MAX_CONTEXT_TOKENS) { text = truncateUtf8Bytes(text, HARD_MAX_CONTEXT_TOKENS * 4 - 32); tokens = estimateTokens(text) }
   return { text, tokens }
 }
 

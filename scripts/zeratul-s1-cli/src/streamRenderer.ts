@@ -33,28 +33,18 @@ export class StreamRenderer {
     const mode = info.s1Only ? "System-One-Only (--s1-only)" : "System-One-Only Coding Loop"
     this.ln(CYAN, "○", `${this.p(PRIMARY, "z1")} ${this.p(MUTED, `· ${mode} · ${info.zealotText} · ${info.dragoonText} · ${info.fillerText} ($0.00)`)}`)
   }
-
-  warning(message: string): void {
-    if (this.json) return this.emit({ type: "warning", message })
-    this.ln(AMBER, "○", this.p(AMBER, `warn  ${message}`))
-  }
-
+  warning(message: string): void { if (this.json) return this.emit({ type: "warning", message }); this.ln(AMBER, "○", this.p(AMBER, `warn  ${message}`)) }
   s1Select(round: number, latencyMs: number, top: ReadonlyArray<string>): void {
     if (this.json) return this.emit({ type: "round_s1_select", round, latencyMs: Number(latencyMs.toFixed(2)), top })
     this.ln(CYAN, "○", `${this.p(CYAN, `R${round}  S1 select `)} ${this.p(MUTED, `${latencyMs.toFixed(1)}ms · top=[${top.slice(0, 4).join(", ")}]`)}`)
   }
-
   s1Action(round: number, latencyMs: number, zoneLabel: string, detail: string, isAbstain: boolean, raw?: ReadonlyArray<{ readonly action: string; readonly score: number }>): void {
     if (this.json) return this.emit({ type: "round_s1_action", round, latencyMs: Number(latencyMs.toFixed(2)), zone: zoneLabel, detail, ...(this.trace && raw ? { scores: raw } : {}) })
     const c = isAbstain ? AMBER : CYAN
     const tr = this.trace && raw ? ` · [${raw.slice(0, 4).map((s) => `${s.action}=${s.score.toFixed(3)}`).join(" ")}]` : ""
     this.ln(c, "○", `${this.p(c, `R${round}  S1 action `)} ${this.p(MUTED, `${latencyMs.toFixed(1)}ms · `)}${this.p(PRIMARY, zoneLabel)} ${this.p(MUTED, detail + tr)}`)
   }
-
-  toolExec(
-    round: number, tool: string, latencyMs: number, detail: string, ok: boolean,
-    compact?: { readonly rawBytes: number; readonly compactedBytes: number; readonly latencyMs: number; readonly usedDragoon: boolean }
-  ): void {
+  toolExec(round: number, tool: string, latencyMs: number, detail: string, ok: boolean, compact?: { readonly rawBytes: number; readonly compactedBytes: number; readonly latencyMs: number; readonly usedDragoon: boolean }): void {
     if (this.json) {
       this.emit({ type: "tool_exec", round, tool, latencyMs: Number(latencyMs.toFixed(2)), detail, ok })
       if (compact) this.emit({ type: "dragoon_compact", round, tool, rawBytes: compact.rawBytes, compactedBytes: compact.compactedBytes, latencyMs: Number(compact.latencyMs.toFixed(2)), usedDragoon: compact.usedDragoon })
@@ -63,21 +53,12 @@ export class StreamRenderer {
     const tail = compact ? ` · ${fmtB(compact.rawBytes)} -> ${compact.usedDragoon ? "Dragoon-Compact" : "Trunc"} ${compact.latencyMs.toFixed(0)}ms -> ${fmtB(compact.compactedBytes)}` : ""
     this.ln(ok ? EMERALD : CORAL, "○", `${this.p(PRIMARY, `R${round}  tool ${tool.padEnd(5)}`)} ${this.p(MUTED, `${latencyMs.toFixed(1)}ms · ${detail}${tail}`)}`)
   }
-
   streamStart(round: number, ttftMs: number, wmTokens: number): void {
     this.streamed = true
-    if (this.json) return
-    this.ln(EMERALD, "●", `${this.p(PRIMARY, `R${round}  stream    `)} ${this.p(MUTED, `${ttftMs.toFixed(0)}ms TTFT · wm=${wmTokens} tok · $0.00`)}`)
+    if (!this.json) this.ln(EMERALD, "●", `${this.p(PRIMARY, `R${round}  stream    `)} ${this.p(MUTED, `${ttftMs.toFixed(0)}ms TTFT · wm=${wmTokens} tok · $0.00`)}`)
   }
-
-  delta(round: number, text: string): void {
-    if (this.json) return this.emit({ type: "delta", round, text })
-    this.out.write(text)
-  }
-
-  endStream(): void {
-    if (!this.json && this.streamed) { this.out.write("\n"); this.streamed = false }
-  }
+  delta(round: number, text: string): void { if (this.json) return this.emit({ type: "delta", round, text }); this.out.write(text) }
+  endStream(): void { if (!this.json && this.streamed) { this.out.write("\n"); this.streamed = false } }
 
   s1Verify(info: {
     readonly round: number; readonly latencyMs: number; readonly label: string; readonly allowStop: boolean
