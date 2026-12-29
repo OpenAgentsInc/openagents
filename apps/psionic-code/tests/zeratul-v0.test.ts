@@ -936,7 +936,7 @@ describe("Zeratul v0 — Deliverable 3: Crafted Turn Execution, Flag-Sec, MetaAt
       expect(observedRequests[4]!.userContent).toContain("|| true")
 
       // Zealot cartridges fired across Evidence, Route, Flag-Sec, and Verify
-      expect(zealotEndpointsCalled).toContain("oa.zealot.evidence.v2")
+      expect(zealotEndpointsCalled).toContain("oa.zealot.evidence.v3.7")
       expect(zealotEndpointsCalled).toContain("oa.zealot.route.v2")
       expect(zealotEndpointsCalled).toContain("oa.zealot.flag-sec.v2")
       expect(zealotEndpointsCalled).toContain("oa.zealot.verify.v2")

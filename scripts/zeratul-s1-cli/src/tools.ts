@@ -13,7 +13,7 @@ const SOURCE_DIR_RE = /^(?:apps|packages|scripts|runtime)\//
 const repoIndexCache = new Map<string, ReadonlyArray<string>>()
 
 export function fastBashCommand(command: string): string {
-  if (/\bgrep\s+-[a-zA-Z]*[rR]\b/.test(command) && !command.includes("--exclude-dir")) {
+  if (/\bgrep\s+-[a-zA-Z]*[rR][a-zA-Z]*\b/.test(command) && !command.includes("--exclude-dir")) {
     return command.replace(/\bgrep\b/, "grep --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor --exclude-dir=dist --exclude-dir=.next")
   }
   return command
@@ -35,18 +35,9 @@ function rankGrepLines(raw: string): string {
   return lines.slice(0, 35).map((l) => (l.length > 140 ? `${l.slice(0, 140)}…` : l)).join("\n") || "(no matches)"
 }
 
-export interface ToolSpec {
-  readonly name: ExecutableToolName
-  readonly description: string
-  readonly parameters: Record<string, unknown>
-}
-
-const spec = (
-  name: ExecutableToolName,
-  description: string,
-  properties: Record<string, unknown>,
-  required: ReadonlyArray<string>
-): ToolSpec => ({ name, description, parameters: { type: "object", additionalProperties: false, properties, required } })
+export interface ToolSpec { readonly name: ExecutableToolName; readonly description: string; readonly parameters: Record<string, unknown> }
+const spec = (name: ExecutableToolName, description: string, properties: Record<string, unknown>, required: ReadonlyArray<string>): ToolSpec =>
+  ({ name, description, parameters: { type: "object", additionalProperties: false, properties, required } })
 
 export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [
   spec("list", "List directory entries", { path: { type: "string" } }, ["path"]),
@@ -94,17 +85,30 @@ function listTrackedFiles(cwd: string): ReadonlyArray<string> | undefined {
 export function discoverRepoFiles(cwd: string, maxFiles = 48, query = ""): ReadonlyArray<string> {
   const tracked = listTrackedFiles(cwd)
   if (tracked) {
-    const stop = new Set(["the", "and", "for", "with", "this", "that", "from", "your", "into", "what", "find", "tell", "read", "code", "repo"])
-    const toks = query.toLowerCase().split(/[^a-z0-9_.-]+/).filter((t) => t.length >= 2 && !stop.has(t))
+    const qLow = query.toLowerCase()
+    const stop = new Set(["the", "and", "for", "with", "this", "that", "from", "your", "into", "what", "find", "tell", "read", "code", "repo", "how", "does", "work", "works", "summarize", "subsystems", "workspace", "version", "name"])
+    const toks = [...new Set(qLow.split(/[^a-z0-9_.-]+/).filter((t) => t.length >= 3 && !stop.has(t)))]
     if (toks.length === 0) return tracked.slice(0, maxFiles)
-    const scored = tracked.map((f) => {
-      const low = f.toLowerCase()
-      let s = !f.includes("/") ? 1 : SOURCE_DIR_RE.test(f) ? 2 : 0
-      for (const t of toks) if (low.includes(t)) s += low.endsWith(`/${t}`) || low === t ? 20 : 8
-      return { f, s }
-    })
+    const scored = tracked
+      .filter((f) => { const low = f.toLowerCase(); const b = low.slice(low.lastIndexOf("/") + 1); return qLow.includes(low) || (!b.startsWith(".") && !/\.(?:png|jpg|jpeg|gif|webp|svg|woff2?|ttf|pdf|lock|jsonl|wasm|bin)$/i.test(f)) })
+      .map((f) => {
+        const low = f.toLowerCase(); const base = low.slice(low.lastIndexOf("/") + 1); let s = 0, hit = false
+        if (qLow.includes(low)) { s += 45; hit = true } else if (base.length >= 5 && base.includes(".") && qLow.includes(base)) { s += 35; hit = true }
+        for (const t of toks) if (base === t || low === t) { s += 30; hit = true } else if (base.startsWith(t) || base.includes(`-${t}`) || base.includes(`_${t}`)) { s += 18; hit = true } else if (low.includes(`/${t}/`)) { s += 15; hit = true } else if (base.includes(t)) { s += 8; hit = true } else if (low.includes(t)) { s += 4; hit = true }
+        s += SOURCE_DIR_RE.test(f) ? 3 : !f.includes("/") ? 1.5 : /^(?:evals|docs|vendor)\//.test(f) ? -4 : 0
+        if (base === "license" || base === "changelog.md") s -= 8; else if (/\.(?:ts|tsx|js|mjs|coax|kt|swift|sh|rs|py)$/.test(low)) s += 2
+        if (low.includes(".test.") || low.includes("__tests__") || low.includes("/tests/") || /test\.(?:kt|swift|ts)$/.test(low)) s -= 6
+        return { f, s, hit }
+      })
+      .filter((x) => x.hit)
+    if (scored.length === 0) return tracked.slice(0, maxFiles)
     scored.sort((a, b) => b.s - a.s)
-    return scored.slice(0, maxFiles).map((x) => x.f)
+    const pinned = scored.filter((x) => x.s >= 35).slice(0, maxFiles); const pinSet = new Set(pinned.map((x) => x.f))
+    const buckets = new Map<string, Array<{ f: string; s: number }>>()
+    for (const x of scored) { if (pinSet.has(x.f)) continue; const k = x.f.split("/").slice(0, 2).join("/"); const b = buckets.get(k); if (b) b.push(x); else buckets.set(k, [x]) }
+    const cols = [...buckets.values()].sort((a, b) => (b[0]?.s ?? 0) - (a[0]?.s ?? 0)); const out = pinned.map((x) => x.f)
+    for (let i = 0; out.length < maxFiles; i += 1) { let any = false; for (const c of cols) if (i < c.length && out.length < maxFiles) { out.push(c[i]!.f); any = true } if (!any) break }
+    return out
   }
   const out: Array<string> = []
   const queue: Array<{ dir: string; rel: string; depth: number }> = [{ dir: path.resolve(cwd), rel: "", depth: 0 }]
@@ -121,6 +125,16 @@ export function discoverRepoFiles(cwd: string, maxFiles = 48, query = ""): Reado
     }
   }
   return out
+}
+
+export function prefetchFileSlot(cwd: string, rel: string, maxLines = 120): { readonly path: string; readonly range: string; readonly excerpt: string; readonly latencyMs: number } | undefined {
+  const t0 = performance.now()
+  try {
+    const abs = confinePath(cwd, rel); const st = fs.statSync(abs)
+    if (!st.isFile() || st.size <= 0 || st.size > 128 * 1024) return undefined
+    const lines = fs.readFileSync(abs, "utf8").split(/\r?\n/); const end = Math.min(lines.length, Math.max(1, maxLines))
+    return { path: rel, range: `1..${end}`, excerpt: lines.slice(0, end).map((l, i) => `${i + 1}: ${l}`).join("\n"), latencyMs: performance.now() - t0 }
+  } catch { return undefined }
 }
 
 export const executeTool = (input: {

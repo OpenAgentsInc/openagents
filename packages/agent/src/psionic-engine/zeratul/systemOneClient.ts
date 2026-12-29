@@ -747,17 +747,36 @@ const LOW_SIGNAL_ROOT_FILES = new Set([
   "pnpm-lock.yaml"
 ])
 
+const EVIDENCE_QUERY_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "this", "that", "from", "your", "into", "what", "find",
+  "tell", "read", "code", "repo", "repository", "how", "does", "work", "works", "about",
+  "summarize", "summary", "explain", "show", "list", "please", "file", "files", "check",
+  "inspect", "look", "subsystems", "subsystem", "workspace", "version", "name"
+])
+
 function lexicalScoreCandidate(goal: string, cand: CandidateFileInput): number {
-  const tokens = extractAsciiWordsLower(goal).filter((t) => t.length >= 3)
-  if (tokens.length === 0) return 0.25
+  const goalLower = goal.toLowerCase()
   const hayPath = cand.path.toLowerCase()
+  const basename = hayPath.slice(hayPath.lastIndexOf("/") + 1)
+  // Explicit path or filename mention in goal (e.g. `package.json`, `VoiceService.ts`) always ranks #1.
+  if (
+    (hayPath.length >= 4 && goalLower.includes(hayPath)) ||
+    (basename.length >= 5 && basename.includes(".") && goalLower.includes(basename))
+  ) {
+    return 1.0
+  }
+  const tokens = extractAsciiWordsLower(goal).filter(
+    (t) => t.length >= 3 && !EVIDENCE_QUERY_STOP_WORDS.has(t)
+  )
+  if (tokens.length === 0) return 0.25
   const haySyms = cand.symbolSkeleton.toLowerCase()
   let hits = 0
   for (const tok of tokens) {
-    if (hayPath.includes(tok)) hits += 2.0
+    if (basename.includes(tok)) hits += 2.5
+    else if (hayPath.includes(tok)) hits += 1.8
     else if (haySyms.includes(tok)) hits += 1.0
   }
-  const rootPenalty = LOW_SIGNAL_ROOT_FILES.has(hayPath) ? 0.25 : 1.0
+  const rootPenalty = LOW_SIGNAL_ROOT_FILES.has(hayPath) || basename === "license" ? 0.25 : 1.0
   return Math.min(1, ((hits / (tokens.length * 1.5)) + 0.05) * rootPenalty)
 }
 
@@ -776,7 +795,8 @@ export function rankEvidenceCandidatesBatchEffect(input: {
       return { entries: [], latencyMs: 0, source: "layer1" as const }
     }
 
-    const lexicalEntries: Array<ZeratulEvidenceEntry> = input.candidates.map((c) => ({
+    const cappedCandidates = input.candidates.slice(0, 16)
+    const lexicalEntries: Array<ZeratulEvidenceEntry> = cappedCandidates.map((c) => ({
       path: c.path,
       score: Number(lexicalScoreCandidate(input.goal, c).toFixed(4)),
       reason: "lexical+symbol match",
@@ -792,34 +812,40 @@ export function rankEvidenceCandidatesBatchEffect(input: {
     }
 
     const fetchImpl = input.fetchImpl ?? fetch
-    const batch = input.candidates.slice(0, 8)
     const cartHit = yield* Effect.promise(() =>
       invokeCartridgeEndpointIfSupported(
         input.endpoint,
-        "oa.zealot.evidence.v2",
+        "oa.zealot.evidence.v3.7",
         {
-          query: input.goal.slice(0, 768),
-          goal: input.goal.slice(0, 768),
-          candidates: batch.map((c) => `${c.path}\n${c.symbolSkeleton.slice(0, 420)}`)
+          query: input.goal.slice(0, 512),
+          goal: input.goal.slice(0, 512),
+          candidates: cappedCandidates.map((c) =>
+            c.symbolSkeleton.length > 0 ? `${c.path}\n${c.symbolSkeleton.slice(0, 420)}` : c.path
+          )
         },
         fetchImpl,
-        650
+        2_500
       )
     )
     if (cartHit && cartHit.parsed.scores && cartHit.parsed.scores.length > 0) {
       const scoreById = new Map<string, number>()
       cartHit.parsed.scores.forEach((s, idx) => {
-        const key = s.id ?? batch[s.index ?? idx]?.path
+        const key = s.id ?? cappedCandidates[s.index ?? idx]?.path
         if (key) scoreById.set(key, s.score)
       })
-      const merged = batch
+      const cartridgeLabel =
+        cartHit.parsed.cartridge ?? cartHit.parsed.cartridge_id ?? "oa.zealot.evidence.v3.7"
+      const merged = cappedCandidates
         .map((c, idx) => {
-          const neural = scoreById.get(c.path) ?? lexicalEntries[idx]!.score
-          const blended = Number((0.7 * neural + 0.3 * lexicalEntries[idx]!.score).toFixed(4))
+          const lex = lexicalEntries[idx]!.score
+          const neural = scoreById.get(c.path) ?? lex
+          const blended = lex >= 0.99
+            ? Number(Math.max(neural, 0.95).toFixed(4))
+            : Number((0.7 * neural + 0.3 * lex).toFixed(4))
           return {
             path: c.path,
             score: blended,
-            reason: "oa.zealot.evidence.v2",
+            reason: cartridgeLabel,
             ...(c.symbolSkeleton.length > 0
               ? { symbolPreview: c.symbolSkeleton.slice(0, 320) }
               : {})
@@ -832,6 +858,8 @@ export function rankEvidenceCandidatesBatchEffect(input: {
         source: "cartridge" as const
       }
     }
+
+    const batch = cappedCandidates.slice(0, 8)
 
     const questions: Record<string, SystemOneQuestion> = {}
     const candPack = batch

@@ -295,7 +295,7 @@ export function formatActionGateStateQuery(input: {
     `failedVerify=${input.hasFailedVerification ? 1 : 0}`,
     ...(input.hasPendingVerifyDirective ? ["pendingVerify=1"] : [])
   ].join(" ")
-  return `Goal: ${goalClean}\nRoundState: ${stateLine}\nWorkingMemory: ${wmClean}`.slice(
+  return `[GoalSpec] ${goalClean}\n[RoundState] ${stateLine}\n[WorkingMemory] ${wmClean || "none"}`.slice(
     0,
     MAX_ACTION_GATE_STATE_QUERY_CHARS
   )

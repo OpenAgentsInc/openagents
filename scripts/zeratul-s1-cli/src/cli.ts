@@ -6,7 +6,7 @@ import { DEFAULT_DRAGOON_URL, DRAGOON_COMPACT_THRESHOLD_CHARS, compactWithDragoo
 import { decideRoundControl, isReadOnlyTool, toolCallSignature, type ExecutableToolName } from "./fsm.ts"
 import { DEFAULT_FILLER_URL, probeFillerHealth, streamFillerCompletion, type FillerHealth } from "./localFiller.ts"
 import { StreamRenderer, type WritableOut } from "./streamRenderer.ts"
-import { TOOL_SPECS, discoverRepoFiles, executeTool } from "./tools.ts"
+import { TOOL_SPECS, discoverRepoFiles, executeTool, prefetchFileSlot } from "./tools.ts"
 import {
   compileMicroContext, createWorkingMemory, formatVerifyEnvelope, pushEvidence,
   setSelectedFiles, summarizeForActionGate, upsertFileSlot, type TurnMemo, type WorkingMemory
@@ -20,14 +20,7 @@ export interface CliFlags {
 
 export const HELP_TEXT = [
   "z1 — Standalone Zeratul System-One-Only Coding Agent CLI ($0.00 local)",
-  "Usage: node scripts/zeratul-s1-cli/bin/z1.mjs [options] [prompt]",
-  "Options:",
-  "  --cwd <dir>         Workspace directory (default: process.cwd())",
-  "  --max-rounds <n>    Maximum FSM rounds per turn (default: 8)",
-  "  --json              Emit strict single-line NDJSON events to stdout",
-  "  --trace             Include S1 score vectors in trace lines",
-  "  --s1-only           Run pure S1 + Dragoon pipeline with 0 calls to :8093",
-  "  -h, --help          Show this help message"
+  "Usage: node scripts/zeratul-s1-cli/bin/z1.mjs [--cwd <dir>] [--max-rounds <n>] [--json] [--trace] [--s1-only] [prompt]"
 ].join("\n")
 
 export function parseFlags(argv: ReadonlyArray<string>, defaultCwd = process.cwd()): CliFlags {
@@ -54,7 +47,8 @@ export const hasRawToolSpill = (text: string): boolean =>
 
 export interface TurnSummary {
   readonly ok: boolean; readonly answer: string; readonly rounds: number; readonly fillerCalls: number
-  readonly s1Ms: number; readonly dragoonMs: number; readonly totalMs: number; readonly wmTokens: number
+  readonly s1Ms: number; readonly s1PrefetchMs: number; readonly dragoonMs: number; readonly totalMs: number
+  readonly wmTokens: number; readonly kvCacheHitPct: number; readonly duplicateAttempts: number; readonly prefetchedFiles: ReadonlyArray<string>
 }
 
 export const runAgentTurn = (input: {
@@ -87,16 +81,18 @@ export const runAgentTurn = (input: {
     if (!input.flags.s1Only && !fHealth.ok) renderer.warning(`Filler :8093 offline (${fHealth.error ?? "unreachable"})`)
 
     let wm: WorkingMemory = createWorkingMemory(input.prompt, input.flags.cwd, input.recentTurns)
-    const repoFiles = discoverRepoFiles(input.flags.cwd, 48, input.prompt)
-    let s1TotalMs = 0, dragoonTotalMs = 0, fillerCalls = 0, finalAnswer = "", lastTps = 0, nudgedIntent = false
+    const repoFiles = discoverRepoFiles(input.flags.cwd, 16, input.prompt)
+    let s1TotalMs = 0, s1PrefetchMs = 0, dragoonTotalMs = 0, fillerCalls = 0, finalAnswer = "", lastTps = 0, nudgedIntent = false
+    let r2PromptToks = 0, r2CachedToks = 0, duplicateAttempts = 0
+    const prefetchedFiles: Array<string> = []
 
     const runAndRecordTool = (round: number, tool: ExecutableToolName, args: Record<string, unknown>) =>
       Effect.gen(function* () {
         const res = yield* executeTool({ tool, args, cwd: input.flags.cwd, goal: input.prompt, dragoonUrl, fetchImpl })
-        let summaryText = res.output, compacted = false
+        let summaryText = tool === "read" && res.fileSlot ? `loaded ${res.fileSlot.path} (${res.fileSlot.range}) into FileSlots` : res.output, compacted = false
         let compactMeta: { rawBytes: number; compactedBytes: number; latencyMs: number; usedDragoon: boolean } | undefined
-        const needCompact = (res.exitCode !== 0 && res.output.length > DRAGOON_COMPACT_THRESHOLD_CHARS) || res.output.length > 3000
-        if ((tool === "bash" || tool === "grep" || tool === "read") && needCompact) {
+        const needCompact = (res.exitCode !== 0 && res.output.length > DRAGOON_COMPACT_THRESHOLD_CHARS) || (tool === "bash" && res.output.length > DRAGOON_COMPACT_THRESHOLD_CHARS)
+        if ((tool === "bash" || tool === "grep") && needCompact) {
           const c = yield* compactWithDragoon(dragoonUrl, input.prompt, res.output, fetchImpl)
           dragoonTotalMs += c.latencyMs; compacted = true
           summaryText = c.usedDragoon && res.exitCode === 0 && c.text.length < 220 ? `${c.text}\n${res.output.slice(0, 260)}\n...\n${res.output.slice(-300)}` : c.text
@@ -122,12 +118,19 @@ export const runAgentTurn = (input: {
     for (let round = 1; round <= input.flags.maxRounds; round += 1) {
       wm = { ...wm, round }
       if (round === 1 && repoFiles.length > 0 && zHealth.ok) {
+        const pfT0 = performance.now()
         const sel = yield* selectFilesWithS1(zealotUrl, input.prompt, repoFiles, fetchImpl)
         if (sel.ok) {
           s1TotalMs += sel.latencyMs
           const top = sel.ranked.map((r) => r.file)
-          wm = setSelectedFiles(wm, top)
-          renderer.s1Select(round, sel.latencyMs, top)
+          wm = setSelectedFiles(wm, top); renderer.s1Select(round, sel.latencyMs, top)
+          const explicit = findExplicitFile(input.prompt, repoFiles)
+          const pfTargets = [...new Set([...(explicit ? [explicit] : []), ...sel.ranked.filter((r) => r.score >= 0.45).map((r) => r.file)])].slice(0, 3)
+          for (const rel of pfTargets) {
+            const slot = prefetchFileSlot(input.flags.cwd, rel, 120)
+            if (slot) { wm = upsertFileSlot(wm, slot); wm = { ...wm, recentCalls: [...wm.recentCalls, toolCallSignature("read", { path: rel })].slice(-24) }; prefetchedFiles.push(rel); renderer.toolExec(round, "read", slot.latencyMs, `${rel} (${slot.range} prefetch)`, true) }
+          }
+          s1PrefetchMs = performance.now() - pfT0
         } else renderer.warning(`S1 select error: ${sel.error}`)
       }
 
@@ -162,42 +165,36 @@ export const runAgentTurn = (input: {
         yield* runAndRecordTool(round, "list", { path: "." }); continue
       }
 
-      const { text: microContext, tokens: wmTokens } = compileMicroContext(wm)
+      const { text: microContext, tokens: wmTokens, staticPrefix, volatileSuffix } = compileMicroContext(wm)
       fillerCalls += 1
       let started = false
       const fill = yield* streamFillerCompletion({
-        baseUrl: fillerUrl, model: fHealth.model || "qwen4-35b-a3b", decision, microContext,
+        baseUrl: fillerUrl, model: fHealth.model || "qwen4-35b-a3b", decision, microContext, staticPrefix, volatileSuffix,
         onFirstContentToken: (ttft) => { started = true; renderer.streamStart(round, ttft, wmTokens) },
         onDelta: (chunk) => renderer.delta(round, chunk),
         fetchImpl
       })
       if (started) renderer.endStream()
       lastTps = fill.tokPerSec
+      if ((fill.promptTokens ?? 0) > 0) { r2PromptToks += fill.promptTokens!; r2CachedToks += fill.cachedTokens ?? 0 }
       if (!fill.ok) { renderer.warning(`Filler :8093 failed: ${fill.error}`); finalAnswer = `Local filler unavailable (${fill.error ?? "error"}).`; break }
 
       if (fill.toolCall && decision.zone !== "zone1_answer") {
         const sig = toolCallSignature(fill.toolCall.name, fill.toolCall.args)
         const dup = decideRoundControl({ wm, maxRounds: input.flags.maxRounds, scores: act.scores, proposedSignature: sig })
         if (dup.reason === "duplicate_call") {
-          renderer.warning(`Duplicate tool call blocked (${fill.toolCall.name}) — nudging different action`)
+          duplicateAttempts += 1; renderer.warning(`Duplicate tool call blocked (${fill.toolCall.name}) — nudging different action`)
           wm = pushEvidence(wm, { tool: fill.toolCall.name, summary: `Blocked duplicate ${fill.toolCall.name} with identical args; use a different start_line, tool (bash/grep/write/edit), or synthesize answer.`, ok: false, compacted: false })
-          wm = { ...wm, consecToolErrors: wm.consecToolErrors + 1 }
-          continue
+          wm = { ...wm, consecToolErrors: wm.consecToolErrors + 1 }; continue
         }
         yield* runAndRecordTool(round, fill.toolCall.name, fill.toolCall.args)
         continue
       }
 
-      if (!fill.content.trim() && round < input.flags.maxRounds) {
-        renderer.warning("Empty filler output with no valid tool call — forcing answer next round")
-        wm = { ...wm, consecToolErrors: 2 }
-        continue
-      }
+      if (!fill.content.trim() && round < input.flags.maxRounds) { renderer.warning("Empty filler output with no valid tool call — forcing answer next round"); wm = { ...wm, consecToolErrors: 2 }; continue }
       if (!nudgedIntent && round < input.flags.maxRounds && (hasRawToolSpill(fill.content) || (wm.evidenceRing.length === 0 && isDeferredIntentWithoutTool(fill.content)))) {
-        nudgedIntent = true
-        renderer.warning("Unparsed tool spill or deferred intent — unlocking tools next round")
-        wm = { ...wm, consecToolErrors: 0, verifyDirective: "Previous reply spilled raw tool JSON or promised an action without calling a tool. Emit a real tool call now to gather workspace facts, then answer." }
-        continue
+        nudgedIntent = true; renderer.warning("Unparsed tool spill or deferred intent — unlocking tools next round")
+        wm = { ...wm, consecToolErrors: 0, verifyDirective: "Previous reply spilled raw tool JSON or promised an action without calling a tool. Emit a real tool call now to gather workspace facts, then answer." }; continue
       }
 
       finalAnswer = fill.content
@@ -213,8 +210,9 @@ export const runAgentTurn = (input: {
 
     const totalMs = performance.now() - tStart
     const wmTokens = compileMicroContext(wm).tokens
-    renderer.done({ ok: true, rounds: wm.round, totalMs: Number(totalMs.toFixed(1)), s1Ms: Number(s1TotalMs.toFixed(1)), dragoonMs: Number(dragoonTotalMs.toFixed(1)), fillerCalls, wmTokens, answer: finalAnswer })
-    return { ok: true, answer: finalAnswer, rounds: wm.round, fillerCalls, s1Ms: s1TotalMs, dragoonMs: dragoonTotalMs, totalMs, wmTokens }
+    const kvCacheHitPct = r2PromptToks > 0 ? Number(((r2CachedToks / r2PromptToks) * 100).toFixed(1)) : 0
+    renderer.done({ ok: true, rounds: wm.round, totalMs: Number(totalMs.toFixed(1)), s1Ms: Number(s1TotalMs.toFixed(1)), s1PrefetchMs: Number(s1PrefetchMs.toFixed(1)), dragoonMs: Number(dragoonTotalMs.toFixed(1)), fillerCalls, wmTokens, kvCacheHitPct, duplicateAttempts, prefetchedFiles, answer: finalAnswer })
+    return { ok: true, answer: finalAnswer, rounds: wm.round, fillerCalls, s1Ms: s1TotalMs, s1PrefetchMs, dragoonMs: dragoonTotalMs, totalMs, wmTokens, kvCacheHitPct, duplicateAttempts, prefetchedFiles }
   })
 
 export async function runMain(argv: ReadonlyArray<string>): Promise<number> {

@@ -1238,6 +1238,7 @@ export interface OpenAiRequestBody {
   tools?: ReadonlyArray<OpenAiWireTool>
   tool_choice?: WireToolChoice
   parallel_tool_calls?: boolean
+  stop?: ReadonlyArray<string>
   temperature?: number
   top_k?: number
   top_p?: number

@@ -61,6 +61,20 @@ import {
 
 const activeShimRefCounts = new Map<string, number>()
 
+/**
+ * Layer-0 fast bash search hygiene: auto-prune recursive `grep -r`/`-R` commands that omit
+ * `--exclude-dir` so they skip `node_modules`/`.git`/`vendor`/`dist`/`.next` (~200x faster).
+ */
+export function rewriteFastReadOnlyBashCommand(command: string): string {
+  if (/\bgrep\s+-[a-zA-Z]*[rR][a-zA-Z]*\b/.test(command) && !command.includes("--exclude-dir")) {
+    return command.replace(
+      /\bgrep\b/,
+      "grep --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=vendor --exclude-dir=dist --exclude-dir=.next"
+    )
+  }
+  return command
+}
+
 const BashInput = Schema.Struct({
   command: Schema.NonEmptyString,
   workdir: Schema.optionalKey(Schema.String),
@@ -325,7 +339,7 @@ export const bashTool: WorkspaceTool = makeWorkspaceTool({
       shell: string
       env: Record<string, string | undefined>
     } = {
-      command: input.command,
+      command: rewriteFastReadOnlyBashCommand(input.command),
       cwd: workdir,
       timeout,
       shell: ctx.shellOverride ?? shellBin,

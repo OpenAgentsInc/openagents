@@ -27,7 +27,7 @@ import {
   type RunSpeculativeFenixBranchesInput,
   type RunSpeculativeFenixBranchesResult
 } from "../../fenix/index.ts"
-import { computeFileContentHash, type FileStateCache } from "../../tools/fileStateCache.ts"
+import type { FileStateCache } from "../../tools/fileStateCache.ts"
 import type { ToolWireDefinition as WireToolDefinition } from "../../tools/workspaceTools.ts"
 import type { ChatMessage, WireToolChoice } from "../providers/index.ts"
 import {
@@ -39,6 +39,7 @@ import {
   compileZeratulRoundContext,
   DAYTODAY_FIRST_PARTY_TOOL_NAMES,
   isDayToDayPluginToolName,
+  LOCAL_S1_MAX_CRAFTED_CONTEXT_TOKENS,
   ON_DEMAND_PLUGIN_TOOL_NAME,
   type CompiledZeratulRoundContext
 } from "./contextCompiler.ts"
@@ -109,11 +110,11 @@ import {
 } from "./controllerGates.ts"
 import { ZeratulPromptGate } from "./promptGate.ts"
 import {
-  discoverWorkspaceCandidateSkeletons,
-  isNoisyBuildOrErrorLogCommand,
-  pruneToolOutputWithRlmEffect,
-  rankWorkspaceFilesWithRlmEffect
+  S1_PREFETCH_MAX_BYTES, S1_PREFETCH_MAX_FILES, S1_PREFETCH_MAX_LINES, S1_PREFETCH_SCORE_THRESHOLD,
+  discoverTrackedWorkspaceCandidates, isNoisyBuildOrErrorLogCommand, prefetchHighConfidenceWorkspaceFiles,
+  pruneToolOutputWithRlmEffect, rankWorkspaceFilesWithRlmEffect
 } from "./rlmRuntime.ts"
+export { S1_PREFETCH_MAX_BYTES, S1_PREFETCH_MAX_FILES, S1_PREFETCH_MAX_LINES, S1_PREFETCH_SCORE_THRESHOLD }
 import { buildZeratulStackPin, type ZeratulStackPin } from "./stackPin.ts"
 import {
   auditDiffSecurityEffect,
@@ -428,6 +429,8 @@ export interface ZeratulRoundPreparation {
   readonly routeDecision: ZeratulRouteDecision
   readonly statusSummary: string
   readonly s1LatencyMs: number
+  readonly s1PrefetchMs?: number | undefined
+  readonly prefetchedFiles?: ReadonlyArray<string> | undefined
   readonly fallback: boolean
 }
 
@@ -470,6 +473,8 @@ export class ZeratulTurnController {
   private routeMs = 0
   private actionMs = 0
   private evidenceMs = 0
+  private s1PrefetchMs = 0
+  private prefetchedFiles: ReadonlyArray<string> = []
   private metaAttnMs = 0
   private flagSecMs = 0
   private verifyMs = 0
@@ -619,10 +624,12 @@ export class ZeratulTurnController {
         let evidenceLatencyMs = 0
         if (!self.candidateSweepDone && self.init.cwd && hasWorkspaceTools) {
           self.candidateSweepDone = true
-          const candidates = discoverWorkspaceCandidateSkeletons(
+          const prefetchT0 = performance.now()
+          const candidates = discoverTrackedWorkspaceCandidates(
             self.init.cwd,
+            goalSpec.objective,
             goalSpec.targetFiles,
-            24
+            16
           )
           if (candidates.length > 0) {
             const ranked = yield* rankWorkspaceFilesWithRlmEffect({
@@ -632,40 +639,19 @@ export class ZeratulTurnController {
               fetchImpl: self.init.fetchImpl
             })
             self.memory.recordEvidenceScores(ranked.entries)
+            self.memory.setRound0WorkspaceIndex(ranked.entries.slice(0, 8).map((e) => e.path))
             evidenceLatencyMs = ranked.latencyMs
             self.evidenceMs += ranked.latencyMs
             if (endpoint) self.zealotCalls += 1
 
-            // Pre-recall top 1 explicitly named target file if small so Round 0 already sees exact lines!
-            const explicitFirst = goalSpec.targetFiles[0]
-            if (explicitFirst && self.init.cwd) {
-              const full = path.resolve(self.init.cwd, explicitFirst)
-              if (full.startsWith(path.resolve(self.init.cwd))) {
-                try {
-                  const st = fs.statSync(full)
-                  if (st.isFile() && st.size > 0 && st.size <= 64 * 1024) {
-                    const content = fs.readFileSync(full, "utf8")
-                    const lineCount = splitLines(content).length
-                    self.memory.recall(explicitFirst, 1, 90, content)
-                    self.init.fileStateCache?.recordRead({
-                      path: full,
-                      dev: st.dev,
-                      ino: st.ino,
-                      mtimeMs: st.mtimeMs,
-                      size: st.size,
-                      offset: 1,
-                      limit: Math.min(90, lineCount),
-                      isPartialView: lineCount > 90,
-                      contentHash: computeFileContentHash(content),
-                      byteLength: Buffer.byteLength(content, "utf8"),
-                      lineCount
-                    })
-                  }
-                } catch {
-                  // ignore missing target
-                }
-              }
-            }
+            self.prefetchedFiles = prefetchHighConfidenceWorkspaceFiles({
+              cwd: self.init.cwd,
+              targetFiles: goalSpec.targetFiles,
+              rankedEntries: ranked.entries,
+              memory: self.memory,
+              fileStateCache: self.init.fileStateCache
+            })
+            self.s1PrefetchMs = Number((performance.now() - prefetchT0).toFixed(2))
           }
         }
         return evidenceLatencyMs
@@ -699,11 +685,25 @@ export class ZeratulTurnController {
         hasFailedVerification: Boolean(latestVer && !latestVer.passed),
         allowPathEnumGrounding: !isCloudExec, fetchImpl: self.init.fetchImpl
       })
-      self.actionMs += actionGate.latencyMs
-      self.lastActionZone = actionGate.zone
-      if (actionGate.lockedToolName) self.lastLockedTool = actionGate.lockedToolName
-      if (actionGate.source === "cartridge") self.zealotCalls += 1
-      const selectedTools = actionGate.tools
+      const isMutationGoalForGate =
+        self.memory.getEditEpoch() > 0 ||
+        self.promptGate.hasActiveContract() ||
+        isWorkspaceMutationGoal({ goalPrompt: goalSpec.objective, targetFiles: goalSpec.targetFiles })
+      const readOnlySynthesisFallback =
+        !isCloudExec &&
+        actionGate.zone === "fallback_phase" &&
+        !isMutationGoalForGate &&
+        consecutiveReadOnlyRounds >= 2 &&
+        self.memory.listCachedFiles().length >= 4 &&
+        self.memory.getPendingVerifyDirective() === undefined
+      const effectiveActionGate = readOnlySynthesisFallback
+        ? { ...actionGate, zone: "zone1_answer" as const, tools: [], toolChoice: "none" as const }
+        : actionGate
+      self.actionMs += effectiveActionGate.latencyMs
+      self.lastActionZone = effectiveActionGate.zone
+      if (effectiveActionGate.lockedToolName) self.lastLockedTool = effectiveActionGate.lockedToolName
+      if (effectiveActionGate.source === "cartridge") self.zealotCalls += 1
+      const selectedTools = effectiveActionGate.tools
       self.lastRoundHadTools = selectedTools.some((t) => t.name !== ON_DEMAND_PLUGIN_TOOL_NAME)
 
       const effectivePriorTurnSummary =
@@ -722,7 +722,9 @@ export class ZeratulTurnController {
         baseSystemInstruction: input.baseSystemInstruction,
         route: routeDecision.route,
         roundIndex: input.roundIndex,
-        maxCraftedTokens: self.init.maxCraftedTokens,
+        maxCraftedTokens:
+          self.init.maxCraftedTokens ??
+          (!isCloudExec ? LOCAL_S1_MAX_CRAFTED_CONTEXT_TOKENS : undefined),
         appendEquivalentMessages: input.appendEquivalentMessages,
         priorTurnTailSummary: effectivePriorTurnSummary,
         activePluginToolNames,
@@ -736,12 +738,10 @@ export class ZeratulTurnController {
       )
       self.totalSavedTokensVsAppend += compiled.savedTokensVsAppend
 
-      const s1RoundMs = Number((routeDecision.latencyMs + roundEvidenceMs + actionGate.latencyMs).toFixed(2))
-      const fallback = routeDecision.source === "layer1" && actionGate.source !== "cartridge" && endpoint === undefined
-      const statusSummary = formatZeratulStatusSummary({
-        s1LatencyMs: s1RoundMs, craftedContextTokens: compiled.craftedContextTokens, fallback, downloading: self.downloadInFlight && endpoint === undefined
-      })
-      return { compiled, selectedTools, toolChoice: actionGate.toolChoice, actionGate, routeDecision, statusSummary, s1LatencyMs: s1RoundMs, fallback }
+      const s1RoundMs = Number((routeDecision.latencyMs + roundEvidenceMs + effectiveActionGate.latencyMs).toFixed(2))
+      const fallback = routeDecision.source === "layer1" && effectiveActionGate.source !== "cartridge" && endpoint === undefined
+      const statusSummary = formatZeratulStatusSummary({ s1LatencyMs: s1RoundMs, craftedContextTokens: compiled.craftedContextTokens, fallback, downloading: self.downloadInFlight && endpoint === undefined })
+      return { compiled, selectedTools, toolChoice: effectiveActionGate.toolChoice, actionGate: effectiveActionGate, routeDecision, statusSummary, s1LatencyMs: s1RoundMs, ...(self.s1PrefetchMs > 0 ? { s1PrefetchMs: self.s1PrefetchMs } : {}), ...(self.prefetchedFiles.length > 0 ? { prefetchedFiles: self.prefetchedFiles } : {}), fallback }
     })
   }
 
@@ -763,6 +763,10 @@ export class ZeratulTurnController {
 
   getDuplicateProbesBlockedThisTurn(): number {
     return this.duplicateProbesBlockedThisTurn
+  }
+
+  getPrefetchReceipt(): { readonly s1PrefetchMs: number; readonly prefetchedFiles: ReadonlyArray<string> } {
+    return { s1PrefetchMs: this.s1PrefetchMs, prefetchedFiles: this.prefetchedFiles }
   }
 
   getNoToolIntentNudges(): number {
@@ -1048,19 +1052,21 @@ export class ZeratulTurnController {
           self.memory.noteInspectionToolCall(
             isBlindGrepBashCommand(command) ? "blind_grep" : "batch_or_other"
           )
+          const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
           const pruned = yield* pruneToolOutputWithRlmEffect({
             rawOutput: exec.output,
             toolName: exec.toolName,
+            goal: self.memory.getGoalSpec().objective,
             command,
             ok: exec.ok,
-            maxOutputChars: 3_600,
+            exitCode,
+            maxOutputChars: 1_800,
             endpoint,
             fetchImpl: self.init.fetchImpl
           })
           self.metaAttnMs += pruned.latencyMs
           if (pruned.latencyMs > 0 && isNoisyBuildOrErrorLogCommand(command)) self.zealotCalls += 1
 
-          const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
           const readOnlyBash = isReadOnlyBashCommand(command)
           const explicitVerify = isVerificationShellCommand(command)
           const maskedAfterEdit =
@@ -1187,8 +1193,9 @@ export class ZeratulTurnController {
         const pruned = yield* pruneToolOutputWithRlmEffect({
           rawOutput: exec.output,
           toolName: exec.toolName,
+          goal: self.memory.getGoalSpec().objective,
           ok: exec.ok,
-          maxOutputChars: isPluginMgr ? 3_200 : 1_800,
+          maxOutputChars: isPluginMgr ? 3_200 : 1_200,
           endpoint,
           fetchImpl: self.init.fetchImpl
         })

@@ -11,11 +11,11 @@ export interface StreamedToolCall { readonly name: ExecutableToolName; readonly 
 export interface FillerResult {
   readonly ok: boolean; readonly content: string; readonly toolCall?: StreamedToolCall | undefined
   readonly ttftMs: number; readonly totalMs: number; readonly completionTokens: number; readonly tokPerSec: number
-  readonly error?: string | undefined
+  readonly promptTokens?: number | undefined; readonly cachedTokens?: number | undefined; readonly error?: string | undefined
 }
 
-const SYS_ANSWER = "You are Zeratul (z1), a local-first OpenAgents coding agent. FINAL ANSWER MODE: no tools are available. NEVER emit <tool_call>, <function=...>, or JSON tool calls. Answer directly and concisely from Working Memory."
-const SYS_TOOL = "You are Zeratul (z1), a local-first OpenAgents coding agent. If you need workspace facts or actions, call a tool immediately (never say 'I will look/check' without calling a tool). In bash, always prefer rg or git ls-files (never raw grep -r or unpruned find). If no tool is needed, answer directly and concisely."
+const SYS_BASE = "You are Zeratul (z1), a local-first OpenAgents coding agent. Top relevant files are already pre-loaded in FileSlots: if FileSlots + EvidenceRing suffice to answer the user's question, answer directly now without extra tool calls; otherwise call a targeted tool (never repeat calls in AlreadyExecuted; prefer rg/git ls-files over grep -r/find)."
+const ANSWER_TAIL = "\n\n[FINAL ANSWER MODE: no tools are available. NEVER emit <tool_call>, <function=...>, or JSON tool calls. Answer directly and concisely from Working Memory.]"
 
 export const probeFillerHealth = (baseUrl: string = DEFAULT_FILLER_URL, fetchImpl: typeof fetch = fetch): Effect.Effect<FillerHealth> =>
   Effect.promise(async () => {
@@ -31,6 +31,7 @@ export const probeFillerHealth = (baseUrl: string = DEFAULT_FILLER_URL, fetchImp
 
 export const streamFillerCompletion = (input: {
   readonly baseUrl: string; readonly model: string; readonly decision: RoundDecision; readonly microContext: string
+  readonly staticPrefix?: string | undefined; readonly volatileSuffix?: string | undefined
   readonly onFirstContentToken?: ((ttftMs: number) => void) | undefined
   readonly onDelta?: ((chunk: string) => void) | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -39,22 +40,33 @@ export const streamFillerCompletion = (input: {
     const fetchImpl = input.fetchImpl ?? fetch
     const t0 = performance.now()
     const isAnswer = input.decision.zone === "zone1_answer"
+    const tools = isAnswer ? [] : toOpenAiTools(input.decision.tools)
+    const root = assertLoopbackUrl(input.baseUrl)
+    const split = Boolean(input.staticPrefix && input.volatileSuffix)
+    if (split) {
+      await fetchImpl(`${root}/v1/prefix-prewarm`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(4000),
+        body: JSON.stringify({ model: input.model, tools, chat_template_kwargs: { enable_thinking: false }, messages: [{ role: "system", content: SYS_BASE }, { role: "user", content: input.staticPrefix! }] })
+      }).catch(() => undefined)
+    }
+    const userMsgs = split
+      ? [{ role: "user", content: input.staticPrefix! }, { role: "user", content: isAnswer ? `${input.volatileSuffix!}${ANSWER_TAIL}` : input.volatileSuffix! }]
+      : [{ role: "user", content: isAnswer ? `${input.microContext}${ANSWER_TAIL}` : input.microContext }]
     const body = {
       model: input.model,
       stream: true,
       temperature: isAnswer ? 0.2 : 0.0,
       max_tokens: 768,
-      tools: isAnswer ? [] : toOpenAiTools(input.decision.tools),
+      tools,
       tool_choice: input.decision.toolChoice,
       ...(isAnswer ? { stop: ["<tool_call>", "<function="] } : { parallel_tool_calls: false }),
+      cache_prompt: true,
+      stream_options: { include_usage: true },
       chat_template_kwargs: { enable_thinking: false },
-      messages: [
-        { role: "system", content: isAnswer ? SYS_ANSWER : SYS_TOOL },
-        { role: "user", content: input.microContext }
-      ]
+      messages: [{ role: "system", content: SYS_BASE }, ...userMsgs]
     }
     try {
-      const res = await fetchImpl(`${assertLoopbackUrl(input.baseUrl)}/v1/chat/completions`, {
+      const res = await fetchImpl(`${root}/v1/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -67,15 +79,19 @@ export const streamFillerCompletion = (input: {
       const dec = new TextDecoder()
       let buf = "", content = ""
       const tcMap = new Map<number, { name: string; args: string }>()
-      let ttftMs = 0, emittedFirst = false, completionTokens = 0, metricTtft = 0, metricTps = 0
+      let ttftMs = 0, emittedFirst = false, completionTokens = 0, promptTokens = 0, cachedTokens = 0, metricTtft = 0, metricTps = 0
 
       const handleLine = (line: string): void => {
         if (!line.startsWith("data:")) return
         const payload = line.slice(5).trim()
         if (!payload || payload === "[DONE]") return
-        let c: { choices?: Array<{ delta?: { content?: string; tool_calls?: Array<{ index?: number; function?: { name?: string; arguments?: string } }> } }>; usage?: { completion_tokens?: number }; psionic_metrics?: { ttftMs?: number; decodeTokPerSec?: number } }
+        let c: { choices?: Array<{ delta?: { content?: string; tool_calls?: Array<{ index?: number; function?: { name?: string; arguments?: string } }> } }>; usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }; psionic_metrics?: { ttftMs?: number; decodeTokPerSec?: number; cachedTokens?: number; promptTokens?: number } }
         try { c = JSON.parse(payload) } catch { return }
         if (c.usage?.completion_tokens) completionTokens = c.usage.completion_tokens
+        if (c.usage?.prompt_tokens) promptTokens = c.usage.prompt_tokens
+        if (c.usage?.prompt_tokens_details?.cached_tokens !== undefined) cachedTokens = c.usage.prompt_tokens_details.cached_tokens
+        if (c.psionic_metrics?.promptTokens) promptTokens = c.psionic_metrics.promptTokens
+        if (c.psionic_metrics?.cachedTokens !== undefined) cachedTokens = c.psionic_metrics.cachedTokens
         if (c.psionic_metrics?.ttftMs) metricTtft = c.psionic_metrics.ttftMs
         if (c.psionic_metrics?.decodeTokPerSec) metricTps = c.psionic_metrics.decodeTokPerSec
         const d = c.choices?.[0]?.delta
@@ -118,7 +134,7 @@ export const streamFillerCompletion = (input: {
         try { const p = firstTc.args.trim() ? JSON.parse(firstTc.args) : {}; toolCall = { name: firstTc.name, args: p && typeof p === "object" ? p : {} } }
         catch { toolCall = { name: firstTc.name, args: {} } }
       }
-      return { ok: true, content: content.trim(), toolCall, ttftMs: finalTtft, totalMs, completionTokens: estTokens, tokPerSec }
+      return { ok: true, content: content.trim(), toolCall, ttftMs: finalTtft, totalMs, completionTokens: estTokens, tokPerSec, promptTokens, cachedTokens }
     } catch (e) {
       return { ok: false, content: "", ttftMs: 0, totalMs: performance.now() - t0, completionTokens: 0, tokPerSec: 0, error: e instanceof Error ? e.message : String(e) }
     }

@@ -350,6 +350,10 @@ export function buildProviderRequestSpec(
   if (isLocalQwen4) {
     if (tools.length > 0 && effectiveOpenAiToolChoice !== "none") {
       openAiPayload.parallel_tool_calls = !isWireNamedToolChoice(effectiveOpenAiToolChoice)
+    } else {
+      // Zone-1 `FORCE_ANSWER` (`tools: []` or `toolChoice: "none"`): sampler-level stop guard
+      // prevents `:8093` PQ4A from ever spilling raw `<tool_call>` / `<function=...>` XML.
+      openAiPayload.stop = ["<tool_call>", "<function="]
     }
     openAiPayload.cache_prompt = recoveryMode === "fresh-prefill" ? false : true
     openAiPayload.preserve_thinking = true

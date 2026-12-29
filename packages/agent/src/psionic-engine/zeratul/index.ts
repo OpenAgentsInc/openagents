@@ -74,9 +74,13 @@ export {
   MAX_RLM_CHUNK_LINES,
   MAX_RLM_CHUNKS_PER_SWEEP,
   RLM_PRUNE_THRESHOLD_CHARS,
+  DRAGOON_INLINE_COMPACT_MIN_BYTES,
   chunkLinesForZealot,
   isNoisyBuildOrErrorLogCommand,
   pruneToolOutputWithRlmEffect,
+  listTrackedWorkspaceFiles,
+  clearTrackedWorkspaceFilesCacheForTests,
+  discoverTrackedWorkspaceCandidates,
   discoverWorkspaceCandidateSkeletons,
   rankWorkspaceFilesWithRlmEffect,
   type RlmTextChunk,
@@ -84,8 +88,10 @@ export {
 } from "./rlmRuntime.ts"
 
 export {
+  LOCAL_S1_MAX_CRAFTED_CONTEXT_TOKENS,
   DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS,
   HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
+  MAX_LOCAL_FILE_SLOTS,
   ON_DEMAND_PLUGIN_TOOL_NAME,
   ZERATUL_BARE_PLUGIN_DISCOVERY_DIRECTIVE,
   ZERATUL_BARE_SYSTEM_DIRECTIVE,
@@ -227,6 +233,10 @@ export {
 export {
   ZERATUL_CANONICAL_MODEL_ID,
   ZERATUL_MODEL_ALIASES,
+  S1_PREFETCH_SCORE_THRESHOLD,
+  S1_PREFETCH_MAX_FILES,
+  S1_PREFETCH_MAX_LINES,
+  S1_PREFETCH_MAX_BYTES,
   isZeratulModelIdentifier,
   getOrCreateSessionZeratulMemory,
   clearSessionZeratulMemory,

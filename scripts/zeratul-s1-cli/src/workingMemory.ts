@@ -56,49 +56,29 @@ export function pushEvidence(wm: WorkingMemory, entry: Omit<EvidenceEntry, "roun
   }
 }
 
-function renderMicroContext(
-  wm: WorkingMemory,
-  slots: ReadonlyArray<FileSlot>,
-  evidence: ReadonlyArray<EvidenceEntry>,
-  slotBudget: number
-): string {
-  const parts = [
-    `Goal: ${truncateUtf8Bytes(wm.goal, 1000)}`,
-    `Cwd: ${wm.cwd}`,
-    `State: round=${wm.round} editEpoch=${wm.editEpoch} consecReadOnly=${wm.consecReadOnly} consecToolErrors=${wm.consecToolErrors} lastToolOk=${wm.lastToolOk}`
-  ]
-  if (wm.recentTurns.length > 0) {
-    parts.push("RecentTurns:\n" + wm.recentTurns.map((t) => `User: ${truncateUtf8Bytes(t.user, 200)}\nAssistant: ${truncateUtf8Bytes(t.assistant, 240)}`).join("\n"))
-  }
-  if (wm.selectedFiles.length > 0) parts.push(`S1SelectedFiles: ${wm.selectedFiles.join(", ")}`)
-  if (wm.editedFiles.length > 0) parts.push(`EditedFiles: ${wm.editedFiles.join(", ")}`)
-  if (wm.verifyDirective) parts.push(`VerifyDirective: ${truncateUtf8Bytes(wm.verifyDirective, 280)}`)
-  if (slots.length > 0) {
-    parts.push("FileSlots:\n" + slots.map((s) => `--- ${s.path} (${s.range}) ---\n${truncateUtf8Bytes(s.excerpt, slotBudget)}`).join("\n"))
-  }
-  if (evidence.length > 0) {
-    parts.push(
-      "EvidenceRing:\n" +
-        evidence.map((e) => `[R${e.round} ${e.tool} ${e.ok ? "ok" : "err"}${e.compacted ? " compacted" : ""}] ${e.summary}`).join("\n")
-    )
-  }
-  return parts.join("\n\n")
+function renderParts(wm: WorkingMemory, slots: ReadonlyArray<FileSlot>, evidence: ReadonlyArray<EvidenceEntry>, slotBudget: number): { readonly prefix: string; readonly suffix: string; readonly text: string } {
+  const pre = [`Goal: ${truncateUtf8Bytes(wm.goal, 1000)}`, `Cwd: ${wm.cwd}`]
+  if (wm.recentTurns.length > 0) pre.push("RecentTurns:\n" + wm.recentTurns.map((t) => `User: ${truncateUtf8Bytes(t.user, 200)}\nAssistant: ${truncateUtf8Bytes(t.assistant, 240)}`).join("\n"))
+  if (wm.selectedFiles.length > 0) pre.push(`S1SelectedFiles: ${wm.selectedFiles.join(", ")}`)
+  if (slots.length > 0) pre.push("FileSlots:\n" + slots.map((s) => `--- ${s.path} (${s.range}) ---\n${truncateUtf8Bytes(s.excerpt, slotBudget)}`).join("\n"))
+  const suf: Array<string> = []
+  if (evidence.length > 0) suf.push("EvidenceRing:\n" + evidence.map((e) => `[R${e.round} ${e.tool} ${e.ok ? "ok" : "err"}${e.compacted ? " compacted" : ""}] ${e.summary}`).join("\n"))
+  if (wm.recentCalls.length > 0) suf.push("AlreadyExecuted:\n" + wm.recentCalls.slice(-10).map((s) => `- ${s}`).join("\n"))
+  if (wm.editedFiles.length > 0) suf.push(`EditedFiles: ${wm.editedFiles.join(", ")}`)
+  if (wm.verifyDirective) suf.push(`VerifyDirective: ${truncateUtf8Bytes(wm.verifyDirective, 280)}`)
+  suf.push(`State: round=${wm.round} editEpoch=${wm.editEpoch} consecReadOnly=${wm.consecReadOnly} consecToolErrors=${wm.consecToolErrors} lastToolOk=${wm.lastToolOk}`)
+  const prefix = pre.join("\n\n"), suffix = suf.join("\n\n")
+  return { prefix, suffix, text: `${prefix}\n\n${suffix}` }
 }
 
-export function compileMicroContext(wm: WorkingMemory): { readonly text: string; readonly tokens: number } {
+export function compileMicroContext(wm: WorkingMemory): { readonly text: string; readonly tokens: number; readonly staticPrefix: string; readonly volatileSuffix: string } {
   let slots = [...wm.fileSlots], evidence = [...wm.evidenceRing], slotBudget = FILE_SLOT_MAX_CHARS
-  let text = renderMicroContext(wm, slots, evidence, slotBudget), tokens = estimateTokens(text)
-  while (tokens > HARD_MAX_CONTEXT_TOKENS && slotBudget > 400) {
-    slotBudget = Math.floor(slotBudget * 0.65); text = renderMicroContext(wm, slots, evidence, slotBudget); tokens = estimateTokens(text)
-  }
-  while (tokens > HARD_MAX_CONTEXT_TOKENS && evidence.length > 1) {
-    evidence = evidence.slice(1); text = renderMicroContext(wm, slots, evidence, slotBudget); tokens = estimateTokens(text)
-  }
-  while (tokens > HARD_MAX_CONTEXT_TOKENS && slots.length > 1) {
-    slots = slots.slice(1); text = renderMicroContext(wm, slots, evidence, slotBudget); tokens = estimateTokens(text)
-  }
-  if (tokens > HARD_MAX_CONTEXT_TOKENS) { text = truncateUtf8Bytes(text, HARD_MAX_CONTEXT_TOKENS * 4 - 32); tokens = estimateTokens(text) }
-  return { text, tokens }
+  let r = renderParts(wm, slots, evidence, slotBudget), tokens = estimateTokens(r.text)
+  while (tokens > HARD_MAX_CONTEXT_TOKENS && slotBudget > 400) { slotBudget = Math.floor(slotBudget * 0.65); r = renderParts(wm, slots, evidence, slotBudget); tokens = estimateTokens(r.text) }
+  while (tokens > HARD_MAX_CONTEXT_TOKENS && evidence.length > 1) { evidence = evidence.slice(1); r = renderParts(wm, slots, evidence, slotBudget); tokens = estimateTokens(r.text) }
+  while (tokens > HARD_MAX_CONTEXT_TOKENS && slots.length > 1) { slots = slots.slice(1); r = renderParts(wm, slots, evidence, slotBudget); tokens = estimateTokens(r.text) }
+  if (tokens > HARD_MAX_CONTEXT_TOKENS) { const text = truncateUtf8Bytes(r.text, HARD_MAX_CONTEXT_TOKENS * 4 - 32); return { text, tokens: estimateTokens(text), staticPrefix: "", volatileSuffix: text } }
+  return { text: r.text, tokens, staticPrefix: r.prefix, volatileSuffix: r.suffix }
 }
 
 export function summarizeForActionGate(wm: WorkingMemory): string {

@@ -71,7 +71,7 @@ export class StreamRenderer {
     this.ln(c, "○", `${this.p(c, `R${info.round}  S1 verify `)} ${this.p(MUTED, `${info.latencyMs.toFixed(1)}ms · `)}${this.p(PRIMARY, verdict)}${this.p(MUTED, `${tps} · total ${info.totalSec.toFixed(2)}s · S1 ${info.s1TotalMs.toFixed(1)}ms · Dragoon ${info.dragoonTotalMs.toFixed(0)}ms · $0.00`)}`)
   }
 
-  done(receipt: { readonly ok: boolean; readonly rounds: number; readonly totalMs: number; readonly s1Ms: number; readonly dragoonMs: number; readonly fillerCalls: number; readonly wmTokens: number; readonly answer: string }): void {
+  done(receipt: { readonly ok: boolean; readonly rounds: number; readonly totalMs: number; readonly s1Ms: number; readonly s1PrefetchMs?: number; readonly dragoonMs: number; readonly fillerCalls: number; readonly wmTokens: number; readonly kvCacheHitPct?: number; readonly duplicateAttempts?: number; readonly prefetchedFiles?: ReadonlyArray<string>; readonly answer: string }): void {
     if (this.json) this.emit({ type: "done", ...receipt, costUsd: 0 })
   }
 }

@@ -57,6 +57,9 @@ describe("z1 Working Memory & Hard <= 4,096-Token Ceiling", () => {
       expect(compiled.tokens).toBeLessThanOrEqual(HARD_MAX_CONTEXT_TOKENS)
       expect(compiled.text).toContain("Goal:")
       expect(compiled.text).toContain("EvidenceRing:")
+      expect(compiled.text).toContain("AlreadyExecuted:")
+      // Static FileSlots prefix must come strictly before volatile State tail for KV-prefix reuse
+      expect(compiled.text.indexOf("FileSlots:")).toBeLessThan(compiled.text.indexOf("State:"))
     }
   })
 })

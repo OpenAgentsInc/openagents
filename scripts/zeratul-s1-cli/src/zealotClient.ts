@@ -74,35 +74,32 @@ const postCartridge = (baseUrl: string, body: Record<string, unknown>, timeoutMs
     catch: (e) => (e instanceof ZealotError ? e : new ZealotError({ message: e instanceof Error ? e.message : String(e) }))
   })
 
-export const selectFilesWithS1 = (
-  baseUrl: string, query: string, files: ReadonlyArray<string>, fetchImpl: typeof fetch = fetch
-): Effect.Effect<S1SelectResult> => {
-  const capped = files.slice(0, 48)
+export const selectFilesWithS1 = (baseUrl: string, query: string, files: ReadonlyArray<string>, fetchImpl: typeof fetch = fetch): Effect.Effect<S1SelectResult> => {
+  const capped = files.slice(0, 16)
   if (capped.length === 0) return Effect.succeed({ ok: true, cartridge: "oa.zealot.evidence.v3.7", ranked: [], latencyMs: 0 })
-  return postCartridge(baseUrl, { cartridge: "oa.zealot.evidence.v3.7", query: query.slice(0, 512), candidates: capped }, 1500, fetchImpl).pipe(
+  const qLow = query.toLowerCase(), stop = new Set(["the", "and", "for", "with", "this", "that", "from", "how", "does", "work", "works", "find", "tell", "read", "code", "repo", "summarize", "subsystems", "workspace", "version", "name"])
+  const qToks = [...new Set(qLow.split(/[^a-z0-9_.-]+/).filter((t) => t.length >= 3 && !stop.has(t)))]
+  const lexScore = (f: string): number => {
+    const low = f.toLowerCase(), base = low.slice(low.lastIndexOf("/") + 1)
+    if ((low.length >= 4 && qLow.includes(low)) || (base.length >= 5 && base.includes(".") && qLow.includes(base))) return 1
+    if (base === "license" || base === "readme.md") return 0.1
+    let h = 0; for (const t of qToks) if (base.includes(t)) h += 2.5; else if (low.includes(t)) h += 1.8
+    return qToks.length > 0 ? Math.min(1, h / (qToks.length * 1.5) + 0.05) : 0.25
+  }
+  return postCartridge(baseUrl, { cartridge: "oa.zealot.evidence.v3.7", query: query.slice(0, 512), candidates: capped }, 2500, fetchImpl).pipe(
     Effect.match({
-      onFailure: (err) => ({ ok: false, cartridge: "oa.zealot.evidence.v3.7", ranked: [], latencyMs: 0, error: err.message }),
+      onFailure: (err) => ({ ok: false, cartridge: "oa.zealot.evidence.v3.7", ranked: capped.map((file) => ({ file, score: Number(lexScore(file).toFixed(4)) })).sort((a, b) => b.score - a.score), latencyMs: 0, error: err.message }),
       onSuccess: ({ data, wallMs }) => {
         const byIdx = new Map((data.scores ?? []).map((s) => [s.index, s.score]))
-        const order = data.ranked_indices?.length ? data.ranked_indices : (data.scores ?? []).map((s) => s.index)
-        const ranked = order.map((i) => ({ file: capped[i] ?? "", score: byIdx.get(i) ?? 0 })).filter((r) => r.file.length > 0)
+        const ranked = capped.map((file, i) => { const lex = lexScore(file), neural = byIdx.get(i) ?? lex; return { file, score: Number((lex >= 0.99 ? Math.max(neural, 0.95) : 0.7 * neural + 0.3 * lex).toFixed(4)) } }).sort((a, b) => b.score - a.score)
         return { ok: true, cartridge: data.cartridge ?? "oa.zealot.evidence.v3.7", ranked, latencyMs: data.latency_ms ?? wallMs }
       }
     })
   )
 }
-
-export const scoreActionWithS1 = (
-  baseUrl: string,
-  stateQuery: string,
-  tools: ReadonlyArray<{ readonly name: ExecutableToolName; readonly description: string }>,
-  fetchImpl: typeof fetch = fetch
-): Effect.Effect<S1ActionResult> => {
+export const scoreActionWithS1 = (baseUrl: string, stateQuery: string, tools: ReadonlyArray<{ readonly name: ExecutableToolName; readonly description: string }>, fetchImpl: typeof fetch = fetch): Effect.Effect<S1ActionResult> => {
   const names: ReadonlyArray<LegalActionName> = ["ANSWER", ...tools.map((t) => t.name)]
-  const candidates = [
-    "ANSWER — Synthesize final grounded answer directly from existing evidence (no more tool calls)",
-    ...tools.map((t) => `${t.name}: ${t.description}`.slice(0, 220))
-  ]
+  const candidates = ["ANSWER — Synthesize final grounded answer directly from existing evidence (no more tool calls)", ...tools.map((t) => `${t.name}: ${t.description}`.slice(0, 220))]
   return postCartridge(baseUrl, { cartridge: "oa.zealot.action.v1", query: stateQuery.slice(0, 768), candidates }, 1500, fetchImpl).pipe(
     Effect.match({
       onFailure: (err) => ({ ok: false, cartridge: "oa.zealot.action.v1", scores: [], latencyMs: 0, error: err.message }),
@@ -110,11 +107,7 @@ export const scoreActionWithS1 = (
         const byIdx = new Map((data.scores ?? []).map((s) => [s.index, s]))
         const order = data.ranked_indices?.length ? data.ranked_indices : (data.scores ?? []).map((s) => s.index)
         const scores: Array<ActionScore> = []
-        for (const idx of order) {
-          const action = names[idx]
-          const sc = byIdx.get(idx)
-          if (action && sc) scores.push({ action, score: sc.score, logit: sc.logit })
-        }
+        for (const idx of order) { const action = names[idx], sc = byIdx.get(idx); if (action && sc) scores.push({ action, score: sc.score, logit: sc.logit }) }
         return { ok: true, cartridge: data.cartridge ?? "oa.zealot.action.v1", scores, latencyMs: data.latency_ms ?? wallMs }
       }
     })

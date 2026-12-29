@@ -663,6 +663,24 @@ function formatRipgrepJsonContentLines(
   return formatted
 }
 
+const GREP_SOURCE_TREE_RE = /^(?:apps|packages|scripts|runtime|src)\//
+const GREP_LOW_PRIORITY_RE =
+  /^(?:evals|docs|vendor|dist|\.next)\/|(?:\.lock|\.jsonl|results\/[^/]+\.json)(?:[:]|$)/
+
+/**
+ * Source-first grep ranking: stably places live source trees ahead of `evals/`, `docs/`,
+ * `vendor/`, lockfiles, and result JSON dumps without dropping any matches.
+ */
+export function rankGrepMatchesSourceFirst(lines: ReadonlyArray<string>): ReadonlyArray<string> {
+  if (lines.length <= 1) return lines
+  const tier = (line: string): number => {
+    if (GREP_SOURCE_TREE_RE.test(line)) return 0
+    if (GREP_LOW_PRIORITY_RE.test(line)) return 2
+    return 1
+  }
+  return [...lines].sort((a, b) => tier(a) - tier(b))
+}
+
 export const grepTool: WorkspaceTool = makeWorkspaceTool({
   name: "grep",
   description:
@@ -846,7 +864,7 @@ export const grepTool: WorkspaceTool = makeWorkspaceTool({
     }
 
     const rootPrefix = `${rootReal}${path.sep}`
-    const allLines =
+    const rawLines =
       outputMode === "content"
         ? formatRipgrepJsonContentLines(res.stdout, rootReal, showLineNumbers, hasContextFlags)
         : res.stdout
@@ -857,6 +875,7 @@ export const grepTool: WorkspaceTool = makeWorkspaceTool({
               if (line.startsWith(`${rootReal}/`)) return line.slice(rootReal.length + 1)
               return line
             })
+    const allLines = hasContextFlags ? rawLines : rankGrepMatchesSourceFirst(rawLines)
 
     const shown = allLines.slice(offset, offset + headLimit)
     const hasMore = offset + shown.length < allLines.length

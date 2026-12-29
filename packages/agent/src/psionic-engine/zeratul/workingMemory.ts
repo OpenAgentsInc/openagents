@@ -133,6 +133,7 @@ export interface ZeratulCachedFileEntry {
   readonly slicesRead: ReadonlyArray<ZeratulLineRange>
   readonly lastRequestedRange: ZeratulLineRange
   readonly lastRecalledAtRound: number
+  readonly firstRecalledOrder?: number | undefined
 }
 
 export interface ZeratulRecallResult {
@@ -613,6 +614,8 @@ export class ZeratulWorkingMemory {
   private recallHits = 0
   private recallTotal = 0
   private touchedEvidenceHits = 0
+  private nextFileRecallOrder = 1
+  private round0WorkspaceIndex: ReadonlyArray<string> = []
 
   constructor(initialPrompt = "") {
     const parsed = parseStructuredPromptEnvelope(initialPrompt)
@@ -1136,6 +1139,31 @@ export class ZeratulWorkingMemory {
     return this.duplicateProbesBlockedCounter
   }
 
+  /**
+   * Compact `[AlreadyExecuted]` ledger of read-only probes executed at the active `editEpoch`
+   * so PQ4A sees every command/grep/read it already ran and avoids attempting duplicate calls.
+   */
+  getExecutedProbeSummaries(maxEntries = 12): ReadonlyArray<string> {
+    const cap = Math.max(0, Math.floor(maxEntries))
+    if (cap === 0 || this.probeSignatureCache.size === 0) return []
+    const out: Array<string> = []
+    for (const entry of this.probeSignatureCache.values()) {
+      if (entry.editEpoch !== this.editEpochCounter) continue
+      out.push(`[r${entry.round}] ${entry.summary}`)
+    }
+    return out.length > cap ? out.slice(-cap) : out
+  }
+
+  setRound0WorkspaceIndex(paths: ReadonlyArray<string>): void {
+    if (this.round0WorkspaceIndex.length > 0) return
+    const clean = paths.map((p) => normalizeRepoPathKey(p)).filter((p) => p.length > 0)
+    this.round0WorkspaceIndex = [...new Set(clean)].slice(0, 10)
+  }
+
+  getRound0WorkspaceIndex(): ReadonlyArray<string> {
+    return this.round0WorkspaceIndex
+  }
+
   setPendingVerifyDirective(directive: string | undefined): void {
     this.pendingVerifyDirective = directive
   }
@@ -1189,7 +1217,8 @@ export class ZeratulWorkingMemory {
     filePath: string,
     startLine: number,
     endLine: number,
-    content?: string
+    content?: string,
+    recalledAtRound?: number
   ): ZeratulRecallResult {
     const key = normalizeRepoPathKey(filePath)
     const existing = this.fileCache.get(key)
@@ -1227,7 +1256,8 @@ export class ZeratulWorkingMemory {
         ...existing,
         slicesRead: updatedRanges,
         lastRequestedRange: { startLine: clampedStart, endLine: clampedEnd },
-        lastRecalledAtRound: this.roundsExecutedCounter
+        lastRecalledAtRound: recalledAtRound ?? this.roundsExecutedCounter + 1,
+        firstRecalledOrder: existing.firstRecalledOrder ?? this.nextFileRecallOrder++
       })
       return {
         path: key,
@@ -1272,7 +1302,8 @@ export class ZeratulWorkingMemory {
       symbolSkeleton: skeleton,
       slicesRead: nextRanges,
       lastRequestedRange: { startLine: clampedStart, endLine: clampedEnd },
-      lastRecalledAtRound: this.roundsExecutedCounter
+      lastRecalledAtRound: recalledAtRound ?? this.roundsExecutedCounter + 1,
+      firstRecalledOrder: existing?.firstRecalledOrder ?? this.nextFileRecallOrder++
     })
     this.bashFileReadCountWithoutRecall = 0
 
@@ -1485,7 +1516,8 @@ export class ZeratulWorkingMemory {
           symbolSkeleton: skeleton,
           slicesRead: nextRanges,
           lastRequestedRange: { startLine: minLine, endLine: maxLine },
-          lastRecalledAtRound: this.roundsExecutedCounter
+          lastRecalledAtRound: this.roundsExecutedCounter + 1,
+          firstRecalledOrder: existing?.firstRecalledOrder ?? this.nextFileRecallOrder++
         })
 
         if (this.evidenceScores.some((e) => normalizeRepoPathKey(e.path) === resolvedKey)) {

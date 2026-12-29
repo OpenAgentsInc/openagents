@@ -21,8 +21,10 @@ import type { ZeratulWorkingMemory } from "./workingMemory.ts"
 
 export type WireToolDefinition = ToolWireDefinition
 
-export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 7_500
+export const LOCAL_S1_MAX_CRAFTED_CONTEXT_TOKENS = 4_096
+export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = LOCAL_S1_MAX_CRAFTED_CONTEXT_TOKENS
 export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 7_950
+export const MAX_LOCAL_FILE_SLOTS = 4
 
 export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
   "You are Zeratul, Psionic's local coding agent. Be concise, direct, and factual.",
@@ -366,6 +368,10 @@ export function compileZeratulRoundContext(
     remainingBudget = Math.max(0, remainingBudget - used)
   }
 
+  // =========================================================================
+  // PHASE A — BYTE-IDENTICAL STATIC ROUND-0 PREFIX (maximizes local KV cache)
+  // =========================================================================
+
   // 1. GoalSpec (highest priority, never dropped; never duplicate bullets already verbatim in `goal.objective`)
   const goal = input.memory.getGoalSpec()
   const goalLines = [goal.objective]
@@ -389,9 +395,213 @@ export function compileZeratulRoundContext(
       ...goal.steeringNotes.map((n) => `- ${n}`)
     )
   }
-  pushBoundedSection("GoalSpec", goalLines.join("\n"), Math.min(1_600, Math.floor(remainingBudget * 0.48)))
+  pushBoundedSection("GoalSpec", goalLines.join("\n"), Math.min(1_200, Math.floor(remainingBudget * 0.42)))
 
-  // 2. Urgent Directives (Verify rejection, Flag-Sec warnings, #13444 read-only transition cue)
+  // 2. Step-0 Container / Workspace Environment Snapshot (constant budget so prefix snapshot stays byte-identical across all rounds)
+  const envSnapshot = input.memory.getEnvironmentSnapshot()
+  if (envSnapshot) {
+    pushBoundedSection("EnvironmentSnapshot", envSnapshot, 260)
+  }
+
+  // 3. Prior Conversation Context (dedicated budget so long/interrupted prior user requests survive follow-ups like "go")
+  if (input.priorTurnTailSummary) {
+    pushBoundedSection(
+      "PriorSessionContext",
+      `PriorSessionContext: ${input.priorTurnTailSummary}`,
+      Math.min(520, Math.max(200, Math.floor(remainingBudget * 0.25)))
+    )
+  }
+
+  // 4. Frozen Round-0 S1 Workspace Index (`oa.zealot.evidence.v3.7` top ranked files — never mutates mid-turn)
+  const round0Index = isBareNoTools || isBarePluginOnly ? [] : input.memory.getRound0WorkspaceIndex()
+  if (round0Index.length > 0 && remainingBudget > 180) {
+    pushBoundedSection("WorkspaceIndex", round0Index.join(", "), 120)
+  }
+
+  // 5. Bounded Top-4 FileSlots (`RecalledFileSlices`) — ordered monotonically by first insertion order
+  // so Round-0 pre-fetched files stay at byte offset 0 across Rounds 1..N (preserving >= 70% KV-prefix cache!).
+  const rawCachedFiles = [...input.memory.listCachedFiles()].sort((a, b) => {
+    const recency = b.lastRecalledAtRound - a.lastRecalledAtRound
+    if (recency !== 0) return recency
+    return (a.firstRecalledOrder ?? Number.MAX_SAFE_INTEGER) - (b.firstRecalledOrder ?? Number.MAX_SAFE_INTEGER)
+  })
+  const seenFileShas = new Set<string>()
+  const dedupedCachedFiles = rawCachedFiles.filter((f) => {
+    if (seenFileShas.has(f.sha256)) return false
+    seenFileShas.add(f.sha256)
+    return true
+  })
+  const cachedFiles = dedupedCachedFiles
+    .slice(0, MAX_LOCAL_FILE_SLOTS)
+    .sort(
+      (a, b) =>
+        (a.firstRecalledOrder ?? Number.MAX_SAFE_INTEGER) -
+        (b.firstRecalledOrder ?? Number.MAX_SAFE_INTEGER)
+    )
+  if (cachedFiles.length > 0 && remainingBudget > 220) {
+    const sliceBlocks: Array<string> = []
+    const recentOutputsPending = input.memory.getRecentToolOutputs().length > 0
+    const reserveForEvidenceAndTail = Math.min(900, Math.floor(remainingBudget * 0.34))
+    const slicePool = Math.max(240, remainingBudget - reserveForEvidenceAndTail)
+    const maxSliceSectionTokens = recentOutputsPending
+      ? Math.min(2_400, Math.max(240, Math.floor(slicePool * 0.85)))
+      : Math.min(2_800, Math.max(240, slicePool))
+    // Keep per-slot cap deterministic (`<= 600` tokens per pre-fetched/recalled file slot) so
+    // adding a 2nd/3rd slot never shrinks/rewrites slot #1's bytes and invalidates KV cache!
+    const perSlotCap = Math.min(620, Math.max(180, Math.floor(maxSliceSectionTokens / Math.max(1, cachedFiles.length))))
+    for (let fileIdx = 0; fileIdx < cachedFiles.length; fileIdx += 1) {
+      const file = cachedFiles[fileIdx]!
+      const minRead = file.slicesRead[0]?.startLine ?? 1
+      const maxRead =
+        file.slicesRead[file.slicesRead.length - 1]?.endLine ?? Math.min(120, file.totalLines)
+      const alloc = perSlotCap
+      const fullSpanPad = String(Math.max(1, maxRead)).length
+      const fullSpanText = file.lines
+        .slice(Math.max(0, minRead - 1), Math.min(file.totalLines, maxRead))
+        .map((l, idx) => formatHashline(minRead + idx, l, fullSpanPad))
+        .join("\n")
+
+      let shownStart = minRead
+      let shownEnd = Math.min(file.totalLines, maxRead)
+      let bodyText = fullSpanText
+      if (estimateTextTokensFast(fullSpanText) > alloc) {
+        const focus = file.lastRequestedRange
+        shownStart = Math.max(1, focus.startLine)
+        shownEnd = Math.min(Math.max(1, file.totalLines), Math.max(shownStart, focus.endLine))
+        const focusPad = String(Math.max(1, shownEnd)).length
+        const focusedText = file.lines
+          .slice(shownStart - 1, shownEnd)
+          .map((l, idx) => formatHashline(shownStart + idx, l, focusPad))
+          .join("\n")
+        bodyText = capCharsToTokens(focusedText, alloc, 0.85)
+      }
+      const rangesStr = file.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(",")
+      sliceBlocks.push(
+        `File: ${file.path} (sha256:${file.sha256.slice(0, 12)}, lines ${file.totalLines}, showing ${shownStart}-${shownEnd}, read [${rangesStr}])\n${bodyText}`
+      )
+    }
+    pushBoundedSection(
+      "RecalledFileSlices",
+      `Already loaded in context (answer or edit directly without calling read again on these shown line ranges):\n\n${sliceBlocks.join("\n\n")}`,
+      maxSliceSectionTokens
+    )
+  }
+
+  // =========================================================================
+  // PHASE B — MONOTONICALLY APPENDED EVIDENCE RING (`<= 1 KB` compacted items)
+  // =========================================================================
+
+  // 6. Recent Compacted Tool Outputs (`EvidenceRing`: bash, grep, glob, list, agent)
+  const recentOutputs = input.memory.getRecentToolOutputs()
+  const newestOutput = recentOutputs[recentOutputs.length - 1]
+  if (recentOutputs.length > 0 && remainingBudget > 160) {
+    const shownOutputs = recentOutputs.slice(-4)
+    const sectionBudget = Math.min(960, Math.floor(remainingBudget * 0.45))
+    const perOutputAlloc = Math.max(140, Math.floor(sectionBudget / shownOutputs.length))
+    const outBlocks = shownOutputs.map((o) => {
+      const statusStr =
+        o.exitCode !== undefined
+          ? `exit ${o.exitCode}`
+          : o.ok
+            ? "ok"
+            : "err"
+      const lineStats =
+        o.rawLineCount > o.keptLineCount
+          ? `, kept ${o.keptLineCount}/${o.rawLineCount}L`
+          : ""
+      return `[r${o.round} ${o.toolName} (${statusStr}${lineStats})] ${o.commandOrTarget}\n${capCharsToTokens(o.prunedOutput, perOutputAlloc, 0.78)}`
+    })
+    pushBoundedSection("RecentToolOutputs", outBlocks.join("\n---\n"), sectionBudget)
+  }
+
+  // 7. Persistent deduplicated VerifiedFacts (survives beyond RecentToolOutputs window, #15107)
+  const verifiedFacts = input.memory.getVerifiedFacts()
+  if (verifiedFacts.length > 0 && remainingBudget > 140) {
+    pushBoundedSection(
+      "VerifiedFacts",
+      verifiedFacts.map((f) => `- ${f}`).join("\n"),
+      Math.min(280, Math.floor(remainingBudget * 0.28))
+    )
+  }
+
+  // 8. Persistent AttemptedAndFalsified ring buffer (12 concise entries)
+  const attempted = input.memory.getAttemptedAndFalsified()
+  if (attempted.length > 0 && remainingBudget > 120) {
+    pushBoundedSection(
+      "AttemptedAndFalsified",
+      `Do NOT re-run these already-falsified probes or low-scoring attempts:\n${attempted.map((a) => `- ${a}`).join("\n")}`,
+      Math.min(260, Math.floor(remainingBudget * 0.25))
+    )
+  }
+
+  // =========================================================================
+  // PHASE C — VOLATILE PER-ROUND TAIL (kept at end so KV prefix stays cached)
+  // =========================================================================
+
+  // 9. Explicit `[AlreadyExecuted]` Anti-Duplicate Ledger (prevents duplicate tool attempts!)
+  const executedProbes = input.memory.getExecutedProbeSummaries(12)
+  if (executedProbes.length > 0 && remainingBudget > 100) {
+    pushBoundedSection(
+      "AlreadyExecuted",
+      `Already executed at current editEpoch (do NOT repeat identical calls):\n${executedProbes.map((p) => `- ${p}`).join("\n")}`,
+      Math.min(220, Math.floor(remainingBudget * 0.25))
+    )
+  }
+
+  // 10. Working Memory State (epochs, edits, recent steps)
+  const verifiedGreenInfo = input.memory.getVerifiedGreenInfo()
+  const promptGateSatisfied = input.promptGate ? input.promptGate.isSatisfied() : true
+  const latestVerForWm = input.memory.getLatestVerification()
+  const wmLines: Array<string> = [
+    `Round: ${input.roundIndex + 1} · Route: ${input.route} · EditEpoch: ${input.memory.getEditEpoch()} · VerifyEpoch: ${input.memory.getVerifyEpoch()} · UnverifiedEdits: ${input.memory.hasUnverifiedEdits() ? "yes" : "no"}`
+  ]
+  if (verifiedGreenInfo && promptGateSatisfied) {
+    wmLines.push(formatVerifiedGreenBanner(verifiedGreenInfo))
+  } else if (
+    input.memory.getEditEpoch() > 0 &&
+    !input.memory.hasUnverifiedEdits() &&
+    latestVerForWm?.passed
+  ) {
+    wmLines.push(
+      `LastCheckStatus: Post-mutation check v${latestVerForWm.epoch} exited 0 after e${input.memory.getEditEpoch()}. Confirm all GoalSpec output files and criteria are genuinely satisfied before emitting a final answer.`
+    )
+  }
+  const specialistDigest = input.memory.getSystem2SpecialistDigest()
+  if (specialistDigest) {
+    wmLines.push(`SpecialistVerifiedSummary: ${specialistDigest.slice(0, 1_400)}`)
+  }
+  const edits = input.memory.getEditHistory()
+  if (edits.length > 0) {
+    wmLines.push(
+      "Edits:",
+      ...edits
+        .slice(-5)
+        .map(
+          (e) =>
+            `- [e${e.epoch}] ${e.path} (${e.toolName}: +${e.addedLines}/-${e.removedLines}) ${e.diffSummary}`
+        )
+    )
+  }
+  const recentTools = input.memory.getRecentToolDigest()
+  if (recentTools.length > 0) {
+    wmLines.push(
+      "RecentSteps:",
+      ...recentTools
+        .slice(-6)
+        .map((t) => `- [r${t.round}] ${t.toolName} (${t.ok ? "ok" : "err"}): ${t.summary}`)
+    )
+  }
+  pushBoundedSection("WorkingMemory", wmLines.join("\n"), 320)
+
+  // 11. Prompt-Derived Acceptance Gate
+  if (input.promptGate?.hasActiveContract() && remainingBudget > 80) {
+    const gateSummary = input.promptGate.formatForContext(1_250)
+    if (gateSummary.length > 0) {
+      pushBoundedSection("PromptGate", gateSummary, 320)
+    }
+  }
+
+  // 12. Urgent Action Directives (Verify rejection, Flag-Sec warnings, #13444 read-only transition cue)
   const urgentLines: Array<string> = []
   const batchInspectionNudge = input.memory.getBatchInspectionNudge()
   if (batchInspectionNudge) {
@@ -414,7 +624,6 @@ export function compileZeratulRoundContext(
     )
   }
   const roundsSinceS2 = input.memory.getRoundsSinceSystem2Escalation()
-  const promptGateSatisfied = input.promptGate ? input.promptGate.isSatisfied() : true
   if (
     roundsSinceS2 !== undefined &&
     roundsSinceS2 >= 1 &&
@@ -435,7 +644,6 @@ export function compileZeratulRoundContext(
       )
     }
   }
-  const verifiedGreenInfo = input.memory.getVerifiedGreenInfo()
   if (verifiedGreenInfo && promptGateSatisfied) {
     urgentLines.unshift(formatVerifiedGreenBanner(verifiedGreenInfo))
   }
@@ -485,8 +693,8 @@ export function compileZeratulRoundContext(
         `TRANSITION CUE (#13444): ${readOnlyStreak} consecutive read-only rounds executed. Stop repeating exploratory probes and write the solution/script or run verification now.`
       )
     } else if (
-      readOnlyStreak >= 6 ||
-      (readOnlyStreak >= 4 && input.memory.listCachedFiles().length >= 2)
+      readOnlyStreak >= 4 ||
+      (readOnlyStreak >= 2 && input.memory.listCachedFiles().length >= 3)
     ) {
       urgentLines.push(
         `SYNTHESIS CUE: ${readOnlyStreak} read-only exploration rounds completed (${input.memory.listCachedFiles().length} file(s) cached in Working Memory). If every item in the request is verified in [RecalledFileSlices]/[VerifiedFacts] (report exact counts explicitly, including \`0\` for empty searches), stop probing and emit your concise final answer now with NO tool calls (do not create files unless explicitly asked).`
@@ -494,201 +702,26 @@ export function compileZeratulRoundContext(
     }
   }
   if (urgentLines.length > 0) {
-    pushBoundedSection("Action Directives", urgentLines.join("\n"), 340)
+    pushBoundedSection("Action Directives", urgentLines.join("\n"), 300)
   }
 
-  // 2a. Prompt-Derived Acceptance Gate (Step-0 exact-interface & post-cleanup liveness contract)
-  if (input.promptGate?.hasActiveContract()) {
-    const gateSummary = input.promptGate.formatForContext(1_250)
-    if (gateSummary.length > 0) {
-      pushBoundedSection("PromptGate", gateSummary, 400)
-    }
-  }
-
-  // 2b. Step-0 Container / Workspace Environment Snapshot (constant budget so prefix snapshot stays byte-identical across all rounds)
-  const envSnapshot = input.memory.getEnvironmentSnapshot()
-  if (envSnapshot) {
-    pushBoundedSection("EnvironmentSnapshot", envSnapshot, 260)
-  }
-
-  // 2c. Prior Conversation Context (dedicated budget so long/interrupted prior user requests survive follow-ups like "go")
-  if (input.priorTurnTailSummary) {
-    pushBoundedSection(
-      "PriorSessionContext",
-      `PriorSessionContext: ${input.priorTurnTailSummary}`,
-      Math.min(750, Math.max(220, Math.floor(remainingBudget * 0.35)))
-    )
-  }
-
-  // 3. Working Memory State (epochs, edits, recent tool outcomes)
-  const latestVerForWm = input.memory.getLatestVerification()
-  const wmLines: Array<string> = [
-    `Round: ${input.roundIndex + 1} · Route: ${input.route} · EditEpoch: ${input.memory.getEditEpoch()} · VerifyEpoch: ${input.memory.getVerifyEpoch()} · UnverifiedEdits: ${input.memory.hasUnverifiedEdits() ? "yes" : "no"}`
-  ]
-  if (verifiedGreenInfo && promptGateSatisfied) {
-    wmLines.push(formatVerifiedGreenBanner(verifiedGreenInfo))
-  } else if (
-    input.memory.getEditEpoch() > 0 &&
-    !input.memory.hasUnverifiedEdits() &&
-    latestVerForWm?.passed
-  ) {
-    wmLines.push(
-      `LastCheckStatus: Post-mutation check v${latestVerForWm.epoch} exited 0 after e${input.memory.getEditEpoch()}. Confirm all GoalSpec output files and criteria are genuinely satisfied before emitting a final answer.`
-    )
-  }
-  const specialistDigest = input.memory.getSystem2SpecialistDigest()
-  if (specialistDigest) {
-    wmLines.push(`SpecialistVerifiedSummary: ${specialistDigest.slice(0, 1_400)}`)
-  }
-  const edits = input.memory.getEditHistory()
-  if (edits.length > 0) {
-    wmLines.push(
-      "Edits:",
-      ...edits
-        .slice(-5)
-        .map(
-          (e) =>
-            `- [e${e.epoch}] ${e.path} (${e.toolName}: +${e.addedLines}/-${e.removedLines}) ${e.diffSummary}`
-        )
-    )
-  }
-  const recentTools = input.memory.getRecentToolDigest()
-  if (recentTools.length > 0) {
-    wmLines.push(
-      "RecentSteps:",
-      ...recentTools
-        .slice(-6)
-        .map((t) => `- [r${t.round}] ${t.toolName} (${t.ok ? "ok" : "err"}): ${t.summary}`)
-    )
-  }
-  pushBoundedSection("WorkingMemory", wmLines.join("\n"), 380)
-
-  // 3b. Persistent deduplicated VerifiedFacts (survives beyond the 3-slot RecentToolOutputs window, #15107)
-  const verifiedFacts = input.memory.getVerifiedFacts()
-  if (verifiedFacts.length > 0 && remainingBudget > 140) {
-    pushBoundedSection(
-      "VerifiedFacts",
-      verifiedFacts.map((f) => `- ${f}`).join("\n"),
-      Math.min(340, Math.floor(remainingBudget * 0.24))
-    )
-  }
-
-  // 3c. Persistent AttemptedAndFalsified ring buffer (12 concise entries; never evicted by RecentToolOutputs)
-  const attempted = input.memory.getAttemptedAndFalsified()
-  if (attempted.length > 0 && remainingBudget > 140) {
-    pushBoundedSection(
-      "AttemptedAndFalsified",
-      `Do NOT re-run these already-falsified probes or low-scoring attempts:\n${attempted.map((a) => `- ${a}`).join("\n")}`,
-      Math.min(360, Math.floor(remainingBudget * 0.24))
-    )
-  }
-
-  // 4. Recalled File Slices (placed BEFORE RecentToolOutputs with a guaranteed multi-file floor so source files are NEVER starved into keyhole ping-pong!)
-  const rawCachedFiles = [...input.memory.listCachedFiles()].sort(
-    (a, b) => b.lastRecalledAtRound - a.lastRecalledAtRound
-  )
-  const seenFileShas = new Set<string>()
-  const cachedFiles = rawCachedFiles.filter((f) => {
-    if (seenFileShas.has(f.sha256)) return false
-    seenFileShas.add(f.sha256)
-    return true
-  })
-  if (cachedFiles.length > 0 && remainingBudget > 160) {
-    const sliceBlocks: Array<string> = []
-    const shownFiles = cachedFiles.slice(0, 5)
-    const recentOutputsPending = input.memory.getRecentToolOutputs().length > 0
-    const maxSliceSectionTokens = recentOutputsPending
-      ? Math.min(3_900, Math.max(240, Math.floor(remainingBudget * 0.66)))
-      : Math.min(4_600, Math.max(240, Math.floor(remainingBudget * 0.84)))
-    const equalShare = Math.max(180, Math.floor(maxSliceSectionTokens / shownFiles.length))
-    for (let fileIdx = 0; fileIdx < shownFiles.length; fileIdx += 1) {
-      const file = shownFiles[fileIdx]!
-      const minRead = file.slicesRead[0]?.startLine ?? 1
-      const maxRead =
-        file.slicesRead[file.slicesRead.length - 1]?.endLine ?? Math.min(160, file.totalLines)
-      const alloc =
-        fileIdx === 0 && shownFiles.length > 1
-          ? Math.min(2_600, Math.floor(equalShare * 1.42))
-          : equalShare
-      const fullSpanPad = String(Math.max(1, maxRead)).length
-      const fullSpanText = file.lines
-        .slice(Math.max(0, minRead - 1), Math.min(file.totalLines, maxRead))
-        .map((l, idx) => formatHashline(minRead + idx, l, fullSpanPad))
-        .join("\n")
-
-      let shownStart = minRead
-      let shownEnd = Math.min(file.totalLines, maxRead)
-      let bodyText = fullSpanText
-      if (estimateTextTokensFast(fullSpanText) > alloc) {
-        const focus = file.lastRequestedRange
-        shownStart = Math.max(1, focus.startLine)
-        shownEnd = Math.min(Math.max(1, file.totalLines), Math.max(shownStart, focus.endLine))
-        const focusPad = String(Math.max(1, shownEnd)).length
-        const focusedText = file.lines
-          .slice(shownStart - 1, shownEnd)
-          .map((l, idx) => formatHashline(shownStart + idx, l, focusPad))
-          .join("\n")
-        bodyText = capCharsToTokens(focusedText, alloc, 0.85)
-      }
-      const rangesStr = file.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(",")
-      sliceBlocks.push(
-        `File: ${file.path} (sha256:${file.sha256.slice(0, 12)}, lines ${file.totalLines}, showing ${shownStart}-${shownEnd}, read [${rangesStr}])\n${bodyText}`
-      )
-    }
-    pushBoundedSection(
-      "RecalledFileSlices",
-      `Already loaded in context (answer or edit directly without calling read again on these shown line ranges):\n\n${sliceBlocks.join("\n\n")}`,
-      maxSliceSectionTokens
-    )
-  }
-
-  // 5. Recent MetaAttn-Compacted Tool Outputs (bash, grep, glob, list, agent)
-  const recentOutputs = input.memory.getRecentToolOutputs()
-  const newestOutput = recentOutputs[recentOutputs.length - 1]
-  if (recentOutputs.length > 0 && remainingBudget > 140) {
-    const shownOutputs = recentOutputs.slice(-3)
-    const sectionBudget = Math.min(2_100, Math.floor(remainingBudget * 0.72))
-    const newestAlloc =
-      shownOutputs.length === 1
-        ? sectionBudget
-        : Math.max(260, Math.floor(sectionBudget * 0.64))
-    const olderAlloc =
-      shownOutputs.length > 1
-        ? Math.max(120, Math.floor((sectionBudget - newestAlloc) / (shownOutputs.length - 1)))
-        : sectionBudget
-    const outBlocks = shownOutputs.map((o, idx) => {
-      const isNewest = idx === shownOutputs.length - 1
-      const statusStr =
-        o.exitCode !== undefined
-          ? `exit ${o.exitCode}`
-          : o.ok
-            ? "ok"
-            : "err"
-      const lineStats =
-        o.rawLineCount > o.keptLineCount
-          ? `, kept ${o.keptLineCount}/${o.rawLineCount}L`
-          : ""
-      return `[r${o.round} ${o.toolName} (${statusStr}${lineStats})] ${o.commandOrTarget}\n${capCharsToTokens(o.prunedOutput, isNewest ? newestAlloc : olderAlloc, 0.78)}`
-    })
-    pushBoundedSection("RecentToolOutputs", outBlocks.join("\n---\n"), sectionBudget)
-  }
-
-  // 6. Pruned Verification / Diagnostics (MetaAttn) — omit if already identical to newest RecentToolOutputs
+  // 13. Pruned Verification / Diagnostics (MetaAttn) — omit if already identical to newest RecentToolOutputs
   const latestVer = input.memory.getLatestVerification()
   const verAlreadyShown =
     latestVer !== undefined &&
     newestOutput !== undefined &&
     newestOutput.commandOrTarget === latestVer.command &&
     newestOutput.exitCode === latestVer.exitCode
-  if (latestVer && !verAlreadyShown && remainingBudget > 100) {
+  if (latestVer && !verAlreadyShown && remainingBudget > 80) {
     const verHeader = `Command: ${latestVer.command} -> exit ${latestVer.exitCode} (${latestVer.passed ? "PASS" : latestVer.maskedFailure ? "MASKED_FAIL" : "FAIL"}, kept ${latestVer.keptLineCount}/${latestVer.rawLineCount} lines)`
     pushBoundedSection(
       "VerificationDiagnostics",
       `${verHeader}\n${latestVer.prunedOutput}`,
-      Math.min(600, Math.floor(remainingBudget * 0.55))
+      Math.min(420, Math.floor(remainingBudget * 0.55))
     )
   }
 
+  // 14. Unread Ranked Candidate Evidence (omitted in Bare mode)
   const evidence = isBareNoTools || isBarePluginOnly ? [] : input.memory.getEvidenceScores()
   if (evidence.length > 0 && remainingBudget > 80) {
     const cachedPaths = new Set(cachedFiles.map((f) => f.path))
@@ -733,8 +766,14 @@ export function compileZeratulRoundContext(
     ? input.appendEquivalentMessages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
     : craftedContextTokens
 
-  const taskPrefixHeaders = new Set(["GoalSpec", "EnvironmentSnapshot"])
-  const slicesPrefixHeaders = new Set(["GoalSpec", "EnvironmentSnapshot", "RecalledFileSlices"])
+  const taskPrefixHeaders = new Set(["GoalSpec", "EnvironmentSnapshot", "PriorSessionContext", "WorkspaceIndex"])
+  const slicesPrefixHeaders = new Set([
+    "GoalSpec",
+    "EnvironmentSnapshot",
+    "PriorSessionContext",
+    "WorkspaceIndex",
+    "RecalledFileSlices"
+  ])
   const hasRecalledSlices = taggedSections.some((s) => s.header === "RecalledFileSlices")
   const stableTaskUserPrefix = wasHardCapped
     ? ""

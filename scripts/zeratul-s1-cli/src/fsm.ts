@@ -87,7 +87,7 @@ export function decideRoundControl(input: {
   if (proposedSignature && isDuplicateCall(wm, proposedSignature)) return forceAnswer("duplicate_call")
 
   const hasUnverifiedEdits = wm.editEpoch > 0 && !wm.lastVerification
-  const needsWorkspaceEvidence = wm.evidenceRing.length === 0 && /\b(repo|repository|codebase|project|files?|readme|package\.json|directory|folder|git|tests?|bugs?|errors?)\b/i.test(wm.goal)
+  const needsWorkspaceEvidence = wm.evidenceRing.length === 0 && wm.fileSlots.length === 0 && /\b(repo|repository|codebase|project|files?|readme|package\.json|directory|folder|git|tests?|bugs?|errors?)\b/i.test(wm.goal)
   const needsFileMutation = wm.editEpoch === 0 && /\b(fix|write|create|resolve|clean|modify|patch|edit)\b/i.test(wm.goal) && /\.\w{1,6}\b/.test(wm.goal)
   if (answerProb >= t.tauAnswer && !hasUnverifiedEdits && !needsWorkspaceEvidence && !needsFileMutation && !wm.verifyDirective) return forceAnswer("s1_tau_answer")
 

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import { assertLoopbackUrl } from "./zealotClient.ts"
 
 export const DEFAULT_DRAGOON_URL = "http://127.0.0.1:8095" as const
-export const DRAGOON_COMPACT_THRESHOLD_CHARS = 1500 as const
+export const DRAGOON_COMPACT_THRESHOLD_CHARS = 1200 as const
 
 export interface DragoonHealth {
   readonly ok: boolean; readonly backend: string

@@ -241,8 +241,9 @@ export function createZeratulTurnHooks(init: ZeratulTurnHooksInit): ZeratulTurnH
         const useSlicesTier =
           compiled.stableWithSlicesUserPrefix !== undefined &&
           compiled.volatileAfterSlicesSuffix !== undefined &&
-          compiled.stableWithSlicesUserPrefix === prevCandidateSlicesPrefix &&
-          compiled.volatileAfterSlicesSuffix.length > 0
+          compiled.volatileAfterSlicesSuffix.length > 0 &&
+          (compiled.stableWithSlicesUserPrefix === prevCandidateSlicesPrefix ||
+            req.zeratulRound.prep.prefetchedFiles !== undefined)
         prevCandidateSlicesPrefix = compiled.stableWithSlicesUserPrefix
 
         const activePrefix = useSlicesTier
