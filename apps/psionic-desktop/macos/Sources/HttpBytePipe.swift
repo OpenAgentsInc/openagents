@@ -174,7 +174,7 @@ final class HttpBytePipe: @unchecked Sendable {
               let http = resp as? HTTPURLResponse
         else { cachedReg = nil; return nil }
         guard (200..<300).contains(http.statusCode)
-                || (http.statusCode < 500 && data.first == 0x7B && (path.hasPrefix("/api/auth/") || path.hasPrefix("/api/setup/")))
+                || (data.first == 0x7B && ((http.statusCode < 500 && (path.hasPrefix("/api/auth/") || path.hasPrefix("/api/setup/"))) || path.contains("/analysis")))
         else { return nil }
         return data
     }
@@ -262,7 +262,7 @@ final class HttpBytePipe: @unchecked Sendable {
         return await getRawBytes(path: "/api/sessions/\(safe)\(suffix)", timeoutSec: timeoutSec)
     }
 
-    func postSessionRawBody(suffix: String, body: Data? = nil, timeoutSec: TimeInterval = 48.0) async -> Data? {
+    func postSessionRawBody(suffix: String, body: Data? = nil, timeoutSec: TimeInterval = 60.0) async -> Data? {
         let sid = activeSessionId ?? "active"
         let safe = sid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sid
         return await postRawBody(path: "/api/sessions/\(safe)\(suffix)", body: body, timeoutSec: timeoutSec)

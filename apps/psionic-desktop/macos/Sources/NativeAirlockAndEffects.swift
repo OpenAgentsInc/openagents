@@ -618,6 +618,9 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
             case CUI3D_HTTP_METHOD_SESSION_POST:
                 if let d = await pipe.postSessionRawBody(suffix: path, body: body) {
                     await MainActor.run { self?.onPushDaemonBytes?(kind, d) }
+                } else if kind == CUI3D_DAEMON_KIND_ANALYSIS_JSON {
+                    let errBytes = Data("{\"critiqueStatus\":\"error\",\"critiqueError\":\"Analysis request failed or timed out — check daemon status and retry.\"}".utf8)
+                    await MainActor.run { self?.onPushDaemonBytes?(kind, errBytes) }
                 }
             default:
                 break

@@ -445,13 +445,33 @@ dw_append_streaming_delta :: (st: [] Ui3dAppState, msg_kind: u32, delta: [] cons
   if st[0].msg_count > 0 {
     last_i := cast(int)st[0].msg_count - 1;
     m := st[0].msgs[last_i];
-    if m.kind == msg_kind && (m.flags & 1) != 0 && m.text_off + m.text_len == st[0].arena_used {
-      added := dw_arena_push_unescaped_json(st, delta);
-      if added > 0 {
-        st[0].msgs[last_i].text_len = m.text_len + added;
-        st[0].needs_redraw = 1;
+    if m.kind == msg_kind && (m.flags & 1) != 0 {
+      if m.text_off + m.text_len == st[0].arena_used {
+        added := dw_arena_push_unescaped_json(st, delta);
+        if added > 0 {
+          st[0].msgs[last_i].text_len = m.text_len + added;
+          st[0].needs_redraw = 1;
+        }
+        return;
       }
-      return;
+      // Arena advanced mid-stream (e.g. concurrent `session.updated` rename or `analysis.updated`):
+      // relocate existing text to arena tail and append delta into the same message so words never split.
+      old_off := cast(int)m.text_off;
+      old_len := cast(int)m.text_len;
+      new_off := st[0].arena_used;
+      dst := cast(int)new_off;
+      if old_off >= 0 && old_len >= 0 && old_off + old_len <= UI3D_APP_ARENA_CAP && dst + old_len < UI3D_APP_ARENA_CAP {
+        for ci: 0..<old_len {
+          st[0].arena[dst] = st[0].arena[old_off + ci];
+          dst = dst + 1;
+        }
+        st[0].arena_used = cast(u32)dst;
+        added := dw_arena_push_unescaped_json(st, delta);
+        st[0].msgs[last_i].text_off = new_off;
+        st[0].msgs[last_i].text_len = cast(u32)old_len + added;
+        st[0].needs_redraw = 1;
+        return;
+      }
     }
   }
   lbl := ifx msg_kind == UI3D_MSG_THINKING then "Thinking" else "Zeratul";
@@ -2055,6 +2075,15 @@ dw_reduce_analysis_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
     st[0].analysis_files_len = 0;
   }
 
+  // Fallback for daemon error JSON (`{ "ok": false, "error": "..." }`) without explicit `critiqueStatus`
+  if cs_sp.found == 0 && dw_has_key(bytes, 0, n, "error") {
+    top_err := dw_find_json_str(bytes, 0, n, "error");
+    if top_err.found != 0 && top_err.len > 0 {
+      st[0].analysis_status_code = 3;
+      st[0].analysis_summary_len = dw_copy_json_unescaped(bytes, top_err, st[0].analysis_summary[..]);
+    }
+  }
+
   linum := dw_find_json_u32(bytes, r0, r1, "lastIssueNumber", 0);
   if linum > 0 {
     st[0].analysis_issue_number = linum;
@@ -2446,4 +2475,48 @@ cui3d_app_push_daemon_bytes :: (
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_ANALYSIS_JSON, fb[0..<fj.count]);
   #assert st[0].pending_analysis_attach_fix == 1 && st[0].analysis_fix_session_len == 10;
   #assert cast(string)st[0].analysis_fix_session_id[0..<10] == "ses_fix_42";
+
+  // Verify Running (1) transitions cleanly to Error (3) on critiqueError or generic `{ok:false,error:...}`
+  st[0].analysis_status_code = 1;
+  ej := "{\"critiqueStatus\":\"error\",\"critiqueError\":\"Deep analysis timed out\"}";
+  eb: [128]u8;
+  for i: 0..<ej.count { eb[i] = ej[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_ANALYSIS_JSON, eb[0..<ej.count]);
+  #assert st[0].analysis_status_code == 3 && st[0].analysis_summary_len == 23;
+  #assert cast(string)st[0].analysis_summary[0..<23] == "Deep analysis timed out";
+
+  st[0].analysis_status_code = 1;
+  ej2 := "{\"ok\":false,\"error\":\"Daemon route missing\"}";
+  eb2: [96]u8;
+  for i: 0..<ej2.count { eb2[i] = ej2[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_ANALYSIS_JSON, eb2[0..<ej2.count]);
+  #assert st[0].analysis_status_code == 3 && st[0].analysis_summary_len == 20;
+  #assert cast(string)st[0].analysis_summary[0..<20] == "Daemon route missing";
+}
+
+#test "daemon_wire coalesces streaming Delta across interleaved session.updated arena writes without splitting words" {
+  st: [1]Ui3dAppState;
+  cui3d_app_init(st[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
+
+  d1 := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"Delta\",\"text\":\"I'm **Zer\"}}";
+  b1: [128]u8;
+  for i: 0..<d1.count { b1[i] = d1[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b1[0..<d1.count]);
+  #assert st[0].msg_count == 1;
+
+  // Concurrent global SSE rename pushes into st[0].arena mid-word!
+  rn := "{\"type\":\"session.updated\",\"session\":{\"id\":\"ses_96fc577214ce\",\"title\":\"AI Identity Question\",\"status\":\"running\"}}";
+  brn: [160]u8;
+  for i: 0..<rn.count { brn[i] = rn[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, brn[0..<rn.count]);
+
+  d2 := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"Delta\",\"text\":\"atul**!\"}}";
+  b2: [128]u8;
+  for i: 0..<d2.count { b2[i] = d2[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b2[0..<d2.count]);
+
+  #assert st[0].msg_count == 1;
+  mo := cast(int)st[0].msgs[0].text_off;
+  ml := cast(int)st[0].msgs[0].text_len;
+  #assert cast(string)st[0].arena[mo..<mo + ml] == "I'm **Zeratul**!";
 }
