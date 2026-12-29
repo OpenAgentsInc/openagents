@@ -53,7 +53,7 @@ final class HttpBytePipe: @unchecked Sendable {
     private let lock = NSLock()
     private var daemonStartTask: Task<DaemonServiceReg?, Never>?
 
-    static let globalEventPath = "/api/event?types=server.connected,setup.updated,daytoday.updated,plugins.updated,auth.attempt,local_models.job,session.created,session.updated,session.stopped,session.removed"
+    static let globalEventPath = "/api/event?types=server.connected,setup.updated,daytoday.updated,plugins.updated,auth.attempt,local_models.job,session.created,session.updated,session.stopped,session.removed,analysis.updated"
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
@@ -254,6 +254,18 @@ final class HttpBytePipe: @unchecked Sendable {
         guard let sid = activeSessionId else { return }
         let safe = sid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sid
         _ = await postRawBody(path: "/api/session/\(safe)/config", body: body, timeoutSec: 8.0)
+    }
+
+    func getSessionRawBytes(suffix: String, timeoutSec: TimeInterval = 12.0) async -> Data? {
+        let sid = activeSessionId ?? "active"
+        let safe = sid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sid
+        return await getRawBytes(path: "/api/sessions/\(safe)\(suffix)", timeoutSec: timeoutSec)
+    }
+
+    func postSessionRawBody(suffix: String, body: Data? = nil, timeoutSec: TimeInterval = 48.0) async -> Data? {
+        let sid = activeSessionId ?? "active"
+        let safe = sid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sid
+        return await postRawBody(path: "/api/sessions/\(safe)\(suffix)", body: body, timeoutSec: timeoutSec)
     }
 
     func openGlobalEventStream(onDataLine: @escaping @Sendable (Data) -> Void) {

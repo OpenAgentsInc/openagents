@@ -16,6 +16,8 @@ extern void curl_pipe_get(void *pipe, const char *path, uint32_t kind);
 extern void curl_pipe_post(void *pipe, const char *path, const char *bodyJson, uint32_t kind);
 extern void curl_pipe_send_prompt(void *pipe, const char *promptJson, const char *permMode);
 extern void curl_pipe_session_post(void *pipe, const char *suffix, const char *bodyJson);
+extern void curl_pipe_session_get(void *pipe, const char *suffix, uint32_t kind);
+extern void curl_pipe_session_post_kind(void *pipe, const char *suffix, const char *bodyJson, uint32_t kind);
 extern void curl_pipe_reset_session(void *pipe);
 extern void curl_pipe_attach_session(void *pipe, const char *sid);
 
@@ -87,6 +89,8 @@ static void dispatchHttpEffect(cui3d_app_state_t *state, void *curlPipe, const c
         }
     } else if (m.method == CUI3D_HTTP_METHOD_SESSION_PROMPT) curl_pipe_send_prompt(curlPipe, body, path);
     else if (m.method == CUI3D_HTTP_METHOD_SESSION_ABORT || m.method == CUI3D_HTTP_METHOD_SESSION_CONFIG) curl_pipe_session_post(curlPipe, path, body);
+    else if (m.method == CUI3D_HTTP_METHOD_SESSION_GET) curl_pipe_session_get(curlPipe, path, m.daemon_kind);
+    else if (m.method == CUI3D_HTTP_METHOD_SESSION_POST) curl_pipe_session_post_kind(curlPipe, path, body, m.daemon_kind);
     else if (m.method == CUI3D_HTTP_METHOD_SESSION_RESET) curl_pipe_reset_session(curlPipe);
 }
 

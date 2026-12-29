@@ -22,6 +22,7 @@ UI3D_DAEMON_KIND_DAYTODAY_JSON :: 8;
 UI3D_DAEMON_KIND_FILES_TEXT    :: 9;
 UI3D_DAEMON_KIND_DIFF_TEXT     :: 10;
 UI3D_DAEMON_KIND_SUGGEST_JSON  :: 11;
+UI3D_DAEMON_KIND_ANALYSIS_JSON :: 12;
 
 // 16 B exact span inside input bytes (zero bool fields)
 Ui3dByteSpan :: struct {
@@ -598,6 +599,10 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "plugins.updated") {
     dw_reduce_plugins_json(st, bytes);
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "analysis.updated") {
+    dw_reduce_analysis_json(st, bytes);
     return;
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "session.created") || dw_bytes_eq_str(bytes, e_off, e_len, "session.updated") || dw_bytes_eq_str(bytes, e_off, e_len, "session.stopped") {
@@ -1786,6 +1791,252 @@ dw_reduce_suggest_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(rea
   st[0].needs_redraw = 1;
 }
 
+dw_copy_json_unescaped :: (src: [] const u8, sp: Ui3dByteSpan, dst: [] u8) -> u32 #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if sp.found == 0 || sp.len == 0 {
+    return 0;
+  }
+  off := cast(int)sp.off;
+  slen := cast(int)sp.len;
+  if off < 0 || off + slen > src.count {
+    return 0;
+  }
+  w := 0;
+  i := 0;
+  for step: 0..<512 {
+    if i >= slen || w >= dst.count { break; }
+    ch := src[off + i];
+    if ch == '\\' && i + 1 < slen {
+      nx := src[off + i + 1];
+      if nx == 'n' || nx == 'r' || nx == 't' {
+        dst[w] = ' ';
+        w = w + 1;
+        i = i + 2;
+        continue;
+      } else if nx == '"' || nx == '\\' || nx == '/' {
+        dst[w] = nx;
+        w = w + 1;
+        i = i + 2;
+        continue;
+      }
+    }
+    dst[w] = ch;
+    w = w + 1;
+    i = i + 1;
+  }
+  return cast(u32)w;
+}
+
+dw_reduce_analysis_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  if n < 2 {
+    return;
+  }
+  st[0].daemon_connected = 1;
+  st[0].needs_redraw = 1;
+
+  // Handle POST /analysis/fix-session response (`{ ok: true, sessionId, fixPrompt, report }`)
+  if dw_has_key(bytes, 0, n, "fixPrompt") && dw_find_json_bool(bytes, 0, n, "ok", 0) != 0 {
+    fsid := dw_find_json_str(bytes, 0, n, "sessionId");
+    if fsid.found != 0 && fsid.len > 0 {
+      st[0].analysis_fix_session_len = dw_copy_span(bytes, fsid, st[0].analysis_fix_session_id[..]);
+      st[0].pending_analysis_attach_fix = 1;
+      st[0].msg_count = 0;
+      st[0].draft_len = 0;
+      st[0].turn_running = 1;
+    }
+  }
+
+  // Handle top-level issue fields (`issueNumber`, `issueUrl`) from POST /analysis/file-issue
+  top_inum := dw_find_json_u32(bytes, 0, n, "issueNumber", 0);
+  if top_inum > 0 {
+    st[0].analysis_issue_number = top_inum;
+  }
+  top_iurl := dw_find_json_str(bytes, 0, n, "issueUrl");
+  if top_iurl.found != 0 && top_iurl.len > 0 {
+    st[0].analysis_issue_url_len = dw_copy_span(bytes, top_iurl, st[0].analysis_issue_url[..]);
+  }
+
+  // Unwrap `"report": { ... }` or SSE `"data": { ... }`
+  r0 := 0;
+  r1 := n;
+  rep_pos := dw_find_key_val_start(bytes, 0, n, "report");
+  if rep_pos >= 0 && rep_pos < n && bytes[rep_pos] == '{' {
+    r0 = rep_pos;
+    r1 = dw_find_obj_end(bytes, rep_pos, n);
+  } else {
+    dat_pos := dw_find_key_val_start(bytes, 0, n, "data");
+    if dat_pos >= 0 && dat_pos < n && bytes[dat_pos] == '{' {
+      r0 = dat_pos;
+      r1 = dw_find_obj_end(bytes, dat_pos, n);
+    }
+  }
+
+  sev_sp := dw_find_json_str(bytes, r0, r1, "severity");
+  if sev_sp.found != 0 {
+    so := cast(int)sev_sp.off;
+    sl := cast(int)sev_sp.len;
+    if dw_bytes_eq_str(bytes, so, sl, "critical") {
+      st[0].analysis_severity = 2;
+    } else if dw_bytes_eq_str(bytes, so, sl, "warn") {
+      st[0].analysis_severity = 1;
+    } else {
+      st[0].analysis_severity = 0;
+    }
+  }
+  st[0].analysis_score = dw_find_json_u32(bytes, r0, r1, "score", st[0].analysis_score);
+  st[0].analysis_turn_number = dw_find_json_u32(bytes, r0, r1, "turnNumber", st[0].analysis_turn_number);
+
+  cs_sp := dw_find_json_str(bytes, r0, r1, "critiqueStatus");
+  if cs_sp.found != 0 {
+    co := cast(int)cs_sp.off;
+    cl := cast(int)cs_sp.len;
+    if dw_bytes_eq_str(bytes, co, cl, "running") {
+      st[0].analysis_status_code = 1;
+    } else if dw_bytes_eq_str(bytes, co, cl, "ready") {
+      st[0].analysis_status_code = 2;
+    } else if dw_bytes_eq_str(bytes, co, cl, "error") {
+      st[0].analysis_status_code = 3;
+    } else {
+      st[0].analysis_status_code = 0;
+    }
+  }
+  cm_sp := dw_find_json_str(bytes, r0, r1, "critiqueModel");
+  if cm_sp.found != 0 {
+    if dw_contains_str(bytes, cast(int)cm_sp.off, cast(int)cm_sp.len, "carbon") {
+      st[0].analysis_model_code = 1;
+    } else if dw_contains_str(bytes, cast(int)cm_sp.off, cast(int)cm_sp.len, "neon") {
+      st[0].analysis_model_code = 0;
+    }
+  }
+
+  // Config sub-object
+  cfg_pos := dw_find_key_val_start(bytes, r0, r1, "config");
+  if cfg_pos >= 0 && cfg_pos < r1 && bytes[cfg_pos] == '{' {
+    cfg_end := dw_find_obj_end(bytes, cfg_pos, r1);
+    st[0].analysis_enabled = dw_find_json_bool(bytes, cfg_pos, cfg_end, "enabled", st[0].analysis_enabled);
+    m_sp := dw_find_json_str(bytes, cfg_pos, cfg_end, "model");
+    if m_sp.found != 0 {
+      if dw_contains_str(bytes, cast(int)m_sp.off, cast(int)m_sp.len, "carbon") {
+        st[0].analysis_model_code = 1;
+      } else if dw_contains_str(bytes, cast(int)m_sp.off, cast(int)m_sp.len, "neon") {
+        st[0].analysis_model_code = 0;
+      }
+    }
+  }
+
+  // Metrics sub-object
+  met_pos := dw_find_key_val_start(bytes, r0, r1, "metrics");
+  if met_pos >= 0 && met_pos < r1 && bytes[met_pos] == '{' {
+    met_end := dw_find_obj_end(bytes, met_pos, r1);
+    st[0].analysis_ttft_ms = dw_find_json_u32(bytes, met_pos, met_end, "ttftMs", st[0].analysis_ttft_ms);
+    st[0].analysis_total_ms = dw_find_json_u32(bytes, met_pos, met_end, "totalMs", st[0].analysis_total_ms);
+    st[0].analysis_cache_hit_bps = dw_find_json_bps(bytes, met_pos, met_end, "cacheHitPct", st[0].analysis_cache_hit_bps);
+    st[0].analysis_tool_calls = dw_find_json_u32(bytes, met_pos, met_end, "toolCalls", st[0].analysis_tool_calls);
+    st[0].analysis_tool_errors = dw_find_json_u32(bytes, met_pos, met_end, "toolErrors", st[0].analysis_tool_errors);
+    st[0].analysis_s2_escalations = dw_find_json_u32(bytes, met_pos, met_end, "s2Escalations", st[0].analysis_s2_escalations);
+    st[0].analysis_cost_micros = dw_find_json_usd_micros(bytes, met_pos, met_end, "gaCostUsd", st[0].analysis_cost_micros);
+    z_sp := dw_find_json_str(bytes, met_pos, met_end, "actionZone");
+    if z_sp.found != 0 {
+      st[0].analysis_zone_len = dw_copy_span(bytes, z_sp, st[0].analysis_zone[..]);
+    }
+  }
+
+  // Findings array (up to 4 bounded 96-byte items)
+  f_pos := dw_find_key_val_start(bytes, r0, r1, "findings");
+  if f_pos >= 0 && f_pos < r1 && bytes[f_pos] == '[' {
+    fc: u32 = 0;
+    cur := f_pos + 1;
+    for scan: 0..<r1 {
+      if cur >= r1 || bytes[cur] == ']' || fc >= 4 { break; }
+      if bytes[cur] == '{' {
+        oe := dw_find_obj_end(bytes, cur, r1);
+        fsev_sp := dw_find_json_str(bytes, cur, oe, "severity");
+        fsev: u32 = 1;
+        if fsev_sp.found != 0 && dw_bytes_eq_str(bytes, cast(int)fsev_sp.off, cast(int)fsev_sp.len, "critical") {
+          fsev = 2;
+        }
+        ft_sp := dw_find_json_str(bytes, cur, oe, "title");
+        if ft_sp.found != 0 && ft_sp.len > 0 {
+          base := cast(int)fc * 96;
+          flen := dw_copy_json_unescaped(bytes, ft_sp, st[0].analysis_findings[base..<base + 96]);
+          st[0].analysis_finding_sev[cast(int)fc] = fsev;
+          st[0].analysis_finding_len[cast(int)fc] = flen;
+          fc = fc + 1;
+        }
+        cur = oe;
+        continue;
+      }
+      cur = cur + 1;
+    }
+    st[0].analysis_finding_count = fc;
+  }
+
+  // Critique sub-object (`summary`, `rootCause`, `suspectedFiles`)
+  cr_pos := dw_find_key_val_start(bytes, r0, r1, "critique");
+  if cr_pos >= 0 && cr_pos < r1 && bytes[cr_pos] == '{' {
+    cr_end := dw_find_obj_end(bytes, cr_pos, r1);
+    sum_sp := dw_find_json_str(bytes, cr_pos, cr_end, "summary");
+    if sum_sp.found != 0 {
+      st[0].analysis_summary_len = dw_copy_json_unescaped(bytes, sum_sp, st[0].analysis_summary[..]);
+    }
+    rc_sp := dw_find_json_str(bytes, cr_pos, cr_end, "rootCause");
+    if rc_sp.found != 0 {
+      st[0].analysis_root_cause_len = dw_copy_json_unescaped(bytes, rc_sp, st[0].analysis_root_cause[..]);
+    }
+    sf_pos := dw_find_key_val_start(bytes, cr_pos, cr_end, "suspectedFiles");
+    if sf_pos >= 0 && sf_pos < cr_end && bytes[sf_pos] == '[' {
+      fw := 0;
+      sc := sf_pos + 1;
+      for step: 0..<512 {
+        if sc >= cr_end || bytes[sc] == ']' || fw >= 186 { break; }
+        if bytes[sc] == '"' {
+          sc = sc + 1;
+          s_start := sc;
+          for q: 0..<192 {
+            if sc >= cr_end || bytes[sc] == '"' { break; }
+            if bytes[sc] == '\\' && sc + 1 < cr_end { sc = sc + 2; continue; }
+            sc = sc + 1;
+          }
+          if sc > s_start {
+            if fw > 0 && fw + 2 < 192 {
+              st[0].analysis_files[fw] = ',';
+              st[0].analysis_files[fw + 1] = ' ';
+              fw = fw + 2;
+            }
+            for k: s_start..<sc {
+              if fw >= 192 { break; }
+              st[0].analysis_files[fw] = bytes[k];
+              fw = fw + 1;
+            }
+          }
+          if sc < cr_end && bytes[sc] == '"' { sc = sc + 1; }
+          continue;
+        }
+        sc = sc + 1;
+      }
+      st[0].analysis_files_len = cast(u32)fw;
+    }
+  } else if st[0].analysis_status_code == 3 {
+    err_sp := dw_find_json_str(bytes, r0, r1, "critiqueError");
+    if err_sp.found != 0 {
+      st[0].analysis_summary_len = dw_copy_json_unescaped(bytes, err_sp, st[0].analysis_summary[..]);
+    }
+  } else if st[0].analysis_status_code == 0 {
+    st[0].analysis_summary_len = 0;
+    st[0].analysis_root_cause_len = 0;
+    st[0].analysis_files_len = 0;
+  }
+
+  linum := dw_find_json_u32(bytes, r0, r1, "lastIssueNumber", 0);
+  if linum > 0 {
+    st[0].analysis_issue_number = linum;
+  }
+  liurl := dw_find_json_str(bytes, r0, r1, "lastIssueUrl");
+  if liurl.found != 0 && liurl.len > 0 {
+    st[0].analysis_issue_url_len = dw_copy_span(bytes, liurl, st[0].analysis_issue_url[..]);
+  }
+}
+
 // ---- Entrypoint 3: `cui3d_app_push_daemon_bytes` ----
 
 cui3d_app_push_daemon_bytes :: (
@@ -1821,6 +2072,8 @@ cui3d_app_push_daemon_bytes :: (
     dw_reduce_diff_text(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_SUGGEST_JSON {
     dw_reduce_suggest_json(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_ANALYSIS_JSON {
+    dw_reduce_analysis_json(st, bytes);
   }
 }
 
@@ -2140,4 +2393,29 @@ cui3d_app_push_daemon_bytes :: (
   #assert st[0].msg_count == 13;
   #assert st[0].msgs[12].kind == UI3D_MSG_ASSISTANT;
   #assert cast(string)st[0].arena[cast(int)st[0].msgs[0].title_off..<cast(int)(st[0].msgs[0].title_off + st[0].msgs[0].title_len)] == "Escalated S1 -> Neon";
+}
+
+#test "daemon_wire parses ANALYSIS_JSON, SSE analysis.updated, findings, critique, issue link, and fix-session auto-attach" {
+  st: [1]Ui3dAppState;
+  cui3d_app_init(st[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
+
+  aj := "{\"type\":\"analysis.updated\",\"data\":{\"severity\":\"critical\",\"score\":56,\"turnNumber\":4,\"critiqueStatus\":\"ready\",\"critiqueModel\":\"google/gemini-4-carbon\",\"config\":{\"enabled\":true,\"model\":\"google/gemini-4-carbon\"},\"metrics\":{\"ttftMs\":14200,\"totalMs\":19000,\"cacheHitPct\":34.5,\"toolCalls\":5,\"toolErrors\":2,\"s2Escalations\":1,\"gaCostUsd\":0.084,\"actionZone\":\"edit_patch\"},\"findings\":[{\"severity\":\"critical\",\"title\":\"Prose-leaked tool call\"},{\"severity\":\"warn\",\"title\":\"Low KV cache (34%)\"}],\"critique\":{\"summary\":\"Tool XML leaked in reply\",\"rootCause\":\"Prompt prefix broke KV cache\",\"suspectedFiles\":[\"src/a.ts\",\"src/b.ts\"]},\"lastIssueNumber\":15901,\"lastIssueUrl\":\"https://github.com/OpenAgentsInc/openagents/issues/15901\"}}";
+  ab: [1024]u8;
+  for i: 0..<aj.count { ab[i] = aj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, ab[0..<aj.count]);
+
+  #assert st[0].analysis_severity == 2 && st[0].analysis_score == 56 && st[0].analysis_turn_number == 4;
+  #assert st[0].analysis_status_code == 2 && st[0].analysis_model_code == 1 && st[0].analysis_enabled == 1;
+  #assert st[0].analysis_ttft_ms == 14200 && st[0].analysis_cache_hit_bps == 3450 && st[0].analysis_tool_calls == 5 && st[0].analysis_tool_errors == 2;
+  #assert st[0].analysis_cost_micros == 84000 && st[0].analysis_finding_count == 2;
+  #assert st[0].analysis_finding_sev[0] == 2 && st[0].analysis_finding_sev[1] == 1;
+  #assert st[0].analysis_summary_len > 0 && st[0].analysis_root_cause_len > 0 && st[0].analysis_files_len > 0;
+  #assert st[0].analysis_issue_number == 15901 && st[0].analysis_issue_url_len > 20;
+
+  fj := "{\"ok\":true,\"sessionId\":\"ses_fix_42\",\"fixPrompt\":\"Fix leak\",\"report\":{\"severity\":\"critical\",\"score\":56}}";
+  fb: [160]u8;
+  for i: 0..<fj.count { fb[i] = fj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_ANALYSIS_JSON, fb[0..<fj.count]);
+  #assert st[0].pending_analysis_attach_fix == 1 && st[0].analysis_fix_session_len == 10;
+  #assert cast(string)st[0].analysis_fix_session_id[0..<10] == "ses_fix_42";
 }

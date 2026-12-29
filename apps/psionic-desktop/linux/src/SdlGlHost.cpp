@@ -761,7 +761,7 @@ static int runInteractive(const std::string &resDir) {
 
     const char *envUrl = std::getenv("PSIONIC_DAEMON_URL");
     void *pipe = curl_pipe_create(envUrl ? envUrl : "http://127.0.0.1:8099", host.state);
-    curl_pipe_start_sse(pipe, "/api/event?types=server.connected,setup.updated,daytoday.updated,plugins.updated,auth.attempt,local_models.job,session.created,session.updated,session.stopped,session.removed");
+    curl_pipe_start_sse(pipe, "/api/event?types=server.connected,setup.updated,daytoday.updated,plugins.updated,auth.attempt,local_models.job,session.created,session.updated,session.stopped,session.removed,analysis.updated");
     curl_pipe_get(pipe, "/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON);
     curl_pipe_get(pipe, "/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON);
     curl_pipe_get(pipe, "/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON);
@@ -861,6 +861,7 @@ static int runInteractive(const std::string &resDir) {
                 else if (hasCmd && e.key.key == SDLK_N) kc = CUI3D_KEY_CMD_N;
                 else if (hasCmd && e.key.key == SDLK_D) kc = CUI3D_KEY_CMD_D;
                 else if (hasCmd && e.key.key == SDLK_P) kc = CUI3D_KEY_CMD_P;
+                else if (hasCmd && hasShift && e.key.key == SDLK_A) kc = CUI3D_KEY_CMD_A;
                 else if (hasCmd && e.key.key == SDLK_BACKSLASH) kc = CUI3D_KEY_CMD_BSLSH;
                 if (kc) {
                     fxN = cui3d_app_push_input(host.state, {4u, 0, 0, 0, vw, vh, kc, mods}, host.effects, 16);

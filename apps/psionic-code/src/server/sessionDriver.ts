@@ -40,6 +40,7 @@ import {
   type SessionTitleGenerationResult
 } from "./sessionPostTurnSidecars.ts"
 import type { TBenchWorkbenchService } from "./tbenchWorkbenchRoutes.ts"
+import { createAnalysisTurnCollector, type DaemonAnalysisService } from "./analysisMode.ts"
 import {
   beginDaemonTBenchTurnState,
   createDaemonSessionTBenchBinding,
@@ -160,6 +161,7 @@ export interface ChatSessionDriverOptions {
   readonly dragoonEval?:
     | (DragoonEvalWorkerOptions & { readonly enabled?: boolean | undefined })
     | undefined
+  readonly analysisService?: DaemonAnalysisService | undefined
 }
 
 function toTaskSummary(task: TaskState): SessionTaskSummary {
@@ -1638,6 +1640,9 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               let finalText = ""
               let usage: { readonly inputTokens: number; readonly outputTokens: number } | undefined
               const evalTurnCollector = dragoonEvalTracker.createTurnCollector()
+              const analysisCollector = options.analysisService
+                ? createAnalysisTurnCollector(ctx.sessionID, turnCtx.turnNumber)
+                : undefined
 
               const onApprovalRequestEffect = (
                 req: ToolApprovalRequest
@@ -1811,6 +1816,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                     yield* turnCtx.emitTurnEvent(ev)
                   }
                   yield* tbenchTurn.observeAndEmitLiveTelemetry(ev, session.getEndpoint(), turnCtx.emitTurnEvent)
+                  analysisCollector?.observeEvent(ev)
                 })
               ).pipe(
                 Effect.ensuring(
@@ -1832,6 +1838,25 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               })
 
               evalTurnCollector.finalizeTurn(turnCtx.prompt, tbenchTurn.signal.aborted)
+              if (options.analysisService && analysisCollector) {
+                if (turnCtx.metadata?.["isAnalysisFixSession"] === true) {
+                  options.analysisService.markFixSession(ctx.sessionID)
+                }
+                const ep = session.getEndpoint()
+                yield* options.analysisService
+                  .onTurnCompletedEffect(
+                    analysisCollector.buildSnapshot({
+                      prompt: turnCtx.prompt,
+                      assistantText: finalText,
+                      aborted: tbenchTurn.signal.aborted,
+                      model: ep.model,
+                      provider: ep.provider,
+                      cwd,
+                      transcriptPath: transcript?.filePath
+                    })
+                  )
+                  .pipe(Effect.ignore)
+              }
 
               return {
                 text: finalText,

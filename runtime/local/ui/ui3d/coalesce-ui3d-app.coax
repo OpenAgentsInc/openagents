@@ -166,6 +166,8 @@ UI3D_HTTP_METHOD_SESSION_ABORT  :: 4;
 UI3D_HTTP_METHOD_SESSION_RESET  :: 5;
 UI3D_HTTP_METHOD_SESSION_CONFIG :: 6;
 UI3D_HTTP_METHOD_SESSION_ATTACH :: 7;
+UI3D_HTTP_METHOD_SESSION_GET    :: 8;
+UI3D_HTTP_METHOD_SESSION_POST   :: 9;
 
 capp_put_str :: (dst: [] u8, pos: int, s: string) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   cur := pos;
@@ -279,6 +281,36 @@ cui3d_desktop_app_drain_daemon_effects :: (
   if st[0].pending_suggest_effect != 0 {
     st[0].pending_suggest_effect = 0;
     ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SUGGEST_NEXT_PROMPT, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if st[0].pending_analysis_get != 0 {
+    st[0].pending_analysis_get = 0;
+    ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_ANALYSIS_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if st[0].pending_analysis_toggle != 0 || st[0].pending_analysis_model_toggle != 0 {
+    st[0].pending_analysis_toggle = 0;
+    st[0].pending_analysis_model_toggle = 0;
+    ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_CONFIG, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if st[0].pending_analysis_run != 0 {
+    st[0].pending_analysis_run = 0;
+    ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_RUN, st[0].analysis_model_code, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if st[0].pending_analysis_fix != 0 {
+    st[0].pending_analysis_fix = 0;
+    ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_FIX, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if st[0].pending_analysis_issue != 0 {
+    st[0].pending_analysis_issue = 0;
+    ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_ISSUE, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
+  if st[0].pending_analysis_attach_fix != 0 {
+    st[0].pending_analysis_attach_fix = 0;
+    flen := cast(int)st[0].analysis_fix_session_len;
+    if flen > 0 && flen <= 64 {
+      foff := app_arena_push(st, st[0].analysis_fix_session_id[0..<flen]);
+      ec = app_push_effect_ex(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_SESSION_LOAD, foff, cast(u32)flen, v4(cast(f32)flen, 0.0, 0.0, 0.0), 0);
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_SESSIONS_LIST, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
   }
   if ec > 0 {
     ec = app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
@@ -584,6 +616,26 @@ cui3d_desktop_app_resolve_http :: (
       blen = capp_put_json_escaped(out_body, blen, st[0].arena[ao..<ao + al]);
     }
     blen = capp_put_str(out_body, blen, "\"}");
+  } else if code == UI3D_HTTP_ANALYSIS_GET {
+    meth = UI3D_HTTP_METHOD_SESSION_GET; dkind = UI3D_DAEMON_KIND_ANALYSIS_JSON;
+    plen = capp_put_str(out_path, 0, "/analysis");
+  } else if code == UI3D_HTTP_ANALYSIS_CONFIG {
+    meth = UI3D_HTTP_METHOD_SESSION_POST; dkind = UI3D_DAEMON_KIND_ANALYSIS_JSON;
+    plen = capp_put_str(out_path, 0, "/analysis/config");
+    blen = capp_put_str(out_body, 0, ifx st[0].analysis_enabled != 0 then "{\"enabled\":true,\"autoOnAnomaly\":true,\"model\":\"" else "{\"enabled\":false,\"autoOnAnomaly\":true,\"model\":\"");
+    blen = capp_put_str(out_body, blen, ifx st[0].analysis_model_code != 0 then "google/gemini-4-carbon\"}" else "google/gemini-4-neon\"}");
+  } else if code == UI3D_HTTP_ANALYSIS_RUN {
+    meth = UI3D_HTTP_METHOD_SESSION_POST; dkind = UI3D_DAEMON_KIND_ANALYSIS_JSON;
+    plen = capp_put_str(out_path, 0, "/analysis/run");
+    blen = capp_put_str(out_body, 0, ifx st[0].analysis_model_code != 0 then "{\"model\":\"google/gemini-4-carbon\"}" else "{\"model\":\"google/gemini-4-neon\"}");
+  } else if code == UI3D_HTTP_ANALYSIS_FIX {
+    meth = UI3D_HTTP_METHOD_SESSION_POST; dkind = UI3D_DAEMON_KIND_ANALYSIS_JSON;
+    plen = capp_put_str(out_path, 0, "/analysis/fix-session");
+    blen = capp_put_str(out_body, 0, "{}");
+  } else if code == UI3D_HTTP_ANALYSIS_ISSUE {
+    meth = UI3D_HTTP_METHOD_SESSION_POST; dkind = UI3D_DAEMON_KIND_ANALYSIS_JSON;
+    plen = capp_put_str(out_path, 0, "/analysis/file-issue");
+    blen = capp_put_str(out_body, 0, "{}");
   } else {
     return 0;
   }
@@ -687,4 +739,27 @@ cui3d_desktop_app_resolve_http :: (
   tab_evt := Ui3dInputEvent.{ event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_TAB, modifiers = 0 };
   ntab := cui3d_desktop_app_push_input(ast[..], tab_evt, aeff[..]);
   #assert ntab >= 2 && aeff[0].kind == UI3D_EFFECT_SYNC_AIRLOCK_TEXT && ast[0].draft_len == 25 && ast[0].composer_suggestion_len == 0;
+
+  // Live Analysis Mode: Cmd+Shift+A opens right-hand inspector, emits CONFIG+GET, resolves all 5 endpoints, and renders with 0 hit overlaps
+  an_evt := Ui3dInputEvent.{ event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_CMD_A, modifiers = UI3D_MOD_CMD | UI3D_MOD_SHIFT };
+  nan := cui3d_desktop_app_push_input(ast[..], an_evt, aeff[..]);
+  #assert ast[0].analysis_open == 1 && ast[0].analysis_enabled == 1 && nan == 3;
+  #assert aeff[0].arg0 == UI3D_HTTP_ANALYSIS_CONFIG && aeff[1].arg0 == UI3D_HTTP_ANALYSIS_GET;
+  #assert cui3d_desktop_app_resolve_http(ast[..], aeff[0], meta[..], pbuf[..], bbuf[..]) == 1;
+  #assert meta[0] == UI3D_HTTP_METHOD_SESSION_POST && meta[3] == UI3D_DAEMON_KIND_ANALYSIS_JSON && cast(string)pbuf[0..<cast(int)meta[1]] == "/analysis/config";
+  #assert cui3d_desktop_app_resolve_http(ast[..], aeff[1], meta[..], pbuf[..], bbuf[..]) == 1;
+  #assert meta[0] == UI3D_HTTP_METHOD_SESSION_GET && meta[3] == UI3D_DAEMON_KIND_ANALYSIS_JSON && cast(string)pbuf[0..<cast(int)meta[1]] == "/analysis";
+
+  fx_run := Ui3dHostEffect.{ kind = UI3D_EFFECT_HTTP_POST, arg0 = UI3D_HTTP_ANALYSIS_RUN };
+  #assert cui3d_desktop_app_resolve_http(ast[..], fx_run, meta[..], pbuf[..], bbuf[..]) == 1;
+  #assert meta[0] == UI3D_HTTP_METHOD_SESSION_POST && cast(string)pbuf[0..<cast(int)meta[1]] == "/analysis/run";
+  fx_fix := Ui3dHostEffect.{ kind = UI3D_EFFECT_HTTP_POST, arg0 = UI3D_HTTP_ANALYSIS_FIX };
+  #assert cui3d_desktop_app_resolve_http(ast[..], fx_fix, meta[..], pbuf[..], bbuf[..]) == 1;
+  #assert meta[0] == UI3D_HTTP_METHOD_SESSION_POST && cast(string)pbuf[0..<cast(int)meta[1]] == "/analysis/fix-session";
+  fx_iss := Ui3dHostEffect.{ kind = UI3D_EFFECT_HTTP_POST, arg0 = UI3D_HTTP_ANALYSIS_ISSUE };
+  #assert cui3d_desktop_app_resolve_http(ast[..], fx_iss, meta[..], pbuf[..], bbuf[..]) == 1;
+  #assert meta[0] == UI3D_HTTP_METHOD_SESSION_POST && cast(string)pbuf[0..<cast(int)meta[1]] == "/analysis/file-issue";
+
+  cui3d_desktop_app_render(ast[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert cur[0].slab_count > 10 && cur[0].hit_count > 6;
 }

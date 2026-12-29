@@ -184,7 +184,8 @@ struct CurlBytePipe {
         std::string url = bUrl + path;
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+        long timeoutSec = (path.find("/analysis/") != std::string::npos) ? 50L : 15L;
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSec);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeBufCb);
@@ -348,6 +349,22 @@ void curl_pipe_session_post(void *raw, const char *suffix, const char *bodyJson)
     std::string sid = p->getActiveSessionId();
     if (sid.empty()) return;
     p->requestAsync("POST", "/api/session/" + sid + suffix, bodyJson ? bodyJson : "{}", CUI3D_DAEMON_KIND_SSE_EVENT);
+}
+
+void curl_pipe_session_get(void *raw, const char *suffix, uint32_t kind) {
+    auto *p = static_cast<CurlBytePipe *>(raw);
+    if (!p || !suffix) return;
+    std::string sid = p->getActiveSessionId();
+    if (sid.empty()) sid = "active";
+    p->requestAsync("GET", "/api/sessions/" + sid + suffix, "", kind);
+}
+
+void curl_pipe_session_post_kind(void *raw, const char *suffix, const char *bodyJson, uint32_t kind) {
+    auto *p = static_cast<CurlBytePipe *>(raw);
+    if (!p || !suffix) return;
+    std::string sid = p->getActiveSessionId();
+    if (sid.empty()) sid = "active";
+    p->requestAsync("POST", "/api/sessions/" + sid + suffix, bodyJson ? bodyJson : "{}", kind);
 }
 
 void curl_pipe_reset_session(void *raw) {

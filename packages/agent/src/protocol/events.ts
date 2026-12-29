@@ -123,7 +123,8 @@ export const PsionicServerEventType = Schema.Literals([
   "daytoday.updated",
   "plugins.updated",
   "auth.attempt",
-  "local_models.job"
+  "local_models.job",
+  "analysis.updated"
 ])
 export type PsionicServerEventType = typeof PsionicServerEventType.Type
 

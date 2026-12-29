@@ -1714,16 +1714,28 @@ private func runSelfTest(args: [String]) -> Int32 {
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
     let audChat = r.auditCurrentFrame(viewportPt: vp)
 
+    // Analysis Mode right-hand inspector sidebar: toggle open with Cmd+Shift+A, hydrate rich critique JSON, and audit 0 overflow/overlap
+    let anToggleN = r.pushInput(cui3d_input_event_t(event_kind: 4, x_pt: 0, y_pt: 0, delta_y_pt: 0, viewport_w_pt: 1280, viewport_h_pt: 840, key_code: CUI3D_KEY_CMD_A, modifiers: CUI3D_MOD_CMD | CUI3D_MOD_SHIFT))
+    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_ANALYSIS_JSON, data: Data(#"{"severity":"warn","score":76,"turnNumber":2,"critiqueStatus":"ready","critiqueModel":"google/gemini-4-neon","config":{"enabled":true,"model":"google/gemini-4-neon"},"metrics":{"ttftMs":9200,"totalMs":14500,"cacheHitPct":41.5,"toolCalls":4,"toolErrors":1,"s2Escalations":1,"gaCostUsd":0.032,"actionZone":"edit_patch"},"findings":[{"severity":"warn","title":"Low KV cache (41%)"},{"severity":"warn","title":"High TTFT (9.2s)"}],"critique":{"summary":"Prefix cache busted by dynamic timestamp.","rootCause":"Unstable system prefix forced full re-prefill on round 2.","suspectedFiles":["apps/psionic-code/src/chat/session.ts"]},"lastIssueNumber":15999,"lastIssueUrl":"https://github.com/OpenAgentsInc/openagents/issues/15999"}"#.utf8))
+    if let anShot = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 2) {
+        let anPng = argVal("--out-analysis-png")
+        if !anPng.isEmpty { writeBGRA8Png(anShot.rawBGRA, w: anShot.wPx, h: anShot.hPx, path: anPng) }
+    }
+    let audAnalysis = r.auditCurrentFrame(viewportPt: vp)
+    let analysisSidebarOk = anToggleN >= 2 && audAnalysis.hit_clipped_out_count == 0 && audAnalysis.hit_overlap_count == 0 && audAnalysis.canvas_overflow_count == 0 && audAnalysis.text_overflow_count == 0
+    // Close Analysis sidebar cleanly before Workbench checks
+    _ = r.pushInput(cui3d_input_event_t(event_kind: 4, x_pt: 0, y_pt: 0, delta_y_pt: 0, viewport_w_pt: 1280, viewport_h_pt: 840, key_code: CUI3D_KEY_CMD_A, modifiers: CUI3D_MOD_CMD | CUI3D_MOD_SHIFT))
+
     cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_WORKBENCH, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
     let liveStrokeTriOk = r.lastStrokeCount >= 1 && r.lastTriCount >= 1
     let audWb = r.auditCurrentFrame(viewportPt: vp)
 
     let v2PlanesLiveOk = liveImgOk && liveStrokeTriOk
-    let auditClippedTotal = audOnb.hit_clipped_out_count + audChat.hit_clipped_out_count + audWb.hit_clipped_out_count
-    let auditOverlapTotal = audOnb.hit_overlap_count + audChat.hit_overlap_count + audWb.hit_overlap_count
-    let auditCanvasTotal = audOnb.canvas_overflow_count + audChat.canvas_overflow_count + audWb.canvas_overflow_count
-    let auditGateOk = auditClippedTotal == 0 && auditOverlapTotal == 0 && auditCanvasTotal == 0 && audWb.visible_slab_count >= 35
+    let auditClippedTotal = audOnb.hit_clipped_out_count + audChat.hit_clipped_out_count + audAnalysis.hit_clipped_out_count + audWb.hit_clipped_out_count
+    let auditOverlapTotal = audOnb.hit_overlap_count + audChat.hit_overlap_count + audAnalysis.hit_overlap_count + audWb.hit_overlap_count
+    let auditCanvasTotal = audOnb.canvas_overflow_count + audChat.canvas_overflow_count + audAnalysis.canvas_overflow_count + audWb.canvas_overflow_count
+    let auditGateOk = analysisSidebarOk && auditClippedTotal == 0 && auditOverlapTotal == 0 && auditCanvasTotal == 0 && audWb.visible_slab_count >= 35
 
     // W1 (#15160): Verify macOS Edit menu + NativeAirlockTextView does not swallow Cmd+C/V/X/A/Z and supports multiline + selection
     let menu = NativeAirlockAndEffects.buildMainMenu()

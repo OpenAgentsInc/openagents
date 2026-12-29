@@ -22,7 +22,7 @@ final class NativeAirlockTextView: NSTextView {
         switch keyScalar {
         case CUI3D_KEY_CMD_K, CUI3D_KEY_CMD_N, CUI3D_KEY_CMD_D, CUI3D_KEY_CMD_BSLSH:
             return !hasShift
-        case CUI3D_KEY_CMD_P:
+        case CUI3D_KEY_CMD_P, CUI3D_KEY_CMD_A:
             return hasShift
         case 102: // 'f' -> Cmd+F Find bar
             return !hasShift
@@ -611,6 +611,14 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
                 pipe.resetSession()
             case CUI3D_HTTP_METHOD_SESSION_CONFIG:
                 await pipe.updatePermissionBody(body)
+            case CUI3D_HTTP_METHOD_SESSION_GET:
+                if let d = await pipe.getSessionRawBytes(suffix: path) {
+                    await MainActor.run { self?.onPushDaemonBytes?(kind, d) }
+                }
+            case CUI3D_HTTP_METHOD_SESSION_POST:
+                if let d = await pipe.postSessionRawBody(suffix: path, body: body) {
+                    await MainActor.run { self?.onPushDaemonBytes?(kind, d) }
+                }
             default:
                 break
             }

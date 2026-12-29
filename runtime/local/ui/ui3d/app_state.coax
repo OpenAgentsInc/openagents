@@ -121,6 +121,11 @@ UI3D_HTTP_LOCAL_JOB_RESUME   :: 32;
 UI3D_HTTP_LOCAL_JOB_CANCEL   :: 33;
 UI3D_HTTP_LOCAL_SIDELOAD     :: 34;
 UI3D_HTTP_SUGGEST_NEXT_PROMPT :: 35;
+UI3D_HTTP_ANALYSIS_GET       :: 36;
+UI3D_HTTP_ANALYSIS_CONFIG    :: 37;
+UI3D_HTTP_ANALYSIS_RUN       :: 38;
+UI3D_HTTP_ANALYSIS_FIX       :: 39;
+UI3D_HTTP_ANALYSIS_ISSUE     :: 40;
 
 // ---- App Hit Target Kinds (above CUI3D_HIT_ERGO_SETTINGS_CLOSE = 24) ----
 UI3D_HIT_APP_PERM_CYCLE          :: 30;
@@ -192,6 +197,15 @@ UI3D_HIT_APP_SETTINGS_TOGGLE          :: 100;
 UI3D_HIT_APP_SIDEBAR_OVERFLOW         :: 101;
 UI3D_HIT_APP_CMD_SCOPE                :: 102;
 UI3D_HIT_APP_TOAST_DISMISS            :: 103;
+UI3D_HIT_APP_ANALYSIS_TOGGLE          :: 104;
+UI3D_HIT_APP_ANALYSIS_LIVE_TOGGLE     :: 105;
+UI3D_HIT_APP_ANALYSIS_MODEL_TOGGLE    :: 106;
+UI3D_HIT_APP_ANALYSIS_RUN             :: 107;
+UI3D_HIT_APP_ANALYSIS_FIX             :: 108;
+UI3D_HIT_APP_ANALYSIS_ISSUE           :: 109;
+UI3D_HIT_APP_ANALYSIS_OPEN_ISSUE      :: 110;
+
+UI3D_ANALYSIS_PANEL_W_PT :: 344.0;
 
 // ---- Keyboard Key Codes (cross-platform normalized) ----
 UI3D_KEY_ESCAPE    :: 27;
@@ -199,6 +213,7 @@ UI3D_KEY_ENTER     :: 13;
 UI3D_KEY_TAB       :: 9;
 UI3D_KEY_UP        :: 38;
 UI3D_KEY_DOWN      :: 40;
+UI3D_KEY_CMD_A     :: 97;
 UI3D_KEY_CMD_F     :: 102;
 UI3D_KEY_CMD_K     :: 107;
 UI3D_KEY_CMD_N     :: 110;
@@ -588,6 +603,48 @@ Ui3dAppState :: struct {
   prompt_rail_y: [32] f32;
   prompt_rail_msg_idx: [32] u32;
   msg_expand_anim: [1024] f32;
+  // Live Analysis Mode right-hand inspector state (zero heap allocs, zero bool fields)
+  analysis_open: u32;
+  analysis_enabled: u32;
+  analysis_model_code: u32;   // 0 = Neon, 1 = Carbon
+  analysis_status_code: u32;  // 0 = idle, 1 = running, 2 = ready, 3 = error
+  analysis_severity: u32;     // 0 = ok, 1 = warn, 2 = critical
+  analysis_score: u32;        // 0..100
+  analysis_turn_number: u32;
+  analysis_ttft_ms: u32;
+  analysis_total_ms: u32;
+  analysis_cache_hit_bps: u32;
+  analysis_tool_calls: u32;
+  analysis_tool_errors: u32;
+  analysis_s2_escalations: u32;
+  analysis_cost_micros: u32;
+  analysis_finding_count: u32;
+  analysis_issue_number: u32;
+  analysis_zone_len: u32;
+  analysis_summary_len: u32;
+  analysis_root_cause_len: u32;
+  analysis_files_len: u32;
+  analysis_issue_url_len: u32;
+  analysis_fix_session_len: u32;
+  pending_analysis_get: u32;
+  pending_analysis_run: u32;
+  pending_analysis_toggle: u32;
+  pending_analysis_model_toggle: u32;
+  pending_analysis_fix: u32;
+  pending_analysis_issue: u32;
+  pending_analysis_attach_fix: u32;
+  analysis_pad0: u32;
+  analysis_scroll_y: f32;
+  analysis_max_scroll_y: f32;
+  analysis_finding_sev: [4] u32;
+  analysis_finding_len: [4] u32;
+  analysis_findings: [384] u8;
+  analysis_zone: [32] u8;
+  analysis_summary: [256] u8;
+  analysis_root_cause: [256] u8;
+  analysis_files: [192] u8;
+  analysis_issue_url: [160] u8;
+  analysis_fix_session_id: [64] u8;
   draft: [1024] u8;
   arena: [524288] u8;
 }
@@ -864,6 +921,42 @@ cui3d_app_init :: (
   st[0].toast_ttl = 0.0;
   st[0].prompt_rail_count = 0;
   st[0].composer_expanded_latch = 0;
+  st[0].analysis_open = 0;
+  st[0].analysis_enabled = 0;
+  st[0].analysis_model_code = 0;
+  st[0].analysis_status_code = 0;
+  st[0].analysis_severity = 0;
+  st[0].analysis_score = 100;
+  st[0].analysis_turn_number = 0;
+  st[0].analysis_ttft_ms = 0;
+  st[0].analysis_total_ms = 0;
+  st[0].analysis_cache_hit_bps = 0;
+  st[0].analysis_tool_calls = 0;
+  st[0].analysis_tool_errors = 0;
+  st[0].analysis_s2_escalations = 0;
+  st[0].analysis_cost_micros = 0;
+  st[0].analysis_finding_count = 0;
+  st[0].analysis_issue_number = 0;
+  st[0].analysis_zone_len = 0;
+  st[0].analysis_summary_len = 0;
+  st[0].analysis_root_cause_len = 0;
+  st[0].analysis_files_len = 0;
+  st[0].analysis_issue_url_len = 0;
+  st[0].analysis_fix_session_len = 0;
+  st[0].pending_analysis_get = 0;
+  st[0].pending_analysis_run = 0;
+  st[0].pending_analysis_toggle = 0;
+  st[0].pending_analysis_model_toggle = 0;
+  st[0].pending_analysis_fix = 0;
+  st[0].pending_analysis_issue = 0;
+  st[0].pending_analysis_attach_fix = 0;
+  st[0].analysis_pad0 = 0;
+  st[0].analysis_scroll_y = 0.0;
+  st[0].analysis_max_scroll_y = 0.0;
+  for afi: 0..<4 {
+    st[0].analysis_finding_sev[afi] = 0;
+    st[0].analysis_finding_len[afi] = 0;
+  }
   for mi: 0..<UI3D_APP_MAX_MSGS {
     st[0].msg_cached_h[mi] = 0.0;
     st[0].msg_cached_w[mi] = 0.0;
@@ -1231,8 +1324,8 @@ app_cmd_palette_rebuild_matches :: (st: [] Ui3dAppState) #effects(reads, writes,
   scope := st[0].cmd_palette_scope; // 0=All, 1=Actions, 2=Themes, 3=Sessions
 
   // Fixed catalog: actions (0..11) + themes (20..23)
-  act_ids := [12]s32.[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-  act_lbls := [12]string.[
+  act_ids := [13]s32.[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  act_lbls := [13]string.[
     "Model setup",
     "Plugins Control Center",
     "New Session",
@@ -1244,7 +1337,8 @@ app_cmd_palette_rebuild_matches :: (st: [] Ui3dAppState) #effects(reads, writes,
     "Toggle Split Panes",
     "Jump to Latest Message",
     "Copy Last Response",
-    "Toggle Reduced Motion"
+    "Toggle Reduced Motion",
+    "Toggle Analysis Mode"
   ];
   thm_ids := [4]s32.[20, 21, 22, 23];
   thm_lbls := [4]string.[
@@ -1259,7 +1353,7 @@ app_cmd_palette_rebuild_matches :: (st: [] Ui3dAppState) #effects(reads, writes,
   cnt := 0;
 
   if scope == 0 || scope == 1 {
-    for i: 0..<12 {
+    for i: 0..<13 {
       if cnt >= 16 { break; }
       s_lbl := act_lbls[i];
       lb: [48]u8;
@@ -1406,6 +1500,16 @@ app_execute_cmd_palette_action :: (
   } else if action_id == 11 {
     st[0].reduced_motion = ifx st[0].reduced_motion != 0 then 0 else 1;
     app_push_toast(st, 0, ifx st[0].reduced_motion != 0 then "Reduced motion: On" else "Reduced motion: Off");
+  } else if action_id == 12 {
+    st[0].analysis_open = ifx st[0].analysis_open != 0 then 0 else 1;
+    if st[0].analysis_open != 0 {
+      st[0].analysis_enabled = 1;
+      c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_CONFIG, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      c = app_push_effect(out_effects, c, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_ANALYSIS_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      app_push_toast(st, 0, "Analysis mode open");
+    } else {
+      app_push_toast(st, 0, "Analysis mode closed");
+    }
   } else if action_id == 20 {
     st[0].theme_code = UI3D_THEME_PSIONIC;
     app_push_toast(st, 0, "Theme: Psionic");
@@ -1734,6 +1838,18 @@ cui3d_app_push_input :: (
       st[0].find_open = ifx st[0].find_open != 0 then 0 else 1;
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
+    if has_cmd && has_shift && evt.key_code == UI3D_KEY_CMD_A {
+      st[0].analysis_open = ifx st[0].analysis_open != 0 then 0 else 1;
+      if st[0].analysis_open != 0 {
+        st[0].analysis_enabled = 1;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_CONFIG, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_ANALYSIS_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+        app_push_toast(st, 0, "Analysis mode open");
+      } else {
+        app_push_toast(st, 0, "Analysis mode closed");
+      }
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
     if has_cmd && has_shift && evt.key_code == UI3D_KEY_CMD_P {
       st[0].active_modal = ifx st[0].active_modal == UI3D_MODAL_PLUGINS then UI3D_MODAL_NONE else UI3D_MODAL_PLUGINS;
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
@@ -1905,6 +2021,12 @@ cui3d_app_push_input :: (
       max_ps := max_f32(0.0, cast(f32)st[0].plugin_count * 48.0 - list_h);
       ps := cui3d_scroll_bubble_step(0.0, 0.0, st[0].plugins_scroll_y, max_ps, 0.0 - dy);
       st[0].plugins_scroll_y = ps.y;
+      st[0].needs_redraw = 1;
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    if st[0].active_modal == UI3D_MODAL_NONE && st[0].analysis_open != 0 && st[0].viewport_w >= 760.0 && evt.x_pt >= st[0].viewport_w - UI3D_ANALYSIS_PANEL_W_PT && st[0].analysis_max_scroll_y > 0.5 {
+      asb := cui3d_scroll_bubble_step(0.0, 0.0, st[0].analysis_scroll_y, st[0].analysis_max_scroll_y, 0.0 - dy);
+      st[0].analysis_scroll_y = asb.y;
       st[0].needs_redraw = 1;
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
@@ -2158,6 +2280,37 @@ cui3d_app_push_input :: (
     } else if h_kind == UI3D_HIT_APP_TOAST_DISMISS {
       st[0].toast_ttl = 0.0;
       st[0].toast_len = 0;
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_TOGGLE {
+      st[0].analysis_open = ifx st[0].analysis_open != 0 then 0 else 1;
+      if st[0].analysis_open != 0 {
+        st[0].analysis_enabled = 1;
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_CONFIG, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+        ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_GET, UI3D_HTTP_ANALYSIS_GET, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+      }
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_LIVE_TOGGLE {
+      st[0].analysis_enabled = ifx st[0].analysis_enabled != 0 then 0 else 1;
+      app_push_toast(st, 0, ifx st[0].analysis_enabled != 0 then "Live analysis: On" else "Live analysis: Off");
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_CONFIG, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_MODEL_TOGGLE {
+      st[0].analysis_model_code = ifx st[0].analysis_model_code != 0 then 0 else 1;
+      app_push_toast(st, 0, ifx st[0].analysis_model_code != 0 then "Analysis model: Carbon" else "Analysis model: Neon");
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_CONFIG, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_RUN {
+      st[0].analysis_status_code = 1;
+      app_push_toast(st, 0, "Deep analyzing turn...");
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_RUN, st[0].analysis_model_code, v4(0.0, 0.0, 0.0, 0.0), 0);
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_FIX {
+      app_push_toast(st, 0, "Opening fix session...");
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_FIX, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_ISSUE {
+      app_push_toast(st, 0, "Filing GitHub issue...");
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_ISSUE, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_OPEN_ISSUE {
+      iu_len := cast(int)st[0].analysis_issue_url_len;
+      if iu_len >= 9 && cui3d_policy_is_https_url(st[0].analysis_issue_url[0..<iu_len]) != 0 {
+        iu_off := app_arena_push(st, st[0].analysis_issue_url[0..<iu_len]);
+        ec = app_push_effect_ex(out_effects, ec, UI3D_EFFECT_OPEN_URL, iu_off, cast(u32)iu_len, 0, v4(cast(f32)iu_len, 0.0, 0.0, 0.0), 0);
+      }
     } else if h_kind == UI3D_HIT_APP_FIND_PREV {
       if st[0].find_match_count > 0 {
         st[0].find_active_idx = (st[0].find_active_idx + st[0].find_match_count - 1) % st[0].find_match_count;

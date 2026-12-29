@@ -71,6 +71,11 @@ import {
   type DaemonSessionFactoryContext
 } from "./sessionDriver.ts"
 import { handleDaemonZealotCartridgeRequestEffect } from "./zealotCartridgeRoutes.ts"
+import { DaemonAnalysisService } from "./analysisMode.ts"
+import {
+  handleDaemonAnalysisRequestEffect,
+  type GitHubIssueRunner
+} from "./analysisRoutes.ts"
 import { handleDaemonCommandRequest } from "./commandRoutes.ts"
 import { FenixDaemonService } from "./fenixRoutes.ts"
 import { handleDaemonPluginRequest } from "./pluginRoutes.ts"
@@ -141,6 +146,8 @@ export interface PsionicDaemonServerOptions {
   readonly decisionEndpointUrl?: string | undefined
   readonly writeServiceFile?: boolean | undefined
   readonly dragoonEval?: ChatSessionDriverOptions["dragoonEval"]
+  readonly analysisService?: DaemonAnalysisService | undefined
+  readonly createGitHubIssueEffect?: GitHubIssueRunner | undefined
 }
 
 export function resolveDefaultDaemonDir(homeDir: string = os.homedir()): string {
@@ -416,6 +423,13 @@ export class PsionicDaemonServer {
         const fenixDaemon = new FenixDaemonService({
           cwd: defaultCwd
         })
+        const analysisService =
+          self.options.analysisService ??
+          new DaemonAnalysisService({
+            homeDir: self.options.homeDir,
+            fetchImpl: self.options.fetchImpl,
+            getEventFeed: () => self.started?.handle.feed
+          })
         const driver = makeChatSessionDriver({
           homeDir: self.options.homeDir,
           sessionsDir: effectiveSessionsDir,
@@ -436,7 +450,8 @@ export class PsionicDaemonServer {
           clientMcp: () => self.started?.handle.clientMcp,
           hasPairedMobileDevices: () => self.started?.handle.hasPairedMobileDevices() ?? false,
           tbenchWorkbench,
-          dragoonEval: self.options.dragoonEval
+          dragoonEval: self.options.dragoonEval,
+          analysisService
         })
         const defaultDaemonDir = path.resolve(resolveDefaultPsionicServiceDir(self.options.homeDir))
         const daemonStateDir = path.dirname(self.serviceFile)
@@ -645,6 +660,15 @@ export class PsionicDaemonServer {
             if (fenixRes !== null) return fenixRes
             const tbenchRes = await tbenchWorkbench.handleRequest(req)
             if (tbenchRes !== null) return tbenchRes
+            const analysisRes = await runBoundary(
+              handleDaemonAnalysisRequestEffect(req, {
+                analysis: analysisService,
+                getSessionHost: () => self.started?.handle.host,
+                defaultCwd,
+                createGitHubIssueEffect: self.options.createGitHubIssueEffect
+              })
+            )
+            if (analysisRes !== null) return analysisRes
             const zealotRes = await runBoundary(
               handleDaemonZealotCartridgeRequestEffect(req, {
                 explicitBaseUrl: self.options.decisionEndpointUrl,
