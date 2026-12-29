@@ -1148,19 +1148,23 @@ fo_emit_sidebar :: (
   }
 
   lbl_new := [11]u8.['N','e','w',' ','s','e','s','s','i','o','n'];
-  hk_new := [4]u8.[0xE2, 0x8C, 0x98, 'N']; // ⌘N
-  hk_new_w := cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, hk_new[..]);
-  cy = cui3d_sidebar_emit_nav_row(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy, 0, UI3D_ICON_PLUS, 0, 0, 0, hk_new_w, lbl_new[..], hk_new[..]);
+  hk_new_mac := [4]u8.[0xE2, 0x8C, 0x98, 'N']; // ⌘N
+  hk_new_ctl := [6]u8.['C','t','r','l','+','N'];
+  hk_new := ifx st[0].platform_os != 0 then hk_new_ctl[..] else hk_new_mac[..];
+  hk_new_w := cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, hk_new);
+  cy = cui3d_sidebar_emit_nav_row(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy, 0, UI3D_ICON_PLUS, 0, 0, 0, hk_new_w, lbl_new[..], hk_new);
 
   lbl_plg := [7]u8.['P','l','u','g','i','n','s'];
   bdg_plg := [4]u8.['B','a','r','e'];
-  hk_plg := [7]u8.[0xE2, 0x87, 0xA7, 0xE2, 0x8C, 0x98, 'P']; // ⇧⌘P
+  hk_plg_mac := [7]u8.[0xE2, 0x87, 0xA7, 0xE2, 0x8C, 0x98, 'P']; // ⇧⌘P
+  hk_plg_ctl := [12]u8.['C','t','r','l','+','S','h','i','f','t','+','P'];
+  hk_plg := ifx st[0].platform_os != 0 then hk_plg_ctl[..] else hk_plg_mac[..];
   has_bare := st[0].bare_model_mode != 0;
-  plg_bdg_w := cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, ifx has_bare then bdg_plg[..] else hk_plg[..]);
+  plg_bdg_w := cui3d_app_measure_utf8(st, UI3D_STYLE_MONO_STAT, ifx has_bare then bdg_plg[..] else hk_plg);
   cy = cui3d_sidebar_emit_nav_row(
     cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, vw, cy, 4, UI3D_ICON_TERMINAL,
     ifx st[0].active_modal == UI3D_MODAL_PLUGINS then 1 else 0, 0, ifx has_bare then 1 else 0,
-    plg_bdg_w, lbl_plg[..], ifx has_bare then bdg_plg[..] else hk_plg[..]
+    plg_bdg_w, lbl_plg[..], ifx has_bare then bdg_plg[..] else hk_plg
   );
 
   if cui3d_app_plugin_enabled(st, UI3D_PLUG_TBENCH) != 0 {
@@ -2359,8 +2363,10 @@ fo_emit_minimal_chat :: (
       fill_color = pal.menu_solid, accent_color = pal.border_strong,
       params = v4(10.0, 24.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.94, 0.0)
     });
-    fo_emit_str(cur, runs, utf8_buf, mx + 18.0, my + 28.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, "Command Palette (Cmd+K)");
-    pal_items := [5]string.["Model setup", "Plugins (Cmd+Shift+P)", "New Session (Cmd+N)", "Toggle Sidebar (Cmd+\\)", "Cycle Theme"];
+    fo_emit_str(cur, runs, utf8_buf, mx + 18.0, my + 28.0, full_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, ifx st[0].platform_os != 0 then "Command Palette (Ctrl+K)" else "Command Palette (Cmd+K)");
+    pal_items_mac := [5]string.["Model setup", "Plugins (Cmd+Shift+P)", "New Session (Cmd+N)", "Toggle Sidebar (Cmd+\\)", "Cycle Theme"];
+    pal_items_ctl := [5]string.["Model setup", "Plugins (Ctrl+Shift+P)", "New Session (Ctrl+N)", "Toggle Sidebar (Ctrl+\\)", "Cycle Theme"];
+    pal_items := ifx st[0].platform_os != 0 then pal_items_ctl[..] else pal_items_mac[..];
     for ki: 0..<5 {
       ry := my + 52.0 + cast(f32)ki * 38.0;
       _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{

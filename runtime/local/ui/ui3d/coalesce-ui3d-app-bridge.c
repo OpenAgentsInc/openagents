@@ -73,6 +73,9 @@ void cui3d_app_init(cui3d_app_state_t *state, float viewport_w, float viewport_h
     if (!state) return;
     coax_v_t_Ui3dAppState sv = {&state->inner, 1};
     cui3d_desktop_app_init(sv, viewport_w, viewport_h, dpr, theme_code);
+#if !defined(__APPLE__)
+    state->inner.platform_os = 1u;
+#endif
 }
 
 uint32_t cui3d_app_push_input(

@@ -555,7 +555,7 @@ static int runSelfTest(int argc, char **argv, const std::string &resDir) {
 
     cui3d_app_snapshot_t initSnap = cui3d_app_get_snapshot(host.state);
     const char *sse = R"({"type":"assistant_delta","text":"Coalesce Tier-3 Pure-GPU single-source Coax App Kernel verified."})";
-    const char *bud = R"({"type":"budget_ledger","totalCostUsd":0.042})";
+    const char *bud = R"({"type":"budget_ledger","gaListCostUsd":0.042})";
     cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_SSE_EVENT, reinterpret_cast<const uint8_t *>(sse), std::strlen(sse));
     cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_SSE_EVENT, reinterpret_cast<const uint8_t *>(bud), std::strlen(bud));
     bool sseOk = cui3d_app_get_snapshot(host.state).msg_count == 1u && cui3d_app_get_snapshot(host.state).ga_cost_micros == 42000u;

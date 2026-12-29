@@ -243,7 +243,7 @@ void main() {
         vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
         vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)
     );
-    float pad = 8.0;
+    float pad = max(8.0, aParams.y * 1.5);
     vec2 c = corners[gl_VertexID];
     vec2 pt = vec2(
         mix(aRect.x - pad, aRect.x + aRect.z + pad, c.x),
@@ -318,6 +318,175 @@ float cuiSdSeg(vec2 p, vec2 a, vec2 b) {
     vec2 ba = b - a;
     float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
     return length(pa - ba * h);
+}
+
+float cuiErfPoly(float x) {
+    float ax = abs(x);
+    float t = 1.0 / (1.0 + 0.3275911 * ax);
+    float poly = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    float mag = clamp(1.0 - poly * exp(-(ax * ax)), 0.0, 1.0);
+    return (x < 0.0) ? -mag : mag;
+}
+
+float cuiShadowRoundedBox(vec2 p, vec2 halfSize, float r, float sigma, bool sharp) {
+    vec2 hs = max(halfSize, vec2(0.0));
+    float s = max(sigma, 0.0001);
+    float inv = 0.70710678 / s;
+    vec2 ap = abs(p);
+    float ix = 0.5 * (cuiErfPoly((ap.x + hs.x) * inv) - cuiErfPoly((ap.x - hs.x) * inv));
+    float iy = 0.5 * (cuiErfPoly((ap.y + hs.y) * inv) - cuiErfPoly((ap.y - hs.y) * inv));
+    float sep = clamp(ix * iy, 0.0, 1.0);
+    float rad = clamp(r, 0.0, min(hs.x, hs.y));
+    if (sharp || rad <= 0.01) return sep;
+    float dBox = cuiSdRoundBox(p, hs - rad, rad);
+    float edgeMask = 0.5 * (1.0 - cuiErfPoly(dBox * inv));
+    float tx = smoothstep(hs.x - rad - s, hs.x - rad + s, ap.x);
+    float ty = smoothstep(hs.y - rad - s, hs.y - rad + s, ap.y);
+    return mix(sep, edgeMask, tx * ty);
+}
+
+vec2 cuiSpinnerDash(vec2 lp, float lpLen, float thDeg, float rRing, float hw, float aa, float pull, float amp, float cDeg) {
+    float dlRaw = pull - cDeg;
+    float dl = dlRaw - 360.0 * floor(dlRaw / 360.0 + 0.5);
+    float sig = (dl < 0.0) ? 26.0 : 40.0;
+    float g = amp * exp(-(dl * dl) / (sig * sig));
+    float sgnDl = (dl >= 0.0) ? 1.0 : -1.0;
+    float centerDeg = cDeg + sgnDl * 9.0 * g;
+    float ha = 10.95 * (1.0 + 1.3 * g);
+    float daRaw = thDeg - centerDeg;
+    float da = daRaw - 360.0 * floor(daRaw / 360.0 + 0.5);
+    float dArc;
+    if (abs(da) <= ha) {
+        dArc = abs(lpLen - rRing) - hw;
+    } else {
+        float sgnDa = (da >= 0.0) ? 1.0 : -1.0;
+        float eRad = (centerDeg + sgnDa * ha) * (PI / 180.0);
+        vec2 endPt = vec2(sin(eRad) * rRing, -cos(eRad) * rRing);
+        dArc = length(lp - endPt) - hw;
+    }
+    float cov = 1.0 - smoothstep(-aa, aa, dArc);
+    return vec2(cov, g * cov);
+}
+
+float cuiIconSdf0To10(vec2 np, float iconId, float param) {
+    float sw = 0.044;
+    if (iconId < 0.5) {
+        return min(cuiSdSeg(np, vec2(-0.26, 0.0), vec2(0.26, 0.0)), cuiSdSeg(np, vec2(0.0, -0.26), vec2(0.0, 0.26))) - sw;
+    }
+    if (iconId < 1.5) {
+        float stem = cuiSdSeg(np, vec2(0.0, 0.27), vec2(0.0, -0.25));
+        float lh = cuiSdSeg(np, vec2(0.0, -0.27), vec2(-0.21, -0.05));
+        float rh = cuiSdSeg(np, vec2(0.0, -0.27), vec2(0.21, -0.05));
+        return min(stem, min(lh, rh)) - 0.052;
+    }
+    if (iconId < 2.5) {
+        return cuiSdRoundBox(np, vec2(0.18, 0.18), 0.08);
+    }
+    if (iconId < 3.5) {
+        float cap = abs(cuiSdRoundBox(np - vec2(0.0, -0.10), vec2(0.01, 0.085), 0.105)) - 0.036;
+        vec2 cp = np - vec2(0.0, -0.04);
+        float cradle = (cp.y >= 0.0)
+            ? (abs(length(cp) - 0.21) - 0.036)
+            : (length(vec2(abs(cp.x) - 0.21, cp.y - clamp(cp.y, -0.06, 0.0))) - 0.036);
+        float stem = cuiSdSeg(np, vec2(0.0, 0.17), vec2(0.0, 0.30)) - 0.036;
+        float foot = cuiSdSeg(np, vec2(-0.12, 0.30), vec2(0.12, 0.30)) - 0.036;
+        return min(min(cap, cradle), min(stem, foot));
+    }
+    if (iconId < 4.5) {
+        float ca = cos(param);
+        float sa = sin(param);
+        vec2 rp = vec2(np.x * ca + np.y * sa, -np.x * sa + np.y * ca);
+        return min(cuiSdSeg(rp, vec2(-0.10, -0.22), vec2(0.13, 0.0)), cuiSdSeg(rp, vec2(0.13, 0.0), vec2(-0.10, 0.22))) - 0.050;
+    }
+    if (iconId < 5.5) {
+        float frame = abs(cuiSdRoundBox(np, vec2(0.32, 0.25), 0.08)) - 0.036;
+        float p1 = cuiSdSeg(np, vec2(-0.17, -0.08), vec2(-0.05, 0.02)) - 0.036;
+        float p2 = cuiSdSeg(np, vec2(-0.05, 0.02), vec2(-0.17, 0.11)) - 0.036;
+        float p3 = cuiSdSeg(np, vec2(0.03, 0.11), vec2(0.18, 0.11)) - 0.036;
+        return min(frame, min(min(p1, p2), p3));
+    }
+    if (iconId < 6.5) {
+        float doc = abs(cuiSdRoundBox(np, vec2(0.24, 0.31), 0.07)) - 0.036;
+        float l1 = cuiSdSeg(np, vec2(-0.11, -0.10), vec2(0.11, -0.10)) - 0.032;
+        float l2 = cuiSdSeg(np, vec2(-0.11, 0.02), vec2(0.11, 0.02)) - 0.032;
+        float l3 = cuiSdSeg(np, vec2(-0.11, 0.14), vec2(0.04, 0.14)) - 0.032;
+        return min(doc, min(l1, min(l2, l3)));
+    }
+    if (iconId < 7.5) {
+        float body = cuiSdSeg(np, vec2(-0.22, 0.22), vec2(0.20, -0.20)) - 0.048;
+        float base = cuiSdSeg(np, vec2(-0.28, 0.28), vec2(-0.14, 0.26)) - 0.036;
+        float under = cuiSdSeg(np, vec2(-0.02, 0.30), vec2(0.28, 0.30)) - 0.034;
+        return min(min(body, base), under);
+    }
+    if (iconId < 8.5) {
+        float circ = abs(length(np - vec2(-0.05, -0.05)) - 0.22) - 0.038;
+        float handle = cuiSdSeg(np, vec2(0.11, 0.11), vec2(0.29, 0.29)) - 0.044;
+        return min(circ, handle);
+    }
+    vec2 q = vec2(abs(np.x), np.y);
+    float s1 = cuiSdSeg(q, vec2(0.0, -0.33), vec2(0.28, -0.21)) - 0.038;
+    float s2 = cuiSdSeg(q, vec2(0.28, -0.21), vec2(0.25, 0.06)) - 0.038;
+    float s3 = cuiSdSeg(q, vec2(0.25, 0.06), vec2(0.0, 0.34)) - 0.038;
+    float ck1 = cuiSdSeg(np, vec2(-0.11, 0.02), vec2(-0.02, 0.11)) - 0.036;
+    float ck2 = cuiSdSeg(np, vec2(-0.02, 0.11), vec2(0.13, -0.07)) - 0.036;
+    return min(min(s1, min(s2, s3)), min(ck1, ck2));
+}
+
+float cuiIconSdf11To20(vec2 np, float iconId) {
+    if (iconId < 11.5) {
+        float stem = cuiSdSeg(np, vec2(-0.16, -0.20), vec2(-0.16, 0.20)) - 0.038;
+        float d1 = abs(length(np - vec2(-0.16, -0.24)) - 0.09) - 0.036;
+        float d2 = abs(length(np - vec2(-0.16, 0.24)) - 0.09) - 0.036;
+        float d3 = abs(length(np - vec2(0.18, -0.10)) - 0.09) - 0.036;
+        float curve = cuiSdSeg(np, vec2(0.18, 0.0), vec2(-0.16, 0.18)) - 0.036;
+        return min(min(stem, curve), min(d1, min(d2, d3)));
+    }
+    if (iconId < 12.5) {
+        float qx = max(abs(np.x), 0.0001);
+        float qy = max(abs(np.y), 0.0001);
+        return (pow(qx, 0.58) + pow(qy, 0.58) - 0.58) * 0.26;
+    }
+    if (iconId < 14.5) {
+        float stem = cuiSdSeg(np, vec2(0.0, -0.26), vec2(0.0, 0.24));
+        float lh = cuiSdSeg(np, vec2(0.0, 0.26), vec2(-0.20, 0.06));
+        float rh = cuiSdSeg(np, vec2(0.0, 0.26), vec2(0.20, 0.06));
+        return min(stem, min(lh, rh)) - 0.048;
+    }
+    if (iconId < 15.5) {
+        float circ = abs(length(np) - 0.34) - 0.038;
+        float dotTop = length(np - vec2(0.0, -0.14)) - 0.042;
+        float stem = cuiSdSeg(np, vec2(0.0, -0.02), vec2(0.0, 0.17)) - 0.038;
+        return min(circ, min(dotTop, stem));
+    }
+    if (iconId < 16.5) {
+        return min(cuiSdSeg(np, vec2(-0.21, -0.21), vec2(0.21, 0.21)), cuiSdSeg(np, vec2(-0.21, 0.21), vec2(0.21, -0.21))) - 0.046;
+    }
+    if (iconId < 17.5) {
+        float l1 = cuiSdSeg(np, vec2(-0.28, -0.20), vec2(0.28, -0.20)) - 0.036;
+        float l2 = cuiSdSeg(np, vec2(-0.28, 0.0), vec2(0.20, 0.0)) - 0.036;
+        float l3 = cuiSdSeg(np, vec2(-0.28, 0.20), vec2(0.06, 0.20)) - 0.036;
+        float hook = cuiSdSeg(np, vec2(0.22, 0.0), vec2(0.22, 0.20)) - 0.036;
+        return min(min(l1, l2), min(l3, hook));
+    }
+    if (iconId < 18.5) {
+        float l1 = cuiSdSeg(np, vec2(-0.04, -0.18), vec2(0.28, -0.18)) - 0.036;
+        float l2 = cuiSdSeg(np, vec2(-0.04, 0.02), vec2(0.28, 0.02)) - 0.036;
+        float l3 = cuiSdSeg(np, vec2(-0.04, 0.22), vec2(0.28, 0.22)) - 0.036;
+        float b1 = cuiSdRoundBox(np - vec2(-0.22, -0.18), vec2(0.06, 0.06), 0.02);
+        float b2 = cuiSdRoundBox(np - vec2(-0.22, 0.02), vec2(0.06, 0.06), 0.02);
+        return min(min(l1, min(l2, l3)), min(b1, b2));
+    }
+    if (iconId < 19.5) {
+        float frame = abs(cuiSdRoundBox(np, vec2(0.32, 0.26), 0.08)) - 0.036;
+        float rail = cuiSdSeg(np, vec2(-0.10, -0.25), vec2(-0.10, 0.25)) - 0.034;
+        float r1 = cuiSdSeg(np, vec2(-0.23, -0.11), vec2(-0.17, -0.11)) - 0.028;
+        float r2 = cuiSdSeg(np, vec2(-0.23, 0.01), vec2(-0.17, 0.01)) - 0.028;
+        return min(min(frame, rail), min(r1, r2));
+    }
+    float body = abs(cuiSdRoundBox(np - vec2(0.0, 0.05), vec2(0.32, 0.21), 0.06)) - 0.036;
+    float tab = cuiSdSeg(np, vec2(-0.28, -0.17), vec2(-0.04, -0.17)) - 0.036;
+    float tabStep = cuiSdSeg(np, vec2(-0.04, -0.17), vec2(0.04, -0.10)) - 0.034;
+    return min(body, min(tab, tabStep));
 }
 
 void main() {
@@ -715,6 +884,252 @@ void main() {
         }
         if (a < 0.004) discard;
         fragColor = vec4(vAccentColor.rgb, a * vAccentColor.a);
+        return;
+    }
+
+    // Kind 12: Psionic x UNN Switchglass Deck (1:1 parity with Coax hud_slab.coax)
+    if (kind > 11.5 && kind < 12.5) {
+        vec3 inkCol = vec3(0.93, 0.96, 0.99);
+        vec3 groundCol = vec3(u.groundR, u.groundG, u.groundB);
+        if (vExtra.w >= 0.5 && vExtra.w < 2.5) {
+            float uvY = clamp((vPtPos.y - vRect.y) / max(vRect.w, 1.0), 0.0, 1.0);
+            float grad = (vExtra.w > 1.5) ? uvY : (1.0 - uvY);
+            float a = (1.0 - smoothstep(-aa, aa, d)) * vFillColor.a * (grad * grad);
+            if (a < 0.002) discard;
+            fragColor = vec4(vFillColor.rgb, a);
+            return;
+        }
+        float hudMode = vExtra.x;
+        if (hudMode >= 2.5) {
+            float uvX = (vPtPos.x - vRect.x) / max(vRect.z, 1.0);
+            float uvY = (vPtPos.y - vRect.y) / max(vRect.w, 1.0);
+            if (uvX < 0.0 || uvX > 1.0 || uvY < 0.0 || uvY > 1.0) discard;
+            float segCount = clamp(floor(vRect.z / 6.5), 8.0, 20.0);
+            float sx = uvX * segCount;
+            float idx = floor(sx);
+            float fx = fract(sx);
+            float fillFrac = clamp(vExtra.y, 0.0, 1.0);
+            float segMask = smoothstep(0.11, 0.17, fx) * (1.0 - smoothstep(0.83, 0.89, fx))
+                          * smoothstep(0.14, 0.22, uvY) * (1.0 - smoothstep(0.78, 0.86, uvY));
+            float isLit = step((idx + 0.35) / segCount, fillFrac);
+            float boxEdge = 1.0 - smoothstep(0.0, 1.1, abs(d + 0.5));
+            vec3 trackBg = mix(groundCol, vAccentColor.rgb, 0.05);
+            vec3 litCol = mix(vAccentColor.rgb, inkCol, 0.22);
+            vec3 rgb = mix(trackBg, mix(vFillColor.rgb, litCol, isLit), segMask);
+            rgb += vAccentColor.rgb * boxEdge * 0.26;
+            float outA = max(0.82, max(segMask, boxEdge * 0.6)) * vAccentColor.a;
+            if (outA < 0.003) discard;
+            fragColor = vec4(rgb, outA);
+            return;
+        }
+
+        float dShape = d;
+        float chamferCut = 0.0;
+        float minHalf = min(halfSz.x, halfSz.y);
+        if (hudMode >= 1.5) {
+            chamferCut = clamp(radius * 0.78, 3.0, min(11.0, minHalf * 0.42));
+            dShape = cuiSdChamferBox(lp, halfSz, chamferCut);
+        } else if (hudMode >= 0.5) {
+            float sharpR = min(2.0, minHalf);
+            dShape = cuiSdRoundBox(lp, halfSz - sharpR, sharpR);
+        }
+        float aaS = max(fwidth(dShape), 0.65);
+        float fillMask = 1.0 - smoothstep(-aaS, aaS, dShape);
+
+        float shadowBlur = max(bevel, 0.0);
+        float shadowA = 0.0;
+        if (shadowBlur > 0.5) {
+            vec2 sp = vec2(lp.x, lp.y - shadowBlur * 0.24);
+            float sigma = max(shadowBlur * 0.45, 1.0);
+            bool sharpFlag = (hudMode >= 0.5 && hudMode < 1.5);
+            float shRad = (chamferCut > 0.5) ? chamferCut : radius;
+            shadowA = cuiShadowRoundedBox(sp, halfSz, shRad, sigma, sharpFlag) * (1.0 - fillMask) * 0.52 * vFillColor.a;
+        }
+
+        float pressSat = clamp(press, 0.0, 1.0);
+        float borderParam = clamp(vExtra.z, 0.0, 1.0);
+        float bloomStrength = (hudMode >= 0.5)
+            ? (0.08 + 0.14 * pressSat + 0.07 * smoothstep(0.84, 1.0, borderParam))
+            : (0.06 * pressSat);
+        float outerGlow = exp(-max(dShape, 0.0) * 0.24) * (1.0 - fillMask) * bloomStrength * vAccentColor.a;
+
+        float topGrad = 1.0 - smoothstep(-halfSz.y, halfSz.y, lp.y);
+        vec3 rgb = vFillColor.rgb * (0.94 + 0.10 * topGrad) + vAccentColor.rgb * (pressSat * 0.08);
+        float bodyA = fillMask * vFillColor.a;
+
+        float borderA = 0.0;
+        if (borderParam > 0.005) {
+            float innerEdge = 1.0 - smoothstep(0.0, 0.95, abs(dShape + 0.5));
+            borderA = innerEdge * borderParam * vAccentColor.a;
+        }
+
+        if (borderParam > 0.08 && halfSz.x > 16.0 && halfSz.y > 10.0) {
+            float edgeInset = max(chamferCut + 1.5, radius * 0.65);
+            float topRim = (1.0 - smoothstep(0.0, 1.25, abs(lp.y + halfSz.y - 0.85)))
+                         * (1.0 - smoothstep(halfSz.x - edgeInset - 4.0, halfSz.x - edgeInset + 3.0, abs(lp.x)))
+                         * fillMask;
+            vec3 specIce = mix(vAccentColor.rgb, inkCol, 0.55);
+            float rimGain = (hudMode >= 0.5) ? 0.34 : 0.16;
+            rgb += specIce * topRim * rimGain;
+        }
+
+        if (hudMode >= 0.5 && hudMode < 1.5 && halfSz.x > 26.0 && halfSz.y > 16.0) {
+            float arm = min(10.0, minHalf * 0.42);
+            float br = cuiCornerBrackets(lp, halfSz, arm, 1.35) * fillMask;
+            rgb = mix(rgb, mix(vAccentColor.rgb, inkCol, 0.35), br * 0.78);
+        }
+
+        if (hudMode >= 1.5 && halfSz.y > 12.0) {
+            vec3 barTint = mix(vAccentColor.rgb, inkCol, 0.30);
+            float inBarY = step(abs(lp.y), max(halfSz.y - chamferCut - 1.5, 0.0));
+            if (vExtra.y > 0.5 && vExtra.y < 1.5) {
+                float leftBar = (1.0 - smoothstep(0.8, 2.6, lp.x + halfSz.x)) * inBarY * fillMask;
+                rgb = mix(rgb, barTint, leftBar * 0.92);
+            } else if (vExtra.y >= 1.5) {
+                float rightBar = (1.0 - smoothstep(0.8, 2.6, halfSz.x - lp.x)) * inBarY * fillMask;
+                rgb = mix(rgb, barTint, rightBar * 0.88);
+            }
+            if (borderParam >= 0.88 && halfSz.x > 80.0 && halfSz.y > 18.0) {
+                float arm2 = min(9.0, halfSz.y * 0.36);
+                float br2 = cuiCornerBrackets(lp, halfSz, arm2, 1.25) * fillMask;
+                rgb = mix(rgb, mix(vAccentColor.rgb, inkCol, 0.42), br2 * 0.55);
+            }
+        }
+
+        float bgA = max(shadowA, outerGlow);
+        vec3 bgRgb = (outerGlow > shadowA * 0.35) ? (vAccentColor.rgb * (outerGlow / max(bgA, 0.001))) : vec3(0.0);
+        float outA = clamp(bodyA + bgA * (1.0 - bodyA), 0.0, 1.0);
+        vec3 outRgb = (outA > 0.001) ? ((rgb * bodyA + bgRgb * (bgA * (1.0 - bodyA))) / outA) : vec3(0.0);
+        if (borderA > 0.002) {
+            float nextA = clamp(borderA + outA * (1.0 - borderA), 0.0, 1.0);
+            outRgb = (vAccentColor.rgb * borderA + outRgb * (outA * (1.0 - borderA))) / max(nextA, 0.001);
+            outA = nextA;
+        }
+        if (outA < 0.002) discard;
+        fragColor = vec4(outRgb, outA);
+        return;
+    }
+
+    // Kind 13: Psionic Entity-Core + 8-Dash Elastic Working Spinner
+    if (kind > 12.5 && kind < 13.5) {
+        vec3 inkCol = vec3(0.93, 0.96, 0.99);
+        float uScale = max(min(halfSz.x, halfSz.y) * 2.0 / 24.0, 0.25);
+        float rRing = 10.0 * uScale;
+        float hw = max(0.85, uScale);
+        float runS = 3.9;
+        float periodS = 4.8;
+        float rawTime = max(u.time, 0.0);
+        float tMod = (u.reducedMotion >= 0.5) ? 0.0 : mod(rawTime, periodS);
+        float ph = clamp(tMod, 0.0, runS);
+        float amp = smoothstep(0.0, 0.55, ph) * (1.0 - smoothstep(runS - 0.75, runS, ph));
+        float tau = clamp(ph / runS, 0.0, 1.0);
+        float lead = 720.0 * (0.5 - 0.5 * cos(PI * tau));
+        float speed = sin(PI * tau);
+        float pull = lead - 14.0 * speed;
+        float lpLen = length(lp);
+        float thDeg = atan(lp.x, -lp.y) * (180.0 / PI);
+        float aaSp = 0.65;
+        float a = 0.0;
+        float lit = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            vec2 dv = cuiSpinnerDash(lp, lpLen, thDeg, rRing, hw, aaSp, pull, amp, float(i) * 45.0);
+            a = max(a, dv.x);
+            lit = max(lit, dv.y);
+        }
+        float dCore = lpLen - 2.35 * uScale;
+        float corePulse = (u.reducedMotion >= 0.5) ? 0.85 : (0.76 + 0.24 * sin(rawTime * 4.2));
+        float coreA = (1.0 - smoothstep(-aaSp, aaSp, dCore)) * 0.92 * corePulse;
+        float coreGlow = exp(-max(dCore, 0.0) * 0.65) * 0.34 * corePulse;
+        float outA = clamp(max(a, coreA) + coreGlow, 0.0, 1.0) * vAccentColor.a;
+        if (outA < 0.003) discard;
+        float liftT = clamp((0.6 * lit / max(a, 0.001)) + coreA * 0.55, 0.0, 1.0);
+        vec3 rgb = mix(vAccentColor.rgb, inkCol, liftT);
+        fragColor = vec4(rgb, outA);
+        return;
+    }
+
+    // Kind 14: Circuit-Node Activity Tree Branch Connector
+    if (kind > 13.5 && kind < 14.5) {
+        vec3 inkCol = vec3(0.93, 0.96, 0.99);
+        vec2 pLocal = vPtPos - vRect.xy;
+        float mode = vExtra.x;
+        float trunkX = 8.5;
+        float midY = (vExtra.y > 0.5) ? vExtra.y : 14.0;
+        float bend = 6.0;
+        float tipX = min(vRect.z, 20.0);
+        float dLine = 1000000.0;
+        float dPip = 1000000.0;
+        if (mode > 1.5) {
+            dLine = cuiSdSeg(pLocal, vec2(trunkX, 0.0), vec2(trunkX, vRect.w));
+        } else {
+            float bendTop = max(0.0, midY - bend);
+            dLine = min(dLine, cuiSdSeg(pLocal, vec2(trunkX, 0.0), vec2(trunkX, bendTop)));
+            vec2 arcC = vec2(trunkX + bend, midY - bend);
+            vec2 rel = pLocal - arcC;
+            if (rel.x <= 0.0 && rel.y >= 0.0) {
+                dLine = min(dLine, abs(length(rel) - bend));
+            } else {
+                dLine = min(dLine, length(pLocal - vec2(trunkX, midY - bend)));
+                dLine = min(dLine, length(pLocal - vec2(trunkX + bend, midY)));
+            }
+            dLine = min(dLine, cuiSdSeg(pLocal, vec2(trunkX + bend, midY), vec2(tipX - 1.2, midY)));
+            dPip = length(pLocal - vec2(tipX - 1.0, midY)) - 1.35;
+            if (mode > 0.5) {
+                dLine = min(dLine, cuiSdSeg(pLocal, vec2(trunkX, bendTop), vec2(trunkX, vRect.w)));
+            }
+        }
+        float strokeA = (1.0 - smoothstep(0.15, 0.95, dLine)) * vAccentColor.a;
+        float pipA = (1.0 - smoothstep(-0.15, 0.75, dPip)) * min(1.0, vAccentColor.a * 1.9);
+        float outA = max(strokeA, pipA);
+        if (outA < 0.003) discard;
+        vec3 rgb = mix(vAccentColor.rgb, inkCol, pipA * 0.65);
+        fragColor = vec4(rgb, outA);
+        return;
+    }
+
+    // Kind 15: ALL 21 Crisp Retina SDF Vector Icons (iconId 0..20)
+    if (kind > 14.5 && kind < 15.5) {
+        float scale = max(min(halfSz.x, halfSz.y) * 2.0, 1.0);
+        vec2 np = lp / scale;
+        float iconId = vExtra.x;
+        float param = vExtra.y;
+        if (iconId >= 8.5 && iconId < 9.5) {
+            float m = clamp(param, 0.0, 1.0);
+            float backSq = abs(cuiSdRoundBox(np - vec2(-0.10, -0.10), vec2(0.16, 0.16), 0.05)) - 0.038;
+            float frontSq = abs(cuiSdRoundBox(np - vec2(0.10, 0.10), vec2(0.16, 0.16), 0.05)) - 0.038;
+            float dCopy = min(backSq, frontSq);
+            float c1 = cuiSdSeg(np, vec2(-0.24, 0.02), vec2(-0.06, 0.20)) - 0.052;
+            float c2 = cuiSdSeg(np, vec2(-0.06, 0.20), vec2(0.28, -0.20)) - 0.052;
+            float dCheck = min(c1, c2);
+            float aCopy = (1.0 - smoothstep(-0.015, 0.035, dCopy)) * (1.0 - smoothstep(0.0, 0.45, m));
+            float aCheck = (1.0 - smoothstep(-0.015, 0.035, dCheck)) * smoothstep(0.35, 0.85, m);
+            float a = max(aCopy, aCheck) * vAccentColor.a;
+            if (a < 0.004) discard;
+            fragColor = vec4(vAccentColor.rgb, a);
+            return;
+        }
+        if (iconId >= 12.5 && iconId < 13.5) {
+            float rRing = 0.41;
+            float thick = 0.115;
+            float dRing = abs(length(np) - rRing) - thick * 0.5;
+            float ringCov = 1.0 - smoothstep(-0.018, 0.038, dRing);
+            float trackA = ringCov * vFillColor.a;
+            float frac = clamp(param, 0.0, 1.0);
+            float ang = atan(np.x, -np.y);
+            if (ang < 0.0) ang += 2.0 * PI;
+            float rel = ang / (2.0 * PI);
+            float arcMask = (frac > 0.005) ? step(rel, frac) : 0.0;
+            float arcA = ringCov * arcMask * vAccentColor.a;
+            float outA = max(trackA, arcA);
+            if (outA < 0.004) discard;
+            vec3 rgb = mix(vFillColor.rgb, vAccentColor.rgb, clamp(arcA / max(outA, 0.001), 0.0, 1.0));
+            fragColor = vec4(rgb, outA);
+            return;
+        }
+        float dIcon = (iconId < 10.5) ? cuiIconSdf0To10(np, iconId, param) : cuiIconSdf11To20(np, iconId);
+        float a = (1.0 - smoothstep(-0.016, 0.034, dIcon)) * vAccentColor.a;
+        if (a < 0.004) discard;
+        fragColor = vec4(vAccentColor.rgb, a);
         return;
     }
 

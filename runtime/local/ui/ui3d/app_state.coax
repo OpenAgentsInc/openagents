@@ -553,6 +553,7 @@ Ui3dAppState :: struct {
   composer_suggestion_len: u32;
   pending_suggest_effect: u32;
   last_suggest_msg_count: u32;
+  platform_os: u32; // 0 = macOS (⌘/⇧⌘), 1 = Linux/Windows (Ctrl)
   draft: [1024] u8;
   arena: [524288] u8;
 }
