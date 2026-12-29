@@ -660,4 +660,75 @@ describe("verifyTurnCompletionEffect OA_ZEALOT_350M_URL conformal cascade wiring
     expect(globalSnap.cascade350mCalls).toBe(1);
     expect(globalSnap.cascade350mFallbacks).toBe(1);
   });
+
+  it("fails safe to cartridge/96M verdict and increments cascade350mFallbacks when 350M returns empty or verdict-less HTTP 200 JSON ({})", async () => {
+    process.env["OA_ZEALOT_350M_URL"] = "http://127.0.0.1:18294";
+    const malformedBodies = [
+      "{}",
+      JSON.stringify({ gate: {} }),
+      JSON.stringify({ error: "model warming up" }),
+      JSON.stringify({ gate: { verdict: "" } }),
+    ];
+
+    for (const body350 of malformedBodies) {
+      clearCartridgeEndpointSupportCacheForTests();
+      resetZealotCascadeTelemetry();
+
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.endsWith("/health")) {
+          return jsonResponse({ cartridges: ["oa.zealot.verify.v3.8"] });
+        }
+        if (url.endsWith("/v1/zealot/cartridge")) {
+          // Semantic false-green -> cartridge rejects stop (allowStop: false).
+          return jsonResponse({
+            ok: true,
+            cartridge: "oa.zealot.verify.v3.8",
+            label: "UNVERIFIED",
+            confidence: 0.94,
+            probabilities: { VERIFIED: 0.02, UNVERIFIED: 0.94, FAILED: 0.04 },
+            latency_ms: 1.3,
+          });
+        }
+        if (url === "http://127.0.0.1:8094/v1/zealot/probe") {
+          return jsonResponse({
+            model: "zealot-gate-96m-q8-v1",
+            latency_ms: 1.8,
+            conformal_decision: "abstain_escalate",
+            gate: {
+              verdict: "allow_stop",
+              probabilities: { allow_stop: 0.55, nudge_unverified: 0.45 },
+            },
+            watchdog: { verdict: "healthy", thrash_risk: 0.02 },
+          });
+        }
+        if (url === "http://127.0.0.1:18294/v1/zealot/probe") {
+          return new Response(body350, {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      };
+
+      const verdict = await Effect.runPromise(
+        verifyTurnCompletionEffect(makeBaseVerifyInput(fetchImpl)),
+      );
+
+      // Must fail safe to cartridge REJECT_PREMATURE instead of adopting default allow_stop.
+      expect(verdict.allowStop, `body=${body350}`).toBe(false);
+      expect(verdict.label, `body=${body350}`).toBe("REJECT_PREMATURE");
+      expect(verdict.source, `body=${body350}`).toBe("cartridge");
+      expect(verdict.cascade, `body=${body350}`).toMatchObject({
+        escalated: true,
+        reason: "conformal_abstain_escalate",
+        model350mCalled: true,
+        model350mAdopted: false,
+      });
+      const snap = getZealotCascadeTelemetrySnapshot();
+      expect(snap.cascade350mCalls, `body=${body350}`).toBe(1);
+      expect(snap.cascade350mFallbacks, `body=${body350}`).toBe(1);
+      expect(snap.cascade350mAdopted, `body=${body350}`).toBe(0);
+    }
+  });
 });

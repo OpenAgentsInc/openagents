@@ -1252,6 +1252,18 @@ interface ZealotCascadeScopeState {
 
 const ZEALOT_350M_PROBE_TIMEOUT_MS = 250
 
+const RECOGNIZED_ZEALOT_350M_GATE_VERDICTS = new Set([
+  "allow_stop",
+  "allow_continue",
+  "nudge_unverified",
+  "nudge_narration",
+  "continue_loop",
+  "one_shot_effort_boost",
+  "wrap_up_selftest_thrash",
+  "pause_blocked",
+  "block_destructive"
+])
+
 function createMutableZealotCascadeTelemetry(): MutableZealotCascadeTelemetry {
   return {
     probe96mCalls: 0,
@@ -1874,69 +1886,78 @@ export function verifyTurnCompletionEffect(input: {
                 )
                 if (Option.isSome(decoded350)) {
                   const p350 = decoded350.value
-                  const verdict350 = (
+                  const rawVerdict350 = (
                     p350.gate?.verdict ??
                     p350.gate?.action ??
-                    "allow_stop"
-                  ).toLowerCase()
-                  const conformal350 = (p350.conformal_decision ?? "").toLowerCase()
-                  const pPremature350 = p350.gate?.p_premature_stop ?? 0
-                  const totalLatencyMs = lat96Ms + (p350.latency_ms ?? probe350Raw.elapsedMs)
-                  mutateZealotCascadeTelemetry((t) => {
-                    t.cascade350mAdopted += 1
-                    t.last350mVerdict = verdict350
-                  })
-                  const cascadeMeta: ZeratulVerifyCascadeMeta = {
-                    escalated: true,
-                    reason: cascadeDecision.reason,
-                    model350mCalled: true,
-                    model350mAdopted: true,
-                    verdict350m: verdict350
-                  }
-                  if (
+                    ""
+                  )
+                    .trim()
+                    .toLowerCase()
+                  const conformal350 = (p350.conformal_decision ?? "").trim().toLowerCase()
+                  const hasValid350Verdict =
                     conformal350 === "block_destructive" ||
-                    verdict350 === "block_destructive"
-                  ) {
+                    RECOGNIZED_ZEALOT_350M_GATE_VERDICTS.has(rawVerdict350)
+                  if (hasValid350Verdict) {
+                    const verdict350 =
+                      rawVerdict350.length > 0 ? rawVerdict350 : "block_destructive"
+                    const pPremature350 = p350.gate?.p_premature_stop ?? 0
+                    const totalLatencyMs = lat96Ms + (p350.latency_ms ?? probe350Raw.elapsedMs)
+                    mutateZealotCascadeTelemetry((t) => {
+                      t.cascade350mAdopted += 1
+                      t.last350mVerdict = verdict350
+                    })
+                    const cascadeMeta: ZeratulVerifyCascadeMeta = {
+                      escalated: true,
+                      reason: cascadeDecision.reason,
+                      model350mCalled: true,
+                      model350mAdopted: true,
+                      verdict350m: verdict350
+                    }
+                    if (
+                      conformal350 === "block_destructive" ||
+                      verdict350 === "block_destructive"
+                    ) {
+                      return {
+                        allowStop: false,
+                        label: "REJECT_FAILED",
+                        directive:
+                          "Zealot-Large-350M conformal cascade flagged a potentially destructive completion. Verify workspace integrity and resolve safety issues before stopping.",
+                        latencyMs: totalLatencyMs,
+                        source: "systemone",
+                        cascade: cascadeMeta
+                      }
+                    }
+                    const is350Intervention =
+                      verdict350 === "nudge_unverified" ||
+                      verdict350 === "nudge_narration" ||
+                      verdict350 === "continue_loop" ||
+                      verdict350 === "one_shot_effort_boost" ||
+                      verdict350 === "wrap_up_selftest_thrash" ||
+                      verdict350 === "pause_blocked" ||
+                      pPremature350 >= 0.88
+                    if (is350Intervention && (input.verifyRejects ?? 0) < 2) {
+                      return {
+                        allowStop: false,
+                        label:
+                          verdict350 === "nudge_unverified"
+                            ? "REJECT_UNVERIFIED"
+                            : "REJECT_PREMATURE",
+                        directive:
+                          verdict350 === "nudge_unverified"
+                            ? "Zealot-Large-350M conformal cascade detected unverified deliverables. Run a real behavioral check verifying every acceptance requirement before stopping."
+                            : `Zealot-Large-350M conformal cascade flagged incomplete completion (${verdict350}). Complete remaining requirements and verify cleanly before stopping.`,
+                        latencyMs: totalLatencyMs,
+                        source: "systemone",
+                        cascade: cascadeMeta
+                      }
+                    }
                     return {
-                      allowStop: false,
-                      label: "REJECT_FAILED",
-                      directive:
-                        "Zealot-Large-350M conformal cascade flagged a potentially destructive completion. Verify workspace integrity and resolve safety issues before stopping.",
+                      allowStop: true,
+                      label: "ACCEPT",
                       latencyMs: totalLatencyMs,
                       source: "systemone",
                       cascade: cascadeMeta
                     }
-                  }
-                  const is350Intervention =
-                    verdict350 === "nudge_unverified" ||
-                    verdict350 === "nudge_narration" ||
-                    verdict350 === "continue_loop" ||
-                    verdict350 === "one_shot_effort_boost" ||
-                    verdict350 === "wrap_up_selftest_thrash" ||
-                    verdict350 === "pause_blocked" ||
-                    pPremature350 >= 0.88
-                  if (is350Intervention && (input.verifyRejects ?? 0) < 2) {
-                    return {
-                      allowStop: false,
-                      label:
-                        verdict350 === "nudge_unverified"
-                          ? "REJECT_UNVERIFIED"
-                          : "REJECT_PREMATURE",
-                      directive:
-                        verdict350 === "nudge_unverified"
-                          ? "Zealot-Large-350M conformal cascade detected unverified deliverables. Run a real behavioral check verifying every acceptance requirement before stopping."
-                          : `Zealot-Large-350M conformal cascade flagged incomplete completion (${verdict350}). Complete remaining requirements and verify cleanly before stopping.`,
-                      latencyMs: totalLatencyMs,
-                      source: "systemone",
-                      cascade: cascadeMeta
-                    }
-                  }
-                  return {
-                    allowStop: true,
-                    label: "ACCEPT",
-                    latencyMs: totalLatencyMs,
-                    source: "systemone",
-                    cascade: cascadeMeta
                   }
                 }
               }
