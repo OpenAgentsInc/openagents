@@ -208,29 +208,42 @@ export function notifyPluginLedgerMutated(
   }
 }
 
-function formatCompactSnapshotSummary(snapshot: DesktopPluginSnapshot): {
+function formatCompactSnapshotSummary(
+  snapshot: DesktopPluginSnapshot,
+  includeDisabledCatalog: boolean
+): {
   readonly bareModelMode: boolean
+  readonly enabledCount: number
+  readonly totalCount: number
   readonly enabledPluginIds: ReadonlyArray<string>
-  readonly plugins: ReadonlyArray<{
-    readonly pluginId: string
-    readonly title: string
-    readonly category: string
-    readonly enabled: boolean
-    readonly defaultEnabled: boolean
-    readonly description: string
-  }>
+  readonly disabledDefaultPluginIds?: ReadonlyArray<string>
+  readonly disabledOptionalPluginIds?: ReadonlyArray<string>
 } {
+  if (!includeDisabledCatalog) {
+    return {
+      bareModelMode: snapshot.bareModelMode,
+      enabledCount: snapshot.enabledPluginIds.length,
+      totalCount: snapshot.plugins.length,
+      enabledPluginIds: snapshot.enabledPluginIds
+    }
+  }
+  const disabledDefaultPluginIds: Array<string> = []
+  const disabledOptionalPluginIds: Array<string> = []
+  for (const p of snapshot.plugins) {
+    if (p.enabled) continue
+    if (p.defaultEnabled) {
+      disabledDefaultPluginIds.push(p.pluginId)
+    } else {
+      disabledOptionalPluginIds.push(p.pluginId)
+    }
+  }
   return {
     bareModelMode: snapshot.bareModelMode,
+    enabledCount: snapshot.enabledPluginIds.length,
+    totalCount: snapshot.plugins.length,
     enabledPluginIds: snapshot.enabledPluginIds,
-    plugins: snapshot.plugins.map((p) => ({
-      pluginId: p.pluginId,
-      title: p.title,
-      category: p.category,
-      enabled: p.enabled,
-      defaultEnabled: p.defaultEnabled,
-      description: p.description
-    }))
+    disabledDefaultPluginIds,
+    disabledOptionalPluginIds
   }
 }
 
@@ -283,7 +296,7 @@ export function createOnDemandPluginManagementTool(
         content: JSON.stringify({
           ok: true,
           action: "list",
-          ...formatCompactSnapshotSummary(snap)
+          ...formatCompactSnapshotSummary(snap, true)
         })
       }
     }
@@ -300,8 +313,8 @@ export function createOnDemandPluginManagementTool(
         content: JSON.stringify({
           ok: true,
           action: "reset_defaults",
-          note: "Default plugins restored and active for subsequent turns.",
-          ...formatCompactSnapshotSummary(snap)
+          note: "Default plugins restored and newly enabled tools are active immediately in the next round.",
+          ...formatCompactSnapshotSummary(snap, false)
         })
       }
     }
@@ -319,7 +332,7 @@ export function createOnDemandPluginManagementTool(
           ok: true,
           action: "disable_all",
           note: "All plugins disabled (Bare Model Mode active).",
-          ...formatCompactSnapshotSummary(snap)
+          ...formatCompactSnapshotSummary(snap, false)
         })
       }
     }
@@ -366,8 +379,8 @@ export function createOnDemandPluginManagementTool(
           content: JSON.stringify({
             ok: true,
             action: "reset_defaults",
-            note: "Default plugins restored and active for subsequent turns.",
-            ...formatCompactSnapshotSummary(snap)
+            note: "Default plugins restored and newly enabled tools are active immediately in the next round.",
+            ...formatCompactSnapshotSummary(snap, false)
           })
         }
       }
@@ -384,7 +397,7 @@ export function createOnDemandPluginManagementTool(
             ok: true,
             action: "disable_all",
             note: "All plugins disabled (Bare Model Mode active).",
-            ...formatCompactSnapshotSummary(snap)
+            ...formatCompactSnapshotSummary(snap, false)
           })
         }
       }
@@ -425,9 +438,9 @@ export function createOnDemandPluginManagementTool(
           ...(errors.length > 0 ? { errors } : {}),
           note:
             changedPluginIds.length > 0
-              ? `${enabled ? "Enabled" : "Disabled"} ${changedPluginIds.join(", ")}. Changes are persisted and active immediately.`
+              ? `${enabled ? "Enabled" : "Disabled"} ${changedPluginIds.join(", ")}. Changes are persisted and newly enabled tools are active immediately in the next round.`
               : "No plugins were changed.",
-          ...formatCompactSnapshotSummary(afterSnap)
+          ...formatCompactSnapshotSummary(afterSnap, false)
         })
       }
     }
@@ -468,7 +481,7 @@ export function createOnDemandPluginManagementTool(
         : typeof parsed.pluginId === "string"
           ? [parsed.pluginId]
           : []
-      return ids.length > 0 ? `${act} ${ids.join(", ")}` : act
+      return ids.length > 0 ? `plugins: ${act} ${ids.join(", ")}` : `plugins: ${act}`
     },
     parameters: {
       type: "object",

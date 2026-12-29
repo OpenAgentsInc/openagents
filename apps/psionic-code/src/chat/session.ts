@@ -839,13 +839,17 @@ export class ChatSession extends ChatSessionControlsBase {
       let wireTools = baseWireTools
       let effectiveToolMap: ReadonlyMap<string, import("../tools/workspaceTools.ts").WorkspaceTool> =
         toolMap
+      let pluginSurfaceDirty = false
+      let onDemandPluginTool: import("../tools/workspaceTools.ts").WorkspaceTool | undefined
       if (exposeOnDemandPluginTool) {
         const pluginTool = createOnDemandPluginManagementTool({
           homeDir: this.homeDir,
           onPluginsMutated: () => {
             this.reloadPlugins()
+            pluginSurfaceDirty = true
           }
         })
+        onDemandPluginTool = pluginTool
         const nextMap = new Map(toolMap)
         nextMap.set(ON_DEMAND_PLUGIN_TOOL_NAME, pluginTool)
         effectiveToolMap = nextMap
@@ -853,6 +857,23 @@ export class ChatSession extends ChatSessionControlsBase {
           wireTools = [...baseWireTools, ...toWireToolDefinitions([pluginTool])]
         }
       }
+      const refreshTurnToolSurfaceIfMutated = onDemandPluginTool
+        ? () => {
+            if (!pluginSurfaceDirty) return undefined
+            pluginSurfaceDirty = false
+            const refreshed = this.resolveTurnToolSurface()
+            const nextBaseWire = this.resolveEffectiveTurnWireTools(refreshed.visibleTools)
+            const nextMap = new Map(refreshed.toolMap)
+            nextMap.set(ON_DEMAND_PLUGIN_TOOL_NAME, onDemandPluginTool)
+            const nextWire = nextBaseWire.some((t) => t.name === ON_DEMAND_PLUGIN_TOOL_NAME)
+              ? nextBaseWire
+              : [...nextBaseWire, ...toWireToolDefinitions([onDemandPluginTool])]
+            return {
+              wireTools: nextWire,
+              toolMap: nextMap
+            }
+          }
+        : undefined
       const baseToolContext = buildWorkspaceToolContext({
         cwd: this.cwd,
         sessionId: this.getSessionId(),
@@ -914,7 +935,8 @@ export class ChatSession extends ChatSessionControlsBase {
               deferredCandidatePool,
               toolMap: effectiveToolMap,
               toolContext,
-              options: effectiveTurnOptions
+              options: effectiveTurnOptions,
+              refreshTurnToolSurfaceIfMutated
             }),
             Context.merge(callerCtx, engineCtx)
           )

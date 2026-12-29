@@ -2055,5 +2055,46 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     ]
     const phasePicked = selectToolsForZeratulPhase(manyTools, { route: "FAST_LOCAL" })
     expect(phasePicked.map((t) => t.name)).toContain(ON_DEMAND_PLUGIN_TOOL_NAME)
+
+    // 4) manage_plugins actions (list vs reset_defaults) keep distinct commandOrTarget keys
+    //    and preserve full compact catalog output without colliding in RecentToolOutputs
+    await Effect.runPromise(
+      ctrlPlug.ingestToolRoundEffect([
+        {
+          toolName: ON_DEMAND_PLUGIN_TOOL_NAME,
+          rawArgs: JSON.stringify({ action: "list" }),
+          ok: true,
+          preview: "0/33 plugins enabled (Bare mode)",
+          output: JSON.stringify({
+            ok: true,
+            action: "list",
+            bareModelMode: true,
+            enabledPluginIds: [],
+            disabledDefaultPluginIds: ["psionic/core-filesystem", "psionic/core-shell"]
+          })
+        }
+      ])
+    )
+    await Effect.runPromise(
+      ctrlPlug.ingestToolRoundEffect([
+        {
+          toolName: ON_DEMAND_PLUGIN_TOOL_NAME,
+          rawArgs: JSON.stringify({ action: "reset_defaults" }),
+          ok: true,
+          preview: "Restored default plugins (21 enabled)",
+          output: JSON.stringify({
+            ok: true,
+            action: "reset_defaults",
+            bareModelMode: false,
+            enabledPluginIds: ["psionic/core-filesystem", "psionic/core-shell"]
+          })
+        }
+      ])
+    )
+    const recordedTargets = ctrlPlug.memory
+      .getRecentToolOutputs()
+      .map((r) => r.commandOrTarget)
+    expect(recordedTargets).toContain("manage_plugins:list")
+    expect(recordedTargets).toContain("manage_plugins:reset_defaults")
   })
 })

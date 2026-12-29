@@ -100,6 +100,14 @@ export function runMultiStepTurn(
     readonly toolMap: ReadonlyMap<string, WorkspaceTool>
     readonly toolContext: ToolExecutionContext & WorkspaceToolContext
     readonly options: StreamTurnOptions
+    readonly refreshTurnToolSurfaceIfMutated?:
+      | (() =>
+          | {
+              readonly wireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+              readonly toolMap: ReadonlyMap<string, WorkspaceTool>
+            }
+          | undefined)
+      | undefined
   }
 ): Stream.Stream<ChatTurnEvent, ChatProviderError, PsionicEngineServices> {
   return Stream.unwrap(
@@ -119,7 +127,8 @@ export function runMultiStepTurn(
         deferredCandidatePool: input.deferredCandidatePool,
         toolMap: input.toolMap,
         toolContext: input.toolContext,
-        options: input.options
+        options: input.options,
+        refreshTurnToolSurfaceIfMutated: input.refreshTurnToolSurfaceIfMutated
       })
 
       const visibleTools: Array<WorkspaceTool> = []

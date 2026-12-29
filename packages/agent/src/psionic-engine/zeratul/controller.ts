@@ -1158,18 +1158,31 @@ export class ZeratulTurnController {
           continue
         }
 
-        // Other tools (grep, glob, list, agent, etc.): prune and retain structured output
-        self.memory.noteInspectionToolCall(
-          lower === "grep" || lower === "rg" ? "blind_grep" : "batch_or_other"
-        )
-        const targetHint =
-          readStringField(args, ["pattern", "query", "path", "description", "prompt"]) ??
-          exec.toolName
+        // Other tools (grep, glob, list, agent, manage_plugins, etc.): prune and retain structured output
+        const isPluginMgr = lower === ON_DEMAND_PLUGIN_TOOL_NAME
+        const pluginAction = isPluginMgr
+          ? (readStringField(args, ["action"])?.trim().toLowerCase() ?? "list")
+          : undefined
+        if (!isPluginMgr || pluginAction === "list") {
+          self.memory.noteInspectionToolCall(
+            lower === "grep" || lower === "rg" ? "blind_grep" : "batch_or_other"
+          )
+        }
+        const pluginIdsSuffix =
+          isPluginMgr && Array.isArray(args["pluginIds"])
+            ? ` [${(args["pluginIds"] as ReadonlyArray<unknown>)
+                .filter((x): x is string => typeof x === "string")
+                .join(", ")}]`
+            : ""
+        const targetHint = isPluginMgr
+          ? `${ON_DEMAND_PLUGIN_TOOL_NAME}:${pluginAction}${pluginIdsSuffix}`
+          : (readStringField(args, ["action", "pattern", "query", "path", "description", "prompt"]) ??
+            exec.toolName)
         const pruned = yield* pruneToolOutputWithRlmEffect({
           rawOutput: exec.output,
           toolName: exec.toolName,
           ok: exec.ok,
-          maxOutputChars: 1_800,
+          maxOutputChars: isPluginMgr ? 3_200 : 1_800,
           endpoint,
           fetchImpl: self.init.fetchImpl
         })
@@ -1187,7 +1200,8 @@ export class ZeratulTurnController {
         stepSummaries.push({
           name: exec.toolName,
           ok: exec.ok,
-          summary: collapseWhitespace(pruned.wasPruned ? pruned.prunedText : exec.preview).slice(0, 180)
+          summary: collapseWhitespace(pruned.wasPruned ? pruned.prunedText : exec.preview).slice(0, 180),
+          ...(isPluginMgr ? { readOnly: pluginAction === "list" } : {})
         })
       }
 

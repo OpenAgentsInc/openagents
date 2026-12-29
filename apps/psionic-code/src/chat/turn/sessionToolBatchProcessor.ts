@@ -257,6 +257,7 @@ export function processToolBatchResults(
           r.effectiveName === "edit")
       const isReadLikeSpillExempt =
         r.effectiveName === "read" ||
+        r.effectiveName === "manage_plugins" ||
         r.effectiveName === NOTEBOOK_READ_TOOL_NAME ||
         r.effectiveName === READ_PDF_TOOL_NAME
       const shouldSpill = !r.deduped && !isContainerHandledOutput && !isReadLikeSpillExempt

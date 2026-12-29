@@ -71,9 +71,18 @@ export function createChatSessionTurnDriver(
     readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>; readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
     readonly toolMap: ReadonlyMap<string, WorkspaceTool>; readonly toolContext: ToolExecutionContext & WorkspaceToolContext
     readonly options: StreamTurnOptions
+    readonly refreshTurnToolSurfaceIfMutated?:
+      | (() =>
+          | {
+              readonly wireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+              readonly toolMap: ReadonlyMap<string, WorkspaceTool>
+            }
+          | undefined)
+      | undefined
   }
 ): ChatSessionTurnDriverBundle {
-  const { turnId, turnNumber, userPrompt, baseWireTools, dynamicToolCandidates, deferredCandidatePool, toolMap, toolContext, options } = input
+  const { turnId, turnNumber, userPrompt, baseWireTools, dynamicToolCandidates, deferredCandidatePool, toolMap, toolContext, options, refreshTurnToolSurfaceIfMutated } = input
+  let activeToolMap: ReadonlyMap<string, WorkspaceTool> = toolMap
   const sessionId = host.getSessionId()
   const sideStore = new TurnEventSideMetadataStore()
 
@@ -507,7 +516,7 @@ export function createChatSessionTurnDriver(
         }): Extract<EngineDrivenRoundStepResult, { readonly kind: "done" }> => {
           for (const callKey of executedCalls) {
             const toolName = callKey.split(":", 1)[0] ?? callKey
-            if (toolName.startsWith("mcp__") || toolMap.get(toolName)?.origin === "mcp") {
+            if (toolName.startsWith("mcp__") || activeToolMap.get(toolName)?.origin === "mcp") {
               host.recordCapabilityProvenance?.({
                 kind: "tool",
                 pillLabel: `tool:${toolName}`,
@@ -598,6 +607,11 @@ export function createChatSessionTurnDriver(
           Effect.scoped(
             Effect.gen(function* () {
               const { round, synthesisMode } = roundInput
+              const refreshedSurface = refreshTurnToolSurfaceIfMutated?.()
+              if (refreshedSurface) {
+                wireTools.splice(0, wireTools.length, ...refreshedSurface.wireTools)
+                activeToolMap = refreshedSurface.toolMap
+              }
               const emitChat = (ev: ChatTurnEvent): void => {
                 emitChatEventThroughEngine(roundInput.emitEvent, turnId, sideStore, ev)
               }
@@ -707,7 +721,7 @@ export function createChatSessionTurnDriver(
                   turnNumber,
                   round,
                   turnId,
-                  toolMap,
+                  toolMap: activeToolMap,
                   deferredCandidatePool,
                   activeTurnEndpoint,
                   worktreeRoot: host.worktreeRoot,
@@ -743,7 +757,7 @@ export function createChatSessionTurnDriver(
                     round,
                     turnId,
                     depth: host.depth,
-                    toolMap,
+                    toolMap: activeToolMap,
                     deferredCandidatePool,
                     toolContext,
                     activeTurnEndpoint,
@@ -991,7 +1005,7 @@ export function createChatSessionTurnDriver(
               if (zeratulRound && zeratulHooks?.controller && canExecuteToolsThisRound) {
                 const escalatedRound = yield* maybeRunZeratulProactiveEscalationEffect({
                   host, controller: zeratulHooks.controller, zeratulHooks, zeratulRound, round, turnNumber, turnId,
-                  wireTools, toolMap, deferredCandidatePool, toolContext, turnMessages, newHistoryEntries, usedToolCallIds,
+                  wireTools, toolMap: activeToolMap, deferredCandidatePool, toolContext, turnMessages, newHistoryEntries, usedToolCallIds,
                   effectiveTurnBudgetMs, turnStartedAtMs, roundElapsedFraction, signal: effectiveOptions.signal, fetchImpl: effectiveOptions.fetchImpl, emitChat
                 })
                 if (escalatedRound) {
@@ -1409,7 +1423,7 @@ export function createChatSessionTurnDriver(
                 done: roundDone,
                 wireTools: effectiveWireTools,
                 deferredCandidatePool,
-                toolMap,
+                toolMap: activeToolMap,
                 toolContext,
                 turnMessages,
                 newHistoryEntries,

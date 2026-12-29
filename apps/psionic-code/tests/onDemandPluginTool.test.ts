@@ -113,29 +113,45 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
       })
       const dummyCtx = {} as never
 
-      // 1) List while in Bare mode
+      // 1) List while in Bare mode — must stay compact (< 1,800 chars, never mid-truncated!)
       const listRes = await Effect.runPromise(
         tool.executeRaw(JSON.stringify({ action: "list" }), dummyCtx)
       )
+      expect(listRes.content.length).toBeLessThan(1_800)
+      expect(tool.summarizeArgs?.(JSON.stringify({ action: "list" }))).toBe("plugins: list")
       const listJson = JSON.parse(listRes.content) as {
         ok: boolean
         bareModelMode: boolean
+        enabledCount: number
+        totalCount: number
         enabledPluginIds: Array<string>
-        plugins: Array<{ pluginId: string; enabled: boolean }>
+        disabledDefaultPluginIds: Array<string>
+        disabledOptionalPluginIds: Array<string>
       }
       expect(listRes.ok).toBe(true)
       expect(listJson.ok).toBe(true)
       expect(listJson.bareModelMode).toBe(true)
+      expect(listJson.enabledCount).toBe(0)
       expect(listJson.enabledPluginIds).toEqual([])
-      expect(listJson.plugins.some((p) => p.pluginId === "psionic/core-filesystem")).toBe(true)
+      expect(listJson.disabledDefaultPluginIds).toContain("psionic/core-filesystem")
+      expect(listJson.disabledDefaultPluginIds).toContain("psionic/core-shell")
+      expect(
+        listJson.enabledPluginIds.length +
+          listJson.disabledDefaultPluginIds.length +
+          listJson.disabledOptionalPluginIds.length
+      ).toBe(listJson.totalCount)
 
-      // 2) Enable filesystem + bash by short aliases
+      // 2) Enable filesystem + bash by short aliases — compact response (< 1,200 chars)
       const enRes = await Effect.runPromise(
         tool.executeRaw(
           JSON.stringify({ action: "enable", pluginIds: ["filesystem", "bash"] }),
           dummyCtx
         )
       )
+      expect(enRes.content.length).toBeLessThan(1_200)
+      expect(
+        tool.summarizeArgs?.(JSON.stringify({ action: "enable", pluginIds: ["filesystem", "bash"] }))
+      ).toBe("plugins: enable filesystem, bash")
       const enJson = JSON.parse(enRes.content) as {
         ok: boolean
         bareModelMode: boolean
@@ -175,10 +191,11 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
       expect(allOffJson.ok).toBe(true)
       expect(allOffJson.bareModelMode).toBe(true)
 
-      // 5) Reset defaults
+      // 5) Reset defaults — compact response (< 1,200 chars, never re-dumps verbose 33-plugin catalog)
       const resetRes = await Effect.runPromise(
         tool.executeRaw(JSON.stringify({ action: "reset_defaults" }), dummyCtx)
       )
+      expect(resetRes.content.length).toBeLessThan(1_200)
       const resetJson = JSON.parse(resetRes.content) as {
         ok: boolean
         bareModelMode: boolean
@@ -192,7 +209,7 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
     }
   })
 
-  it("ChatSession in Bare mode hides manage_plugins in normal chat, reveals it when asked about plugins, and activates enabled tools on the next turn", async () => {
+  it("ChatSession in Bare mode hides manage_plugins in normal chat, reveals it when asked about plugins, and activates enabled tools immediately on the next round of the SAME turn", async () => {
     const homeDir = makeTempDir("oa-session-bare-home-")
     const workspaceDir = makeTempDir("oa-session-bare-ws-")
     fs.writeFileSync(path.join(workspaceDir, "package.json"), '{"name":"bare-e2e"}\n', "utf8")
@@ -200,9 +217,13 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
 
     const capturedToolNamesByRequest: Array<Array<string>> = []
     let callIndex = 0
+    let sawPackageJsonInSameTurn = false
 
     const mockFetch: typeof fetch = async (_input, init) => {
       const bodyStr = typeof init?.body === "string" ? init.body : ""
+      if (bodyStr.includes("bare-e2e")) {
+        sawPackageJsonInSameTurn = true
+      }
       const parsed = JSON.parse(bodyStr) as {
         tools?: Array<{ function?: { name?: string }; name?: string }>
       }
@@ -220,7 +241,7 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
         ])
       }
 
-      // Request 2: Turn 2 round 0 ("enable the filesystem plugin") -> model calls manage_plugins
+      // Request 2: Turn 2 round 0 ("enable the filesystem plugin and read package.json") -> model calls manage_plugins
       if (callIndex === 2) {
         return makeSseResponse([
           {
@@ -250,13 +271,40 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
         ])
       }
 
-      // Request 3: Turn 2 round 1 -> model confirms plugin enabled
+      // Request 3: Turn 2 round 1 (SAME TURN!) -> `read` is ALREADY on the wire, model immediately invokes `read("package.json")`
       if (callIndex === 3) {
         return makeSseResponse([
           {
             choices: [
               {
-                delta: { content: "Enabled psionic/core-filesystem." },
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_read_pkg_1",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ filePath: "package.json" })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          },
+          { choices: [{ delta: {}, finish_reason: "tool_calls" }] }
+        ])
+      }
+
+      // Request 4: Turn 2 round 2 -> model finishes summarizing package.json
+      if (callIndex === 4) {
+        return makeSseResponse([
+          {
+            choices: [
+              {
+                delta: { content: "Enabled psionic/core-filesystem and read bare-e2e." },
                 finish_reason: null
               }
             ]
@@ -265,7 +313,7 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
         ])
       }
 
-      // Request 4: Turn 3 ("inspect package.json") -> now has filesystem tools and NO manage_plugins
+      // Request 5: Turn 3 ("inspect package.json") -> now has filesystem tools and NO manage_plugins
       return makeSseResponse([
         { choices: [{ delta: { content: "Ready to read package.json." }, finish_reason: null }] },
         { choices: [{ delta: {}, finish_reason: "stop" }] }
@@ -303,18 +351,22 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
       )
       expect(capturedToolNamesByRequest[0]).toEqual([])
 
-      // Turn 2: ask about plugins -> manage_plugins IS on the wire, model enables filesystem
+      // Turn 2: ask about plugins -> round 0 has only manage_plugins; round 1 IMMEDIATELY gets `read` in the SAME turn!
       await Effect.runPromise(
         Stream.runDrain(
-          session.streamTurn("enable the filesystem plugin", { fetchImpl: mockFetch })
+          session.streamTurn("enable the filesystem plugin and read package.json", {
+            fetchImpl: mockFetch
+          })
         )
       )
       expect(capturedToolNamesByRequest[1]).toEqual([ON_DEMAND_PLUGIN_TOOL_NAME])
+      expect(capturedToolNamesByRequest[2]).toContain("read")
+      expect(sawPackageJsonInSameTurn).toBe(true)
       const snapAfter = buildDesktopPluginSnapshot({ homeDir })
       expect(snapAfter.bareModelMode).toBe(false)
       expect(snapAfter.enabledPluginIds).toContain("psionic/core-filesystem")
 
-      // Turn 3: normal request -> filesystem tools now active, manage_plugins hidden again!
+      // Turn 3: normal request -> filesystem tools active, manage_plugins hidden again!
       await Effect.runPromise(
         Stream.runDrain(session.streamTurn("inspect package.json", { fetchImpl: mockFetch }))
       )
