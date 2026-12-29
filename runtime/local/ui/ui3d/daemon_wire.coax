@@ -532,6 +532,14 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
     dw_reduce_plugins_json(st, bytes);
     return;
   }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "session.created") || dw_bytes_eq_str(bytes, e_off, e_len, "session.updated") || dw_bytes_eq_str(bytes, e_off, e_len, "session.stopped") {
+    dw_upsert_session_sse(st, bytes);
+    return;
+  }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "session.removed") {
+    dw_remove_session_sse(st, bytes);
+    return;
+  }
   if dw_bytes_eq_str(bytes, e_off, e_len, "turn_done") || dw_bytes_eq_str(bytes, e_off, e_len, "turn_complete") || dw_bytes_eq_str(bytes, e_off, e_len, "turn_aborted") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnCompleted") || dw_bytes_eq_str(bytes, e_off, e_len, "Done") {
     st[0].turn_running = 0;
     for mi: 0..<cast(int)st[0].msg_count {
@@ -1022,6 +1030,145 @@ dw_reduce_sessions_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
     }
   }
   if st[0].active_session_idx >= st[0].session_count {
+    st[0].active_session_idx = 0;
+  }
+  st[0].needs_redraw = 1;
+}
+
+dw_session_title_eq :: (st: [] Ui3dAppState, si: int, bytes: [] const u8, off: int, tlen: int) -> bool #effects(reads, traps) {
+  if si < 0 || si >= UI3D_APP_MAX_SESSIONS { return false; }
+  cur_len := cast(int)st[0].sessions[si].title_len;
+  if cur_len != tlen { return false; }
+  cur_off := cast(int)st[0].sessions[si].title_off;
+  if cur_off + cur_len > UI3D_APP_ARENA_CAP || off + tlen > bytes.count { return false; }
+  for k: 0..<tlen {
+    if st[0].arena[cur_off + k] != bytes[off + k] { return false; }
+  }
+  return true;
+}
+
+dw_upsert_session_sse :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  obj_s := 0;
+  obj_e := n;
+  d_pos := dw_find_key_val_start(bytes, 0, n, "data");
+  if d_pos >= 0 && d_pos < n && bytes[d_pos] == '{' {
+    obj_s = d_pos;
+    obj_e = dw_find_obj_end(bytes, d_pos, n);
+  }
+  id_sp := dw_find_json_str(bytes, obj_s, obj_e, "sessionID");
+  if id_sp.found == 0 { id_sp = dw_find_json_str(bytes, obj_s, obj_e, "sessionId"); }
+  if id_sp.found == 0 { id_sp = dw_find_json_str(bytes, obj_s, obj_e, "id"); }
+  if id_sp.found == 0 { id_sp = dw_find_json_str(bytes, 0, n, "sessionID"); }
+  if id_sp.found == 0 || id_sp.len == 0 { return; }
+
+  id_s := cast(int)id_sp.off;
+  id_e := id_s + cast(int)id_sp.len;
+  if id_e > n { return; }
+  id_h := cui3d_fnv1a_64(bytes[id_s..<id_e]);
+
+  title_sp := dw_find_json_str(bytes, obj_s, obj_e, "title");
+  st_sp := dw_find_json_str(bytes, obj_s, obj_e, "status");
+  urg: u32 = UI3D_URGENCY_IDLE;
+  if st_sp.found != 0 && (dw_bytes_eq_str(bytes, cast(int)st_sp.off, cast(int)st_sp.len, "running") || dw_bytes_eq_str(bytes, cast(int)st_sp.off, cast(int)st_sp.len, "working")) {
+    urg = UI3D_URGENCY_WORKING;
+  }
+  pinned := dw_find_json_bool(bytes, obj_s, obj_e, "pinned", 0);
+  turns := dw_find_json_u32(bytes, obj_s, obj_e, "turns", 0);
+
+  cnt := cast(int)st[0].session_count;
+  match_i := -1;
+  for si: 0..<cnt {
+    if st[0].sessions[si].id_hash == id_h {
+      match_i = si;
+      break;
+    }
+  }
+
+  if match_i >= 0 {
+    if title_sp.found != 0 && title_sp.len > 0 {
+      ts := cast(int)title_sp.off;
+      tl := cast(int)title_sp.len;
+      if ts + tl <= n && !dw_session_title_eq(st, match_i, bytes, ts, tl) {
+        t_off := app_arena_push(st, bytes[ts..<(ts + tl)]);
+        st[0].sessions[match_i].title_off = t_off;
+        st[0].sessions[match_i].title_len = title_sp.len;
+      }
+    }
+    st[0].sessions[match_i].urgency = urg;
+    st[0].sessions[match_i].turns = turns;
+    st[0].sessions[match_i].pinned = pinned;
+    st[0].needs_redraw = 1;
+    return;
+  }
+
+  // Insert brand-new session at slot 0 (newest first), shifting existing sessions down
+  next_cnt := ifx cnt < UI3D_APP_MAX_SESSIONS then cnt + 1 else UI3D_APP_MAX_SESSIONS;
+  k := next_cnt - 1;
+  for step: 0..<UI3D_APP_MAX_SESSIONS {
+    if k <= 0 { break; }
+    st[0].sessions[k] = st[0].sessions[k - 1];
+    st[0].session_id_off[k] = st[0].session_id_off[k - 1];
+    st[0].session_id_len[k] = st[0].session_id_len[k - 1];
+    k = k - 1;
+  }
+  id_off := app_arena_push(st, bytes[id_s..<id_e]);
+  t_off := id_off;
+  t_len := id_sp.len;
+  if title_sp.found != 0 && title_sp.len > 0 && cast(int)(title_sp.off + title_sp.len) <= n {
+    t_off = app_arena_push(st, bytes[cast(int)title_sp.off..<cast(int)(title_sp.off + title_sp.len)]);
+    t_len = title_sp.len;
+  }
+  st[0].sessions[0] = Ui3dAppSession.{
+    id_hash = id_h,
+    title_off = t_off,
+    title_len = t_len,
+    urgency = urg,
+    turns = turns,
+    pinned = pinned,
+    archived = 0
+  };
+  st[0].session_id_off[0] = id_off;
+  st[0].session_id_len[0] = id_sp.len;
+  st[0].session_count = cast(u32)next_cnt;
+  st[0].active_session_idx = 0;
+  st[0].needs_redraw = 1;
+}
+
+dw_remove_session_sse :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := bytes.count;
+  id_sp := dw_find_json_str(bytes, 0, n, "sessionID");
+  if id_sp.found == 0 { id_sp = dw_find_json_str(bytes, 0, n, "sessionId"); }
+  if id_sp.found == 0 {
+    d_pos := dw_find_key_val_start(bytes, 0, n, "data");
+    if d_pos >= 0 && d_pos < n && bytes[d_pos] == '{' {
+      id_sp = dw_find_json_str(bytes, d_pos, dw_find_obj_end(bytes, d_pos, n), "id");
+    }
+  }
+  if id_sp.found == 0 || id_sp.len == 0 { return; }
+  id_s := cast(int)id_sp.off;
+  id_e := id_s + cast(int)id_sp.len;
+  if id_e > n { return; }
+  id_h := cui3d_fnv1a_64(bytes[id_s..<id_e]);
+
+  cnt := cast(int)st[0].session_count;
+  match_i := -1;
+  for si: 0..<cnt {
+    if st[0].sessions[si].id_hash == id_h {
+      match_i = si;
+      break;
+    }
+  }
+  if match_i < 0 { return; }
+  for k: match_i..<(cnt - 1) {
+    st[0].sessions[k] = st[0].sessions[k + 1];
+    st[0].session_id_off[k] = st[0].session_id_off[k + 1];
+    st[0].session_id_len[k] = st[0].session_id_len[k + 1];
+  }
+  st[0].session_count = cast(u32)(cnt - 1);
+  if st[0].active_session_idx >= st[0].session_count && st[0].session_count > 0 {
+    st[0].active_session_idx = st[0].session_count - 1;
+  } else if st[0].session_count == 0 {
     st[0].active_session_idx = 0;
   }
   st[0].needs_redraw = 1;
@@ -1767,4 +1914,23 @@ cui3d_app_push_daemon_bytes :: (
   dt_a := [1]u8.['x'];
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_DRAFT_UTF8, dt_a[..]);
   #assert st[0].composer_suggestion_len == 0;
+
+  // 12. Live `session.created`, `session.updated` (auto-title), and `session.removed` SSE events update sidebar in place
+  sc_j := "{\"id\":\"ev_10\",\"type\":\"session.created\",\"sessionID\":\"ses_live_1\",\"data\":{\"id\":\"ses_live_1\",\"title\":\"New session\",\"status\":\"idle\",\"turns\":0}}";
+  bsc: [200]u8;
+  for i: 0..<sc_j.count { bsc[i] = sc_j[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bsc[0..<sc_j.count]);
+  #assert st[0].session_count == 1 && cast(string)st[0].arena[cast(int)st[0].sessions[0].title_off..<cast(int)(st[0].sessions[0].title_off + st[0].sessions[0].title_len)] == "New session";
+
+  su_j := "{\"id\":\"ev_11\",\"type\":\"session.updated\",\"sessionID\":\"ses_live_1\",\"data\":{\"id\":\"ses_live_1\",\"title\":\"Fix Metal sidebar titles\",\"status\":\"running\",\"turns\":1}}";
+  bsu: [220]u8;
+  for i: 0..<su_j.count { bsu[i] = su_j[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bsu[0..<su_j.count]);
+  #assert st[0].session_count == 1 && st[0].sessions[0].urgency == UI3D_URGENCY_WORKING && st[0].sessions[0].turns == 1 && cast(string)st[0].arena[cast(int)st[0].sessions[0].title_off..<cast(int)(st[0].sessions[0].title_off + st[0].sessions[0].title_len)] == "Fix Metal sidebar titles";
+
+  sr_j := "{\"id\":\"ev_12\",\"type\":\"session.removed\",\"sessionID\":\"ses_live_1\",\"data\":{\"id\":\"ses_live_1\"}}";
+  bsr: [160]u8;
+  for i: 0..<sr_j.count { bsr[i] = sr_j[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bsr[0..<sr_j.count]);
+  #assert st[0].session_count == 0;
 }

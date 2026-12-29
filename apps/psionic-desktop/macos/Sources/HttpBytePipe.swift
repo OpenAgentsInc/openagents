@@ -193,7 +193,6 @@ final class HttpBytePipe: @unchecked Sendable {
         if let sid = activeSessionId { return sid }
         let body: [String: Any] = [
             "cwd": cwd,
-            "title": "Psionic Code Desktop",
             "permissionMode": permissionMode,
             "executionStrategy": "zeratul-crafted"
         ]

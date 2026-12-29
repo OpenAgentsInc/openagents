@@ -177,10 +177,21 @@ export interface CreateSessionDriverContext {
   readonly driverMeta?: Readonly<Record<string, unknown>> | undefined
 }
 
+export interface GenerateSessionTitleContext {
+  readonly sessionID: string
+  readonly prompt: string
+  readonly cwd: string
+  readonly model: string
+  readonly provider: string
+}
+
 export interface PsionicSessionDriver {
   readonly createSession: (
     ctx: CreateSessionDriverContext
   ) => Effect.Effect<PsionicSessionInstance, InvalidRequestError>
+  readonly generateSessionTitle?: (
+    ctx: GenerateSessionTitleContext
+  ) => Effect.Effect<string | undefined>
   readonly listPersistedSessions?: (
     directory?: string
   ) => Effect.Effect<ReadonlyArray<SessionSummaryInfo>>

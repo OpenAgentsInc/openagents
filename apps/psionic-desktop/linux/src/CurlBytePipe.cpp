@@ -295,7 +295,7 @@ void curl_pipe_send_prompt(void *raw, const char *promptJson, const char *permMo
         std::string sid = p->getActiveSessionId();
         if (sid.empty()) {
             std::vector<uint8_t> resp;
-            std::string createBody = std::string("{\"title\":\"Psionic Code Desktop\",\"permissionMode\":\"") + pm + "\",\"executionStrategy\":\"zeratul-crafted\"}";
+            std::string createBody = std::string("{\"permissionMode\":\"") + pm + "\",\"executionStrategy\":\"zeratul-crafted\"}";
             if (p->performSync("POST", "/api/session", createBody, resp)) {
                 std::string s(resp.begin(), resp.end());
                 sid = extractJsonStrField(s, "sessionID");

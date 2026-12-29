@@ -4,6 +4,7 @@
  * and `--standalone` `stdin` EOF lease (`Wave 4A` / `#14808`).
  */
 export * from "./eventFeed.ts"
+export * from "./sessionTitle.ts"
 export * from "./sessionTypes.ts"
 export * from "./sessionHostStore.ts"
 export * from "./defaultDriver.ts"

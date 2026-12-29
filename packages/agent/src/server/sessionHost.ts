@@ -71,6 +71,12 @@ import {
   type PendingApprovalSlot,
   type PersistedDaemonSessionRow
 } from "./sessionHostStore.ts"
+import {
+  DEFAULT_SESSION_TITLE,
+  deriveFallbackSessionTitle,
+  isPlaceholderSessionTitle,
+  sanitizeGeneratedSessionTitle
+} from "./sessionTitle.ts"
 import type {
   ApprovalPromptInput,
   ApprovalSettlementResult,
@@ -247,6 +253,106 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     startedAtMs,
     startedAtIso
   })
+
+  const applyAutoTitle = (entry: ManagedEngineSession, nextTitle: string) =>
+    Effect.gen(function* () {
+      if (shuttingDown || !sessions.has(entry.id)) return
+      if (!isPlaceholderSessionTitle(entry.title)) return
+      if (isPlaceholderSessionTitle(nextTitle)) return
+      entry.title = nextTitle
+      entry.createRequest = { ...entry.createRequest, title: nextTitle }
+      entry.hydrated?.instance.setTitle?.(nextTitle)
+      const nowMs = yield* Clock.currentTimeMillis
+      entry.updatedAt = new Date(nowMs).toISOString()
+      yield* store.upsertSession(toPersistedRow(entry)).pipe(Effect.ignore)
+      const summary = toSummary(entry)
+      yield* feed
+        .publish({
+          type: "session.updated",
+          directory: entry.cwd,
+          sessionID: entry.id,
+          data: summary as unknown as Record<string, unknown>
+        })
+        .pipe(Effect.ignore)
+    })
+
+  const resolveAutoTitleForPrompt = (entry: ManagedEngineSession, prompt: string) =>
+    Effect.gen(function* () {
+      const targetDriver = resolveDriver(entry.driverKind)
+      const generated = targetDriver.generateSessionTitle
+        ? yield* targetDriver
+            .generateSessionTitle({
+              sessionID: entry.id,
+              prompt,
+              cwd: entry.cwd,
+              model: entry.model,
+              provider: entry.provider
+            })
+            .pipe(Effect.orElseSucceed(() => undefined))
+        : undefined
+      const sanitized = generated ? sanitizeGeneratedSessionTitle(generated) : null
+      return sanitized ?? deriveFallbackSessionTitle(prompt)
+    })
+
+  const scheduleAutoTitleForPrompt = (entry: ManagedEngineSession, prompt: string) =>
+    Effect.gen(function* () {
+      if (shuttingDown || entry.autoTitleScheduled) return
+      if (!isPlaceholderSessionTitle(entry.title)) {
+        entry.autoTitleScheduled = true
+        return
+      }
+      const trimmedPrompt = prompt.trim()
+      if (trimmedPrompt.length === 0) return
+      entry.autoTitleScheduled = true
+      yield* resolveAutoTitleForPrompt(entry, trimmedPrompt).pipe(
+        Effect.flatMap((nextTitle) => applyAutoTitle(entry, nextTitle)),
+        Effect.ignore,
+        Effect.forkIn(hostScope)
+      )
+    })
+
+  // Backfill any persisted placeholder-titled sessions (`Psionic Code Desktop`, etc.) from their first turn prompt
+  const placeholderBootCandidates: Array<{
+    readonly entry: ManagedEngineSession
+    readonly firstPrompt: string
+  }> = []
+  for (const entry of sessions.values()) {
+    if (!isPlaceholderSessionTitle(entry.title)) continue
+    const firstTurnStart = entry.logBuffer.find(
+      (ev) => ev.type === "turn_start" && typeof ev.prompt === "string" && ev.prompt.trim().length > 0
+    )
+    if (firstTurnStart?.prompt) {
+      placeholderBootCandidates.push({ entry, firstPrompt: firstTurnStart.prompt.trim() })
+    }
+  }
+  if (placeholderBootCandidates.length > 0) {
+    placeholderBootCandidates.sort((a, b) => b.entry.updatedAt.localeCompare(a.entry.updatedAt))
+    const llmBackfillSlice = placeholderBootCandidates.slice(0, 24)
+    const fastFallbackSlice = placeholderBootCandidates.slice(24)
+    for (const item of fastFallbackSlice) {
+      item.entry.autoTitleScheduled = true
+      const fallback = deriveFallbackSessionTitle(item.firstPrompt)
+      if (!isPlaceholderSessionTitle(fallback)) {
+        item.entry.title = fallback
+        item.entry.createRequest = { ...item.entry.createRequest, title: fallback }
+        yield* store.upsertSession(toPersistedRow(item.entry)).pipe(Effect.ignore)
+      }
+    }
+    if (llmBackfillSlice.length > 0) {
+      for (const item of llmBackfillSlice) {
+        item.entry.autoTitleScheduled = true
+      }
+      yield* Effect.forEach(
+        llmBackfillSlice,
+        (item) =>
+          resolveAutoTitleForPrompt(item.entry, item.firstPrompt).pipe(
+            Effect.flatMap((nextTitle) => applyAutoTitle(item.entry, nextTitle)),
+            Effect.ignore
+          ),
+        { concurrency: 1, discard: true }
+      ).pipe(Effect.forkIn(hostScope))
+    }
+  }
 
   const requireSession = (
     sessionID: string
@@ -467,6 +573,12 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       const initialTranscriptPath = instance.getTranscriptPath?.() ?? request.transcriptPath
       const initialDriverMeta = instance.getDriverMeta?.() ?? request.driverMeta
 
+      const rawInitialTitle = instance.getTitle?.() ?? request.title?.trim()
+      const initialTitle =
+        rawInitialTitle && !isPlaceholderSessionTitle(rawInitialTitle)
+          ? rawInitialTitle
+          : DEFAULT_SESSION_TITLE
+
       const entry: ManagedEngineSession = {
         id,
         cwd,
@@ -479,7 +591,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         promptMutex: Semaphore.makeUnsafe(1),
         logMutex: Semaphore.makeUnsafe(1),
         hydrated: runtime,
-        title: instance.getTitle?.() ?? request.title?.trim() ?? "Psionic Session",
+        title: initialTitle,
         model: instance.getModel(),
         provider: instance.getProvider(),
         baseUrl: instance.getBaseUrl(),
@@ -1006,6 +1118,10 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
             turnId: `turn_${candidateTurn}`,
             payload: { turnNumber: candidateTurn, prompt: request.prompt }
           })
+
+          if (candidateTurn === 1 && request.metadata?.["autoWakeup"] !== true) {
+            yield* scheduleAutoTitleForPrompt(entry, request.prompt)
+          }
 
           yield* runtime.runner.forkBackground(
             `session.turn.${entry.id}.${candidateTurn}`,
@@ -1629,6 +1745,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       runtime.instance.setTitle?.(request.title)
       entry.title = request.title
       entry.createRequest = { ...entry.createRequest, title: request.title }
+      entry.autoTitleScheduled = true
     }
     const nowMs = yield* Clock.currentTimeMillis
     entry.updatedAt = new Date(nowMs).toISOString()

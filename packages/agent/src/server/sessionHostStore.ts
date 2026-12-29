@@ -47,6 +47,7 @@ import {
   type SessionSummaryInfo,
   type SessionTaskSummary
 } from "../protocol/session.ts"
+import { isPlaceholderSessionTitle } from "./sessionTitle.ts"
 import type { ApprovalSettlementResult, PsionicSessionInstance } from "./sessionTypes.ts"
 
 const SqlNumericSchema = Schema.Union([Schema.Number, Schema.BigInt])
@@ -982,6 +983,7 @@ export interface ManagedEngineSession {
   activeTurnDone?: Deferred.Deferred<void> | undefined
   activeTurnNumber?: number | undefined
   abortingTurnDone?: Deferred.Deferred<void> | undefined
+  autoTitleScheduled?: boolean | undefined
 }
 
 export function extractClientMessageId(request: PromptSessionRequest): string | undefined {
@@ -1016,7 +1018,11 @@ export function syncMetadataFromInstance(entry: ManagedEngineSession): void {
   const inst = entry.hydrated?.instance
   if (!inst) return
   const nextTitle = inst.getTitle?.()
-  if (nextTitle !== undefined && nextTitle.length > 0) {
+  if (
+    nextTitle !== undefined &&
+    nextTitle.length > 0 &&
+    !isPlaceholderSessionTitle(nextTitle)
+  ) {
     entry.title = nextTitle
   }
   entry.model = inst.getModel()

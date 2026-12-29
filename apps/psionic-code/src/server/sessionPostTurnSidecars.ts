@@ -4,6 +4,10 @@
  *  - `createSessionDragoonEvalTracker`: non-blocking post-turn `Dragoon-Eval` synthesis hook
  */
 import {
+  deriveFallbackSessionTitle,
+  sanitizeGeneratedSessionTitle
+} from "@openagentsinc/agent/server/index.ts"
+import {
   createDragoonEvalBackgroundWorker,
   persistedToolDiffToUnifiedDiff,
   resolveDragoonEvalBaseUrl,
@@ -24,6 +28,13 @@ import {
 export interface NextPromptSuggestionResult {
   readonly ok: boolean
   readonly suggestion: string | null
+  readonly model?: string | undefined
+}
+
+export interface SessionTitleGenerationResult {
+  readonly ok: boolean
+  readonly title: string
+  readonly source: "llm" | "fallback"
   readonly model?: string | undefined
 }
 
@@ -144,6 +155,102 @@ export async function suggestNextPromptWithPq4a(options: {
     }
   } catch {
     return { ok: false, suggestion: null, model: endpoint.model }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Generates a concise conversation title of strictly fewer than 5 words (`1..4` words)
+ * from the opening user prompt, using local PQ4A (`:8093`) or Cloud `openagents/pq4a`,
+ * with a deterministic `<5`-word fallback if inference is unavailable.
+ */
+export async function generateSessionTitleWithPq4a(options: {
+  readonly prompt: string
+  readonly preferredProvider?: string | undefined
+  readonly preferredModel?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly timeoutMs?: number | undefined
+}): Promise<SessionTitleGenerationResult> {
+  const prompt = options.prompt.trim()
+  const fallback = deriveFallbackSessionTitle(prompt)
+  if (prompt.length === 0) {
+    return { ok: true, title: fallback, source: "fallback" }
+  }
+
+  const preferCloud =
+    options.preferredProvider === "openagents" ||
+    (options.preferredModel?.startsWith("openagents/") ?? false)
+
+  let endpoint: ChatEndpoint | undefined
+  if (!preferCloud) {
+    const probe = await probeLocalPsionicPq4aContention(8093, {
+      fetchImpl: options.fetchImpl,
+      timeoutMs: 300,
+      checkHeavyLock: options.fetchImpl === undefined
+    })
+    if (probe.reachable && !probe.contested) {
+      endpoint = {
+        provider: "psionic-local",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "psionic/zeratul",
+        executionStrategy: "kv-append"
+      }
+    }
+  }
+
+  if (!endpoint && cloudCapabilities.cloudEnabled && options.mode !== "local") {
+    const storedAuth = cloudCapabilities.readStoredCloudAuth(options.homeDir)
+    if (storedAuth) {
+      endpoint = buildOpenAgentsCloudEndpoint(storedAuth, OPENAGENTS_PQ4A_MODEL_ID)
+    }
+  }
+
+  if (!endpoint) {
+    return { ok: false, title: fallback, source: "fallback" }
+  }
+
+  const messages = [
+    {
+      role: "system" as const,
+      content:
+        "Summarize the user's opening message into a concise conversation title of 2 to 4 words (strictly fewer than 5 words). Reply with ONLY the title in plain text: no quotes, no markdown, no trailing punctuation, no preamble."
+    },
+    {
+      role: "user" as const,
+      content: prompt.slice(0, 600)
+    }
+  ]
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(
+    () => ctrl.abort(new Error("Title generation timeout")),
+    options.timeoutMs ?? 25_000
+  )
+  timer.unref?.()
+  try {
+    const res = await requestNonStreamingChatTurnAsync(endpoint, messages, {
+      toolChoice: "none",
+      reasoningEffort: "off",
+      maxOutputTokens: 32,
+      signal: ctrl.signal,
+      fetchImpl: options.fetchImpl
+    })
+    const title = sanitizeGeneratedSessionTitle(res.text)
+    if (title) {
+      return {
+        ok: true,
+        title,
+        source: "llm",
+        model: endpoint.model
+      }
+    }
+    return { ok: true, title: fallback, source: "fallback", model: endpoint.model }
+  } catch {
+    return { ok: false, title: fallback, source: "fallback", model: endpoint.model }
   } finally {
     clearTimeout(timer)
   }

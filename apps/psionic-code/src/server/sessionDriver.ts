@@ -14,8 +14,11 @@ import {
   type SessionTaskSummary
 } from "@openagentsinc/agent/protocol/index.ts"
 import {
+  DEFAULT_SESSION_TITLE,
   MOBILE_OPT_IN_LLM_TOOL_SPECS,
+  deriveFallbackSessionTitle,
   isLocalRuntimeStoppedByUserFence,
+  isPlaceholderSessionTitle,
   persistedDiffToEngineFileDiff,
   type CreateSessionDriverContext,
   type MobileClientMcpBroker,
@@ -31,8 +34,10 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import type { TBenchControllerLike } from "../capabilities/tbench.types.ts"
 import {
   createSessionDragoonEvalTracker,
+  generateSessionTitleWithPq4a,
   suggestNextPromptWithPq4a,
-  type NextPromptSuggestionResult
+  type NextPromptSuggestionResult,
+  type SessionTitleGenerationResult
 } from "./sessionPostTurnSidecars.ts"
 import type { TBenchWorkbenchService } from "./tbenchWorkbenchRoutes.ts"
 import {
@@ -529,14 +534,23 @@ export async function ensureDaemonZeratulStack(options: {
   }
 }
 
-export { suggestNextPromptWithPq4a, type NextPromptSuggestionResult }
+export {
+  generateSessionTitleWithPq4a,
+  suggestNextPromptWithPq4a,
+  type NextPromptSuggestionResult,
+  type SessionTitleGenerationResult
+}
 
 export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): PsionicSessionDriver {
   return {
     createSession: (ctx: CreateSessionDriverContext) =>
       Effect.gen(function* () {
         const cwd = path.resolve(ctx.cwd)
-        let title = ctx.request.title?.trim() || "Psionic Code Session"
+        const rawReqTitle = ctx.request.title?.trim()
+        let title =
+          rawReqTitle && !isPlaceholderSessionTitle(rawReqTitle)
+            ? rawReqTitle
+            : DEFAULT_SESSION_TITLE
         let activeTurnCtx: SessionDriverTurnContext | undefined
 
         const requestedPerm =
@@ -1133,8 +1147,10 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             ...options.defaultSessionOptions,
             headless: ctx.request.headless ?? options.defaultSessionOptions?.headless ?? true,
             ...(requestedPerm !== undefined ? { permissionMode: requestedPerm } : {}),
-            ...(ctx.request.title?.trim() && !options.defaultSessionOptions?.sessionName
-              ? { sessionName: ctx.request.title.trim() }
+            ...(rawReqTitle &&
+            !isPlaceholderSessionTitle(rawReqTitle) &&
+            !options.defaultSessionOptions?.sessionName
+              ? { sessionName: rawReqTitle }
               : {})
           }
 
@@ -1869,6 +1885,25 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
         }
         return instance
       }),
+    ...(!options.sessionFactory || options.fetchImpl !== undefined
+      ? {
+          generateSessionTitle: (ctx) =>
+            Effect.tryPromise({
+              try: async () => {
+                const res = await generateSessionTitleWithPq4a({
+                  prompt: ctx.prompt,
+                  preferredProvider: ctx.provider,
+                  preferredModel: ctx.model,
+                  homeDir: options.homeDir ?? options.defaultSessionOptions?.homeDir,
+                  mode: options.mode,
+                  fetchImpl: options.fetchImpl
+                })
+                return res.title
+              },
+              catch: () => undefined
+            }).pipe(Effect.orElseSucceed(() => undefined))
+        }
+      : {}),
     ...(!options.sessionFactory
       ? {
           listPersistedSessions: (directory?: string) =>
@@ -1884,29 +1919,33 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 limit: 100
               })
               return saved.map(
-                (item): SessionSummaryInfo => ({
-                  id: String(item.sessionId),
-                  title:
-                    item.sessionName ??
-                    (item.firstPrompt.trim().slice(0, 64) || "Psionic Code Session"),
-                  status: "idle",
-                  cwd: item.cwd,
-                  model: item.model,
-                  provider: item.provider,
-                  baseUrl: "",
-                  permissionMode: "bypassPermissions",
-                  createdAt: item.startedAt,
-                  updatedAt: item.updatedAt,
-                  turns: Math.max(0, Math.floor(item.turns)),
-                  respawnCount: 0,
-                  latestSeq: 0,
-                  oldestBufferedSeq: 0,
-                  bufferedEventCount: 0,
-                  subscriberCount: 0,
-                  totalInputTokens: Math.max(0, Math.floor(item.totalTokens)),
-                  totalOutputTokens: 0,
-                  pendingApprovals: []
-                })
+                (item): SessionSummaryInfo => {
+                  const savedName =
+                    item.sessionName && !isPlaceholderSessionTitle(item.sessionName)
+                      ? item.sessionName
+                      : undefined
+                  return {
+                    id: String(item.sessionId),
+                    title: savedName ?? deriveFallbackSessionTitle(item.firstPrompt),
+                    status: "idle",
+                    cwd: item.cwd,
+                    model: item.model,
+                    provider: item.provider,
+                    baseUrl: "",
+                    permissionMode: "bypassPermissions",
+                    createdAt: item.startedAt,
+                    updatedAt: item.updatedAt,
+                    turns: Math.max(0, Math.floor(item.turns)),
+                    respawnCount: 0,
+                    latestSeq: 0,
+                    oldestBufferedSeq: 0,
+                    bufferedEventCount: 0,
+                    subscriberCount: 0,
+                    totalInputTokens: Math.max(0, Math.floor(item.totalTokens)),
+                    totalOutputTokens: 0,
+                    pendingApprovals: []
+                  }
+                }
               )
             }).pipe(Effect.orElseSucceed((): ReadonlyArray<SessionSummaryInfo> => []))
         }
