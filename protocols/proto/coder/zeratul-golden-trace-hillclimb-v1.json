@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "zeratul.mira_hillclimb_receipt.v1",
+  "title": "ZeratulGoldenTraceAndHillclimbSchemasV1",
+  "description": "Canonical JSON schemas for Zeratul Golden Trace Contract V1 (`zeratul.trajectory_contract.v1`, `zeratul.golden_trace.v1`, `zeratul.fucked_run.v1`) and Mira-Only Autonomous Hillclimber (`zeratul.negative_ledger.v1`, `zeratul.mira_hillclimb_receipt.v1`) (#15168, #15170).",
+  "x-schemaIds": {
+    "trajectoryContract": "zeratul.trajectory_contract.v1",
+    "goldenTrace": "zeratul.golden_trace.v1",
+    "fuckedRun": "zeratul.fucked_run.v1",
+    "negativeLedger": "zeratul.negative_ledger.v1",
+    "miraReceipt": "zeratul.mira_hillclimb_receipt.v1"
+  },
+  "type": "object",
+  "required": ["schema"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "zeratul.trajectory_contract.v1",
+        "zeratul.golden_trace.v1",
+        "zeratul.fucked_run.v1",
+        "zeratul.negative_ledger.v1",
+        "zeratul.mira_hillclimb_receipt.v1"
+      ]
+    }
+  }
+}

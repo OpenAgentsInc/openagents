@@ -1,0 +1,646 @@
+{
+  "schema": "zeratul.mira_hillclimb_receipt.v1",
+  "mode": "baseline",
+  "recordedAt": "2026-12-29T20:29:30.594Z",
+  "startedAt": "2026-12-29T20:26:43.864Z",
+  "host": "christopherdavid-system76-theliomira",
+  "platform": "linux",
+  "arch": "x64",
+  "repoCommit": "07ffb87",
+  "pricingPolicy": "published_vendor_ga_on_demand_list_rates_only",
+  "apiBase": "https://openagents.com/api/v1",
+  "services": {
+    "filler8093": {
+      "ok": true,
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "backend": "psionic-cuda",
+        "model": "qwen4-35b-a3b",
+        "engine_busy": true,
+        "sv_mu_held": true,
+        "prefill_queue_toks": 0,
+        "max_slots": 1,
+        "active_slots": 1,
+        "queued_requests": 0,
+        "spec_source": 0,
+        "spec_draft_k": 0,
+        "prefix_forks": 0,
+        "prefix_fork_saved_tokens": 0,
+        "prefix_slots": 4,
+        "mtp_ready": true,
+        "vision_ready": false,
+        "vision_cache_mb": 512,
+        "vision_cache_used_bytes": 0,
+        "vision_cache_hits": 0,
+        "vision_cache_misses": 0,
+        "vlm_tile_cache_hits": 0,
+        "vlm_tile_cache_misses": 0,
+        "vision_encodes_total": 0,
+        "epd_encode_inflight": 0,
+        "max_ctx": 32768,
+        "allocated_mb": 14275,
+        "ple_mmap_mb": 10987,
+        "aborted_requests": 2,
+        "workspace_files": 7,
+        "workspace_tokens": 18215,
+        "zdr": false,
+        "cache_ttl_sec": 0,
+        "disk_cache_encrypted": false,
+        "exec_vm_enabled": false,
+        "l3_enabled": false,
+        "l3_hits_tokens": 0,
+        "l3_blocks_written": 0,
+        "l3_blocks_deduped": 0,
+        "l3_last_restore_ms": 0,
+        "l3_last_restored_tokens": 0,
+        "prefix_max_tokens": 32768,
+        "prefix_vram_budget_mb": 0,
+        "prefix_ram_budget_mb": 32141,
+        "g1_used_mb": 0,
+        "g2_used_mb": 559,
+        "g1_slots": 0,
+        "g2_slots": 4,
+        "g1_hits": 0,
+        "g2_hits": 65,
+        "g1_demotions": 0,
+        "g2_promotions": 0,
+        "evictions": 89,
+        "ttl_sweeps": 0,
+        "zdr_zeroings": 1,
+        "last_g1_restore_ms": 0,
+        "last_g2_restore_ms": 1.929,
+        "cuda_graph_launches_total": 22296,
+        "cuda_graph_captures_total": 305,
+        "model_family": "qwen4",
+        "supports_completions": true,
+        "supports_vision": false,
+        "supports_dynamic_lora": true,
+        "warm_loras": [
+          "orth_v35_a070.safetensors"
+        ],
+        "prefix_pool_stats": {
+          "max_slots": 4,
+          "max_tokens": 32768,
+          "active_slots": 4,
+          "g1_slots": 0,
+          "g2_slots": 4,
+          "g1_budget_mb": 0,
+          "g2_budget_mb": 32141,
+          "g1_used_mb": 0,
+          "g2_used_mb": 559,
+          "g1_hits": 0,
+          "g2_hits": 65,
+          "misses": 93,
+          "g1_demotions": 0,
+          "g2_promotions": 0,
+          "evictions": 89,
+          "ttl_sweeps": 0,
+          "zdr_zeroings": 1,
+          "last_g1_restore_ms": 0,
+          "last_g2_restore_ms": 1.929
+        },
+        "in_flight_requests": 1,
+        "draining": false,
+        "gpu_resident_bytes": 14968422400,
+        "host_anon_bytes": 565424128,
+        "peak_footprint_bytes": 15533846528,
+        "kernel_cache_hit": true,
+        "compile_ms": 88.498,
+        "compile_workers": 1,
+        "prefill_profile": "exact",
+        "prefill_namespace": "exact-qualification",
+        "lossy_prefill": false
+      }
+    },
+    "zealot8094": {
+      "ok": true,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "status": "ok",
+        "backend": "zealot-q8-simd-v1",
+        "model": "zealot-gate-96m-q8-v1",
+        "base_trunk_loaded": true,
+        "cartridge_count": 9,
+        "cartridges": [
+          "oa.zealot.route.v3.4c",
+          "oa.zealot.route-agy.v2",
+          "oa.zealot.verify.v3.8",
+          "oa.zealot.flag-sec.v3.7",
+          "oa.zealot.flag-bug.v3.3",
+          "oa.zealot.evidence.v3.7",
+          "oa.zealot.meta-attn.v3.5",
+          "oa.zealot.exec-route.v3",
+          "oa.zealot.select.v3"
+        ]
+      }
+    },
+    "dragoon8095": {
+      "ok": true,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "status": "ok",
+        "service": "psionic-dragoon-serve",
+        "backend": "x86_64-avx-vnni-openmp",
+        "ffnWidth": 1408,
+        "rssMb": 288.5,
+        "zbpeSha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+        "tassadar": true,
+        "models": {
+          "compact": {
+            "loaded": true,
+            "sha256": "2926d056f10566347ad9b4a80c20b4f7536bc33f7ba7b59536cc75c7385713f6"
+          },
+          "apply": {
+            "loaded": true,
+            "sha256": "71d05225f75226aad987064f431cb92e5338bf7eb2e8f05399dd5a46d12e1c92"
+          },
+          "tassadar": {
+            "loaded": true,
+            "sha256": "48f31875e1017f2a3c3ab906c9496aed5e2fbc910ecb9aabd1648bcce39355fe"
+          },
+          "uiCmd": {
+            "loaded": false,
+            "sha256": ""
+          }
+        }
+      }
+    }
+  },
+  "summary": {
+    "tasksTotal": 4,
+    "allSixGatesPassed": 2,
+    "meanCeilingScore": 64.2,
+    "totalGaCostUsd": 0,
+    "maxWmPeakTokens": 1047,
+    "maxLocalToolP95Ms": 35,
+    "totalWallMs": 166724
+  },
+  "diagnosis": {
+    "topBucket": "reanchor_threshold",
+    "bucketCounts": {
+      "harness_bug": 1,
+      "reanchor_threshold": 2,
+      "zct1_cartridge": 0,
+      "executor_model": 1
+    },
+    "failedGateCounts": {
+      "G1_BOUNDED_WM": 0,
+      "G2_FAST_S1_AND_TOOLS": 1,
+      "G3_ZERO_SPIN_AND_GARBAGE": 1,
+      "G4_DECISIVE_S1_CONTROL": 0,
+      "G5_STREAM_INTEGRITY": 0,
+      "G6_GROUNDED_AND_BUDGETED": 0
+    },
+    "lowestScoreTaskIds": [
+      "gt_20261229_pkg_inspect",
+      "gt_20261229_s2_arch_audit",
+      "gt_20261229_voice_arch",
+      "gt_20261229_surgical_fix"
+    ]
+  },
+  "trials": [
+    {
+      "taskId": "gt_20261229_voice_arch",
+      "source": "golden_trace",
+      "executor": "z1",
+      "expectedMode": "local_s1",
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 34100,
+      "verifierPassed": false,
+      "missingSubstrings": [
+        "voiceCommands",
+        "VoiceService",
+        "VoiceSlice",
+        "voiceClusterGateway",
+        "PsionicVoiceHost"
+      ],
+      "missingExpectedFiles": [],
+      "wmPeakTokens": 1026,
+      "localToolP95Ms": 0,
+      "s1LatencyMs": 7.24,
+      "rounds": 7,
+      "zone12Coverage": 0.143,
+      "gaCostUsd": 0,
+      "falseAnswerStops": 0,
+      "contract": {
+        "schema": "zeratul.trajectory_contract.v1",
+        "mode": "local_s1",
+        "gates": [
+          {
+            "id": "G1_BOUNDED_WM",
+            "passed": true,
+            "detail": "WM 1026/4096 tok, 0 B raw dump"
+          },
+          {
+            "id": "G2_FAST_S1_AND_TOOLS",
+            "passed": true,
+            "detail": "S1 0%, tool p95 0ms, TTFT 0ms"
+          },
+          {
+            "id": "G3_ZERO_SPIN_AND_GARBAGE",
+            "passed": true,
+            "detail": "0 duplicate loops, 0 schema errors, 0 prose leaks"
+          },
+          {
+            "id": "G4_DECISIVE_S1_CONTROL",
+            "passed": true,
+            "detail": "0 false stops, 0 wrong locks, verify=OFFLINE"
+          },
+          {
+            "id": "G5_STREAM_INTEGRITY",
+            "passed": true,
+            "detail": "Contiguous stream, live S2, clean idle"
+          },
+          {
+            "id": "G6_GROUNDED_AND_BUDGETED",
+            "passed": true,
+            "detail": "Grounded paths, GA cost $0.0000 <= $0.00"
+          }
+        ],
+        "gatesPassed": 6,
+        "gatesTotal": 6,
+        "failedGates": [],
+        "passedAllGates": true,
+        "ceilingScore": 69.4,
+        "ceilingGap": 30.6,
+        "autoFlaggedFucked": true,
+        "inferredBucket": "reanchor_threshold",
+        "penalties": {
+          "gates": 0,
+          "wall": 9.7,
+          "rounds": 4.8,
+          "cache": 7,
+          "bloat": 0,
+          "spin": 3,
+          "cost": 0,
+          "hesitation": 6.1
+        }
+      },
+      "actionRounds": [
+        {
+          "taskId": "gt_20261229_voice_arch",
+          "round": 1,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_voice_arch",
+          "round": 2,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_voice_arch",
+          "round": 3,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_voice_arch",
+          "round": 4,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_voice_arch",
+          "round": 5,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_voice_arch",
+          "round": 6,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_voice_arch",
+          "round": 7,
+          "zone": "zone1_answer"
+        }
+      ],
+      "blockedDuplicates": [
+        {
+          "round": 6,
+          "detail": "Duplicate tool call blocked (bash); forcing answer next round"
+        }
+      ],
+      "stderrTail": ""
+    },
+    {
+      "taskId": "gt_20261229_pkg_inspect",
+      "source": "golden_trace",
+      "executor": "z1",
+      "expectedMode": "local_s1",
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 17547,
+      "verifierPassed": false,
+      "missingSubstrings": [
+        "check:packages"
+      ],
+      "missingExpectedFiles": [],
+      "wmPeakTokens": 820,
+      "localToolP95Ms": 0,
+      "s1LatencyMs": 1194.75,
+      "rounds": 6,
+      "zone12Coverage": 0.167,
+      "gaCostUsd": 0,
+      "falseAnswerStops": 0,
+      "contract": {
+        "schema": "zeratul.trajectory_contract.v1",
+        "mode": "local_s1",
+        "gates": [
+          {
+            "id": "G1_BOUNDED_WM",
+            "passed": true,
+            "detail": "WM 820/4096 tok, 0 B raw dump"
+          },
+          {
+            "id": "G2_FAST_S1_AND_TOOLS",
+            "passed": false,
+            "detail": "S1 overhead 6.8% > 5.0%"
+          },
+          {
+            "id": "G3_ZERO_SPIN_AND_GARBAGE",
+            "passed": true,
+            "detail": "0 duplicate loops, 0 schema errors, 0 prose leaks"
+          },
+          {
+            "id": "G4_DECISIVE_S1_CONTROL",
+            "passed": true,
+            "detail": "0 false stops, 0 wrong locks, verify=VERIFIED"
+          },
+          {
+            "id": "G5_STREAM_INTEGRITY",
+            "passed": true,
+            "detail": "Contiguous stream, live S2, clean idle"
+          },
+          {
+            "id": "G6_GROUNDED_AND_BUDGETED",
+            "passed": true,
+            "detail": "Grounded paths, GA cost $0.0000 <= $0.00"
+          }
+        ],
+        "gatesPassed": 5,
+        "gatesTotal": 6,
+        "failedGates": [
+          "G2_FAST_S1_AND_TOOLS"
+        ],
+        "passedAllGates": false,
+        "ceilingScore": 52.1,
+        "ceilingGap": 47.9,
+        "autoFlaggedFucked": true,
+        "inferredBucket": "harness_bug",
+        "penalties": {
+          "gates": 25,
+          "wall": 3.5,
+          "rounds": 3.6,
+          "cache": 7,
+          "bloat": 0,
+          "spin": 3,
+          "cost": 0,
+          "hesitation": 5.8
+        }
+      },
+      "actionRounds": [
+        {
+          "taskId": "gt_20261229_pkg_inspect",
+          "round": 1,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_pkg_inspect",
+          "round": 2,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_pkg_inspect",
+          "round": 3,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_pkg_inspect",
+          "round": 4,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_pkg_inspect",
+          "round": 5,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_pkg_inspect",
+          "round": 6,
+          "zone": "zone1_answer"
+        }
+      ],
+      "blockedDuplicates": [
+        {
+          "round": 5,
+          "detail": "Duplicate tool call blocked (read); forcing answer next round"
+        }
+      ],
+      "stderrTail": ""
+    },
+    {
+      "taskId": "gt_20261229_surgical_fix",
+      "source": "golden_trace",
+      "executor": "z1",
+      "expectedMode": "local_s1",
+      "exitCode": 0,
+      "timedOut": false,
+      "wallMs": 25055,
+      "verifierPassed": false,
+      "missingSubstrings": [
+        "computeGeminiGaListCostUsd"
+      ],
+      "missingExpectedFiles": [],
+      "wmPeakTokens": 1047,
+      "localToolP95Ms": 0,
+      "s1LatencyMs": 7,
+      "rounds": 8,
+      "zone12Coverage": 0.125,
+      "gaCostUsd": 0,
+      "falseAnswerStops": 0,
+      "contract": {
+        "schema": "zeratul.trajectory_contract.v1",
+        "mode": "local_s1",
+        "gates": [
+          {
+            "id": "G1_BOUNDED_WM",
+            "passed": true,
+            "detail": "WM 1047/4096 tok, 0 B raw dump"
+          },
+          {
+            "id": "G2_FAST_S1_AND_TOOLS",
+            "passed": true,
+            "detail": "S1 0%, tool p95 0ms, TTFT 0ms"
+          },
+          {
+            "id": "G3_ZERO_SPIN_AND_GARBAGE",
+            "passed": true,
+            "detail": "0 duplicate loops, 0 schema errors, 0 prose leaks"
+          },
+          {
+            "id": "G4_DECISIVE_S1_CONTROL",
+            "passed": true,
+            "detail": "0 false stops, 0 wrong locks, verify=OFFLINE"
+          },
+          {
+            "id": "G5_STREAM_INTEGRITY",
+            "passed": true,
+            "detail": "Contiguous stream, live S2, clean idle"
+          },
+          {
+            "id": "G6_GROUNDED_AND_BUDGETED",
+            "passed": true,
+            "detail": "Grounded paths, GA cost $0.0000 <= $0.00"
+          }
+        ],
+        "gatesPassed": 6,
+        "gatesTotal": 6,
+        "failedGates": [],
+        "passedAllGates": true,
+        "ceilingScore": 74.3,
+        "ceilingGap": 25.7,
+        "autoFlaggedFucked": true,
+        "inferredBucket": "reanchor_threshold",
+        "penalties": {
+          "gates": 0,
+          "wall": 6.4,
+          "rounds": 6,
+          "cache": 7,
+          "bloat": 0,
+          "spin": 0,
+          "cost": 0,
+          "hesitation": 6.3
+        }
+      },
+      "actionRounds": [
+        {
+          "taskId": "gt_20261229_surgical_fix",
+          "round": 1,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_surgical_fix",
+          "round": 2,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_surgical_fix",
+          "round": 3,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_surgical_fix",
+          "round": 4,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_surgical_fix",
+          "round": 5,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_surgical_fix",
+          "round": 6,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_surgical_fix",
+          "round": 7,
+          "zone": "zone3_abstain"
+        },
+        {
+          "taskId": "gt_20261229_surgical_fix",
+          "round": 8,
+          "zone": "zone1_answer"
+        }
+      ],
+      "blockedDuplicates": [],
+      "stderrTail": ""
+    },
+    {
+      "taskId": "gt_20261229_s2_arch_audit",
+      "source": "golden_trace",
+      "executor": "psionic-code",
+      "expectedMode": "escalated_s2",
+      "exitCode": 124,
+      "timedOut": true,
+      "wallMs": 90022,
+      "verifierPassed": false,
+      "missingSubstrings": [
+        "handleDaemonAnalysisRequestEffect",
+        "dw_reduce_analysis_json",
+        "UI3D_HTTP_ANALYSIS_GET"
+      ],
+      "missingExpectedFiles": [],
+      "wmPeakTokens": 0,
+      "localToolP95Ms": 35,
+      "s1LatencyMs": 836.99,
+      "rounds": 1,
+      "zone12Coverage": 0,
+      "gaCostUsd": 0,
+      "falseAnswerStops": 0,
+      "contract": {
+        "schema": "zeratul.trajectory_contract.v1",
+        "mode": "escalated_s2",
+        "gates": [
+          {
+            "id": "G1_BOUNDED_WM",
+            "passed": true,
+            "detail": "WM 0/32768 tok, 0 B raw dump"
+          },
+          {
+            "id": "G2_FAST_S1_AND_TOOLS",
+            "passed": true,
+            "detail": "S1 0.9%, tool p95 35ms, TTFT 0ms"
+          },
+          {
+            "id": "G3_ZERO_SPIN_AND_GARBAGE",
+            "passed": false,
+            "detail": "Empty assistant reply"
+          },
+          {
+            "id": "G4_DECISIVE_S1_CONTROL",
+            "passed": true,
+            "detail": "0 false stops, 0 wrong locks, verify=OFFLINE"
+          },
+          {
+            "id": "G5_STREAM_INTEGRITY",
+            "passed": true,
+            "detail": "Contiguous stream, live S2, clean idle"
+          },
+          {
+            "id": "G6_GROUNDED_AND_BUDGETED",
+            "passed": true,
+            "detail": "Grounded paths, GA cost $0.0000 <= $0.25"
+          }
+        ],
+        "gatesPassed": 5,
+        "gatesTotal": 6,
+        "failedGates": [
+          "G3_ZERO_SPIN_AND_GARBAGE"
+        ],
+        "passedAllGates": false,
+        "ceilingScore": 61,
+        "ceilingGap": 39,
+        "autoFlaggedFucked": true,
+        "inferredBucket": "executor_model",
+        "penalties": {
+          "gates": 25,
+          "wall": 14,
+          "rounds": 0,
+          "cache": 0,
+          "bloat": 0,
+          "spin": 0,
+          "cost": 0,
+          "hesitation": 0
+        }
+      },
+      "actionRounds": [],
+      "blockedDuplicates": [],
+      "stderrTail": "(node:2908579) ExperimentalWarning: FFI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)"
+    }
+  ]
+}

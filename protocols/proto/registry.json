@@ -3717,6 +3717,92 @@
         "apps/psionic-code/tests/wire-manifest-15162.test.ts"
       ],
       "note": "Single Wire Truth per-round wireManifest emitted in ses_*.jsonl round_usage and ATIF-v2.0 extensions (#15162)."
+    },
+    {
+      "id": "zeratul.trajectory_contract.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "codec": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "check": "test -f protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "step": "new",
+      "files": [
+        "packages/agent/src/psionic-engine/zeratul/trajectoryContract.ts",
+        "scripts/zeratul-hillclimb/hillclimbCore.ts"
+      ],
+      "tests": [
+        "packages/agent/src/psionic-engine/zeratul/__tests__/trajectoryContract.pbt.test.ts",
+        "scripts/zeratul-hillclimb/__tests__/hillclimbCore.test.ts"
+      ],
+      "note": "Deterministic 6-gate floor + Physics-Ceiling scalar objective J(trace) report for Zeratul turns (#15168)."
+    },
+    {
+      "id": "zeratul.golden_trace.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "codec": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "check": "test -f protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "step": "new",
+      "files": [
+        "packages/agent/src/psionic-engine/zeratul/trajectoryContract.ts",
+        "scripts/zeratul-hillclimb/hillclimbCore.ts"
+      ],
+      "tests": [
+        "scripts/zeratul-hillclimb/__tests__/hillclimbCore.test.ts"
+      ],
+      "note": "Golden trace regression corpus entry persisted in evals/golden-traces/corpus.jsonl (#15168, #15170)."
+    },
+    {
+      "id": "zeratul.fucked_run.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "codec": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "check": "test -f protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "step": "new",
+      "files": [
+        "packages/agent/src/psionic-engine/zeratul/trajectoryContract.ts",
+        "scripts/zeratul-hillclimb/hillclimbCore.ts"
+      ],
+      "tests": [
+        "scripts/zeratul-hillclimb/__tests__/hillclimbCore.test.ts"
+      ],
+      "note": "4-bucket failure receipt persisted in evals/fucked-runs/corpus.jsonl (#15168, #15170)."
+    },
+    {
+      "id": "zeratul.negative_ledger.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "codec": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "check": "test -f protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "step": "new",
+      "files": [
+        "scripts/zeratul-hillclimb/hillclimbCore.ts",
+        "scripts/zeratul-hillclimb/run-mira-loop.mjs"
+      ],
+      "tests": [
+        "scripts/zeratul-hillclimb/__tests__/hillclimbCore.test.ts"
+      ],
+      "note": "Deduplicated rejected-candidate negative-result ledger persisted in evals/golden-traces/negative_ledger.jsonl (#15170)."
+    },
+    {
+      "id": "zeratul.mira_hillclimb_receipt.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "codec": "protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "check": "test -f protocols/proto/coder/zeratul-golden-trace-hillclimb-v1.json",
+      "step": "new",
+      "files": [
+        "scripts/zeratul-hillclimb/hillclimbCore.ts",
+        "scripts/zeratul-hillclimb/run-mira-loop.mjs"
+      ],
+      "tests": [
+        "scripts/zeratul-hillclimb/__tests__/hillclimbCore.test.ts"
+      ],
+      "note": "Verified Mira-only baseline & paired-ABBA hillclimber receipt persisted under evals/golden-traces/receipts/ (#15170)."
     }
   ]
 }
