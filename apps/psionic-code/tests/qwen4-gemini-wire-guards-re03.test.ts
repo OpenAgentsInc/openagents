@@ -86,6 +86,30 @@ describe("RE-03 (#14902) — localPsionic Qwen4-35B wire guards & malformed tool
     expect(sanitizeQwen4ToolChoiceForThinking("required", true)).toBeUndefined()
     expect(sanitizeQwen4ToolChoiceForThinking("required", false)).toBe("required")
 
+    // First-party `psionic-qwen4-serve` (`Q4_TC_NAMED_MODE`, #15165) preserves named tool_choice cleanly under thinking
+    const namedChoice = { type: "function", function: { name: "read" } }
+    expect(
+      sanitizeQwen4ToolChoiceForThinking(namedChoice, true, { preserveNamed: true })
+    ).toEqual(namedChoice)
+    expect(
+      sanitizeQwen4ToolChoiceForThinking(
+        { type: "function", name: "edit" },
+        true,
+        { mode: "preserve-named" }
+      )
+    ).toEqual({ type: "function", function: { name: "edit" } })
+    const preservedNamedReq = normalizeLocalQwen4WireRequest(
+      {
+        model: "local/pq4a",
+        max_tokens: 8192,
+        reasoning_effort: "high",
+        tool_choice: namedChoice,
+        messages: [{ role: "user", content: "Read AGENTS.md" }]
+      },
+      { preserveNamedToolChoice: true }
+    )
+    expect(preservedNamedReq["tool_choice"]).toEqual(namedChoice)
+
     // 2. Disabled thinking (`effort: "off"` / `"none"` / `"minimal"`): sends chat_template_kwargs.enable_thinking=false,
     // sets reasoning_effort="none", caps max_tokens <= 131072, and preserves explicit tool_choice="required"
     const disabledReq = normalizeLocalQwen4WireRequest({

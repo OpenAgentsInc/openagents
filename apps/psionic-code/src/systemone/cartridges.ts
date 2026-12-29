@@ -275,6 +275,93 @@ export const rankEvidenceWithZealotCartridge = <T>(
     return ranked.length > 0 ? Option.some(ranked) : Option.none()
   })
 
+export interface ZealotActionSlotScore {
+  readonly action: string
+  readonly index: number
+  readonly score: number
+  readonly logit: number
+}
+
+export interface ZealotActionCartridgeResult {
+  readonly cartridge: string
+  readonly scores: ReadonlyArray<ZealotActionSlotScore>
+  readonly latencyMs: number
+  readonly superposedCount: number
+}
+
+export const ZEALOT_ACTION_ANSWER_CANDIDATE =
+  "ANSWER — Synthesize final grounded answer directly from existing evidence (no more tool calls)" as const
+
+/**
+ * Score Slot 0 (`ANSWER`) + Slots `1..K` (`<tool_name>: <compact desc>`) via
+ * `oa.zealot.action.v1` (`cand_binary` disjoint `<|cand|>` KV-shared attention pass).
+ * Returns `Option.none()` cleanly when the daemon or `oa.zealot.action.v1` is not mounted.
+ */
+export const scoreActionGateWithZealotCartridge = (
+  endpoint: DecisionEndpoint | undefined,
+  stateQuery: string,
+  tools: ReadonlyArray<{ readonly name: string; readonly description: string }>,
+  options: CartridgeCallOptions = {}
+): Effect.Effect<Option.Option<ZealotActionCartridgeResult>> =>
+  Effect.gen(function* () {
+    if (!endpoint || tools.length === 0 || stateQuery.trim().length === 0) {
+      return Option.none()
+    }
+    const cappedTools = tools.slice(0, 63)
+    const actionNames: ReadonlyArray<string> = ["ANSWER", ...cappedTools.map((t) => t.name)]
+    const candidates: ReadonlyArray<string> = [
+      ZEALOT_ACTION_ANSWER_CANDIDATE,
+      ...cappedTools.map((t) => {
+        const firstLine = t.description.split(/\r?\n/)[0]?.trim() ?? t.description.trim()
+        return `${t.name}: ${firstLine}`.slice(0, 220)
+      })
+    ]
+    const resOpt = yield* requestZealotCartridge(
+      endpoint,
+      {
+        cartridge: "oa.zealot.action.v1",
+        query: stateQuery.slice(0, 768),
+        candidates,
+        superpose: options.superpose
+      },
+      {
+        timeoutMs: options.timeoutMs ?? 600,
+        fetchImpl: options.fetchImpl
+      }
+    ).pipe(Effect.option)
+
+    if (Option.isNone(resOpt) || !resOpt.value.scores || resOpt.value.scores.length === 0) {
+      return Option.none()
+    }
+
+    const byIdx = new Map(resOpt.value.scores.map((s) => [s.index, s]))
+    const order =
+      resOpt.value.ranked_indices && resOpt.value.ranked_indices.length > 0
+        ? resOpt.value.ranked_indices
+        : resOpt.value.scores.map((s) => s.index)
+
+    const scores: Array<ZealotActionSlotScore> = []
+    for (const idx of order) {
+      const action = actionNames[idx]
+      const sc = byIdx.get(idx)
+      if (action !== undefined && sc) {
+        scores.push({
+          action,
+          index: idx,
+          score: sc.score,
+          logit: sc.logit
+        })
+      }
+    }
+    if (scores.length === 0) return Option.none()
+    return Option.some({
+      cartridge: resOpt.value.cartridge,
+      scores,
+      latencyMs: resOpt.value.latency_ms,
+      superposedCount: resOpt.value.superposed_count
+    })
+  })
+
 /**
  * Audit authored source diff lines with `oa.zealot.flag-sec.v2` (`line_7class`).
  * Complementary defense-in-depth alongside Layer-1 regex and Zealot-Gate runtime boundaries.

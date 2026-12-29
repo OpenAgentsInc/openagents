@@ -84,6 +84,7 @@ export interface ToolWireDefinition {
   readonly name: string
   readonly description: string
   readonly parameters: WorkspaceToolParameters
+  readonly strict?: boolean | undefined
   readonly inputExamples?: ReadonlyArray<Record<string, unknown>> | undefined
 }
 

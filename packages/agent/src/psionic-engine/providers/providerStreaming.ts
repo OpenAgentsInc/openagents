@@ -67,14 +67,15 @@ import {
   type MutableToolCallAccumulator,
   type ProviderRetryOptions,
   type ProviderToolWireDefinition,
-  type ThinkSplitPart
+  type ThinkSplitPart,
+  type WireToolChoice
 } from "./systemPromptAndWireConfig.ts"
 
 export async function* iterateSseEvents(
   initialEndpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
   tools: ReadonlyArray<ProviderToolWireDefinition>,
-  toolChoice: "auto" | "none" | undefined,
+  toolChoice: WireToolChoice | undefined,
   reasoningEffort: ReasoningEffortProfile | undefined,
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
   signal: AbortSignal,
@@ -1060,7 +1061,7 @@ export async function* iterateSseEvents(
 
 export interface StreamChatTurnOptions {
   readonly tools?: ReadonlyArray<ProviderToolWireDefinition> | undefined
-  readonly toolChoice?: "auto" | "none" | undefined
+  readonly toolChoice?: WireToolChoice | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
   readonly sessionId?: string | undefined

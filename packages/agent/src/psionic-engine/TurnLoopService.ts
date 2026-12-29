@@ -715,6 +715,9 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   systemPrompt: roundSystemPrompt,
                   messages: roundWireMessages,
                   tools: roundWireTools,
+                  ...(zeratulRound?.toolChoice !== undefined
+                    ? { toolChoice: zeratulRound.toolChoice }
+                    : {}),
                   reasoningEffort: roundEffort,
                   strictTools: input.strictTools,
                   signal: roundSamplingAbort.signal,

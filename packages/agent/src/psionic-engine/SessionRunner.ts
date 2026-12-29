@@ -80,6 +80,12 @@ export interface EngineInferenceStreamRequest {
   readonly systemPrompt?: string | undefined
   readonly messages: ReadonlyArray<unknown>
   readonly tools?: ReadonlyArray<unknown> | undefined
+  readonly toolChoice?:
+    | "auto"
+    | "none"
+    | "required"
+    | { readonly type: "function"; readonly function: { readonly name: string } }
+    | undefined
   readonly reasoningEffort?: string | undefined
   readonly maxTokens?: number | undefined
   readonly temperature?: number | undefined

@@ -52,6 +52,7 @@ import {
   endpointDedupeKey,
   isLocalVisionCapableEndpoint,
   isVisionCapableEndpoint,
+  isWireNamedToolChoice,
   legalizeOpenAiToolCallArgumentsJson,
   parseStrictToolsEnvOverride,
   resolveLocalPsionicFallbackEndpoints,
@@ -65,13 +66,35 @@ import {
   type AvailableModelOption,
   type MutableToolCallAccumulator,
   type OpenAiAssistantToolCallMessage,
+  type OpenAiWireTool,
   type OpenAiWireToolCall,
   type ProviderRetryNotice,
   type ProviderRetryOptions,
   type ProviderToolWireDefinition,
   type ResolveStrictToolsOptions,
-  type SerializeMultimodalOptions
+  type SerializeMultimodalOptions,
+  type WireToolChoice
 } from "./systemPromptAndWireConfig.ts"
+
+export function serializeOpenAiToolChoice(
+  toolChoice: WireToolChoice | undefined,
+  serializedTools: ReadonlyArray<OpenAiWireTool> | undefined
+): WireToolChoice | undefined {
+  if (toolChoice === undefined || !serializedTools || serializedTools.length === 0) {
+    return undefined
+  }
+  if (toolChoice === "auto" || toolChoice === "none" || toolChoice === "required") {
+    return toolChoice
+  }
+  if (isWireNamedToolChoice(toolChoice)) {
+    const requestedName = toolChoice.function.name.trim()
+    const exists = serializedTools.some((t) => t.function.name === requestedName)
+    return exists
+      ? { type: "function", function: { name: requestedName } }
+      : "auto"
+  }
+  return undefined
+}
 
 export function buildSessionRetryOptions(
   input: {

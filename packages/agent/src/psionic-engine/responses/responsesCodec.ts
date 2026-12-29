@@ -151,6 +151,24 @@ export type ResponsesReasoningEffort =
   | "ultra"
   | "max"
 
+export interface ResponsesNamedFunctionToolChoice {
+  readonly type: "function"
+  readonly name: string
+}
+
+export type ResponsesWireToolChoice =
+  | "auto"
+  | "none"
+  | "required"
+  | ResponsesNamedFunctionToolChoice
+
+export type ResponsesToolChoiceInput =
+  | ResponsesWireToolChoice
+  | {
+      readonly type: "function"
+      readonly function: { readonly name: string }
+    }
+
 export interface ResponsesRequestPayload {
   readonly model: string
   readonly store: boolean
@@ -160,7 +178,7 @@ export interface ResponsesRequestPayload {
   readonly instructions?: string | undefined
   readonly input: ReadonlyArray<Record<string, unknown>>
   readonly tools?: ReadonlyArray<ResponsesWireTool> | undefined
-  readonly tool_choice?: "auto" | "none" | "required" | undefined
+  readonly tool_choice?: ResponsesWireToolChoice | undefined
   readonly parallel_tool_calls?: boolean | undefined
   readonly reasoning?:
     | {
@@ -764,11 +782,32 @@ export function serializeResponsesInput(
   return { instructions, input }
 }
 
+export function serializeResponsesToolChoice(
+  toolChoice: ResponsesToolChoiceInput | undefined,
+  serializedTools: ReadonlyArray<ResponsesWireTool> | undefined
+): ResponsesWireToolChoice | undefined {
+  if (toolChoice === undefined || !serializedTools || serializedTools.length === 0) {
+    return undefined
+  }
+  if (toolChoice === "auto" || toolChoice === "none" || toolChoice === "required") {
+    return toolChoice
+  }
+  const rawName =
+    "name" in toolChoice && typeof toolChoice.name === "string"
+      ? toolChoice.name.trim()
+      : "function" in toolChoice && typeof toolChoice.function?.name === "string"
+        ? toolChoice.function.name.trim()
+        : ""
+  if (rawName.length === 0) return undefined
+  const exists = serializedTools.some((t) => t.type === "function" && t.name === rawName)
+  return exists ? { type: "function", name: rawName } : "auto"
+}
+
 export interface BuildResponsesRequestInput {
   readonly model: string
   readonly messages: ReadonlyArray<ResponsesWireMessageLike>
   readonly tools?: ReadonlyArray<ResponsesSerializableTool> | undefined
-  readonly toolChoice?: "auto" | "none" | "required" | undefined
+  readonly toolChoice?: ResponsesToolChoiceInput | undefined
   readonly reasoningEffort?:
     | ReasoningEffortProfileLike
     | ResponsesReasoningEffort
@@ -818,6 +857,9 @@ export function buildResponsesRequestBody(
       ? serializeResponsesTools(tools, { strictTools: effectiveStrictTools })
       : undefined
   const emitInstructions = effectiveDeltaFrom === undefined ? instructions : undefined
+  const effectiveToolChoice = serializeResponsesToolChoice(options.toolChoice, serializedTools)
+  const isNamedChoice =
+    typeof effectiveToolChoice === "object" && effectiveToolChoice !== null
 
   return {
     model: options.model,
@@ -830,8 +872,8 @@ export function buildResponsesRequestBody(
     ...(serializedTools !== undefined
       ? {
           tools: serializedTools,
-          ...(options.toolChoice !== undefined ? { tool_choice: options.toolChoice } : {}),
-          parallel_tool_calls: options.toolChoice === "none" ? false : true
+          ...(effectiveToolChoice !== undefined ? { tool_choice: effectiveToolChoice } : {}),
+          parallel_tool_calls: effectiveToolChoice === "none" || isNamedChoice ? false : true
         }
       : {}),
     ...(normalizedEffort !== undefined

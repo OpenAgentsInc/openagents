@@ -509,6 +509,64 @@ export function makeLocalThinkTagSplitter(): ThinkSplitter {
   }
 }
 
+export type LocalWireToolChoice =
+  | "auto"
+  | "none"
+  | "required"
+  | { readonly type: "function"; readonly function: { readonly name: string } }
+
+export function serializeLocalOpenAiToolChoice(
+  toolChoice: LocalWireToolChoice | undefined,
+  wireTools: ReadonlyArray<Record<string, unknown>> | undefined
+): LocalWireToolChoice | undefined {
+  if (toolChoice === undefined || !wireTools || wireTools.length === 0) return undefined
+  if (toolChoice === "auto" || toolChoice === "none" || toolChoice === "required") {
+    return toolChoice
+  }
+  if (
+    typeof toolChoice === "object" &&
+    toolChoice !== null &&
+    toolChoice.type === "function" &&
+    typeof toolChoice.function?.name === "string"
+  ) {
+    const requestedName = toolChoice.function.name.trim()
+    if (requestedName.length === 0) return undefined
+    const exists = wireTools.some((t) => {
+      const fn = asPlainRecord(t["function"])
+      return fn?.["name"] === requestedName
+    })
+    return exists ? { type: "function", function: { name: requestedName } } : "auto"
+  }
+  return undefined
+}
+
+export function serializeLocalResponsesToolChoice(
+  toolChoice: LocalWireToolChoice | undefined,
+  wireTools: ReadonlyArray<Record<string, unknown>> | undefined
+):
+  | "auto"
+  | "none"
+  | "required"
+  | { readonly type: "function"; readonly name: string }
+  | undefined {
+  if (toolChoice === undefined || !wireTools || wireTools.length === 0) return undefined
+  if (toolChoice === "auto" || toolChoice === "none" || toolChoice === "required") {
+    return toolChoice
+  }
+  if (
+    typeof toolChoice === "object" &&
+    toolChoice !== null &&
+    toolChoice.type === "function" &&
+    typeof toolChoice.function?.name === "string"
+  ) {
+    const requestedName = toolChoice.function.name.trim()
+    if (requestedName.length === 0) return undefined
+    const exists = wireTools.some((t) => t["type"] === "function" && t["name"] === requestedName)
+    return exists ? { type: "function", name: requestedName } : "auto"
+  }
+  return undefined
+}
+
 export function serializeLocalOpenAiWireTools(
   rawTools: ReadonlyArray<unknown> | undefined,
   strictTools?: boolean
@@ -775,6 +833,10 @@ export function serializeLocalResponsesPayload(
     }
   })
 
+  const effectiveToolChoice = serializeLocalResponsesToolChoice(request.toolChoice, tools)
+  const isNamedChoice =
+    typeof effectiveToolChoice === "object" && effectiveToolChoice !== null
+
   return {
     model: request.model,
     stream: true,
@@ -782,7 +844,13 @@ export function serializeLocalResponsesPayload(
     include: ["reasoning.encrypted_content"],
     ...(instructionsParts.length > 0 ? { instructions: instructionsParts.join("\n\n") } : {}),
     input: inputItems,
-    ...(tools && tools.length > 0 ? { tools, parallel_tool_calls: true } : {}),
+    ...(tools && tools.length > 0
+      ? {
+          tools,
+          ...(effectiveToolChoice !== undefined ? { tool_choice: effectiveToolChoice } : {}),
+          parallel_tool_calls: effectiveToolChoice === "none" || isNamedChoice ? false : true
+        }
+      : {}),
     ...(effectiveStructuralTag !== undefined ? { structural_tag: effectiveStructuralTag } : {}),
     ...(request.reasoningEffort ? { reasoning: { effort: request.reasoningEffort } } : {}),
     ...(request.maxTokens !== undefined ? { max_output_tokens: request.maxTokens } : {})

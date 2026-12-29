@@ -94,11 +94,40 @@ export {
   isAuditOrDocumentationGoal,
   isZeratulContainerOrTBenchContext,
   estimateTextTokensFast,
+  compactZeratulToolDescription,
+  compactWireToolForZeratul,
   selectToolsForZeratulPhase,
   compileZeratulRoundContext,
   type CompileZeratulRoundContextInput,
   type CompiledZeratulRoundContext
 } from "./contextCompiler.ts"
+
+export {
+  ZEALOT_ACTION_CARTRIDGE_ID,
+  ZEALOT_ACTION_ANSWER_SLOT,
+  ZEALOT_ACTION_ANSWER_DESCRIPTION,
+  DEFAULT_ACTION_GATE_TAU_HIGH,
+  DEFAULT_ACTION_GATE_MARGIN_DELTA,
+  DEFAULT_ACTION_GATE_ZONE3_MIN_TOOLS,
+  DEFAULT_ACTION_GATE_ZONE3_MAX_TOOLS,
+  DEFAULT_PATH_ENUM_MAX_CANDIDATES,
+  MAX_ACTION_GATE_STATE_QUERY_CHARS,
+  MAX_ACTION_GATE_CANDIDATES,
+  ZeratulActionZoneSchema,
+  clearActionGateCartridgeCacheForTests,
+  formatActionGateCandidates,
+  formatActionGateStateQuery,
+  collectVerifiedWorkspacePathsFromMemory,
+  groundToolSchemaWithVerifiedPaths,
+  evaluateConformalActionGate,
+  scoreActionsWithZealotCartridgeEffect,
+  runConformalActionGateForRoundEffect,
+  type ZeratulActionZone,
+  type ZeratulActionCandidateScore,
+  type ConformalActionGateThresholds,
+  type ConformalActionGateDecision,
+  type EvaluateConformalActionGateInput
+} from "./actionGate.ts"
 
 export {
   DEFAULT_DRAGOON_BASE_URL,

@@ -23,7 +23,8 @@ import {
   type ChatMessage,
   type ProviderRuntimeAdapter,
   type ProviderToolWireDefinition,
-  type ReasoningEffortProfile
+  type ReasoningEffortProfile,
+  type WireToolChoice
 } from "../providers/index.ts"
 import {
   ZeratulTurnController,
@@ -67,6 +68,7 @@ export interface ZeratulPreparedEngineRound {
   readonly engineMessages: ReadonlyArray<EngineChatMessage>
   readonly chatMessages: ReadonlyArray<ChatMessage>
   readonly selectedTools: ReadonlyArray<ToolWireDefinition>
+  readonly toolChoice?: WireToolChoice | undefined
   readonly recommendedEffort: "off" | "low" | "medium" | "high"
 }
 
@@ -198,6 +200,7 @@ export function createZeratulTurnHooks(init: ZeratulTurnHooksInit): ZeratulTurnH
           engineMessages,
           chatMessages: prep.compiled.messages,
           selectedTools: prep.selectedTools,
+          ...(prep.toolChoice !== undefined ? { toolChoice: prep.toolChoice } : {}),
           recommendedEffort: prep.routeDecision.recommendedEffort
         }
       }),

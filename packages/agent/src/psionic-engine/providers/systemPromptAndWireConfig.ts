@@ -1205,6 +1205,29 @@ export function supportsResponsesCompactEndpoint(
   return summary?.capabilities?.responsesCompact === true
 }
 
+export interface WireNamedFunctionToolChoice {
+  readonly type: "function"
+  readonly function: { readonly name: string }
+}
+
+export type WireToolChoice =
+  | "auto"
+  | "none"
+  | "required"
+  | WireNamedFunctionToolChoice
+
+export function isWireNamedToolChoice(
+  toolChoice: WireToolChoice | undefined
+): toolChoice is WireNamedFunctionToolChoice {
+  return (
+    typeof toolChoice === "object" &&
+    toolChoice !== null &&
+    toolChoice.type === "function" &&
+    typeof toolChoice.function?.name === "string" &&
+    toolChoice.function.name.trim().length > 0
+  )
+}
+
 export interface OpenAiRequestBody {
   readonly model: string
   readonly max_tokens: number
@@ -1213,7 +1236,7 @@ export interface OpenAiRequestBody {
   readonly stream_options?: { readonly include_usage: boolean } | undefined
   readonly messages: ReadonlyArray<object>
   tools?: ReadonlyArray<OpenAiWireTool>
-  tool_choice?: "auto" | "none"
+  tool_choice?: WireToolChoice
   parallel_tool_calls?: boolean
   temperature?: number
   top_k?: number

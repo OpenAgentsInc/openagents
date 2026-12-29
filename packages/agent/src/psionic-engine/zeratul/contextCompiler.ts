@@ -147,13 +147,13 @@ function estimateMessageTokens(msg: ChatMessage): number {
   return base + toolCallsExtra + 6
 }
 
-function compactZeratulToolDescription(description: string): string {
+export function compactZeratulToolDescription(description: string): string {
   const firstLine = splitLines(description)[0]?.trim() ?? description.trim()
   if (firstLine.length <= 220) return firstLine
   return `${firstLine.slice(0, 217).trimEnd()}...`
 }
 
-function compactWireToolForZeratul(tool: WireToolDefinition): WireToolDefinition {
+export function compactWireToolForZeratul(tool: WireToolDefinition): WireToolDefinition {
   const compact = compactZeratulToolDescription(tool.description)
   return compact === tool.description ? tool : { ...tool, description: compact }
 }

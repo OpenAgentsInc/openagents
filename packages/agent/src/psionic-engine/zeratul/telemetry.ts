@@ -8,12 +8,14 @@
 import * as Schema from "effect/Schema"
 import { deriveDurableSpanId, deriveDurableTraceId } from "../DurableTelemetry.ts"
 import { scrubSplitEgressText } from "../../sandbox/secretScrubber.ts"
+import { ZeratulActionZoneSchema, type ZeratulActionZone } from "./actionGate.ts"
 import { ZeratulStackPin } from "./stackPin.ts"
 
 export const ZERATUL_TRACE_SCHEMA_ID = "zeratul.trace.v1" as const
 
 export const ZeratulLatencyBreakdown = Schema.Struct({
   routeMs: Schema.Number,
+  actionMs: Schema.optionalKey(Schema.Number),
   evidenceMs: Schema.Number,
   metaAttnMs: Schema.Number,
   flagSecMs: Schema.Number,
@@ -57,6 +59,9 @@ export const ZeratulTelemetryFrame = Schema.Struct({
   cloudUsd: Schema.Number,
   duplicateProbesBlocked: Schema.optionalKey(Schema.Int),
   noToolIntentNudges: Schema.optionalKey(Schema.Int),
+  actionZone: Schema.optionalKey(ZeratulActionZoneSchema),
+  lockedTool: Schema.optionalKey(Schema.String),
+  actionLatencyMs: Schema.optionalKey(Schema.Number),
   fenixExecReceipts: Schema.optionalKey(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)))
 })
 export interface ZeratulTelemetryFrame extends Schema.Schema.Type<typeof ZeratulTelemetryFrame> {}
@@ -82,6 +87,9 @@ export function buildScrubbedZeratulTelemetryFrame(input: {
   readonly timestamp?: string | undefined
   readonly duplicateProbesBlocked?: number | undefined
   readonly noToolIntentNudges?: number | undefined
+  readonly actionZone?: ZeratulActionZone | undefined
+  readonly lockedTool?: string | undefined
+  readonly actionLatencyMs?: number | undefined
   readonly fenixExecReceipts?: ReadonlyArray<Record<string, unknown>> | undefined
 }): ZeratulTelemetryFrame {
   const safeSessionId = scrubSplitEgressText(input.sessionId).text
@@ -107,6 +115,9 @@ export function buildScrubbedZeratulTelemetryFrame(input: {
     roundsExecuted: Math.max(0, Math.floor(input.roundsExecuted)),
     zealotLatenciesMs: {
       routeMs: Number(Math.max(0, input.zealotLatenciesMs.routeMs).toFixed(3)),
+      ...(input.zealotLatenciesMs.actionMs !== undefined
+        ? { actionMs: Number(Math.max(0, input.zealotLatenciesMs.actionMs).toFixed(3)) }
+        : {}),
       evidenceMs: Number(Math.max(0, input.zealotLatenciesMs.evidenceMs).toFixed(3)),
       metaAttnMs: Number(Math.max(0, input.zealotLatenciesMs.metaAttnMs).toFixed(3)),
       flagSecMs: Number(Math.max(0, input.zealotLatenciesMs.flagSecMs).toFixed(3)),
@@ -130,6 +141,13 @@ export function buildScrubbedZeratulTelemetryFrame(input: {
       : {}),
     ...(input.noToolIntentNudges !== undefined && input.noToolIntentNudges > 0
       ? { noToolIntentNudges: Math.floor(input.noToolIntentNudges) }
+      : {}),
+    ...(input.actionZone !== undefined ? { actionZone: input.actionZone } : {}),
+    ...(input.lockedTool !== undefined && input.lockedTool.trim().length > 0
+      ? { lockedTool: scrubSplitEgressText(input.lockedTool.trim()).text }
+      : {}),
+    ...(input.actionLatencyMs !== undefined
+      ? { actionLatencyMs: Number(Math.max(0, input.actionLatencyMs).toFixed(3)) }
       : {}),
     ...(input.fenixExecReceipts && input.fenixExecReceipts.length > 0
       ? { fenixExecReceipts: [...input.fenixExecReceipts] }

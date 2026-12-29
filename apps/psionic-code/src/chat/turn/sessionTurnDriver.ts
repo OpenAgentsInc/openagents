@@ -12,7 +12,6 @@ import { TurnEventSideMetadataStore, buildEngineDoneStepFromChatState, emitChatE
 import { allocateSessionUniqueToolCallId } from "@openagentsinc/agent/psionic-engine/turn/turnHelpers.ts"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
-import * as Match from "effect/Match"
 import * as Stream from "effect/Stream"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { tbenchCapabilities } from "#capabilities/tbench"
@@ -24,7 +23,7 @@ import { toWireToolDefinitions, type WorkspaceTool, type WorkspaceToolContext } 
 import { evaluateRoundCompactionPlan, type TurnCompactionMutableState } from "../compaction.ts"
 import { LiveSteeringChannel, isLiveSteeringChannel, type ConsumedLiveSteeringMessage } from "../liveSteering.ts"
 import { getCachedPsionicServerInfo } from "../localPsionic.ts"
-import { ChatProviderError, ChatTurnEvent, PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY, getCachedEndpointServerInfo, hasNegativeEndpointServerInfoCache, isInterruptedStreamError, isLocalPsionicGlimmerEndpoint, isLocalPsionicMetalEndpoint, isLocalPsionicNemochonkEndpoint, isLocalPsionicQwen4Endpoint, probeEndpointServerInfo, psionicCodeProviderRuntime, streamChatTurn, type ChatMessage, type ChatToolCall, type ReasoningEffortProfile } from "../provider.ts"
+import { ChatProviderError, ChatTurnEvent, PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY, getCachedEndpointServerInfo, hasNegativeEndpointServerInfoCache, isInterruptedStreamError, isLocalPsionicGlimmerEndpoint, isLocalPsionicMetalEndpoint, isLocalPsionicNemochonkEndpoint, isLocalPsionicQwen4Endpoint, probeEndpointServerInfo, psionicCodeProviderRuntime, streamChatTurn, type ChatMessage, type ChatToolCall, type ReasoningEffortProfile, type WireToolChoice } from "../provider.ts"
 import type { StreamTurnOptions } from "../sessionTypes.ts"
 import { StallWatchdog } from "../stallWatchdog.ts"
 import { StreamingToolExecutor, type StreamingToolExecutionInput, type StreamingToolExecutionOutcome } from "../streamingToolExecutor.ts"
@@ -667,12 +666,7 @@ export function createChatSessionTurnDriver(
               let roundDone: RoundModelDonePayload | undefined
               let roundLengthTruncatedDrop = false
 
-              const toolChoice: "auto" | "none" | undefined = Match.value(synthesisMode).pipe(
-                Match.when("hard-none", () => "none" as const),
-                Match.when("notice", () => "auto" as const),
-                Match.when("normal", () => undefined),
-                Match.exhaustive
-              )
+              const toolChoice: WireToolChoice | undefined = synthesisMode === "hard-none" ? "none" : synthesisMode === "notice" ? "auto" : undefined
 
               const isLocalQwen4 = isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
               const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(activeTurnEndpoint)
@@ -1104,6 +1098,11 @@ export function createChatSessionTurnDriver(
               const forceZeratulSynthesis =
                 Boolean(zeratulHooks?.controller?.shouldForcePostEscalationSynthesis()) ||
                 (Boolean(zeratulHooks?.active) && synthesisMode === "hard-none")
+              const effectiveRoundToolChoice: WireToolChoice | undefined = forceZeratulSynthesis
+                ? "none"
+                : zeratulRound?.toolChoice !== undefined
+                  ? zeratulRound.toolChoice
+                  : toolChoice
               const roundToolsForWire = forceZeratulSynthesis
                 ? []
                 : zeratulRound
@@ -1121,7 +1120,7 @@ export function createChatSessionTurnDriver(
               const streamResult = yield* Stream.runForEach(
                 streamChatTurn(activeTurnEndpoint, wireMessagesForStream, {
                   tools: roundToolsForWire,
-                  toolChoice: forceZeratulSynthesis ? "none" : toolChoice,
+                  toolChoice: effectiveRoundToolChoice,
                   reasoningEffort: effectiveRoundEffort,
                   workspaceSnippets,
                   sessionId: host.getSessionId(),

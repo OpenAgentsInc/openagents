@@ -70,14 +70,50 @@ export function clampQwen4ThinkingBudget(
   )
 }
 
+function normalizeNamedQwen4ToolChoice(
+  toolChoice: unknown
+): { readonly type: "function"; readonly function: { readonly name: string } } | undefined {
+  if (!isPlainObjectRecord(toolChoice)) return undefined
+  if (toolChoice["type"] === "function" && isPlainObjectRecord(toolChoice["function"])) {
+    const rawName = toolChoice["function"]["name"]
+    if (typeof rawName === "string" && rawName.trim().length > 0) {
+      return { type: "function", function: { name: rawName.trim() } }
+    }
+  }
+  if (
+    (toolChoice["type"] === "function" || toolChoice["type"] === "tool") &&
+    typeof toolChoice["name"] === "string" &&
+    toolChoice["name"].trim().length > 0
+  ) {
+    return { type: "function", function: { name: toolChoice["name"].trim() } }
+  }
+  return undefined
+}
+
 export function sanitizeQwen4ToolChoiceForThinking(
   toolChoice: unknown,
   thinkingActive: boolean,
-  options?: { readonly mode?: "omit" | "downgrade-auto" | undefined } | undefined
+  options?: {
+    readonly mode?: "omit" | "downgrade-auto" | "preserve-named" | undefined
+    readonly preserveNamed?: boolean | undefined
+  } | undefined
 ): unknown {
-  if (!thinkingActive || toolChoice === undefined) return toolChoice
+  if (toolChoice === undefined) return toolChoice
+  const normalizedNamed = normalizeNamedQwen4ToolChoice(toolChoice)
+  if (!thinkingActive) {
+    return normalizedNamed ?? toolChoice
+  }
+  if (
+    normalizedNamed !== undefined &&
+    (options?.preserveNamed === true || options?.mode === "preserve-named")
+  ) {
+    // First-party `psionic-qwen4-serve` (`Q4_TC_NAMED_MODE`, `qwen4-serve.c`) supports
+    // deterministic named tool locking & envelope jump-forward cleanly alongside thinking.
+    return normalizedNamed
+  }
   const isForcedChoice =
     toolChoice === "required" ||
+    normalizedNamed !== undefined ||
     (isPlainObjectRecord(toolChoice) &&
       (toolChoice["type"] === "function" ||
         toolChoice["type"] === "tool" ||
@@ -222,7 +258,8 @@ export interface NormalizeLocalQwen4WireRequestOptions {
   readonly thinkingBudget?: number | undefined
   readonly answerRoomTokens?: number | undefined
   readonly preserveThinking?: boolean | undefined
-  readonly toolChoiceConflictMode?: "omit" | "downgrade-auto" | undefined
+  readonly toolChoiceConflictMode?: "omit" | "downgrade-auto" | "preserve-named" | undefined
+  readonly preserveNamedToolChoice?: boolean | undefined
 }
 
 export function normalizeLocalQwen4WireRequest(
@@ -293,7 +330,8 @@ export function normalizeLocalQwen4WireRequest(
     }
 
     const sanitizedChoice = sanitizeQwen4ToolChoiceForThinking(next["tool_choice"], true, {
-      mode: options?.toolChoiceConflictMode
+      mode: options?.toolChoiceConflictMode,
+      preserveNamed: options?.preserveNamedToolChoice
     })
     if (sanitizedChoice === undefined) {
       delete next["tool_choice"]

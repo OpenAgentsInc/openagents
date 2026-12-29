@@ -508,7 +508,9 @@ interface AnthropicRequestBody {
   readonly messages: ReadonlyArray<object>
   system?: ReadonlyArray<AnthropicSystemBlock>
   tools?: ReadonlyArray<AnthropicWireTool>
-  tool_choice?: { readonly type: "none" | "auto" }
+  tool_choice?:
+    | { readonly type: "none" | "auto" | "any" }
+    | { readonly type: "tool"; readonly name: string }
   thinking?: { readonly type: "enabled"; readonly budget_tokens: number }
 }
 
@@ -791,7 +793,12 @@ export function buildAnthropicRequestSpecImpl(input: {
   readonly messages: ReadonlyArray<ChatMessage>
   readonly systemMessages: string
   readonly tools: ReadonlyArray<ToolWireDefinition>
-  readonly toolChoice: "auto" | "none" | undefined
+  readonly toolChoice:
+    | "auto"
+    | "none"
+    | "required"
+    | { readonly type: "function"; readonly function: { readonly name: string } }
+    | undefined
   readonly reasoningEffort: ReasoningEffortProfile | undefined
   readonly stream: boolean
 }): {
@@ -834,7 +841,18 @@ export function buildAnthropicRequestSpecImpl(input: {
   }
   if (anthropicTools.length > 0) {
     payload.tools = anthropicTools
-    if (input.toolChoice === "none") payload.tool_choice = { type: "none" }
+    if (input.toolChoice === "none") {
+      payload.tool_choice = { type: "none" }
+    } else if (input.toolChoice === "required") {
+      payload.tool_choice = { type: "any" }
+    } else if (
+      typeof input.toolChoice === "object" &&
+      input.toolChoice !== null &&
+      input.toolChoice.type === "function" &&
+      input.toolChoice.function.name.trim().length > 0
+    ) {
+      payload.tool_choice = { type: "tool", name: input.toolChoice.function.name.trim() }
+    }
   }
   return {
     isAnthropic: true,

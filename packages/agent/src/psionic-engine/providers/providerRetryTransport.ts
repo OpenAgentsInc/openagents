@@ -43,6 +43,7 @@ import {
   DEFAULT_PROVIDER_MAX_RETRIES,
   HARD_PROVIDER_MAX_RETRIES,
   ReasoningEffortProfile,
+  type WireToolChoice,
   formatProviderHttpErrorMessage,
   isStrictOrStructuralTagHttp400,
   markStrictToolsUnsupportedForEndpoint,
@@ -114,7 +115,7 @@ export async function* openProviderStreamingResponse(input: {
   readonly initialEndpoint: ChatEndpoint
   readonly messages: ReadonlyArray<ChatMessage>
   readonly tools: ReadonlyArray<ProviderToolWireDefinition>
-  readonly toolChoice: "auto" | "none" | undefined
+  readonly toolChoice: WireToolChoice | undefined
   readonly reasoningEffort: ReasoningEffortProfile | undefined
   readonly workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
   readonly signal: AbortSignal

@@ -29,13 +29,17 @@ import {
 } from "../../fenix/index.ts"
 import { computeFileContentHash, type FileStateCache } from "../../tools/fileStateCache.ts"
 import type { ToolWireDefinition as WireToolDefinition } from "../../tools/workspaceTools.ts"
-import type { ChatMessage } from "../providers/index.ts"
+import type { ChatMessage, WireToolChoice } from "../providers/index.ts"
+import {
+  runConformalActionGateForRoundEffect,
+  type ConformalActionGateDecision,
+  type ZeratulActionZone
+} from "./actionGate.ts"
 import {
   compileZeratulRoundContext,
   DAYTODAY_FIRST_PARTY_TOOL_NAMES,
   isDayToDayPluginToolName,
   ON_DEMAND_PLUGIN_TOOL_NAME,
-  selectToolsForZeratulPhase,
   type CompiledZeratulRoundContext
 } from "./contextCompiler.ts"
 import {
@@ -419,6 +423,8 @@ export function classifyDayToDayEscalationTarget(objective: string): DayToDayEsc
 export interface ZeratulRoundPreparation {
   readonly compiled: CompiledZeratulRoundContext
   readonly selectedTools: ReadonlyArray<WireToolDefinition>
+  readonly toolChoice?: WireToolChoice | undefined
+  readonly actionGate?: ConformalActionGateDecision | undefined
   readonly routeDecision: ZeratulRouteDecision
   readonly statusSummary: string
   readonly s1LatencyMs: number
@@ -462,11 +468,14 @@ export class ZeratulTurnController {
   private lastRoundHadTools = true
 
   private routeMs = 0
+  private actionMs = 0
   private evidenceMs = 0
   private metaAttnMs = 0
   private flagSecMs = 0
   private verifyMs = 0
   private zealotCalls = 0
+  private lastActionZone: ZeratulActionZone | undefined
+  private lastLockedTool: string | undefined
   private lastCraftedTokens = 0
   private maxRoundCraftedTokens = 0
   private totalSavedTokensVsAppend = 0
@@ -681,9 +690,20 @@ export class ZeratulTurnController {
         self.zealotCalls += 1
       }
 
-      const selectedTools = selectToolsForZeratulPhase(input.availableTools, {
-        route: routeDecision.route
+      const execBackendLower = (self.init.executorInfo?.backend ?? "").trim().toLowerCase()
+      const execModelLower = (self.init.executorInfo?.modelId ?? "").trim().toLowerCase()
+      const isCloudExec = execBackendLower === "openagents" || execBackendLower === "cloud" || execModelLower.startsWith("openagents/") || execModelLower.startsWith("confidential/")
+      const actionGate = yield* runConformalActionGateForRoundEffect({
+        endpoint, memory: self.memory, availableTools: input.availableTools, route: routeDecision.route,
+        roundIndex: input.roundIndex, workingMemorySummary, consecutiveReadOnlyRounds,
+        hasFailedVerification: Boolean(latestVer && !latestVer.passed),
+        allowPathEnumGrounding: !isCloudExec, fetchImpl: self.init.fetchImpl
       })
+      self.actionMs += actionGate.latencyMs
+      self.lastActionZone = actionGate.zone
+      if (actionGate.lockedToolName) self.lastLockedTool = actionGate.lockedToolName
+      if (actionGate.source === "cartridge") self.zealotCalls += 1
+      const selectedTools = actionGate.tools
       self.lastRoundHadTools = selectedTools.some((t) => t.name !== ON_DEMAND_PLUGIN_TOOL_NAME)
 
       const effectivePriorTurnSummary =
@@ -716,23 +736,12 @@ export class ZeratulTurnController {
       )
       self.totalSavedTokensVsAppend += compiled.savedTokensVsAppend
 
-      const s1RoundMs = Number((routeDecision.latencyMs + roundEvidenceMs).toFixed(2))
-      const fallback = routeDecision.source === "layer1" && endpoint === undefined
+      const s1RoundMs = Number((routeDecision.latencyMs + roundEvidenceMs + actionGate.latencyMs).toFixed(2))
+      const fallback = routeDecision.source === "layer1" && actionGate.source !== "cartridge" && endpoint === undefined
       const statusSummary = formatZeratulStatusSummary({
-        s1LatencyMs: s1RoundMs,
-        craftedContextTokens: compiled.craftedContextTokens,
-        fallback,
-        downloading: self.downloadInFlight && endpoint === undefined
+        s1LatencyMs: s1RoundMs, craftedContextTokens: compiled.craftedContextTokens, fallback, downloading: self.downloadInFlight && endpoint === undefined
       })
-
-      return {
-        compiled,
-        selectedTools,
-        routeDecision,
-        statusSummary,
-        s1LatencyMs: s1RoundMs,
-        fallback
-      }
+      return { compiled, selectedTools, toolChoice: actionGate.toolChoice, actionGate, routeDecision, statusSummary, s1LatencyMs: s1RoundMs, fallback }
     })
   }
 
@@ -1931,16 +1940,10 @@ export class ZeratulTurnController {
     readonly failed?: boolean | undefined
   }): ZeratulTelemetryFrame {
     const wallMs = performance.now() - this.startedAtMs
-    const totalS1Ms =
-      this.routeMs + this.evidenceMs + this.metaAttnMs + this.flagSecMs + this.verifyMs
+    const totalS1Ms = this.routeMs + this.actionMs + this.evidenceMs + this.metaAttnMs + this.flagSecMs + this.verifyMs
     const latencies: ZeratulLatencyBreakdown = {
-      routeMs: this.routeMs,
-      evidenceMs: this.evidenceMs,
-      metaAttnMs: this.metaAttnMs,
-      flagSecMs: this.flagSecMs,
-      verifyMs: this.verifyMs,
-      totalMs: totalS1Ms,
-      calls: this.zealotCalls
+      routeMs: this.routeMs, ...(this.actionMs > 0 ? { actionMs: this.actionMs } : {}),
+      evidenceMs: this.evidenceMs, metaAttnMs: this.metaAttnMs, flagSecMs: this.flagSecMs, verifyMs: this.verifyMs, totalMs: totalS1Ms, calls: this.zealotCalls
     }
 
     const latestVer = this.memory.getLatestVerification()
@@ -1972,6 +1975,9 @@ export class ZeratulTurnController {
       cloudUsd: this.cloudUsdUsed,
       duplicateProbesBlocked: this.duplicateProbesBlockedThisTurn,
       noToolIntentNudges: this.noToolIntentNudges,
+      ...(this.lastActionZone !== undefined ? { actionZone: this.lastActionZone } : {}),
+      ...(this.lastLockedTool !== undefined ? { lockedTool: this.lastLockedTool } : {}),
+      ...(this.lastActionZone !== undefined || this.actionMs > 0 ? { actionLatencyMs: this.actionMs } : {}),
       ...(this.fenixExecReceipts.length > 0
         ? {
             fenixExecReceipts: this.fenixExecReceipts.map(

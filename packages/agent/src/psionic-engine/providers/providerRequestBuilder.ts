@@ -39,6 +39,7 @@ import {
   prewarmTimers,
   recordProviderCacheTelemetry,
   serializeOpenAiMessages,
+  serializeOpenAiToolChoice,
   supportsStrictToolsEndpoint,
   supportsStructuralTagEndpoint,
   type ActivePsionicPrewarmSnapshot,
@@ -61,6 +62,7 @@ import {
   formatProviderHttpErrorMessage,
   isStrictOrStructuralTagHttp400,
   isVisionCapableEndpoint,
+  isWireNamedToolChoice,
   markStrictToolsUnsupportedForEndpoint,
   recordResponsesChainWatermark,
   responsesChainStateCache,
@@ -71,7 +73,8 @@ import {
   type OpenAiRequestBody,
   type ProviderToolWireDefinition,
   type ResolveStrictToolsOptions,
-  type ResponsesChainAttemptMeta
+  type ResponsesChainAttemptMeta,
+  type WireToolChoice
 } from "./systemPromptAndWireConfig.ts"
 
 export interface BuiltProviderRequestSpec {
@@ -90,7 +93,7 @@ export function buildProviderRequestSpec(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
   tools: ReadonlyArray<ProviderToolWireDefinition>,
-  toolChoice: "auto" | "none" | undefined,
+  toolChoice: WireToolChoice | undefined,
   reasoningEffort: ReasoningEffortProfile | undefined,
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
   stream: boolean = true,
@@ -331,20 +334,22 @@ export function buildProviderRequestSpec(
     )
   }
   let usedStrictTools = false
+  let effectiveOpenAiToolChoice: WireToolChoice | undefined
   if (tools.length > 0) {
     const serializedTools = serializeOpenAiWireTools(tools, { strictTools: strictToolsEnabled })
     openAiPayload.tools = serializedTools
     usedStrictTools = serializedTools.some((t) => t.function.strict === true)
-    if (toolChoice !== undefined) {
-      openAiPayload.tool_choice = toolChoice
+    effectiveOpenAiToolChoice = serializeOpenAiToolChoice(toolChoice, serializedTools)
+    if (effectiveOpenAiToolChoice !== undefined) {
+      openAiPayload.tool_choice = effectiveOpenAiToolChoice
     }
   }
   if (effectiveStructuralTag !== undefined) {
     openAiPayload.structural_tag = effectiveStructuralTag
   }
   if (isLocalQwen4) {
-    if (tools.length > 0 && toolChoice !== "none") {
-      openAiPayload.parallel_tool_calls = true
+    if (tools.length > 0 && effectiveOpenAiToolChoice !== "none") {
+      openAiPayload.parallel_tool_calls = !isWireNamedToolChoice(effectiveOpenAiToolChoice)
     }
     openAiPayload.cache_prompt = recoveryMode === "fresh-prefill" ? false : true
     openAiPayload.preserve_thinking = true
@@ -595,7 +600,7 @@ export function markPsionicPrefixWarmed(
 
 export interface NonStreamingChatTurnOptions {
   readonly tools?: ReadonlyArray<ProviderToolWireDefinition> | undefined
-  readonly toolChoice?: "auto" | "none" | undefined
+  readonly toolChoice?: WireToolChoice | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
   readonly sessionId?: string | undefined

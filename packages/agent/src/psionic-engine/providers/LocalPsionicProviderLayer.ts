@@ -80,13 +80,16 @@ import {
   probeLocalPsionicServerCapabilities,
   resolveEffectiveLocalConstrainedDecoding,
   serializeLocalChatMessages,
+  serializeLocalOpenAiToolChoice,
   serializeLocalOpenAiWireTools,
   serializeLocalResponsesPayload,
+  serializeLocalResponsesToolChoice,
   setCachedLocalPsionicServerCapabilities,
   type LocalPsionicInferenceStreamRequest,
   type LocalPsionicServerCapabilities,
   type LocalStructuralTagSpec,
-  type LocalStructuralTagStructure
+  type LocalStructuralTagStructure,
+  type LocalWireToolChoice
 } from "./localPsionicWireHelpers.ts"
 
 export {
@@ -101,13 +104,16 @@ export {
   probeLocalPsionicServerCapabilities,
   resolveEffectiveLocalConstrainedDecoding,
   serializeLocalChatMessages,
+  serializeLocalOpenAiToolChoice,
   serializeLocalOpenAiWireTools,
   serializeLocalResponsesPayload,
+  serializeLocalResponsesToolChoice,
   setCachedLocalPsionicServerCapabilities,
   type LocalPsionicInferenceStreamRequest,
   type LocalPsionicServerCapabilities,
   type LocalStructuralTagSpec,
-  type LocalStructuralTagStructure
+  type LocalStructuralTagStructure,
+  type LocalWireToolChoice
 }
 
 export interface LocalPsionicProviderOptions {
@@ -246,6 +252,12 @@ export function makeLocalPsionicProviderRegistry(
               })
             }
           }
+          const effectiveToolChoice = serializeLocalOpenAiToolChoice(
+            request.toolChoice,
+            currentWireTools
+          )
+          const isNamedChoice =
+            typeof effectiveToolChoice === "object" && effectiveToolChoice !== null
           return {
             wireTools: currentWireTools,
             body: {
@@ -254,7 +266,14 @@ export function makeLocalPsionicProviderRegistry(
               stream_options: { include_usage: true },
               messages: serializeLocalChatMessages(typedMessages, request.systemPrompt),
               ...(currentWireTools && currentWireTools.length > 0
-                ? { tools: currentWireTools, parallel_tool_calls: true }
+                ? {
+                    tools: currentWireTools,
+                    ...(effectiveToolChoice !== undefined
+                      ? { tool_choice: effectiveToolChoice }
+                      : {}),
+                    parallel_tool_calls:
+                      effectiveToolChoice === "none" || isNamedChoice ? false : true
+                  }
                 : {}),
               ...(activeStructuralTag !== undefined ? { structural_tag: activeStructuralTag } : {}),
               ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),

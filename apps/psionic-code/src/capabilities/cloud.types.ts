@@ -103,7 +103,12 @@ export interface BuildAnthropicRequestInput {
   readonly messages: ReadonlyArray<ChatMessage>
   readonly systemMessages: string
   readonly tools: ReadonlyArray<ToolWireDefinition>
-  readonly toolChoice: "auto" | "none" | undefined
+  readonly toolChoice:
+    | "auto"
+    | "none"
+    | "required"
+    | { readonly type: "function"; readonly function: { readonly name: string } }
+    | undefined
   readonly reasoningEffort: ReasoningEffortProfile | undefined
   readonly stream: boolean
 }
