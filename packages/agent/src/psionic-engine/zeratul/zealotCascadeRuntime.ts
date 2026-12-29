@@ -85,6 +85,23 @@ export interface CascadeVerifyVerdictBase {
 }
 
 export const ZEALOT_350M_PROBE_TIMEOUT_MS = 250
+export const MAX_ZEALOT_CPU_PROBE_TIMEOUT_MS = 10_000
+
+export function resolveZealot350mTimeoutMs(): number {
+  const raw = process.env["OA_ZEALOT_350M_TIMEOUT_MS"]?.trim()
+  if (!raw) return ZEALOT_350M_PROBE_TIMEOUT_MS
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) return ZEALOT_350M_PROBE_TIMEOUT_MS
+  return Math.max(50, Math.min(MAX_ZEALOT_CPU_PROBE_TIMEOUT_MS, Math.floor(parsed)))
+}
+
+export function resolveZealotProbeTimeoutMs(defaultMs: number): number {
+  const raw = process.env["OA_ZEALOT_PROBE_TIMEOUT_MS"]?.trim()
+  if (!raw) return defaultMs
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) return defaultMs
+  return Math.max(100, Math.min(MAX_ZEALOT_CPU_PROBE_TIMEOUT_MS, Math.floor(parsed)))
+}
 
 const RECOGNIZED_ZEALOT_350M_GATE_VERDICTS = new Set([
   "allow_stop",

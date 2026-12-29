@@ -16,9 +16,10 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { isStrictLoopbackUrl } from "../../protocol/loopback.ts"
 import {
-  ZEALOT_350M_PROBE_TIMEOUT_MS,
   evaluateZealot350mCascadeEffect,
   resolveValidatedZealot350mRoot,
+  resolveZealot350mTimeoutMs,
+  resolveZealotProbeTimeoutMs,
   type ZeratulVerifyCascadeMeta
 } from "./zealotCascadeRuntime.ts"
 export {
@@ -1645,7 +1646,7 @@ export function verifyTurnCompletionEffect(input: {
         "oa.zealot.verify.v2",
         { text: stateSummary },
         fetchImpl,
-        550
+        resolveZealotProbeTimeoutMs(550)
       )
     )
     let cartVerdict: ZeratulVerifyVerdict | undefined
@@ -1694,7 +1695,7 @@ export function verifyTurnCompletionEffect(input: {
           `${root}/v1/zealot/probe`,
           { text: stateSummary },
           fetchImpl,
-          500
+          resolveZealotProbeTimeoutMs(500)
         )
       )
       if (probeRaw && probeRaw.status >= 200 && probeRaw.status < 300) {
@@ -1739,7 +1740,7 @@ export function verifyTurnCompletionEffect(input: {
                   `${zealot350mRoot}/v1/zealot/probe`,
                   { text: stateSummary },
                   fetchImpl,
-                  ZEALOT_350M_PROBE_TIMEOUT_MS
+                  resolveZealot350mTimeoutMs()
                 ),
               decodeProbeJson: (text) =>
                 Schema.decodeUnknownOption(FlexibleZealotProbeJson)(text)
