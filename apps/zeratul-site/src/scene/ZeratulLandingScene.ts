@@ -50,10 +50,14 @@ import {
   type ZeratulRoutePreviewReceipt,
   type ZeratulRuntimeId
 } from "../shared/pageSchema.ts"
+import { renderGoPsionicHeroVariant } from "./heroVariations.ts"
+
+export type HeroVariantId = "horizon" | "pylon" | "bento" | "split"
 
 export interface ZeratulLandingState {
   themeId: ZeronThemeId
   frosted: boolean
+  heroVariant: HeroVariantId
   desktopTab: "session" | "runtime" | "diff"
   mobileTab: "session" | "voice" | "runtime"
   stepIdx: number
@@ -167,6 +171,7 @@ const CARTRIDGE_NAMES = [
 
 export function createInitialZeratulState(opts: {
   readonly initialRuntime: ZeratulRuntimeId
+  readonly initialVariant?: HeroVariantId
 }): ZeratulLandingState {
   const runtime = opts.initialRuntime
   const profile: ZeratulProfileId = "balanced"
@@ -175,6 +180,7 @@ export function createInitialZeratulState(opts: {
   return {
     themeId: ZK_THEME_PSIONIC_UNN,
     frosted: true,
+    heroVariant: opts.initialVariant ?? "horizon",
     desktopTab: "session",
     mobileTab: "session",
     stepIdx: 2,
@@ -253,416 +259,18 @@ export function renderZeratulLandingFrame(
   const sy = (docY: number) => docY - scrollY
 
   // =========================================================================
-  // ABOVE-THE-FOLD: 3-PANEL FULL-VIEWPORT BENTO HERO (100% STRUCTURAL MATCH)
+  // ABOVE-THE-FOLD: 4 ORIGINAL UNN + PROTOSS ELECTRICITY HERO VARIATIONS
   // =========================================================================
   const pad = 10
   const heroH = Math.max(660, vh - pad * 2)
   const heroTop = sy(pad)
 
-  const leftW = Math.max(304, Math.round(vw * 0.255))
-  const rightW = Math.max(280, Math.round(vw * 0.245))
-  const centerX = leftW + pad
-  const centerW = Math.max(480, vw - leftW - rightW - pad * 3)
-  const rightX = centerX + centerW + pad
-
-  // Below-the-fold anchor
+  // Below-the-fold anchors
   const runtimeDocY = heroH + pad * 2 + 44
   const benchDocY = runtimeDocY + 608
   const accessDocY = benchDocY + 392
 
-  // -------------------------------------------------------------------------
-  // PANEL 1 (LEFT): MINIMAL EDITORIAL HERO ANCHORED AT BOTTOM-LEFT
-  // -------------------------------------------------------------------------
-  {
-    ctx.box(0, heroTop - pad, leftW, heroH + pad * 2, 0, unnBg)
-
-    const lx = 32
-
-    // Bottom-anchored brand block (clean quiet top, no top-left badge)
-    const bottomAnchorY = heroTop + heroH - 40
-    const iconsY = bottomAnchorY - 18
-    const buttonsY = iconsY - 66
-    const headlineY = buttonsY - 148
-    const squircleY = headlineY - 78
-
-    // Real Psionic Code glowing cyan AppIcon squircle (58x58, r=14)
-    ctx.boxShadow(
-      lx,
-      squircleY,
-      58,
-      58,
-      14,
-      zkHex(4, 10, 22, 1),
-      zkHex(72, 214, 255, 0.55),
-      1.2,
-      [24, 8, 0.65, 0.1]
-    )
-    ctx.image("icon", lx, squircleY, 58, 58, {
-      r: 14,
-      borderColor: zkHex(96, 220, 255, 0.5),
-      borderWidth: 1.2
-    })
-
-    // 3-line Display Headline (`Go Psionic.` / `The sovereign` / `coding agent.`)
-    ctx.textIn(lx, headlineY, 44, ZK_FONT_DISPLAY, [0.95, 0.98, 1.0, 1], "Go Psionic.")
-    ctx.textIn(lx, headlineY + 44, 44, ZK_FONT_DISPLAY, unnMuted, "The sovereign")
-    ctx.textIn(lx, headlineY + 88, 44, ZK_FONT_DISPLAY, unnMuted, "coding agent.")
-
-    // Primary Pill (`↓ Install`) + Secondary Glass Pill (`Docs`)
-    const copied = performance.now() < state.installCopiedUntil
-    const installW = 136
-    ctx.boxShadow(
-      lx,
-      buttonsY,
-      installW,
-      42,
-      ZK_R_PILL,
-      copied ? unnCyan : [0.95, 0.98, 1.0, 1],
-      [0, 0, 0, 0],
-      0,
-      pal.shadowMd
-    )
-    ctx.icon(lx + 18, buttonsY + 13, 16, copied ? ZK_ICO_CHECK : ZK_ICO_BOLT, zkHex(3, 6, 11, 1))
-    ctx.textIn(
-      lx + 40,
-      buttonsY,
-      42,
-      ZK_FONT_HEADING,
-      zkHex(3, 6, 11, 1),
-      copied ? "Copied!" : "Install"
-    )
-    ctx.hit("left:install", lx, buttonsY, installW, 42, "Copy install command", () => {
-      actions.copyInstallCmd()
-    })
-
-    const docsX = lx + installW + 12
-    const docsW = 86
-    const docsHover = ctx.isHover("left:docs")
-    ctx.box(
-      docsX,
-      buttonsY,
-      docsW,
-      42,
-      ZK_R_PILL,
-      docsHover ? zkHex(18, 38, 66, 0.9) : zkHex(11, 23, 42, 0.85),
-      unnBorder,
-      1
-    )
-    ctx.textCenter(docsX, buttonsY, docsW, 42, ZK_FONT_HEADING, unnIce, "Docs")
-    ctx.hit("left:docs", docsX, buttonsY, docsW, 42, "Scroll to architecture & runtime", () => {
-      actions.scrollTo(runtimeDocY - 18)
-    })
-
-    // Subtle command hint when copied
-    if (copied) {
-      ctx.textIn(
-        lx,
-        buttonsY + 46,
-        16,
-        ZK_FONT_MONO_XS,
-        unnCyan,
-        "npm i -g psionic-code && psionic --agent zeratul"
-      )
-    }
-
-    // Bottom 5 crisp platform SDF icons (macOS/Desktop, Mobile, Terminal, Metal 4, Cloud TEE)
-    const platIcons = [ZK_ICO_TERMINAL, ZK_ICO_BOLT, ZK_ICO_GIT_BRANCH, ZK_ICO_SHIELD, ZK_ICO_SPARKLE]
-    for (let i = 0; i < platIcons.length; i++) {
-      ctx.icon(lx + i * 32, iconsY, 17, platIcons[i]!, zkHex(130, 156, 184, 0.65))
-    }
-  }
-
-  // Shared continuous Protoss psionic electricity scene frame spanning center + right panels
-  const unifiedPsiScene: V4 = [centerX, heroTop, rightX + rightW - centerX, heroH]
-
-  // -------------------------------------------------------------------------
-  // PANEL 2 (CENTER): PROTOSS PSIONIC ELECTRICITY + REAL PSIONIC CODE DESKTOP + DOCK
-  // -------------------------------------------------------------------------
-  {
-    drawProtossPsiPanel(ctx, centerX, heroTop, centerW, heroH, 18, unifiedPsiScene)
-
-    // Clip floating desktop window cleanly inside center panel so right edge bleeds gently like reference
-    ctx.withClip([centerX, heroTop, centerX + centerW, heroTop + heroH], () => {
-      const winX = centerX + Math.max(36, Math.round(centerW * 0.068))
-      const winH = Math.min(heroH - 168, 564)
-      // Preserve exact native 2560x1680 (1.5238:1) aspect ratio of real Psionic Code Desktop screenshot!
-      const titleBarH = 34
-      const imgH = winH - titleBarH
-      const winW = Math.round(imgH * (2560 / 1680))
-      const winY = heroTop + Math.max(46, Math.round((heroH - 96 - winH) * 0.5))
-
-      // Deep ambient drop shadow & UNN electric rim behind macOS window
-      ctx.boxShadow(
-        winX,
-        winY,
-        winW,
-        winH,
-        14,
-        zkHex(4, 9, 18, 0.98),
-        zkHex(84, 218, 255, 0.34),
-        1.2,
-        [50, 20, 0.78, 0.08]
-      )
-
-      // Sleek macOS Titlebar (34px)
-      ctx.box(winX + 1, winY + 1, winW - 2, titleBarH, 13, zkHex(7, 13, 24, 0.98))
-      ctx.box(winX + 1, winY + titleBarH, winW - 2, 1, 0, zkHex(84, 218, 255, 0.16))
-      ctx.box(winX + 15, winY + 12, 11, 11, ZK_R_PILL, zkHex(255, 95, 86, 0.95))
-      ctx.box(winX + 33, winY + 12, 11, 11, ZK_R_PILL, zkHex(255, 189, 46, 0.95))
-      ctx.box(winX + 51, winY + 12, 11, 11, ZK_R_PILL, zkHex(39, 201, 63, 0.95))
-      ctx.textIn(winX + 78, winY, titleBarH, ZK_FONT_CAPTION_MED, [0.88, 0.95, 1, 0.92], "Psionic Code Desktop")
-
-      if (state.desktopTab === "runtime") {
-        // Live interactive Onboarding & Settings overlay toggled from Dock gear icon
-        const bodyY = winY + titleBarH + 1
-        const px = winX + 26
-        const pw = Math.min(winW - 52, centerW - 92)
-        ctx.box(winX + 1, bodyY, winW - 2, imgH - 2, 12, zkHex(5, 10, 20, 0.98))
-        ctx.textIn(px, bodyY + 18, 14, ZK_FONT_LABEL_SEMI, unnCyan, "STEP 3 OF 5 · WORKSPACE")
-        ctx.textIn(px, bodyY + 34, 30, ZK_FONT_H1, [0.95, 0.98, 1, 1], "Choose your runtime")
-        ctx.textIn(
-          px,
-          bodyY + 66,
-          18,
-          ZK_FONT_CAPTION,
-          unnMuted,
-          "Switch between local Metal 4 weights and OpenAgents Cloud at any time."
-        )
-        const ocW = (pw - 12) * 0.5
-        for (let oi = 0; oi < RUNTIME_OPTIONS.length; oi++) {
-          const opt = RUNTIME_OPTIONS[oi]!
-          const col = oi % 2
-          const row = Math.floor(oi / 2)
-          ctx.optionCard({
-            id: `winrt:${opt.id}`,
-            x: px + col * (ocW + 12),
-            y: bodyY + 98 + row * 88,
-            w: ocW,
-            h: 76,
-            iconId: opt.iconId,
-            title: opt.title,
-            subtitle: opt.subtitle,
-            selected: state.runtime === opt.id,
-            onClick: () => {
-              state.runtime = opt.id
-              state.routeReceipt = evaluateZeratulRoutePreview({
-                runtime: state.runtime,
-                profile: state.profile,
-                effortLevel: state.effortLevel,
-                promptPreset: state.promptPreset
-              })
-            }
-          })
-        }
-        const sgY = bodyY + 286
-        const activeRt =
-          RUNTIME_OPTIONS.find((r) => r.id === state.runtime) ?? RUNTIME_OPTIONS[1]!
-        ctx.box(px, sgY, pw, 162, ZK_R_XL, pal.settingsCard, unnBorder, 1)
-        ctx.textIn(px + 16, sgY + 14, 18, ZK_FONT_BODY_MED, [0.94, 0.98, 1, 1], "Frosted glass surfaces")
-        ctx.textIn(px + 16, sgY + 32, 16, ZK_FONT_CAPTION, unnMuted, "UNN translucent floating islands.")
-        ctx.switchControl({
-          id: "winrt:frosted",
-          x: px + pw - 56,
-          y: sgY + 16,
-          checked: state.frosted,
-          label: "Toggle frosted glass",
-          onToggle: () => actions.setFrosted(!state.frosted)
-        })
-        ctx.box(px + 16, sgY + 56, pw - 32, 1, 0, unnBorder)
-        ctx.textIn(px + 16, sgY + 68, 18, ZK_FONT_BODY_MED, [0.94, 0.98, 1, 1], "OpenAgents API · Pro")
-        ctx.textIn(px + 16, sgY + 86, 16, ZK_FONT_CAPTION, unnMuted, "Resets in 3h 18m")
-        ctx.usageMeterRow({
-          x: px + pw - 182,
-          y: sgY + 68,
-          w: 166,
-          label: "5h",
-          pct: activeRt.meter5h,
-          color: unnCyan
-        })
-        ctx.usageMeterRow({
-          x: px + pw - 182,
-          y: sgY + 88,
-          w: 166,
-          label: "7d",
-          pct: activeRt.meter7d,
-          color: unnAmber
-        })
-        ctx.box(px + 16, sgY + 114, pw - 32, 1, 0, unnBorder)
-        ctx.textIn(px + 16, sgY + 128, 18, ZK_FONT_BODY_MED, [0.94, 0.98, 1, 1], "Default permission mode")
-        ctx.pillBadge({
-          x: px + pw - 100,
-          y: sgY + 125,
-          h: 24,
-          label: "Allow all",
-          tone: "success",
-          dot: true
-        })
-      } else {
-        // Real Live Psionic Code Desktop Screenshot rendered directly on WebGPU!
-        ctx.image("desktop", winX + 1, winY + titleBarH + 1, winW - 2, imgH - 2, {
-          r: 10
-        })
-      }
-
-      // ---------------------------------------------------------------------
-      // FLOATING FROSTED GLASS DOCK (BOTTOM CENTER OF CENTER PANEL)
-      // ---------------------------------------------------------------------
-      ctx.withLayer(2, () => {
-        const dockW = 292
-        const dockH = 58
-        const dockX = centerX + Math.round((centerW - dockW) * 0.5)
-        const dockY = heroTop + heroH - dockH - 20
-        ctx.glass(
-          dockX,
-          dockY,
-          dockW,
-          dockH,
-          18,
-          zkHex(10, 26, 54, 0.62),
-          zkHex(112, 224, 255, 0.34),
-          [24, 8, 0.5, 0.14]
-        )
-
-        const dockItems: ReadonlyArray<{
-          readonly id: string
-          readonly iconId: number
-          readonly useRealIcon?: boolean
-          readonly bg: V4
-          readonly fg: V4
-          readonly active?: boolean
-          readonly onClick: () => void
-        }> = [
-          {
-            id: "dock:files",
-            iconId: ZK_ICO_FOLDER,
-            bg: zkHex(38, 128, 224, 0.96),
-            fg: [1, 1, 1, 1],
-            onClick: () => {
-              state.desktopTab = "session"
-            }
-          },
-          {
-            id: "dock:terminal",
-            iconId: ZK_ICO_TERMINAL,
-            bg: zkHex(14, 34, 68, 0.96),
-            fg: unnIce,
-            onClick: () => {
-              state.desktopTab = "session"
-            }
-          },
-          {
-            id: "dock:psionic",
-            iconId: ZK_ICO_SPARKLE,
-            useRealIcon: true,
-            bg: zkHex(4, 12, 24, 1),
-            fg: unnCyan,
-            active: state.desktopTab === "session",
-            onClick: () => {
-              state.desktopTab = "session"
-            }
-          },
-          {
-            id: "dock:settings",
-            iconId: ZK_ICO_SETTINGS,
-            bg: zkHex(28, 48, 78, 0.96),
-            fg: [0.92, 0.96, 1, 1],
-            active: state.desktopTab === "runtime",
-            onClick: () => {
-              state.desktopTab = state.desktopTab === "runtime" ? "session" : "runtime"
-            }
-          },
-          {
-            id: "dock:bench",
-            iconId: ZK_ICO_BOLT,
-            bg: zkHex(20, 46, 86, 0.96),
-            fg: unnCyan,
-            onClick: () => actions.scrollTo(benchDocY - 24)
-          }
-        ]
-
-        for (let di = 0; di < dockItems.length; di++) {
-          const item = dockItems[di]!
-          const dx = dockX + 14 + di * 54 + (di === 4 ? 10 : 0)
-          const dy = dockY + 9
-          if (di === 4) {
-            ctx.box(dx - 8, dockY + 14, 1, 30, 0, zkHex(120, 220, 255, 0.25))
-          }
-          if (item.useRealIcon) {
-            ctx.image("icon", dx, dy, 40, 40, {
-              r: 10,
-              borderColor: zkHex(107, 224, 255, 0.55),
-              borderWidth: 1
-            })
-          } else {
-            ctx.boxShadow(dx, dy, 40, 40, 11, item.bg, zkHex(255, 255, 255, 0.22), 1, pal.shadowSm)
-            ctx.icon(dx + 11, dy + 11, 18, item.iconId, item.fg)
-          }
-          if (item.active) {
-            ctx.box(dx + 18, dockY + dockH - 6, 4, 4, ZK_R_PILL, unnIce)
-          }
-          ctx.hit(item.id, dx, dy, 40, 40, item.id, item.onClick)
-        }
-      })
-    })
-  }
-
-  // -------------------------------------------------------------------------
-  // PANEL 3 (RIGHT): PROTOSS PSIONIC ELECTRICITY + REAL PSIONIC CODE MOBILE iOS
-  // -------------------------------------------------------------------------
-  {
-    drawProtossPsiPanel(ctx, rightX, heroTop, rightW, heroH, 18, unifiedPsiScene)
-
-    // Exact native iPhone 16 Pro aspect ratio (1206 / 2622 = 0.45995) so zero cropping or squishing!
-    const maxPhoneH = Math.min(heroH - 96, 594)
-    const maxPhoneW = Math.min(rightW - 36, 286)
-    const bezel = 9
-    let scH = maxPhoneH - bezel * 2
-    let scW = Math.round(scH * (1206 / 2622))
-    if (scW + bezel * 2 > maxPhoneW) {
-      scW = maxPhoneW - bezel * 2
-      scH = Math.round(scW * (2622 / 1206))
-    }
-    const phoneW = scW + bezel * 2
-    const phoneH = scH + bezel * 2
-    const phoneX = rightX + Math.round((rightW - phoneW) * 0.5)
-    const phoneY = heroTop + Math.round((heroH - phoneH) * 0.5)
-    const scX = phoneX + bezel
-    const scY = phoneY + bezel
-
-    // Titanium Metallic Outer Rim + Dark Glass Bezel + Deep Shadow over Protoss Electricity
-    ctx.boxShadow(
-      phoneX,
-      phoneY,
-      phoneW,
-      phoneH,
-      46,
-      zkHex(6, 10, 18, 1),
-      zkHex(168, 224, 248, 0.58),
-      2,
-      [52, 22, 0.78, 0.16]
-    )
-
-    // Real Live Psionic Code Mobile iOS Screenshot rendered directly on WebGPU!
-    ctx.image("mobile", scX, scY, scW, scH, {
-      r: 38,
-      borderColor: zkHex(107, 195, 216, 0.18),
-      borderWidth: 1
-    })
-
-    // Subtle Dynamic Island capsule hardware overlay matching iOS status bar
-    ctx.withLayer(2, () => {
-      const diW = Math.round(scW * 0.31)
-      const diH = 20
-      ctx.box(
-        scX + Math.round((scW - diW) * 0.5),
-        scY + 9,
-        diW,
-        diH,
-        ZK_R_PILL,
-        [0, 0, 0, 1]
-      )
-    })
-  }
+  renderGoPsionicHeroVariant(ctx, state, actions, heroTop, heroH, runtimeDocY - 18)
 
   // =========================================================================
   // BELOW-THE-FOLD (UNN THEME): INTERACTIVE RUNTIME, BENCHMARKS & COMPOSER

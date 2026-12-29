@@ -35,6 +35,7 @@ declare global {
       setEffort: (level: number) => void
       setDesktopTab: (tab: ZeratulLandingState["desktopTab"]) => void
       setMobileTab: (tab: ZeratulLandingState["mobileTab"]) => void
+      setHeroVariant: (variant: ZeratulLandingState["heroVariant"]) => void
       runRoutePreview: () => Promise<void>
       getState: () => ZeratulLandingState
     }
@@ -52,8 +53,18 @@ const AttachZeratulWebGpuSurface = Mount.makeStream(
         }
 
         const params = new URLSearchParams(window.location.search)
+        const qVar = params.get("variant")
+        const initialVariant =
+          qVar === "2" || qVar === "pylon"
+            ? "pylon"
+            : qVar === "3" || qVar === "bento"
+              ? "bento"
+              : qVar === "4" || qVar === "split"
+                ? "split"
+                : "horizon"
         const state = createInitialZeratulState({
-          initialRuntime: initialArgs.initialRuntime
+          initialRuntime: initialArgs.initialRuntime,
+          initialVariant
         })
 
         const runServerRoutePreview = async () => {
@@ -134,6 +145,9 @@ const AttachZeratulWebGpuSurface = Mount.makeStream(
           },
           setMobileTab: (tab) => {
             state.mobileTab = tab
+          },
+          setHeroVariant: (v) => {
+            state.heroVariant = v
           },
           runRoutePreview: runServerRoutePreview,
           getState: () => state
