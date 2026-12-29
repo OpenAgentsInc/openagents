@@ -226,5 +226,6 @@ export const ZERON_GPU_SHADERS = {
 } as const;
 
 export * from "./shaders.ts";
+export * from "./mediaShaders.ts";
 export * from "./tokens.ts";
 export * from "./webgpuHost.ts";

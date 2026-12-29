@@ -31,7 +31,7 @@ export const ZeratulSitePage = CoalescePage.define<
 >({
   component: "ZeratulSiteApp",
   theme: "psionic",
-  title: () => "Zeratul — System-One Coding Agent · Coalesce GPU",
+  title: () => "Go Psionic — Sovereign Coding Agent · Coalesce GPU",
   propsSchema: ZeratulPagePropsSchema,
   render: (h, props: ZeratulPageProps) => renderZeratulSiteView(h, props)
 })

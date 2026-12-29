@@ -3,6 +3,7 @@
 // with a 1024x1024 shelf-packed Psionic Sans / Psionic Mono R8 glyph atlas and interleaved
 // painter's-order layer rendering (layers 0..3).
 
+import { ZERON_IMAGE_QUAD_WGSL, ZERON_PSI_ELECTRICITY_WGSL } from "./mediaShaders.ts"
 import { ZERON_GLYPH_WGSL, ZERON_UI_WGSL } from "./shaders.ts"
 import {
   ZK_FONT_BODY,
@@ -53,6 +54,32 @@ const GLYPH_STRIDE_FLOATS = 16
 const GLYPH_STRIDE_BYTES = 64
 const ATLAS_DIM = 1024
 const LAYER_COUNT = 4
+const PSI_STRIDE_FLOATS = 16
+const PSI_STRIDE_BYTES = 64
+const IMG_UNIFORM_BYTES = 96
+const MAX_IMG_QUADS = 16
+
+export interface ZeronPsiPanel {
+  readonly rect: V4
+  readonly clipRect: V4
+  readonly radius: number
+  readonly seed: number
+  readonly intensity: number
+  readonly borderAlpha: number
+  readonly layer: number
+}
+
+export interface ZeronImageQuad {
+  readonly key: string
+  readonly rect: V4
+  readonly clipRect: V4
+  readonly uvRect: V4
+  readonly radius: number
+  readonly borderColor: V4
+  readonly borderWidth: number
+  readonly opacity: number
+  readonly layer: number
+}
 
 export interface ZeronSlabInstance {
   readonly rect: V4
@@ -327,6 +354,8 @@ export class ZeronWebGlyphAtlas {
 
 export class ZeronFrameBuilder {
   readonly slabs: Array<ZeronSlabInstance> = []
+  readonly psiPanels: Array<ZeronPsiPanel> = []
+  readonly images: Array<ZeronImageQuad> = []
   readonly runs: Array<ZeronTextRun> = []
   readonly hits: Array<ZeronHitTarget> = []
   readonly pal: ZeronPalette
@@ -541,6 +570,56 @@ export class ZeronFrameBuilder {
     c1: V4
   ): void {
     this.emitSlab([x, y, w, h], c0, c1, 2, r, 0, ZK_KIND_FX7, [fxMode, 0, 0, 0])
+  }
+
+  psiElectricity(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+    seed: number,
+    intensity = 1.0,
+    borderAlpha = 0.42
+  ): void {
+    if (y + h < this.clip[1] - 64 || y > this.clip[3] + 64) return
+    this.psiPanels.push({
+      rect: [x, y, w, h],
+      clipRect: this.clip,
+      radius: r,
+      seed,
+      intensity,
+      borderAlpha,
+      layer: this.layer
+    })
+  }
+
+  image(
+    key: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    opts?: {
+      readonly r?: number
+      readonly uvRect?: V4
+      readonly borderColor?: V4
+      readonly borderWidth?: number
+      readonly opacity?: number
+    }
+  ): void {
+    if (y + h < this.clip[1] - 64 || y > this.clip[3] + 64) return
+    this.images.push({
+      key,
+      rect: [x, y, w, h],
+      clipRect: this.clip,
+      uvRect: opts?.uvRect ?? [0, 0, 1, 1],
+      radius: opts?.r ?? 0,
+      borderColor: opts?.borderColor ?? [0, 0, 0, 0],
+      borderWidth: opts?.borderWidth ?? 0,
+      opacity: opts?.opacity ?? 1,
+      layer: this.layer
+    })
   }
 
   memberSky(x: number, y: number, w: number, h: number, r: number, seed: number): void {
@@ -969,6 +1048,7 @@ export interface MountZeronWebGpuOptions {
   readonly initialFrosted?: boolean
   readonly initialScrollY?: number
   readonly lockTheme?: boolean
+  readonly images?: Readonly<Record<string, string>>
   readonly renderFrame: (ctx: ZeronFrameBuilder) => number // returns total content height
   readonly onTelemetry?: (telemetry: ZeronWebGpuTelemetry) => void
   readonly onThemeChange?: (themeId: ZeronThemeId, frosted: boolean) => void
@@ -1014,7 +1094,8 @@ function roundRectPath(
 function paintCanvas2DFallback(
   ctx: CanvasRenderingContext2D,
   builder: ZeronFrameBuilder,
-  dpr: number
+  dpr: number,
+  loadedBitmaps: ReadonlyMap<string, ImageBitmap>
 ): void {
   ctx.save()
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -1024,6 +1105,33 @@ function paintCanvas2DFallback(
   const t = builder.timeSec
 
   for (let layer = 0; layer < LAYER_COUNT; layer++) {
+    for (const pp of builder.psiPanels) {
+      if (pp.layer !== layer) continue
+      const [x, y, w, h] = pp.rect
+      ctx.save()
+      roundRectPath(ctx, x, y, w, h, pp.radius)
+      ctx.clip()
+      const g = ctx.createLinearGradient(x, y, x + w, y + h)
+      g.addColorStop(0, "#05102b")
+      g.addColorStop(0.5, "#0d3882")
+      g.addColorStop(1, "#08204d")
+      ctx.fillStyle = g
+      ctx.fillRect(x, y, w, h)
+      ctx.strokeStyle = "rgba(80, 224, 255, 0.55)"
+      ctx.lineWidth = 1.5
+      for (let b = 0; b < 4; b++) {
+        ctx.beginPath()
+        ctx.moveTo(x, y + ((b + 0.5) / 4) * h)
+        for (let s = 1; s <= 10; s++) {
+          const sx = x + (s / 10) * w
+          const sy = y + ((b + 0.5) / 4) * h + Math.sin(s * 1.9 + b * 2.3 + t * 2) * 32
+          ctx.lineTo(sx, sy)
+        }
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+
     for (const slab of builder.slabs) {
       if (slab.layer !== layer) continue
       const [x, y, w, h] = slab.rect
@@ -1270,6 +1378,39 @@ function paintCanvas2DFallback(
       ctx.restore()
     }
 
+    for (const img of builder.images) {
+      if (img.layer !== layer) continue
+      const bmp = loadedBitmaps.get(img.key)
+      if (!bmp) continue
+      const [x, y, w, h] = img.rect
+      const [cx0, cy0, cx1, cy1] = img.clipRect
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(cx0, cy0, Math.max(0, cx1 - cx0), Math.max(0, cy1 - cy0))
+      ctx.clip()
+      roundRectPath(ctx, x, y, w, h, img.radius)
+      ctx.clip()
+      ctx.globalAlpha = img.opacity
+      ctx.drawImage(
+        bmp,
+        img.uvRect[0] * bmp.width,
+        img.uvRect[1] * bmp.height,
+        (img.uvRect[2] - img.uvRect[0]) * bmp.width,
+        (img.uvRect[3] - img.uvRect[1]) * bmp.height,
+        x,
+        y,
+        w,
+        h
+      )
+      if (img.borderWidth > 0.05 && img.borderColor[3] > 0.002) {
+        roundRectPath(ctx, x, y, w, h, img.radius)
+        ctx.strokeStyle = rgbaCss(img.borderColor)
+        ctx.lineWidth = img.borderWidth
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+
     for (const run of builder.runs) {
       if (run.layer !== layer) continue
       const [cx0, cy0, cx1, cy1] = run.clipRect
@@ -1345,7 +1486,22 @@ export function mountZeronWebGpuSurface(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let glyphPipeline: any = null
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let psiPipeline: any = null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let imgPipeline: any = null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let imgSampler: any = null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let globalsBuf: any = null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let psiBuf: any = null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let psiBindGroup: any = null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const imgUniformBufs: Array<any> = []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const gpuTextures = new Map<string, any>()
+  const loadedBitmaps = new Map<string, ImageBitmap>()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let instancesBuf: any = null
   let instancesCap = 0
@@ -1362,11 +1518,45 @@ export function mountZeronWebGpuSurface(
   let ctx2d: CanvasRenderingContext2D | null = null
 
   const globalsF32 = new Float32Array(THEME_GLOBALS_BYTES / 4)
+  const psiF32 = new Float32Array(32 * PSI_STRIDE_FLOATS)
+  const imgUniformF32 = new Float32Array(IMG_UNIFORM_BYTES / 4)
   let instancesF32 = new Float32Array(4096 * INSTANCE_STRIDE_FLOATS)
   let quadsF32 = new Float32Array(16384 * GLYPH_STRIDE_FLOATS)
 
   const GPU_USAGE_STORAGE = 0x0080
+  const GPU_USAGE_UNIFORM = 0x0040
   const GPU_USAGE_COPY_DST = 0x0008
+  const GPU_TEX_USAGE = 0x04 | 0x02 | 0x10 // TEXTURE_BINDING | COPY_DST | RENDER_ATTACHMENT
+
+  const uploadBitmapToGpu = (key: string, bmp: ImageBitmap) => {
+    if (!gpuDevice || disposed) return
+    gpuTextures.get(key)?.destroy?.()
+    const tex = gpuDevice.createTexture({
+      size: [bmp.width, bmp.height, 1],
+      format: "rgba8unorm",
+      usage: GPU_TEX_USAGE
+    })
+    gpuDevice.queue.copyExternalImageToTexture(
+      { source: bmp },
+      { texture: tex },
+      [bmp.width, bmp.height]
+    )
+    gpuTextures.set(key, tex)
+  }
+
+  if (options.images) {
+    for (const [key, url] of Object.entries(options.images)) {
+      void fetch(url)
+        .then((r) => (r.ok ? r.blob() : null))
+        .then((b) => (b ? createImageBitmap(b) : null))
+        .then((bmp) => {
+          if (!bmp || disposed) return
+          loadedBitmaps.set(key, bmp)
+          uploadBitmapToGpu(key, bmp)
+        })
+        .catch(() => {})
+    }
+  }
 
   const ensureGpuBuffers = (needInstances: number, needQuads: number) => {
     if (!gpuDevice) return
@@ -1470,6 +1660,14 @@ export function mountZeronWebGpuSurface(
         label: "zeron_glyph.wgsl",
         code: ZERON_GLYPH_WGSL
       })
+      const psiModule = device.createShaderModule({
+        label: "zeron_psi_electricity.wgsl",
+        code: ZERON_PSI_ELECTRICITY_WGSL
+      })
+      const imgModule = device.createShaderModule({
+        label: "zeron_image_quad.wgsl",
+        code: ZERON_IMAGE_QUAD_WGSL
+      })
 
       const premulBlend = {
         color: {
@@ -1508,6 +1706,30 @@ export function mountZeronWebGpuSurface(
         primitive: { topology: "triangle-list" }
       })
 
+      const psiP = device.createRenderPipeline({
+        label: "ZeronPsiElectricityPipeline",
+        layout: "auto",
+        vertex: { module: psiModule, entryPoint: "psi_vs" },
+        fragment: {
+          module: psiModule,
+          entryPoint: "psi_fs",
+          targets: [{ format, blend: premulBlend }]
+        },
+        primitive: { topology: "triangle-list" }
+      })
+
+      const imgP = device.createRenderPipeline({
+        label: "ZeronImageQuadPipeline",
+        layout: "auto",
+        vertex: { module: imgModule, entryPoint: "img_vs" },
+        fragment: {
+          module: imgModule,
+          entryPoint: "img_fs",
+          targets: [{ format, blend: premulBlend }]
+        },
+        primitive: { topology: "triangle-list" }
+      })
+
       const err = await device.popErrorScope()
       if (err) {
         fallbackReason = `WebGPU validation error: ${err.message}`
@@ -1525,17 +1747,45 @@ export function mountZeronWebGpuSurface(
         size: ATLAS_DIM * ATLAS_DIM * 4,
         usage: GPU_USAGE_STORAGE | GPU_USAGE_COPY_DST
       })
+      psiBuf = device.createBuffer({
+        size: 32 * PSI_STRIDE_BYTES,
+        usage: GPU_USAGE_STORAGE | GPU_USAGE_COPY_DST
+      })
+      psiBindGroup = device.createBindGroup({
+        layout: psiP.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: psiBuf } }]
+      })
+      imgSampler = device.createSampler({
+        magFilter: "linear",
+        minFilter: "linear",
+        addressModeU: "clamp-to-edge",
+        addressModeV: "clamp-to-edge"
+      })
+      imgUniformBufs.length = 0
+      for (let i = 0; i < MAX_IMG_QUADS; i++) {
+        imgUniformBufs.push(
+          device.createBuffer({
+            size: IMG_UNIFORM_BYTES,
+            usage: GPU_USAGE_UNIFORM | GPU_USAGE_COPY_DST
+          })
+        )
+      }
 
       gpuDevice = device
       gpuCtx = wgpuCtx
       uiPipeline = uiP
       glyphPipeline = glyphP
+      psiPipeline = psiP
+      imgPipeline = imgP
       backend = "webgpu"
       webGpuPending = false
       fallbackReason = null
       root.setAttribute("data-zeron-gpu-backend", "webgpu")
       root.removeAttribute("data-zeron-gpu-fallback-reason")
       ensureGpuBuffers(2048, 8192)
+      for (const [key, bmp] of loadedBitmaps.entries()) {
+        uploadBitmapToGpu(key, bmp)
+      }
     } catch (e) {
       fallbackReason = e instanceof Error ? e.message : String(e)
       webGpuPending = false
@@ -1709,6 +1959,85 @@ export function mountZeronWebGpuSurface(
         uploadedAtlasRev = atlas.revision
       }
 
+      // Pack Protoss Psionic Electricity panels by layer 0..3
+      const psiStart = [0, 0, 0, 0]
+      const psiCount = [0, 0, 0, 0]
+      let psiCursor = 0
+      for (let L = 0; L < LAYER_COUNT; L++) {
+        psiStart[L] = psiCursor
+        for (const pp of builder.psiPanels) {
+          if (pp.layer !== L || psiCursor >= 32) continue
+          const o = psiCursor * PSI_STRIDE_FLOATS
+          psiF32[o + 0] = vw * dpr
+          psiF32[o + 1] = vh * dpr
+          psiF32[o + 2] = dpr
+          psiF32[o + 3] = timeSec
+          psiF32[o + 4] = pp.rect[0]
+          psiF32[o + 5] = pp.rect[1]
+          psiF32[o + 6] = pp.rect[2]
+          psiF32[o + 7] = pp.rect[3]
+          psiF32[o + 8] = pp.clipRect[0]
+          psiF32[o + 9] = pp.clipRect[1]
+          psiF32[o + 10] = pp.clipRect[2]
+          psiF32[o + 11] = pp.clipRect[3]
+          psiF32[o + 12] = pp.radius
+          psiF32[o + 13] = pp.seed
+          psiF32[o + 14] = pp.intensity
+          psiF32[o + 15] = pp.borderAlpha
+          psiCursor += 1
+        }
+        psiCount[L] = psiCursor - psiStart[L]!
+      }
+      if (psiCursor > 0 && psiBuf) {
+        gpuDevice.queue.writeBuffer(psiBuf, 0, psiF32.buffer, 0, psiCursor * PSI_STRIDE_BYTES)
+      }
+
+      // Prepare image quad draw calls grouped by layer 0..3
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const imgDrawsByLayer: Array<Array<any>> = [[], [], [], []]
+      let imgSlot = 0
+      for (const im of builder.images) {
+        if (imgSlot >= MAX_IMG_QUADS) break
+        const tex = gpuTextures.get(im.key)
+        if (!tex || !imgPipeline || !imgSampler) continue
+        const uBuf = imgUniformBufs[imgSlot]!
+        imgUniformF32[0] = vw * dpr
+        imgUniformF32[1] = vh * dpr
+        imgUniformF32[2] = dpr
+        imgUniformF32[3] = im.radius
+        imgUniformF32[4] = im.rect[0]
+        imgUniformF32[5] = im.rect[1]
+        imgUniformF32[6] = im.rect[2]
+        imgUniformF32[7] = im.rect[3]
+        imgUniformF32[8] = im.clipRect[0]
+        imgUniformF32[9] = im.clipRect[1]
+        imgUniformF32[10] = im.clipRect[2]
+        imgUniformF32[11] = im.clipRect[3]
+        imgUniformF32[12] = im.uvRect[0]
+        imgUniformF32[13] = im.uvRect[1]
+        imgUniformF32[14] = im.uvRect[2]
+        imgUniformF32[15] = im.uvRect[3]
+        imgUniformF32[16] = im.borderColor[0]
+        imgUniformF32[17] = im.borderColor[1]
+        imgUniformF32[18] = im.borderColor[2]
+        imgUniformF32[19] = im.borderColor[3]
+        imgUniformF32[20] = im.borderWidth
+        imgUniformF32[21] = im.opacity
+        imgUniformF32[22] = 0
+        imgUniformF32[23] = 0
+        gpuDevice.queue.writeBuffer(uBuf, 0, imgUniformF32.buffer, 0, IMG_UNIFORM_BYTES)
+        const bgImg = gpuDevice.createBindGroup({
+          layout: imgPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uBuf } },
+            { binding: 1, resource: imgSampler },
+            { binding: 2, resource: tex.createView() }
+          ]
+        })
+        imgDrawsByLayer[im.layer]?.push(bgImg)
+        imgSlot += 1
+      }
+
       const bg = pal.window
       const encoder = gpuDevice.createCommandEncoder()
       const pass = encoder.beginRenderPass({
@@ -1723,10 +2052,23 @@ export function mountZeronWebGpuSurface(
       })
 
       for (let L = 0; L < LAYER_COUNT; L++) {
+        if (psiCount[L]! > 0 && psiPipeline && psiBindGroup) {
+          pass.setPipeline(psiPipeline)
+          pass.setBindGroup(0, psiBindGroup)
+          pass.draw(6, psiCount[L]!, 0, psiStart[L]!)
+        }
         if (slabCount[L]! > 0) {
           pass.setPipeline(uiPipeline)
           pass.setBindGroup(0, uiBindGroup)
           pass.draw(6, slabCount[L]!, 0, slabStart[L]!)
+        }
+        const layerImgs = imgDrawsByLayer[L]!
+        if (layerImgs.length > 0 && imgPipeline) {
+          pass.setPipeline(imgPipeline)
+          for (const bgImg of layerImgs) {
+            pass.setBindGroup(0, bgImg)
+            pass.draw(6, 1, 0, 0)
+          }
         }
         if (quadCount[L]! > 0) {
           pass.setPipeline(glyphPipeline)
@@ -1741,7 +2083,7 @@ export function mountZeronWebGpuSurface(
       if (!ctx2d) ctx2d = canvas.getContext("2d")
       lastGlyphs = builder.runs.reduce((acc, r) => acc + r.text.length, 0)
       if (ctx2d) {
-        paintCanvas2DFallback(ctx2d, builder, dpr)
+        paintCanvas2DFallback(ctx2d, builder, dpr, loadedBitmaps)
       }
     }
 

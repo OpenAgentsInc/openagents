@@ -88,6 +88,11 @@ const AttachZeratulWebGpuSurface = Mount.makeStream(
           initialFrosted: true,
           initialScrollY: Number.isFinite(qScroll) && qScroll > 0 ? qScroll : 0,
           lockTheme: true,
+          images: {
+            desktop: "/media/psionic-desktop.png",
+            mobile: "/media/psionic-mobile.png",
+            icon: "/media/psionic-icon.png"
+          },
           renderFrame: (ctx) =>
             renderZeratulLandingFrame(ctx, state, {
               setFrosted: (f) => {
@@ -161,7 +166,7 @@ export function renderZeratulSiteView(
     .main([
       h
         .div([
-          h.h1("Meet Zeratul. The reflex-speed coding agent."),
+          h.h1("Go Psionic. The sovereign, coding agent."),
           h.p(
             "Coalesce + Effuse UNN Pure-GPU teaser powered by single-source Coax zeron_ui.wgsl and zeron_glyph.wgsl."
           )
