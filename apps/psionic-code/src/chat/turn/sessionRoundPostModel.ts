@@ -37,7 +37,12 @@ import type {
   WorkspaceToolContext
 } from "../../tools/workspaceTools.ts"
 import { estimateHistoryChars } from "../compaction.ts"
-import { computeRoundCacheHitPct } from "../transcript.ts"
+import {
+  buildRoundWireManifest,
+  computeRoundCacheHitPct,
+  resolveActiveLocalLoraSha256
+} from "../transcript.ts"
+import { loadPersistedDayToDayState } from "@openagentsinc/agent/psionic-engine/zeratul/daytodayProfile.ts"
 import { resolveActiveDecisionEndpoint } from "../decisionGate.ts"
 import type { ConsumedLiveSteeringMessage, LiveSteeringChannel } from "../liveSteering.ts"
 import { isMutatingToolName } from "../permissions.ts"
@@ -296,6 +301,18 @@ export function completeDrivenModelRound(ctx: {
         roundWireVersion === 2 ? done.text : stripTrailingRepetitionLoop(done.text)
     }
 
+    const roundWireManifest = buildRoundWireManifest({
+      systemPrompt: currentRoundSystemPrompt,
+      toolNames: wireTools.map((t) => t.name),
+      model: activeTurnEndpoint.model,
+      loraSha256: resolveActiveLocalLoraSha256({
+        provider: activeTurnEndpoint.provider,
+        baseUrl: activeTurnEndpoint.baseUrl,
+        homeDir: host.homeDir
+      }),
+      profileId: loadPersistedDayToDayState({ homeDir: host.homeDir }).profile
+    })
+
     if (done.usage) {
       state.sawUsage = true
       state.totalInput += done.usage.inputTokens
@@ -344,7 +361,8 @@ export function completeDrivenModelRound(ctx: {
         inputTokens: roundIn,
         cachedInputTokens: roundCached,
         outputTokens: roundOut,
-        cacheHitPct: computeRoundCacheHitPct(roundIn, roundCached)
+        cacheHitPct: computeRoundCacheHitPct(roundIn, roundCached),
+        wireManifest: roundWireManifest
       })
       services.runner.forkBackgroundSync(
         "PsionicEngine.Telemetry.roundUsage",
@@ -361,6 +379,19 @@ export function completeDrivenModelRound(ctx: {
             : {})
         })
       )
+    } else {
+      host.getTranscript()?.recordRoundUsage?.({
+        turn: turnNumber,
+        turnId,
+        round: round + 1,
+        model: activeTurnEndpoint.model,
+        provider: activeTurnEndpoint.provider,
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        cacheHitPct: 0,
+        wireManifest: roundWireManifest
+      })
     }
 
     if (done.metrics) {

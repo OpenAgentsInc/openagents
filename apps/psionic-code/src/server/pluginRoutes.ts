@@ -28,7 +28,12 @@ import {
   setHostPluginEnablement,
   type HostTrustLedgerData
 } from "../plugins/trustStore.ts"
+import type { EventFeedShape } from "@openagentsinc/agent/server/eventFeed.ts"
 import type { QuarantineOptions } from "../plugins/quarantine.ts"
+
+export interface DaemonPluginRouteOptions extends QuarantineOptions {
+  readonly eventFeed?: EventFeedShape | undefined
+}
 
 export interface DesktopPluginDescriptor {
   readonly pluginId: string
@@ -149,7 +154,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 export async function handleDaemonPluginRequest(
   req: Request,
-  options: QuarantineOptions = {}
+  options: DaemonPluginRouteOptions = {}
 ): Promise<Response | null> {
   const url = new URL(req.url)
   const p = url.pathname
@@ -256,7 +261,7 @@ export async function handleDaemonPluginRequest(
     )
     const snap = buildDesktopPluginSnapshot(options)
     const settings = loadDayToDayProfileSettings(nextState.profile)
-    return jsonResponse({
+    const payload = {
       enabled: snap.enabledPluginIds.includes("psionic/oa-daytoday-dev"),
       companionsEnabled: {
         issueCloser: snap.enabledPluginIds.includes("psionic/oa-issue-closer"),
@@ -267,7 +272,14 @@ export async function handleDaemonPluginRequest(
       budgetUsd: nextState.budgetUsd,
       updatedAtMs: nextState.updatedAtMs,
       escalateS2Threshold: settings.escalateS2Threshold,
-      artifactDigest: settings.artifactDigest ?? null,
+      artifactDigest: settings.artifactDigest ?? null
+    }
+    options.eventFeed?.publishSync({
+      type: "daytoday.updated",
+      data: payload
+    })
+    return jsonResponse({
+      ...payload,
       snapshot: snap
     })
   }

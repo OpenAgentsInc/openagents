@@ -49,9 +49,14 @@ import { TurnSnapshotsService, TurnSnapshotsNode } from "./TurnSnapshotsService.
 import { TurnStepExecutor, TurnStepExecutorNode } from "./TurnStepExecutor.ts"
 import { DEFAULT_ENGINE_SPILL_CHAR_LIMIT, DEFAULT_MAX_ENGINE_ROUNDS, extractToolCallCapabilityInvocation, isContextOverflowMessage, makeRoundExecuteToolEffect, normalizeConstantRoundEffort, STREAM_INTERRUPTION_NUDGE, summarizeBashStartVerb, type EngineSteerItem, type EngineTurnError, type EngineTurnExecutionInput, type EngineTurnExecutionResult, type ExecutedEngineToolRecord } from "./turnLoopToolExecutor.ts"
 import { createZeratulTurnHooks } from "./zeratul/index.ts"
+import { loadPersistedDayToDayState } from "./zeratul/daytodayProfile.ts"
 import { executeSessionDrivenTurnStream, type EngineDrivenRoundStepResult, type EngineRoundSynthesisMode, type EngineSessionTurnDriver, type EngineSessionTurnDriverExitInfo, type EngineSessionTurnDriverServices, type PreparedEngineSessionTurn, type TurnLoopStreamInput } from "./turn/engineSessionDriver.ts"
 import { filterLengthTruncatedToolCalls, isLengthTruncatedFinishReason } from "./turn/turnHelpers.ts"
-import { computeRoundCacheHitPct } from "./transcript/transcriptTypesAndDiff.ts"
+import {
+  buildRoundWireManifest,
+  computeRoundCacheHitPct,
+  resolveActiveLocalLoraSha256
+} from "./transcript/transcriptTypesAndDiff.ts"
 
 export {
   DEFAULT_ENGINE_SPILL_CHAR_LIMIT,
@@ -402,6 +407,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
           for (let round = 0; round < maxRounds; round += 1) {
             activeRoundIndex = round
+            let sentRoundSystemPrompt = input.systemPrompt
+            let sentRoundToolNames: ReadonlyArray<string> = wireTools.map((t) => t.name)
             if (combinedSignal.aborted) break
 
             // Deliver any steers already queued before this round begins
@@ -688,6 +695,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 const roundSystemPrompt = zeratulRound?.systemPrompt ?? input.systemPrompt
                 const roundWireMessages = zeratulRound?.engineMessages ?? workingMessages
                 const roundWireTools = zeratulRound?.selectedTools ?? wireTools
+                sentRoundSystemPrompt = roundSystemPrompt
+                sentRoundToolNames = roundWireTools.map((t) => t.name)
                 const roundEffort =
                   zeratulRound &&
                   (input.reasoningEffort === undefined || input.reasoningEffort === "auto")
@@ -1062,6 +1071,17 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
               lastStopDetail = "grammar_eos_fallback"
             }
 
+            const wireManifest = buildRoundWireManifest({
+              systemPrompt: sentRoundSystemPrompt ?? "",
+              toolNames: sentRoundToolNames,
+              model: input.model,
+              loraSha256: resolveActiveLocalLoraSha256({
+                provider: input.provider ?? "psionic-local",
+                baseUrl: input.baseUrl
+              }),
+              profileId: loadPersistedDayToDayState().profile
+            })
+
             if (done?.usage) {
               totalInputTokens += done.usage.inputTokens
               totalOutputTokens += done.usage.outputTokens
@@ -1085,7 +1105,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 inputTokens: roundIn,
                 cachedInputTokens: roundCached,
                 outputTokens: roundOut,
-                cacheHitPct: computeRoundCacheHitPct(roundIn, roundCached)
+                cacheHitPct: computeRoundCacheHitPct(roundIn, roundCached),
+                wireManifest
               }
               input.transcript?.recordRoundUsage?.(roundUsageEntry)
               input.onRoundUsage?.(roundUsageEntry)
@@ -1101,6 +1122,21 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   ? { cachedInputTokens: done.usage.cachedInputTokens }
                   : {})
               })
+            } else {
+              const roundUsageEntry = {
+                turn: input.turnNumber,
+                turnId,
+                round: round + 1,
+                model: input.model,
+                provider: input.provider ?? "psionic-local",
+                inputTokens: 0,
+                cachedInputTokens: 0,
+                outputTokens: 0,
+                cacheHitPct: 0,
+                wireManifest
+              }
+              input.transcript?.recordRoundUsage?.(roundUsageEntry)
+              input.onRoundUsage?.(roundUsageEntry)
             }
             if (done?.metrics) {
               lastMetrics = done.metrics

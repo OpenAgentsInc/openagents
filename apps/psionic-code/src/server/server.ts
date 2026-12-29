@@ -631,11 +631,13 @@ export class PsionicDaemonServer {
               if (walletRes !== null) return walletRes
             }
             const pluginRes = await handleDaemonPluginRequest(req, {
-              homeDir: self.options.homeDir
+              homeDir: self.options.homeDir,
+              eventFeed: self.started?.handle.feed
             })
             if (pluginRes !== null) return pluginRes
             const commandRes = await handleDaemonCommandRequest(req, {
-              homeDir: self.options.homeDir
+              homeDir: self.options.homeDir,
+              eventFeed: self.started?.handle.feed
             })
             if (commandRes !== null) return commandRes
             const fenixRes = await fenixDaemon.handleRequest(req)

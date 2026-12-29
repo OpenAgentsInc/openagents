@@ -473,6 +473,51 @@ export function makeTranscriptWriter(
       pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
       return
     }
+    if (record.type === "round_usage") {
+      atifSeq += 1
+      const ev: AtifEventRecord = {
+        type: "event",
+        session_id: brandedSessionId,
+        trajectory_id: brandedSessionId,
+        event: {
+          event_id: evId,
+          seq: atifSeq,
+          timestamp: record.ts,
+          response_id: `turn-${record.turnId ?? record.turn}`,
+          step: {
+            source: "system",
+            metrics: {
+              input_tokens: Math.max(0, Math.floor(record.inputTokens)),
+              output_tokens: Math.max(0, Math.floor(record.outputTokens)),
+              cache_read_tokens: Math.max(0, Math.floor(record.cachedInputTokens))
+            },
+            extensions: {
+              [ATIF_EXT_PSIONIC_CODE]: {
+                round: record.round,
+                ...(record.model !== undefined ? { model: record.model } : {}),
+                ...(record.provider !== undefined ? { provider: record.provider } : {}),
+                cache_hit_pct: record.cacheHitPct,
+                ...(record.wireManifest !== undefined
+                  ? {
+                      wireManifest: record.wireManifest,
+                      wire_manifest: {
+                        system_prompt_sha256: record.wireManifest.systemPromptSha256,
+                        system_prompt_chars: record.wireManifest.systemPromptChars,
+                        tool_names: [...record.wireManifest.toolNames],
+                        model: record.wireManifest.model,
+                        lora_sha256: record.wireManifest.loraSha256,
+                        profile_id: record.wireManifest.profileId
+                      }
+                    }
+                  : {})
+              }
+            }
+          }
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
+      return
+    }
     if (record.type === "turn_error") {
       atifSeq += 1
       const errMsg = redactCatalogSecrets(record.message)
@@ -858,7 +903,8 @@ export function makeTranscriptWriter(
         inputTokens,
         cachedInputTokens,
         outputTokens,
-        cacheHitPct
+        cacheHitPct,
+        ...(entry.wireManifest !== undefined ? { wireManifest: entry.wireManifest } : {})
       },
       { materialize: true, syncFlush: false }
     )

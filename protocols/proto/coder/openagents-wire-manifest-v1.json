@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "openagents.psionic.wire-manifest.v1",
+  "title": "RoundWireManifest",
+  "description": "Single Wire Truth per-round manifest recorded in ses_*.jsonl (round_usage.wireManifest) and ATIF-v2.0 (step.extensions['com.openagents.psionic-code'].wire_manifest) for exact post-mortem verification of transmitted system prompt, tool schema, model, LoRA, and Day-to-Day ReAnchor profile (#15162).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "systemPromptSha256",
+    "systemPromptChars",
+    "toolNames",
+    "model",
+    "loraSha256",
+    "profileId"
+  ],
+  "properties": {
+    "systemPromptSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lowercase hex SHA-256 of the exact UTF-8 systemPrompt transmitted on the wire for this round."
+    },
+    "systemPromptChars": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Exact UTF-16 character length of the transmitted systemPrompt."
+    },
+    "toolNames": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Exact ordered list of tool names transmitted on the wire for this round."
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Model identifier sent on the wire for this round."
+    },
+    "loraSha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the active local PQ4A surgical LoRA adapter when serving locally, or null when not applicable."
+    },
+    "profileId": {
+      "type": ["string", "null"],
+      "enum": ["frugal", "balanced", "max-speed", null],
+      "description": "Active Day-to-Day ReAnchor profile bound on this round."
+    }
+  }
+}

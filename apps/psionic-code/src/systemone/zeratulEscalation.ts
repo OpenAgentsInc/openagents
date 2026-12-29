@@ -265,7 +265,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       return undefined
     }
 
-    const dayToDayState = loadPersistedDayToDayState()
+    const dayToDayState = loadPersistedDayToDayState({ homeDir: input.host.homeDir })
     const policySessionCapUsd = effectivePolicy.guardrails.maxSessionSpendUsd
     const effectiveCapUsd =
       policySessionCapUsd !== undefined && dayToDayState.budgetUsd > 0

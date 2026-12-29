@@ -955,6 +955,13 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   },
 };
 
+/** Promoted Ironwood PQ4A v69 Ultra Soup (`ultra_v69best_55_45`, `124/200` = `62.0%` all-time PQ4A record, `r20` blindspot + `r3_80`/`r6_40` multi-domain lift, `#15162`). */
+export const QWEN4_PQ4A_ULTRA_V69_LORA_REL_PATH =
+  "psionic-surgical-lora-ultra-v69best-55-45/adapter_model.safetensors";
+export const QWEN4_PQ4A_ULTRA_V69_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_ULTRA_V69_LORA_SHA256 =
+  "255c2dd3f75bba6657b580bcb0a1c7964e226db0ba5d6ec43bffa306e9511565";
+
 /** Staged Ironwood PQ4A 1225 Octa-Soup (`octa_b_quad_v46s30`, `126/200` = `63.0%` & `103/160` = `64.4%` = `2.51× v37` offline #1) surgical LoRA metadata. */
 export const QWEN4_PQ4A_OCTASOUP_V46_LORA_REL_PATH =
   "psionic-surgical-lora-octasoup-v46/adapter_model.safetensors";

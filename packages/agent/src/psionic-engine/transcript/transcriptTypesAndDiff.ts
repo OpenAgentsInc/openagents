@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto"
+import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { resolveSharedQwen4Paths } from "../../sidecars/qwen4LocalPaths.ts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { SESSION_CATALOG_FILENAME } from "../sqlite/index.ts"
@@ -389,6 +392,75 @@ export function computeRoundCacheHitPct(
   if (safeIn <= 0) return 0
   return Math.min(100, Math.round((safeCached / safeIn) * 1000) / 10)
 }
+export interface RoundWireManifest {
+  readonly systemPromptSha256: string
+  readonly systemPromptChars: number
+  readonly toolNames: ReadonlyArray<string>
+  readonly model: string
+  readonly loraSha256: string | null
+  readonly profileId: string | null
+}
+const localLoraSha256Cache = new Map<
+  string,
+  { readonly mtimeMs: number; readonly size: number; readonly sha256: string }
+>()
+export function resolveActiveLocalLoraSha256(input: {
+  readonly provider?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly homeDir?: string | undefined
+}): string | null {
+  const provider = (input.provider ?? "").trim().toLowerCase()
+  const baseUrl = (input.baseUrl ?? "").trim().toLowerCase()
+  const isLocal =
+    provider === "psionic-local" ||
+    provider === "psionic-pq4a" ||
+    provider === "local" ||
+    baseUrl.includes("127.0.0.1") ||
+    baseUrl.includes("localhost")
+  if (!isLocal) return null
+  try {
+    const resolved = resolveSharedQwen4Paths({ homeDir: input.homeDir })
+    const loraPath = resolved.pq4aLoraPath
+    if (!loraPath || !resolved.pq4aLoraPresent) return null
+    const st = fs.statSync(loraPath)
+    if (!st.isFile() || st.size <= 0 || st.size > 256 * 1024 * 1024) return null
+    const cached = localLoraSha256Cache.get(loraPath)
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.sha256
+    }
+    const sha256 = createHash("sha256").update(fs.readFileSync(loraPath)).digest("hex")
+    localLoraSha256Cache.set(loraPath, { mtimeMs: st.mtimeMs, size: st.size, sha256 })
+    return sha256
+  } catch {
+    return null
+  }
+}
+export function buildRoundWireManifest(input: {
+  readonly systemPrompt: string
+  readonly toolNames: ReadonlyArray<string>
+  readonly model: string
+  readonly loraSha256?: string | null | undefined
+  readonly profileId?: string | null | undefined
+}): RoundWireManifest {
+  const promptText = input.systemPrompt ?? ""
+  const systemPromptSha256 = createHash("sha256").update(promptText, "utf8").digest("hex")
+  const normalizedLora =
+    typeof input.loraSha256 === "string" && /^[0-9a-f]{64}$/i.test(input.loraSha256.trim())
+      ? input.loraSha256.trim().toLowerCase()
+      : null
+  const normalizedProfile =
+    typeof input.profileId === "string" && input.profileId.trim().length > 0
+      ? input.profileId.trim().toLowerCase()
+      : null
+  return {
+    systemPromptSha256,
+    systemPromptChars: promptText.length,
+    toolNames: [...input.toolNames],
+    model: input.model,
+    loraSha256: normalizedLora,
+    profileId: normalizedProfile
+  }
+}
 export interface RoundUsageTranscriptEntry {
   readonly turn: number
   readonly turnId?: TurnId | undefined
@@ -399,6 +471,7 @@ export interface RoundUsageTranscriptEntry {
   readonly cachedInputTokens: number
   readonly outputTokens: number
   readonly cacheHitPct: number
+  readonly wireManifest?: RoundWireManifest | undefined
 }
 export interface SidechainForensicsSummary {
   readonly roundUsageCount: number
@@ -818,6 +891,7 @@ export type TranscriptRecord =
       readonly cachedInputTokens: number
       readonly outputTokens: number
       readonly cacheHitPct: number
+      readonly wireManifest?: RoundWireManifest | undefined
     })
   | (DagFields & {
       readonly type: "turn_error"

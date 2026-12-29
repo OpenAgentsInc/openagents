@@ -14,11 +14,17 @@ import {
   DESKTOP_UI_PLUGIN_IDS
 } from "@openagentsinc/shared/core-plugin-catalog.ts"
 import {
+  loadDayToDayProfileSettings,
   normalizeDayToDayProfileName,
   savePersistedDayToDayState
 } from "@openagentsinc/agent/psionic-engine/zeratul/daytodayProfile.ts"
+import type { EventFeedShape } from "@openagentsinc/agent/server/eventFeed.ts"
 import type { QuarantineOptions } from "../plugins/quarantine.ts"
 import { buildDesktopPluginSnapshot } from "./pluginRoutes.ts"
+
+export interface DaemonCommandRouteOptions extends QuarantineOptions {
+  readonly eventFeed?: EventFeedShape | undefined
+}
 
 export const DESKTOP_COMMANDS_SCHEMA = "openagents.desktop.commands.v1" as const
 
@@ -288,7 +294,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 export async function handleDaemonCommandRequest(
   req: Request,
-  options: QuarantineOptions = {}
+  options: DaemonCommandRouteOptions = {}
 ): Promise<Response | null> {
   const url = new URL(req.url)
   const p = url.pathname
@@ -345,6 +351,24 @@ export async function handleDaemonCommandRequest(
           { profile: normalizeDayToDayProfileName(parts[1]) },
           options
         )
+        const snap = buildDesktopPluginSnapshot(options)
+        const settings = loadDayToDayProfileSettings(next.profile)
+        options.eventFeed?.publishSync({
+          type: "daytoday.updated",
+          data: {
+            enabled: snap.enabledPluginIds.includes("psionic/oa-daytoday-dev"),
+            companionsEnabled: {
+              issueCloser: snap.enabledPluginIds.includes("psionic/oa-issue-closer"),
+              chatForensics: snap.enabledPluginIds.includes("psionic/oa-chat-forensics"),
+              fleetOps: snap.enabledPluginIds.includes("psionic/oa-fleet-ops")
+            },
+            profile: next.profile,
+            budgetUsd: next.budgetUsd,
+            updatedAtMs: next.updatedAtMs,
+            escalateS2Threshold: settings.escalateS2Threshold,
+            artifactDigest: settings.artifactDigest ?? null
+          }
+        })
         return jsonResponse({
           ok: true,
           schema: DESKTOP_COMMANDS_SCHEMA,
@@ -354,6 +378,8 @@ export async function handleDaemonCommandRequest(
           args: parsedArgs,
           profile: next.profile,
           budgetUsd: next.budgetUsd,
+          escalateS2Threshold: settings.escalateS2Threshold,
+          artifactDigest: settings.artifactDigest ?? null,
           insertText: "",
           message: `Day-to-Day profile set to ${next.profile}`
         })
@@ -362,6 +388,24 @@ export async function handleDaemonCommandRequest(
         const num = Number(parts[1].replace(/^\$/, ""))
         if (Number.isFinite(num) && num >= 0) {
           const next = savePersistedDayToDayState({ budgetUsd: num }, options)
+          const snap = buildDesktopPluginSnapshot(options)
+          const settings = loadDayToDayProfileSettings(next.profile)
+          options.eventFeed?.publishSync({
+            type: "daytoday.updated",
+            data: {
+              enabled: snap.enabledPluginIds.includes("psionic/oa-daytoday-dev"),
+              companionsEnabled: {
+                issueCloser: snap.enabledPluginIds.includes("psionic/oa-issue-closer"),
+                chatForensics: snap.enabledPluginIds.includes("psionic/oa-chat-forensics"),
+                fleetOps: snap.enabledPluginIds.includes("psionic/oa-fleet-ops")
+              },
+              profile: next.profile,
+              budgetUsd: next.budgetUsd,
+              updatedAtMs: next.updatedAtMs,
+              escalateS2Threshold: settings.escalateS2Threshold,
+              artifactDigest: settings.artifactDigest ?? null
+            }
+          })
           return jsonResponse({
             ok: true,
             schema: DESKTOP_COMMANDS_SCHEMA,
@@ -371,6 +415,8 @@ export async function handleDaemonCommandRequest(
             args: parsedArgs,
             profile: next.profile,
             budgetUsd: next.budgetUsd,
+            escalateS2Threshold: settings.escalateS2Threshold,
+            artifactDigest: settings.artifactDigest ?? null,
             insertText: "",
             message: `Day-to-Day budget set to $${next.budgetUsd.toFixed(2)} GA`
           })

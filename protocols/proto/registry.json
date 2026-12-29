@@ -3697,6 +3697,26 @@
         "apps/psionic-code/tests/earn-post-e1-lanes.test.ts"
       ],
       "note": "Local psi earn compute runtime lease state persisted under ~/.openagents/psionic-code/earn-compute-runtime.json (#15126)."
+    },
+    {
+      "id": "openagents.psionic.wire-manifest.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/openagents-wire-manifest-v1.json",
+      "codec": "protocols/proto/coder/openagents-wire-manifest-v1.json",
+      "check": "test -f protocols/proto/coder/openagents-wire-manifest-v1.json",
+      "step": "new",
+      "files": [
+        "packages/agent/src/psionic-engine/transcript/transcriptTypesAndDiff.ts",
+        "packages/agent/src/psionic-engine/transcript/transcriptPersistence.ts",
+        "packages/agent/src/psionic-engine/TurnLoopService.ts",
+        "apps/psionic-code/src/chat/turn/sessionRoundPostModel.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/openagents-wire-manifest-v1.json",
+        "apps/psionic-code/tests/wire-manifest-15162.test.ts"
+      ],
+      "note": "Single Wire Truth per-round wireManifest emitted in ses_*.jsonl round_usage and ATIF-v2.0 extensions (#15162)."
     }
   ]
 }
