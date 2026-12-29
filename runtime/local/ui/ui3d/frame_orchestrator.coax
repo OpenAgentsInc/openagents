@@ -1942,7 +1942,7 @@ fo_emit_minimal_chat :: (
   // ---- Composer Footer Chips: Model · Permission (`Allow all`) · Profile (`Balanced`) · Live GA Cost Odometer (`$0.000`) ----
   fx := col.col_x + 4.0;
   // 1. Model chip
-  mod_lbl := ifx st[0].active_backend != 0 then "Cloud TEE" else "Local PQ4A";
+  mod_lbl := ifx st[0].active_backend != 0 then "Cloud TEE" else "Zeratul";
   mod_w := fo_measure_str(st, UI3D_STYLE_SANS_SMALL, mod_lbl) + 18.0;
   _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
     rect = v4(fx, footer_y, mod_w, 24.0), clip_rect = full_clip,
@@ -2097,7 +2097,7 @@ fo_emit_minimal_chat :: (
       fill_color = pal.menu_solid, accent_color = pal.border_strong,
       params = v4(10.0, 22.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.90, 0.0)
     });
-    m_items := [3]string.["Local PQ4A", "Cloud TEE", "Model setup"];
+    m_items := [3]string.["Zeratul", "Cloud TEE", "Model setup"];
     for mi: 0..<3 {
       ry := my + 6.0 + cast(f32)mi * 32.0;
       fo_emit_str(cur, runs, utf8_buf, col.col_x + 14.0, ry + 19.0, full_clip, ifx mi == 2 then pal.accent_bright else pal.text_primary, UI3D_STYLE_SANS_SMALL, m_items[mi]);
