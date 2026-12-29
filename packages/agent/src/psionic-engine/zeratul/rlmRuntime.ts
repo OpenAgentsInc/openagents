@@ -7,6 +7,7 @@
  * `50 KB` build/test logs never pollute `PQ4A`'s crafted context.
  */
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import type { DecisionEndpoint } from "../../providers/systemOneDecision.ts"
@@ -230,6 +231,44 @@ const CODE_FILE_EXTS = new Set([
   "coax", "json", "toml", "yaml", "yml", "sh"
 ])
 
+const PROJECT_ROOT_MARKERS = [
+  ".git",
+  "package.json",
+  "Cargo.toml",
+  "pyproject.toml",
+  "go.mod",
+  "coax.toml",
+  "Makefile",
+  "CMakeLists.txt",
+  "WORKSPACE",
+  "MODULE.bazel"
+] as const
+
+function isBroadNonProjectRootDir(resolvedRoot: string): boolean {
+  const norm = path.resolve(resolvedRoot)
+  const home = path.resolve(os.homedir())
+  if (
+    norm === path.parse(norm).root ||
+    norm === "/Users" ||
+    norm === "/home" ||
+    norm === "/Volumes" ||
+    norm === home ||
+    norm === path.join(home, "Desktop") ||
+    norm === path.join(home, "Documents") ||
+    norm === path.join(home, "Downloads") ||
+    norm === path.join(home, "Library")
+  ) {
+    return true
+  }
+  return !PROJECT_ROOT_MARKERS.some((marker) => {
+    try {
+      return fs.existsSync(path.join(norm, marker))
+    } catch {
+      return false
+    }
+  })
+}
+
 /**
  * Bounded shallow workspace candidate collector (`<= 48` files, scoped strictly inside `cwd`)
  * feeding symbol skeletons to `oa.zealot.evidence.v2` without walking global directories.
@@ -264,6 +303,11 @@ export function discoverWorkspaceCandidateSkeletons(
 
   for (const hint of hintPaths) {
     tryAddFile(hint)
+  }
+
+  // Never walk $HOME, /, or non-project directories (prevents leaking unrelated directories like ~/emsdk-ue and macOS TCC walks).
+  if (isBroadNonProjectRootDir(resolvedRoot)) {
+    return out
   }
 
   const walkBounded = (dir: string, depth: number): void => {

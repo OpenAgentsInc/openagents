@@ -31,6 +31,12 @@ export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
   "Verify edits with real checks and report observed outcomes."
 ].join("\n")
 
+export const ZERATUL_BARE_SYSTEM_DIRECTIVE = [
+  "You are Zeratul running in Bare (weights-only) mode with all plugins and tools disabled.",
+  "Be concise, direct, and factual, replying directly in markdown from conversation context.",
+  "If a request asks to read files, inspect config, run commands, or edit the workspace, explain plainly that Bare mode has no tools or plugins enabled and the user can enable plugins in the sidebar."
+].join("\n")
+
 export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = ZERATUL_LOCAL_SYSTEM_DIRECTIVE
 
 export function isAuditOrDocumentationGoal(input: {
@@ -222,6 +228,7 @@ export interface CompileZeratulRoundContextInput {
   readonly appendEquivalentMessages?: ReadonlyArray<ChatMessage> | undefined
   readonly priorTurnTailSummary?: string | undefined
   readonly activePluginToolNames?: ReadonlyArray<string> | undefined
+  readonly selectedToolNames?: ReadonlyArray<string> | undefined
 }
 
 const WORKSPACE_CONTRACT_TOKENS: ReadonlyArray<string> = [
@@ -300,7 +307,11 @@ export function compileZeratulRoundContext(
     objective: goalForDirective.objective,
     envSnapshot: input.memory.getEnvironmentSnapshot()
   })
-  const baseDirective = ZERATUL_LOCAL_SYSTEM_DIRECTIVE
+  const isBareNoTools =
+    input.selectedToolNames !== undefined && input.selectedToolNames.length === 0
+  const baseDirective = isBareNoTools
+    ? ZERATUL_BARE_SYSTEM_DIRECTIVE
+    : ZERATUL_LOCAL_SYSTEM_DIRECTIVE
   const dateIso = (input.nowDateIso?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10)
   const envHeader = [
     `Date: ${dateIso}`,
@@ -661,7 +672,7 @@ export function compileZeratulRoundContext(
     )
   }
 
-  const evidence = input.memory.getEvidenceScores()
+  const evidence = isBareNoTools ? [] : input.memory.getEvidenceScores()
   if (evidence.length > 0 && remainingBudget > 80) {
     const cachedPaths = new Set(cachedFiles.map((f) => f.path))
     const minEvidenceScore = goal.targetFiles.length > 0 ? 0 : 0.12

@@ -1398,12 +1398,16 @@ export function createChatSessionTurnDriver(
                 effectiveEffort: effectiveRoundEffort,
                 isLocalQwen4,
                 effectiveMaxRounds,
-                currentRoundSystemPrompt,
+                currentRoundSystemPrompt:
+                  messagesForWire[0]?.role === "system" &&
+                  typeof messagesForWire[0].content === "string"
+                    ? messagesForWire[0].content
+                    : currentRoundSystemPrompt,
                 hasRoundStreamTtsr,
                 initialRoundWireVersion: roundWireVersion,
                 inFlightDraftToolNamesCount: inFlightDraftToolNames.size,
                 done: roundDone,
-                wireTools,
+                wireTools: effectiveWireTools,
                 deferredCandidatePool,
                 toolMap,
                 toolContext,

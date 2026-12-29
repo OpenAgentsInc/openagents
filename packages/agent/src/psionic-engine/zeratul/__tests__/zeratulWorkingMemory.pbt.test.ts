@@ -27,11 +27,13 @@ import {
   MAX_ROUTE_GOAL_CHARS,
   MAX_ROUTE_STATE_CHARS,
   MAX_VERIFY_PRUNED_STDOUT_CHARS,
+  ZERATUL_BARE_SYSTEM_DIRECTIVE,
   ZeratulTurnController,
   classifyDayToDayEscalationTarget,
   ZeratulWorkingMemory,
   compileZeratulRoundContext,
   detectMaskedVerificationCommand,
+  discoverWorkspaceCandidateSkeletons,
   formatCompactRouteEnvelope,
   formatVerifyPrunedStdoutSnippet,
   isBlindGrepBashCommand,
@@ -1957,5 +1959,50 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     )
     expect(spillVerdict.allowStop).toBe(false)
     expect(spillVerdict.label).toBe("REJECT_PREMATURE")
+  })
+
+  it("uses ZERATUL_BARE_SYSTEM_DIRECTIVE when 0 tools are enabled (Bare mode), skips $HOME repo scans, and never loops on REJECT_PREMATURE", async () => {
+    // 1) Never walk $HOME or non-project directories (prevents leaking unrelated ~/emsdk-ue retrieval noise)
+    expect(discoverWorkspaceCandidateSkeletons(os.homedir(), [], 24)).toEqual([])
+
+    const emptyTmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-non-project-"))
+    try {
+      fs.writeFileSync(path.join(emptyTmp, "random.ts"), "export const x = 1\n", "utf8")
+      expect(discoverWorkspaceCandidateSkeletons(emptyTmp, [], 24)).toEqual([])
+      fs.writeFileSync(path.join(emptyTmp, "package.json"), '{"name":"real-proj"}\n', "utf8")
+      expect(discoverWorkspaceCandidateSkeletons(emptyTmp, [], 24).length).toBeGreaterThanOrEqual(1)
+    } finally {
+      fs.rmSync(emptyTmp, { recursive: true, force: true })
+    }
+
+    // 2) Bare mode (availableTools: []): truthful weights-only prompt, no fake tool promises, no stop-gate retry loop
+    const wmBare = new ZeratulWorkingMemory("what plugins do u have enabled")
+    const ctrlBare = new ZeratulTurnController({
+      sessionId: "s-bare-mode",
+      turnId: "t-bare-1",
+      turnNumber: 1,
+      prompt: wmBare.getGoalSpec().objective,
+      memory: wmBare,
+      cwd: os.homedir()
+    })
+    const prepBare = await Effect.runPromise(
+      ctrlBare.prepareRoundEffect({
+        roundIndex: 0,
+        availableTools: []
+      })
+    )
+    expect(prepBare.selectedTools).toEqual([])
+    expect(prepBare.compiled.systemPrompt).toContain(ZERATUL_BARE_SYSTEM_DIRECTIVE)
+    expect(prepBare.compiled.systemPrompt).not.toContain("native tools (`read`")
+    expect(String(prepBare.compiled.messages[1]?.content ?? "")).not.toContain("[RankedCandidateEvidence]")
+
+    const stopBare = await Effect.runPromise(
+      ctrlBare.checkStopCompletionEffect({
+        assistantText: "Bare mode has all plugins and tools disabled. Enable plugins in the sidebar to inspect config.",
+        roundIndex: 0,
+        maxRounds: 8
+      })
+    )
+    expect(stopBare.allowStop).toBe(true)
   })
 })

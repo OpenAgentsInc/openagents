@@ -461,6 +461,7 @@ export class ZeratulTurnController {
   private stackPin: ZeratulStackPin
   private downloadInFlight = false
   private candidateSweepDone = false
+  private lastRoundHadTools = true
 
   private routeMs = 0
   private evidenceMs = 0
@@ -603,9 +604,10 @@ export class ZeratulTurnController {
       const consecutiveReadOnlyRounds = self.memory.getConsecutiveReadOnlyRounds()
 
       // Round 0: run bounded workspace Evidence ranking concurrently with S1 route triage
+      // (skip completely in Bare/weights-only mode when 0 tools are enabled)
       const evidenceEffect = Effect.gen(function* () {
         let evidenceLatencyMs = 0
-        if (!self.candidateSweepDone && self.init.cwd) {
+        if (!self.candidateSweepDone && self.init.cwd && input.availableTools.length > 0) {
           self.candidateSweepDone = true
           const candidates = discoverWorkspaceCandidateSkeletons(
             self.init.cwd,
@@ -681,6 +683,7 @@ export class ZeratulTurnController {
       const selectedTools = selectToolsForZeratulPhase(input.availableTools, {
         route: routeDecision.route
       })
+      self.lastRoundHadTools = selectedTools.length > 0
 
       const effectivePriorTurnSummary =
         input.priorTurnTailSummary ??
@@ -701,7 +704,8 @@ export class ZeratulTurnController {
         maxCraftedTokens: self.init.maxCraftedTokens,
         appendEquivalentMessages: input.appendEquivalentMessages,
         priorTurnTailSummary: effectivePriorTurnSummary,
-        activePluginToolNames
+        activePluginToolNames,
+        selectedToolNames: selectedTools.map((t) => t.name)
       })
 
       self.lastCraftedTokens = compiled.craftedContextTokens
@@ -1803,6 +1807,16 @@ export class ZeratulTurnController {
           allowStop: false,
           label: "REJECT_NO_TOOL_INTENT",
           directive: NO_TOOL_INTENT_NUDGE_DIRECTIVE,
+          latencyMs: 0,
+          source: "layer1"
+        }
+      }
+
+      // Bare / weights-only mode (0 tools on wire): never trigger tool-retry stop rejections.
+      if (!self.lastRoundHadTools) {
+        return {
+          allowStop: true,
+          label: "ACCEPT",
           latencyMs: 0,
           source: "layer1"
         }
