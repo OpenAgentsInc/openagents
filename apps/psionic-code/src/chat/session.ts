@@ -14,6 +14,12 @@ import type { TurnId } from "../contracts/ids.ts"
 import { CORE_PLUGIN_IDS } from "../plugins/corePluginContributors.ts"
 import { isPluginStudioWorkflowTrigger } from "../plugins/eval/studio.ts"
 import {
+  createOnDemandPluginManagementTool,
+  ON_DEMAND_PLUGIN_TOOL_NAME,
+  shouldExposeOnDemandPluginTool
+} from "../plugins/onDemandPluginTool.ts"
+import { toWireToolDefinitions } from "../tools/workspaceTools.ts"
+import {
   SessionCredentialVaultManager,
   type SessionCredentialVaultOptions,
   type SessionSecretSpec
@@ -827,7 +833,26 @@ export class ChatSession extends ChatSessionControlsBase {
         : userPrompt
       const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
         this.resolveTurnToolSurface()
-      const wireTools = this.resolveEffectiveTurnWireTools(visibleTools)
+      const baseWireTools = this.resolveEffectiveTurnWireTools(visibleTools)
+      const exposeOnDemandPluginTool =
+        this.depth === 0 && shouldExposeOnDemandPluginTool(effectiveUserPrompt)
+      let wireTools = baseWireTools
+      let effectiveToolMap: ReadonlyMap<string, import("../tools/workspaceTools.ts").WorkspaceTool> =
+        toolMap
+      if (exposeOnDemandPluginTool) {
+        const pluginTool = createOnDemandPluginManagementTool({
+          homeDir: this.homeDir,
+          onPluginsMutated: () => {
+            this.reloadPlugins()
+          }
+        })
+        const nextMap = new Map(toolMap)
+        nextMap.set(ON_DEMAND_PLUGIN_TOOL_NAME, pluginTool)
+        effectiveToolMap = nextMap
+        if (!baseWireTools.some((t) => t.name === ON_DEMAND_PLUGIN_TOOL_NAME)) {
+          wireTools = [...baseWireTools, ...toWireToolDefinitions([pluginTool])]
+        }
+      }
       const baseToolContext = buildWorkspaceToolContext({
         cwd: this.cwd,
         sessionId: this.getSessionId(),
@@ -887,7 +912,7 @@ export class ChatSession extends ChatSessionControlsBase {
               baseWireTools: wireTools,
               dynamicToolCandidates,
               deferredCandidatePool,
-              toolMap,
+              toolMap: effectiveToolMap,
               toolContext,
               options: effectiveTurnOptions
             }),

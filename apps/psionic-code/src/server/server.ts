@@ -74,6 +74,7 @@ import { handleDaemonZealotCartridgeRequestEffect } from "./zealotCartridgeRoute
 import { handleDaemonCommandRequest } from "./commandRoutes.ts"
 import { FenixDaemonService } from "./fenixRoutes.ts"
 import { handleDaemonPluginRequest } from "./pluginRoutes.ts"
+import { registerPluginLedgerMutationListener } from "../plugins/onDemandPluginTool.ts"
 import { TBenchWorkbenchService } from "./tbenchWorkbenchRoutes.ts"
 import {
   DAEMON_SCHEMA_VERSION,
@@ -661,6 +662,20 @@ export class PsionicDaemonServer {
               releaseBinding()
             }).pipe(Effect.andThen(Scope.close(scope, Exit.void)), Effect.ignore)
           )
+        )
+        const unregisterPluginMutationListener = registerPluginLedgerMutationListener(
+          ({ snapshot }) => {
+            self.started?.handle.feed.publishSync({
+              type: "plugins.updated",
+              data: { ...snapshot }
+            })
+          }
+        )
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            unregisterPluginMutationListener()
+          })
         )
         startedAuthService = proc.handle.authService
         startedSetupService = proc.handle.setupService

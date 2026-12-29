@@ -193,7 +193,12 @@ export async function handleDaemonPluginRequest(
           }
         }
       }
-      return jsonResponse(buildDesktopPluginSnapshot(options))
+      const snap = buildDesktopPluginSnapshot(options)
+      options.eventFeed?.publishSync({
+        type: "plugins.updated",
+        data: { ...snap }
+      })
+      return jsonResponse(snap)
     } catch (err) {
       return jsonResponse(
         { error: err instanceof Error ? err.message : String(err), isDesktopUi: isDesktopUiPluginId(pluginId) },
@@ -286,12 +291,22 @@ export async function handleDaemonPluginRequest(
 
   if (req.method === "POST" && p === "/api/plugins/disable-all") {
     disableAllPlugins(options)
-    return jsonResponse(buildDesktopPluginSnapshot(options))
+    const snap = buildDesktopPluginSnapshot(options)
+    options.eventFeed?.publishSync({
+      type: "plugins.updated",
+      data: { ...snap }
+    })
+    return jsonResponse(snap)
   }
 
   if (req.method === "POST" && p === "/api/plugins/reset-defaults") {
     resetDefaultPluginEnablement(options)
-    return jsonResponse(buildDesktopPluginSnapshot(options))
+    const snap = buildDesktopPluginSnapshot(options)
+    options.eventFeed?.publishSync({
+      type: "plugins.updated",
+      data: { ...snap }
+    })
+    return jsonResponse(snap)
   }
 
   return jsonResponse({ error: "Not found" }, 404)

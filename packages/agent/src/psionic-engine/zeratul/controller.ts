@@ -34,6 +34,7 @@ import {
   compileZeratulRoundContext,
   DAYTODAY_FIRST_PARTY_TOOL_NAMES,
   isDayToDayPluginToolName,
+  ON_DEMAND_PLUGIN_TOOL_NAME,
   selectToolsForZeratulPhase,
   type CompiledZeratulRoundContext
 } from "./contextCompiler.ts"
@@ -604,10 +605,13 @@ export class ZeratulTurnController {
       const consecutiveReadOnlyRounds = self.memory.getConsecutiveReadOnlyRounds()
 
       // Round 0: run bounded workspace Evidence ranking concurrently with S1 route triage
-      // (skip completely in Bare/weights-only mode when 0 tools are enabled)
+      // (skip completely in Bare/weights-only mode when 0 workspace tools are enabled)
+      const hasWorkspaceTools = input.availableTools.some(
+        (t) => t.name !== ON_DEMAND_PLUGIN_TOOL_NAME
+      )
       const evidenceEffect = Effect.gen(function* () {
         let evidenceLatencyMs = 0
-        if (!self.candidateSweepDone && self.init.cwd && input.availableTools.length > 0) {
+        if (!self.candidateSweepDone && self.init.cwd && hasWorkspaceTools) {
           self.candidateSweepDone = true
           const candidates = discoverWorkspaceCandidateSkeletons(
             self.init.cwd,
@@ -683,7 +687,7 @@ export class ZeratulTurnController {
       const selectedTools = selectToolsForZeratulPhase(input.availableTools, {
         route: routeDecision.route
       })
-      self.lastRoundHadTools = selectedTools.length > 0
+      self.lastRoundHadTools = selectedTools.some((t) => t.name !== ON_DEMAND_PLUGIN_TOOL_NAME)
 
       const effectivePriorTurnSummary =
         input.priorTurnTailSummary ??

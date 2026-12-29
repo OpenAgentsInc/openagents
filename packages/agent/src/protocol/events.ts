@@ -121,6 +121,7 @@ export const PsionicServerEventType = Schema.Literals([
   "client_mcp.settled",
   "setup.updated",
   "daytoday.updated",
+  "plugins.updated",
   "auth.attempt",
   "local_models.job"
 ])

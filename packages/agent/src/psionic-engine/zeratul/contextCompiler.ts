@@ -31,10 +31,18 @@ export const ZERATUL_LOCAL_SYSTEM_DIRECTIVE = [
   "Verify edits with real checks and report observed outcomes."
 ].join("\n")
 
+export const ON_DEMAND_PLUGIN_TOOL_NAME = "manage_plugins" as const
+
 export const ZERATUL_BARE_SYSTEM_DIRECTIVE = [
   "You are Zeratul running in Bare (weights-only) mode with all plugins and tools disabled.",
   "Be concise, direct, and factual, replying directly in markdown from conversation context.",
   "If a request asks to read files, inspect config, run commands, or edit the workspace, explain plainly that Bare mode has no tools or plugins enabled and the user can enable plugins in the sidebar."
+].join("\n")
+
+export const ZERATUL_BARE_PLUGIN_DISCOVERY_DIRECTIVE = [
+  "You are Zeratul running in Bare (weights-only) mode with workspace plugins currently disabled, except the on-demand `manage_plugins` tool is available for this turn.",
+  "Use `manage_plugins` to inspect real available/enabled plugins (`action: \"list\"`) or programmatically enable, disable, or reset plugins (`action: \"enable\"`, `\"disable\"`, `\"reset_defaults\"`, `\"disable_all\"`) whenever the user asks about plugins.",
+  "Always call `manage_plugins` instead of guessing plugin IDs or claiming you cannot inspect or enable plugins. Be concise, direct, and factual."
 ].join("\n")
 
 export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = ZERATUL_LOCAL_SYSTEM_DIRECTIVE
@@ -173,7 +181,10 @@ export function selectToolsForZeratulPhase(
 
   for (const tool of allTools) {
     const lower = tool.name.toLowerCase()
-    if (DAYTODAY_PLUGIN_TOOL_SET.has(lower) && !seen.has(tool.name)) {
+    if (
+      (DAYTODAY_PLUGIN_TOOL_SET.has(lower) || lower === ON_DEMAND_PLUGIN_TOOL_NAME) &&
+      !seen.has(tool.name)
+    ) {
       picked.push(compactWireToolForZeratul(tool))
       seen.add(tool.name)
     }
@@ -309,9 +320,15 @@ export function compileZeratulRoundContext(
   })
   const isBareNoTools =
     input.selectedToolNames !== undefined && input.selectedToolNames.length === 0
+  const isBarePluginOnly =
+    input.selectedToolNames !== undefined &&
+    input.selectedToolNames.length === 1 &&
+    input.selectedToolNames[0] === ON_DEMAND_PLUGIN_TOOL_NAME
   const baseDirective = isBareNoTools
     ? ZERATUL_BARE_SYSTEM_DIRECTIVE
-    : ZERATUL_LOCAL_SYSTEM_DIRECTIVE
+    : isBarePluginOnly
+      ? ZERATUL_BARE_PLUGIN_DISCOVERY_DIRECTIVE
+      : ZERATUL_LOCAL_SYSTEM_DIRECTIVE
   const dateIso = (input.nowDateIso?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10)
   const envHeader = [
     `Date: ${dateIso}`,
@@ -672,7 +689,7 @@ export function compileZeratulRoundContext(
     )
   }
 
-  const evidence = isBareNoTools ? [] : input.memory.getEvidenceScores()
+  const evidence = isBareNoTools || isBarePluginOnly ? [] : input.memory.getEvidenceScores()
   if (evidence.length > 0 && remainingBudget > 80) {
     const cachedPaths = new Set(cachedFiles.map((f) => f.path))
     const minEvidenceScore = goal.targetFiles.length > 0 ? 0 : 0.12

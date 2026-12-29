@@ -528,6 +528,10 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
     dw_reduce_daytoday_json(st, bytes);
     return;
   }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "plugins.updated") {
+    dw_reduce_plugins_json(st, bytes);
+    return;
+  }
   if dw_bytes_eq_str(bytes, e_off, e_len, "turn_done") || dw_bytes_eq_str(bytes, e_off, e_len, "turn_complete") || dw_bytes_eq_str(bytes, e_off, e_len, "turn_aborted") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnCompleted") || dw_bytes_eq_str(bytes, e_off, e_len, "Done") {
     st[0].turn_running = 0;
     for mi: 0..<cast(int)st[0].msg_count {
@@ -1636,6 +1640,14 @@ cui3d_app_push_daemon_bytes :: (
   for i: 0..<dsse.count { bdsse[i] = dsse[i]; }
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bdsse[0..<dsse.count]);
   #assert st[0].profile_code == UI3D_PROFILE_FRUGAL && st[0].daytoday_budget_cap_micros == 12000000;
+
+  // 7c. Live `/api/event` SSE `plugins.updated` frame flips bare_model_mode & plugin_count without polling
+  psse := "{\"id\":\"ev_2\",\"type\":\"plugins.updated\",\"createdAt\":2,\"data\":{\"bareModelMode\":false,\"plugins\":[{\"pluginId\":\"psionic/core-filesystem\",\"title\":\"Filesystem\",\"category\":\"core\",\"enabled\":true,\"defaultEnabled\":true}]}}";
+  bpsse: [256]u8;
+  for i: 0..<psse.count { bpsse[i] = psse[i]; }
+  st[0].bare_model_mode = 1;
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bpsse[0..<psse.count]);
+  #assert st[0].bare_model_mode == 0 && st[0].plugin_count == 1;
 
   // 8. Streaming SSE unescapes JSON \n and \" into real newlines and quotes
   es := "{\"type\":\"assistant_delta\",\"delta\":\"Hi \\\"Zeratul\\\"\\n\\n**Ready**\"}";

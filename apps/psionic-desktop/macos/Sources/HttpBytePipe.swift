@@ -53,7 +53,7 @@ final class HttpBytePipe: @unchecked Sendable {
     private let lock = NSLock()
     private var daemonStartTask: Task<DaemonServiceReg?, Never>?
 
-    static let globalEventPath = "/api/event?types=server.connected,setup.updated,daytoday.updated,auth.attempt,local_models.job,session.created,session.updated,session.stopped,session.removed"
+    static let globalEventPath = "/api/event?types=server.connected,setup.updated,daytoday.updated,plugins.updated,auth.attempt,local_models.job,session.created,session.updated,session.stopped,session.removed"
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral

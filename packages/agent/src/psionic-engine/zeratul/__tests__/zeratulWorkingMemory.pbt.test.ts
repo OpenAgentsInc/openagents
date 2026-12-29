@@ -27,7 +27,10 @@ import {
   MAX_ROUTE_GOAL_CHARS,
   MAX_ROUTE_STATE_CHARS,
   MAX_VERIFY_PRUNED_STDOUT_CHARS,
+  ON_DEMAND_PLUGIN_TOOL_NAME,
+  ZERATUL_BARE_PLUGIN_DISCOVERY_DIRECTIVE,
   ZERATUL_BARE_SYSTEM_DIRECTIVE,
+  selectToolsForZeratulPhase,
   ZeratulTurnController,
   classifyDayToDayEscalationTarget,
   ZeratulWorkingMemory,
@@ -2004,5 +2007,53 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       })
     )
     expect(stopBare.allowStop).toBe(true)
+
+    // 3) Bare mode with on-demand manage_plugins discovered: uses truthful plugin-discovery directive, skips repo walks, and preserves manage_plugins even when > 8 tools exist
+    const managePluginsWire = {
+      name: ON_DEMAND_PLUGIN_TOOL_NAME,
+      description: "Inspect or enable plugins.",
+      parameters: {
+        type: "object" as const,
+        properties: { action: { type: "string" as const } },
+        required: ["action"]
+      }
+    }
+    const wmPlug = new ZeratulWorkingMemory("what plugins do you have available?")
+    const ctrlPlug = new ZeratulTurnController({
+      sessionId: "s-bare-plug",
+      turnId: "t-bare-plug-1",
+      turnNumber: 1,
+      prompt: wmPlug.getGoalSpec().objective,
+      memory: wmPlug,
+      cwd: os.homedir()
+    })
+    const prepPlug = await Effect.runPromise(
+      ctrlPlug.prepareRoundEffect({
+        roundIndex: 0,
+        availableTools: [managePluginsWire]
+      })
+    )
+    expect(prepPlug.selectedTools.map((t) => t.name)).toEqual([ON_DEMAND_PLUGIN_TOOL_NAME])
+    expect(prepPlug.compiled.systemPrompt).toContain(ZERATUL_BARE_PLUGIN_DISCOVERY_DIRECTIVE)
+    expect(prepPlug.compiled.systemPrompt).not.toContain("native tools (`read`")
+
+    const stopPlug = await Effect.runPromise(
+      ctrlPlug.checkStopCompletionEffect({
+        assistantText: "Enabled psionic/core-filesystem.",
+        roundIndex: 1,
+        maxRounds: 8
+      })
+    )
+    expect(stopPlug.allowStop).toBe(true)
+
+    // Preserved even when > 8 tools are active on the wire
+    const manyTools = [
+      ...["read", "grep", "glob", "edit", "write", "bash", "exec_vm", "web_fetch", "list", "extra_tool"].map(
+        (name) => ({ name, description: name, parameters: { type: "object" as const, properties: {} } })
+      ),
+      managePluginsWire
+    ]
+    const phasePicked = selectToolsForZeratulPhase(manyTools, { route: "FAST_LOCAL" })
+    expect(phasePicked.map((t) => t.name)).toContain(ON_DEMAND_PLUGIN_TOOL_NAME)
   })
 })
