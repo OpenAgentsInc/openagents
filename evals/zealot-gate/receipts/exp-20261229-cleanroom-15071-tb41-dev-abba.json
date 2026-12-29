@@ -1,0 +1,1516 @@
+{
+  "schema": "openagents.agent-q.tbench-batch-summary.v1",
+  "expId": "exp-20261229-cleanroom-15071-tb41-dev-abba",
+  "timestamp": "2026-12-29T21:51:23.635Z",
+  "mode": "paired-abba",
+  "split": "tb41_dev",
+  "blindMode": false,
+  "model": "psionic/zeratul",
+  "effort": "low",
+  "provider": "psionic-pq4a",
+  "pricingRates": {
+    "inputPerMillionUsd": 0,
+    "cachedInputPerMillionUsd": 0,
+    "outputPerMillionUsd": 0,
+    "source": "zero-local"
+  },
+  "kTrials": 1,
+  "totalTasksPlanned": 24,
+  "activeTasks": 23,
+  "infraFaults": 0,
+  "skippedGpuTasks": 1,
+  "passAt1": 0.21739130434782608,
+  "passAtK": 0.21739130434782608,
+  "basePassAt1": 0.13043478260869565,
+  "meanTurns": 3.0869565217391304,
+  "meanTAgentSec": 258.2690869565217,
+  "meanTSetupSec": 21.535043478260867,
+  "totalPromptTokens": 138958,
+  "totalCachedPromptTokens": 89733,
+  "totalUncachedPromptTokens": 49225,
+  "cacheHitRate": 0.6457562716792125,
+  "totalDecodeTokens": 5020,
+  "totalApiCostUsd": 11.021336,
+  "totalComputeCostUsd": 0,
+  "totalCostUsd": 11.021336,
+  "meanCostPerTaskUsd": 0.4791885217391304,
+  "costPerSolvedTaskUsd": 2.2042672,
+  "snapshotBInvalidations": 0,
+  "candLossUnits": 843441,
+  "baseLossUnits": 928465,
+  "discordantRescues": 2,
+  "discordantRegressions": 0,
+  "mcnemarOneSidedPValue": 0.25,
+  "passDeltaBootstrapCI": {
+    "mean": 0.08695652173913043,
+    "stdError": 0.0587452537302694,
+    "ci95Low": 0,
+    "ci95High": 0.21739130434782608
+  },
+  "lossDeltaBootstrapCI": {
+    "mean": -85023.65217391304,
+    "stdError": 58514.25052022769,
+    "ci95Low": -215236.04347826086,
+    "ci95High": 2783.9565217391305
+  },
+  "sprtStoppedEarly": false,
+  "sprtDockerRolloutsSaved": 0,
+  "domainBreakdown": {
+    "Software": {
+      "total": 8,
+      "passed": 2,
+      "passRate": 0.25
+    },
+    "Hardware": {
+      "total": 2,
+      "passed": 1,
+      "passRate": 0.5
+    },
+    "Science": {
+      "total": 4,
+      "passed": 1,
+      "passRate": 0.25
+    },
+    "Operations": {
+      "total": 4,
+      "passed": 1,
+      "passRate": 0.25
+    },
+    "Security": {
+      "total": 3,
+      "passed": 0,
+      "passRate": 0
+    },
+    "Media": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    },
+    "ML": {
+      "total": 1,
+      "passed": 0,
+      "passRate": 0
+    }
+  },
+  "perTaskResults": [
+    {
+      "taskSlug": "data-anonymization",
+      "category": "Software",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 289.725,
+      "meanCostUsd": 0.351523,
+      "promptTokens": 4142,
+      "cachedPromptTokens": 0,
+      "decodeTokens": 91
+    },
+    {
+      "taskSlug": "freecad-impeller",
+      "category": "Hardware",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 174.715,
+      "meanCostUsd": 0.228801,
+      "promptTokens": 4030,
+      "cachedPromptTokens": 3986,
+      "decodeTokens": 107
+    },
+    {
+      "taskSlug": "freecad-platform-drawing",
+      "category": "Hardware",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 143.348,
+      "meanCostUsd": 0.213734,
+      "promptTokens": 3898,
+      "cachedPromptTokens": 3854,
+      "decodeTokens": 44
+    },
+    {
+      "taskSlug": "glycan-ms2-elucidation",
+      "category": "Science",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 112.688,
+      "meanCostUsd": 0.139085,
+      "promptTokens": 4209,
+      "cachedPromptTokens": 4145,
+      "decodeTokens": 133
+    },
+    {
+      "taskSlug": "gsea-proteomics",
+      "category": "Science",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 271.305,
+      "meanCostUsd": 0.27369,
+      "promptTokens": 4604,
+      "cachedPromptTokens": 0,
+      "decodeTokens": 134
+    },
+    {
+      "taskSlug": "heat-pump-warranty",
+      "category": "Operations",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 265.919,
+      "meanCostUsd": 1.138874,
+      "promptTokens": 3972,
+      "cachedPromptTokens": 3928,
+      "decodeTokens": 87
+    },
+    {
+      "taskSlug": "html-js-filter",
+      "category": "Security",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 110.393,
+      "meanCostUsd": 0.118402,
+      "promptTokens": 3811,
+      "cachedPromptTokens": 3767,
+      "decodeTokens": 1050
+    },
+    {
+      "taskSlug": "interleaved-vigenere",
+      "category": "Security",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 157.139,
+      "meanCostUsd": 0.266076,
+      "promptTokens": 4213,
+      "cachedPromptTokens": 0,
+      "decodeTokens": 94
+    },
+    {
+      "taskSlug": "intrastat-meldung",
+      "category": "Operations",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 310.613,
+      "meanCostUsd": 0.716956,
+      "promptTokens": 4186,
+      "cachedPromptTokens": 4142,
+      "decodeTokens": 76
+    },
+    {
+      "taskSlug": "ks-solver-cpp",
+      "category": "Science",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 233.833,
+      "meanCostUsd": 0.391683,
+      "promptTokens": 5122,
+      "cachedPromptTokens": 4666,
+      "decodeTokens": 381
+    },
+    {
+      "taskSlug": "layout-config-recreation",
+      "category": "Media",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 420.888,
+      "meanCostUsd": 0.998622,
+      "promptTokens": 10075,
+      "cachedPromptTokens": 8798,
+      "decodeTokens": 332
+    },
+    {
+      "taskSlug": "legacy-utility-triage",
+      "category": "Operations",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 4,
+      "meanTAgentSec": 421.76,
+      "meanCostUsd": 1.7066,
+      "promptTokens": 12899,
+      "cachedPromptTokens": 7824,
+      "decodeTokens": 378
+    },
+    {
+      "taskSlug": "nextjs-performance",
+      "category": "Software",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 245.582,
+      "meanCostUsd": 0.32187,
+      "promptTokens": 4638,
+      "cachedPromptTokens": 4165,
+      "decodeTokens": 112
+    },
+    {
+      "taskSlug": "payments-pipeline-fix",
+      "category": "Software",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 188.308,
+      "meanCostUsd": 0.247719,
+      "promptTokens": 5017,
+      "cachedPromptTokens": 3950,
+      "decodeTokens": 72
+    },
+    {
+      "taskSlug": "production-planning",
+      "category": "Operations",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 316.158,
+      "meanCostUsd": 0.439451,
+      "promptTokens": 4481,
+      "cachedPromptTokens": 0,
+      "decodeTokens": 102
+    },
+    {
+      "taskSlug": "react-lead-form",
+      "category": "Software",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 206.571,
+      "meanCostUsd": 0.428264,
+      "promptTokens": 4824,
+      "cachedPromptTokens": 4615,
+      "decodeTokens": 144
+    },
+    {
+      "taskSlug": "roy-polymorph-cn",
+      "category": "Science",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 77.382,
+      "meanCostUsd": 0.125138,
+      "promptTokens": 4483,
+      "cachedPromptTokens": 0,
+      "decodeTokens": 59
+    },
+    {
+      "taskSlug": "rs-archive-clone",
+      "category": "Software",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 420.836,
+      "meanCostUsd": 0.628158,
+      "promptTokens": 9455,
+      "cachedPromptTokens": 8404,
+      "decodeTokens": 246
+    },
+    {
+      "taskSlug": "session-window-debug",
+      "category": "Software",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 128.186,
+      "meanCostUsd": 0.143876,
+      "promptTokens": 6293,
+      "cachedPromptTokens": 3936,
+      "decodeTokens": 102
+    },
+    {
+      "taskSlug": "uefi-bootkit",
+      "category": "Security",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 422.4,
+      "meanCostUsd": 0.509183,
+      "promptTokens": 9182,
+      "cachedPromptTokens": 7950,
+      "decodeTokens": 459
+    },
+    {
+      "taskSlug": "vba-userform-port",
+      "category": "Software",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 4,
+      "meanTAgentSec": 421.613,
+      "meanCostUsd": 0.689758,
+      "promptTokens": 17075,
+      "cachedPromptTokens": 7642,
+      "decodeTokens": 304
+    },
+    {
+      "taskSlug": "vf2-speedup-networkx",
+      "category": "Software",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 401.248,
+      "meanCostUsd": 0.638494,
+      "promptTokens": 4344,
+      "cachedPromptTokens": 0,
+      "decodeTokens": 346
+    },
+    {
+      "taskSlug": "vllm-deepseek-streaming",
+      "category": "ML",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 199.579,
+      "meanCostUsd": 0.305379,
+      "promptTokens": 4005,
+      "cachedPromptTokens": 3961,
+      "decodeTokens": 167
+    }
+  ],
+  "dragoonConfig": {
+    "url": "http://127.0.0.1:8095",
+    "mode": "both"
+  },
+  "dragoonTelemetry": {
+    "compactCalls": 22,
+    "compactLatencyP50Ms": 696.3,
+    "compactTokensSaved": 134516,
+    "applyCalls": 0,
+    "applyAstPassed": 0,
+    "applyAstFailed": 0,
+    "applyAstPassRate": 1,
+    "compactFallbacks": 3,
+    "applyFallbacks": 0,
+    "fallbacks": 3
+  },
+  "cascade350mCalls": {
+    "total": 0,
+    "champion": 0,
+    "candidate": 0
+  },
+  "zealotCascadeTelemetry": {
+    "probe96mCalls": 0,
+    "cascade350mCalls": 0,
+    "cascade350mAdopted": 0,
+    "cascade350mFallbacks": 0,
+    "cascade96mSkipped": 0,
+    "rejectedNonLoopbackUrls": 0
+  },
+  "perTaskCascade": {
+    "math-eval-grader": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 0,
+        "passed": false,
+        "status": "skipped_gpu_required"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 0,
+        "passed": false,
+        "status": "skipped_gpu_required"
+      }
+    },
+    "gsea-proteomics": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 11,
+        "testsTotal": 16,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 16,
+        "testsTotal": 16,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "interleaved-vigenere": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 6,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 6,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "ks-solver-cpp": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 1,
+        "testsTotal": 2,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 1,
+        "testsTotal": 2,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "payments-pipeline-fix": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 3,
+        "passed": true,
+        "status": "passed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 3,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "rs-archive-clone": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 57,
+        "passed": false,
+        "status": "failed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 33,
+        "testsTotal": 57,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "data-anonymization": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 6,
+        "testsTotal": 8,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 6,
+        "testsTotal": 8,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "freecad-impeller": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 1,
+        "testsTotal": 2,
+        "passed": false,
+        "status": "failed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 1,
+        "testsTotal": 2,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "freecad-platform-drawing": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 3,
+        "passed": true,
+        "status": "passed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 3,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "glycan-ms2-elucidation": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 11,
+        "testsTotal": 12,
+        "passed": false,
+        "status": "failed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 11,
+        "testsTotal": 12,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "heat-pump-warranty": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 21,
+        "testsTotal": 21,
+        "passed": true,
+        "status": "passed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 21,
+        "testsTotal": 21,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "html-js-filter": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 0,
+        "passed": false,
+        "status": "failed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 0,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "intrastat-meldung": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 45,
+        "testsTotal": 47,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 46,
+        "testsTotal": 47,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "layout-config-recreation": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 10,
+        "testsTotal": 12,
+        "passed": false,
+        "status": "failed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 10,
+        "testsTotal": 12,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "legacy-utility-triage": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 10,
+        "testsTotal": 20,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 11,
+        "testsTotal": 20,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "nextjs-performance": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 7,
+        "passed": false,
+        "status": "failed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 7,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "production-planning": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 16,
+        "testsTotal": 20,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 19,
+        "testsTotal": 20,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "react-lead-form": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 167,
+        "testsTotal": 167,
+        "passed": true,
+        "status": "passed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 166,
+        "testsTotal": 167,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "roy-polymorph-cn": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 2,
+        "testsTotal": 3,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 2,
+        "testsTotal": 3,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "session-window-debug": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 8,
+        "testsTotal": 9,
+        "passed": false,
+        "status": "failed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 8,
+        "testsTotal": 9,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "uefi-bootkit": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 6,
+        "testsTotal": 8,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 6,
+        "testsTotal": 8,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "vba-userform-port": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 0,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 0,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "vf2-speedup-networkx": {
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 58,
+        "testsTotal": 60,
+        "passed": false,
+        "status": "failed"
+      },
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 59,
+        "testsTotal": 60,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "vllm-deepseek-streaming": {
+      "candidate": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 7,
+        "passed": false,
+        "status": "failed"
+      },
+      "champion": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 7,
+        "passed": false,
+        "status": "failed"
+      }
+    }
+  },
+  "zealotCascadeAbbaComparison": {
+    "compareMode": "zealot-cascade",
+    "zealot96mEndpoint": "http://127.0.0.1:8094",
+    "zealot350mUrl": "http://127.0.0.1:18294",
+    "championActiveTasks": 23,
+    "candidateActiveTasks": 23,
+    "championPassAt1": 0.1304,
+    "candidatePassAt1": 0.2174,
+    "passLiftPp": 8.7,
+    "championTestsPassed": 417,
+    "championTestsTotal": 490,
+    "candidateTestsPassed": 396,
+    "candidateTestsTotal": 490,
+    "championTotalApiCostUsd": 10.613576,
+    "candidateTotalApiCostUsd": 11.021336,
+    "championMeanTokens": 6869,
+    "candidateMeanTokens": 6260,
+    "tokenSavingsPct": 8.86,
+    "championMeanTAgentSec": 255.07,
+    "candidateMeanTAgentSec": 258.27,
+    "wallTimeSavingsPct": -1.25,
+    "championCascade350mCalls": 0,
+    "candidateCascade350mCalls": 0,
+    "championCascade96mProbes": 0,
+    "candidateCascade96mProbes": 0,
+    "candidateCascade350mAdopted": 0,
+    "candidateCascade350mFallbacks": 0,
+    "discordantRescues": 2,
+    "discordantRegressions": 0,
+    "mcnemarOneSidedPValue": 0.25,
+    "perTaskCascade": {
+      "math-eval-grader": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 0,
+          "passed": false,
+          "status": "skipped_gpu_required"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 0,
+          "passed": false,
+          "status": "skipped_gpu_required"
+        }
+      },
+      "gsea-proteomics": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 11,
+          "testsTotal": 16,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 16,
+          "testsTotal": 16,
+          "passed": true,
+          "status": "passed"
+        }
+      },
+      "interleaved-vigenere": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 3,
+          "testsTotal": 6,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 3,
+          "testsTotal": 6,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "ks-solver-cpp": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 1,
+          "testsTotal": 2,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 1,
+          "testsTotal": 2,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "payments-pipeline-fix": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 3,
+          "testsTotal": 3,
+          "passed": true,
+          "status": "passed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 3,
+          "testsTotal": 3,
+          "passed": true,
+          "status": "passed"
+        }
+      },
+      "rs-archive-clone": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 57,
+          "passed": false,
+          "status": "failed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 33,
+          "testsTotal": 57,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "data-anonymization": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 6,
+          "testsTotal": 8,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 6,
+          "testsTotal": 8,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "freecad-impeller": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 1,
+          "testsTotal": 2,
+          "passed": false,
+          "status": "failed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 1,
+          "testsTotal": 2,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "freecad-platform-drawing": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 3,
+          "testsTotal": 3,
+          "passed": true,
+          "status": "passed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 3,
+          "testsTotal": 3,
+          "passed": true,
+          "status": "passed"
+        }
+      },
+      "glycan-ms2-elucidation": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 11,
+          "testsTotal": 12,
+          "passed": false,
+          "status": "failed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 11,
+          "testsTotal": 12,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "heat-pump-warranty": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 21,
+          "testsTotal": 21,
+          "passed": true,
+          "status": "passed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 21,
+          "testsTotal": 21,
+          "passed": true,
+          "status": "passed"
+        }
+      },
+      "html-js-filter": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 0,
+          "passed": false,
+          "status": "failed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 0,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "intrastat-meldung": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 45,
+          "testsTotal": 47,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 46,
+          "testsTotal": 47,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "layout-config-recreation": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 10,
+          "testsTotal": 12,
+          "passed": false,
+          "status": "failed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 10,
+          "testsTotal": 12,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "legacy-utility-triage": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 10,
+          "testsTotal": 20,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 11,
+          "testsTotal": 20,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "nextjs-performance": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 7,
+          "passed": false,
+          "status": "failed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 7,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "production-planning": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 16,
+          "testsTotal": 20,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 19,
+          "testsTotal": 20,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "react-lead-form": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 167,
+          "testsTotal": 167,
+          "passed": true,
+          "status": "passed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 166,
+          "testsTotal": 167,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "roy-polymorph-cn": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 2,
+          "testsTotal": 3,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 2,
+          "testsTotal": 3,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "session-window-debug": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 8,
+          "testsTotal": 9,
+          "passed": false,
+          "status": "failed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 8,
+          "testsTotal": 9,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "uefi-bootkit": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 6,
+          "testsTotal": 8,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 6,
+          "testsTotal": 8,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "vba-userform-port": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 0,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 0,
+          "testsTotal": 0,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "vf2-speedup-networkx": {
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 58,
+          "testsTotal": 60,
+          "passed": false,
+          "status": "failed"
+        },
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 59,
+          "testsTotal": 60,
+          "passed": false,
+          "status": "failed"
+        }
+      },
+      "vllm-deepseek-streaming": {
+        "candidate": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 3,
+          "testsTotal": 7,
+          "passed": false,
+          "status": "failed"
+        },
+        "champion": {
+          "cascade350mCalls": 0,
+          "cascade96mProbes": 0,
+          "cascade350mAdopted": 0,
+          "cascade350mFallbacks": 0,
+          "testsPassed": 3,
+          "testsTotal": 7,
+          "passed": false,
+          "status": "failed"
+        }
+      }
+    }
+  }
+}

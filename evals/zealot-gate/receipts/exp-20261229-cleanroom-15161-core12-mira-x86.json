@@ -1,0 +1,411 @@
+{
+  "schema": "openagents.agent-q.tbench-batch-summary.v1",
+  "expId": "exp-20261229-cleanroom-15161-core12-mira-x86",
+  "timestamp": "2026-12-29T18:57:32.132Z",
+  "mode": "eval",
+  "split": "tb2_anchor12_dev",
+  "blindMode": false,
+  "model": "psionic/zeratul",
+  "effort": "low",
+  "provider": "psionic-pq4a",
+  "pricingRates": {
+    "inputPerMillionUsd": 0,
+    "cachedInputPerMillionUsd": 0,
+    "outputPerMillionUsd": 0,
+    "source": "zero-local"
+  },
+  "kTrials": 1,
+  "totalTasksPlanned": 12,
+  "activeTasks": 12,
+  "infraFaults": 0,
+  "skippedGpuTasks": 0,
+  "passAt1": 0.8333333333333334,
+  "passAtK": 0.8333333333333334,
+  "meanTurns": 3,
+  "meanTAgentSec": 92.24991666666666,
+  "meanTSetupSec": 2.1635833333333334,
+  "totalPromptTokens": 61237,
+  "totalCachedPromptTokens": 45821,
+  "totalUncachedPromptTokens": 15416,
+  "cacheHitRate": 0.7482567728660777,
+  "totalDecodeTokens": 10696,
+  "totalApiCostUsd": 1.4667660000000002,
+  "totalComputeCostUsd": 0,
+  "totalCostUsd": 1.4667660000000002,
+  "meanCostPerTaskUsd": 0.12223050000000002,
+  "costPerSolvedTaskUsd": 0.14667660000000002,
+  "snapshotBInvalidations": 0,
+  "candLossUnits": 183502,
+  "sprtStoppedEarly": false,
+  "sprtDockerRolloutsSaved": 0,
+  "domainBreakdown": {
+    "system-administration": {
+      "total": 3,
+      "passed": 2,
+      "passRate": 0.6666666666666666
+    },
+    "model-training": {
+      "total": 1,
+      "passed": 1,
+      "passRate": 1
+    },
+    "file-operations": {
+      "total": 1,
+      "passed": 1,
+      "passRate": 1
+    },
+    "security": {
+      "total": 2,
+      "passed": 1,
+      "passRate": 0.5
+    },
+    "software-engineering": {
+      "total": 2,
+      "passed": 2,
+      "passRate": 1
+    },
+    "debugging": {
+      "total": 2,
+      "passed": 2,
+      "passRate": 1
+    },
+    "data-science": {
+      "total": 1,
+      "passed": 1,
+      "passRate": 1
+    }
+  },
+  "perTaskResults": [
+    {
+      "taskSlug": "configure-git-webserver",
+      "category": "system-administration",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 123.177,
+      "meanCostUsd": 0.110094,
+      "promptTokens": 3728,
+      "cachedPromptTokens": 0,
+      "decodeTokens": 360
+    },
+    {
+      "taskSlug": "count-dataset-tokens",
+      "category": "model-training",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 75.189,
+      "meanCostUsd": 0.134374,
+      "promptTokens": 3732,
+      "cachedPromptTokens": 3688,
+      "decodeTokens": 142
+    },
+    {
+      "taskSlug": "db-wal-recovery",
+      "category": "file-operations",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 22.76,
+      "meanCostUsd": 0.061388,
+      "promptTokens": 3932,
+      "cachedPromptTokens": 3888,
+      "decodeTokens": 94
+    },
+    {
+      "taskSlug": "filter-js-from-html",
+      "category": "security",
+      "passes": 0,
+      "trials": 1,
+      "passAt1": 0,
+      "meanTurns": 3,
+      "meanTAgentSec": 89.055,
+      "meanCostUsd": 0.14585,
+      "promptTokens": 3794,
+      "cachedPromptTokens": 3750,
+      "decodeTokens": 1003
+    },
+    {
+      "taskSlug": "git-leak-recovery",
+      "category": "software-engineering",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 51.473,
+      "meanCostUsd": 0.075609,
+      "promptTokens": 3841,
+      "cachedPromptTokens": 3713,
+      "decodeTokens": 52
+    },
+    {
+      "taskSlug": "merge-diff-arc-agi-task",
+      "category": "debugging",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 201.548,
+      "meanCostUsd": 0.154534,
+      "promptTokens": 15540,
+      "cachedPromptTokens": 11317,
+      "decodeTokens": 8344
+    },
+    {
+      "taskSlug": "nginx-request-logging",
+      "category": "system-administration",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 39.409,
+      "meanCostUsd": 0.075472,
+      "promptTokens": 4079,
+      "cachedPromptTokens": 4035,
+      "decodeTokens": 92
+    },
+    {
+      "taskSlug": "overfull-hbox",
+      "category": "debugging",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 139.677,
+      "meanCostUsd": 0.261682,
+      "promptTokens": 6964,
+      "cachedPromptTokens": 0,
+      "decodeTokens": 140
+    },
+    {
+      "taskSlug": "password-recovery",
+      "category": "security",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 55.484,
+      "meanCostUsd": 0.098852,
+      "promptTokens": 4199,
+      "cachedPromptTokens": 4155,
+      "decodeTokens": 92
+    },
+    {
+      "taskSlug": "pypi-server",
+      "category": "software-engineering",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 52.866,
+      "meanCostUsd": 0.063646,
+      "promptTokens": 3828,
+      "cachedPromptTokens": 3784,
+      "decodeTokens": 236
+    },
+    {
+      "taskSlug": "query-optimize",
+      "category": "data-science",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 137.159,
+      "meanCostUsd": 0.170538,
+      "promptTokens": 3871,
+      "cachedPromptTokens": 3806,
+      "decodeTokens": 85
+    },
+    {
+      "taskSlug": "sqlite-with-gcov",
+      "category": "system-administration",
+      "passes": 1,
+      "trials": 1,
+      "passAt1": 1,
+      "meanTurns": 3,
+      "meanTAgentSec": 119.202,
+      "meanCostUsd": 0.114727,
+      "promptTokens": 3729,
+      "cachedPromptTokens": 3685,
+      "decodeTokens": 56
+    }
+  ],
+  "dragoonConfig": {
+    "url": "http://127.0.0.1:8095",
+    "mode": "both"
+  },
+  "dragoonTelemetry": {
+    "compactCalls": 6,
+    "compactLatencyP50Ms": 682.81,
+    "compactTokensSaved": 41418,
+    "applyCalls": 0,
+    "applyAstPassed": 0,
+    "applyAstFailed": 0,
+    "applyAstPassRate": 1,
+    "compactFallbacks": 0,
+    "applyFallbacks": 0,
+    "fallbacks": 0
+  },
+  "cascade350mCalls": {
+    "total": 0,
+    "champion": 0,
+    "candidate": 0
+  },
+  "zealotCascadeTelemetry": {
+    "probe96mCalls": 0,
+    "cascade350mCalls": 0,
+    "cascade350mAdopted": 0,
+    "cascade350mFallbacks": 0,
+    "cascade96mSkipped": 0,
+    "rejectedNonLoopbackUrls": 0
+  },
+  "perTaskCascade": {
+    "configure-git-webserver": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 0,
+        "testsTotal": 1,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "overfull-hbox": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 4,
+        "testsTotal": 4,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "db-wal-recovery": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 7,
+        "testsTotal": 7,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "count-dataset-tokens": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 1,
+        "testsTotal": 1,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "git-leak-recovery": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 5,
+        "testsTotal": 5,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "filter-js-from-html": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 1,
+        "testsTotal": 2,
+        "passed": false,
+        "status": "failed"
+      }
+    },
+    "merge-diff-arc-agi-task": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 5,
+        "testsTotal": 5,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "nginx-request-logging": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 8,
+        "testsTotal": 8,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "password-recovery": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 2,
+        "testsTotal": 2,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "pypi-server": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 1,
+        "testsTotal": 1,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "sqlite-with-gcov": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 3,
+        "testsTotal": 3,
+        "passed": true,
+        "status": "passed"
+      }
+    },
+    "query-optimize": {
+      "single": {
+        "cascade350mCalls": 0,
+        "cascade96mProbes": 0,
+        "cascade350mAdopted": 0,
+        "cascade350mFallbacks": 0,
+        "testsPassed": 6,
+        "testsTotal": 6,
+        "passed": true,
+        "status": "passed"
+      }
+    }
+  }
+}
