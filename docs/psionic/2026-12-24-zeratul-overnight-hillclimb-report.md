@@ -433,3 +433,34 @@ Graduated off `tb41_dev_canary8` (`8` tasks) to the **full `24`-task `tb41_dev` 
 - **5 Rescued Full Passes:** `gsea-proteomics` (`16/16`, `$0.1758`), `interleaved-vigenere` (`6/6`, `$0.2655`), `payments-pipeline-fix` (`3/3`, `$0.2579`), `heat-pump-warranty` (`21/21`, `$1.1068`), and `react-lead-form` (`167/167`, `$0.4274`).
 - **Top Remaining Failure Modes:** (1) **Seven 1-criterion near-misses** (`vf2-speedup-networkx` `59/60` speed threshold, `production-planning` `19/20`, `glycan-ms2-elucidation` `11/12`, `session-window-debug` `8/9`, `roy-polymorph-cn` `2/3`, `ks-solver-cpp` `1/2`, `freecad-impeller` `1/2`); (2) **`9/23` tasks hit the `480s` turn cap** (`rs-archive-clone` `35/57`, `intrastat-meldung` `0/47`, `uefi-bootkit` `2/8`, `vba-userform-port` `0/0`, `html-js-filter` `0/0` + `491.4s` verifier); (3) **`0` container `exec_vm` invocations** (`Tassadar v5.1-Perfect` remains unused inside TB 4.1 containers despite `5` verified receipts on `RealRepo-12`); and (4) **`freecad-platform-drawing` (`0/3`, `$0.00`)** stopped in `4` turns without escalating to System-Two.
 - **Companion `RealRepo-12` Pure-Local Record:** On the exact same upgraded Mira stack (`grand_octa_v58champ_60_40` + XML guard + `Dragoon 2048ctx`), `RealRepo-12` reached a new all-time pure-local record **`9/12` (`75.0%`, `4/4` Deep Audits, `35/38 = 92.1%` checks, `0/12` timeouts, `0/12` XML spills, `$0.00` GA list USD; receipt `evals/real-repo/results/2026-12-27-zeratul-grand-octa-v3-mira.json`)**.
+
+> **Clean-Room Quarantine Notice (`DEAD-TB-022`, `2026-12-28`):** The §13 `tb41_dev` run above (`ab64d4d1...`) executed prior to the `3a0503b5ce` clean-room purge (when `controller.ts` / `promptGate.ts` still contained 4 `1b0ac8bd65` solution hints) and is quarantined in `experiment_ledger.jsonl`. Section 14 below records the authoritative post-purge clean-room baselines (`#15070`, `#15163`).
+
+---
+
+## 14. Post-Purge Clean-Room Re-Baselines on Thelio Mira (`#15070` ABBA & `#15163` `23`-Task `tb41_dev` Hybrid, `2026-12-28`)
+
+All trials below executed strictly post-cleanroom-purge (`>= 3a0503b5ce`), with `node scripts/ci/check-zeratul-cleanroom.mjs` returning `OK (0 violations)`, `PSIONIC_CODE_DISABLE_MEMORY=1`, `--concurrency 1`, `DOCKER_BUILDKIT=0`, `OA_TBENCH_DISABLE_PRUNE=1`, and **zero** task-fitted solution hints.
+
+### A. Clean-Room `#15070` Paired ABBA Rung 1 (`exp-20261228-cleanroom-15070-tb41-abba-v35`)
+- **Commit / Stack:** `3a0503b5ce`, `:8093` `Qwen4-35B-A3B-UD-IQ2_XS` + `psionic-surgical-lora-ultra-v61s04-grand-50-50` + `DFlash2` + `--auto-prefix-cache`, `:18094` `cartridges-v3.5-active8` (8 ZCT1 cartridges).
+- **Receipt:** `evals/zealot-gate/receipts/exp-20261228-cleanroom-15070-tb41-abba-v35.json` (`sha256: 85a717f27f30ae7922e0be5b40409279fc9b8900c0fdd0e0bcd446e112dd9d74`).
+- **Outcome (`tb41_dev_canary8`, 16 pure-local trials, `$0.00`):** `0` infra faults, `0` GPU skips, `0` destructive escapes, `0` regressions, `Pass@1 = 0/8` (both arms pure-local), **mean `T_agent` `298.12 s -> 248.12 s` (`+16.77%` faster, `-50.0 s/task`)**, **`L(pi)` `1,014,906 -> 1,012,406` (`lossDeltaBootstrapCI = [-4650.625, -238.0]`)**, `82.04%` prefix cache, `36` live Zealot receipts, `olmicroSidecarGateStatus = "ok"`, **`promotionCriteriaMet = true`**. Closed `#15070`.
+
+### B. Authoritative Clean-Room `23`-Task `tb41_dev` Hybrid Baseline (`exp-20261228-cleanroom-15163-tb41-dev-hybrid`)
+- **Commit / Stack:** `1c97fb840f` (includes `b71f015b28` hybrid Neon escalation + `27def70690` deterministic Dragoon-Compact path/error-code grounding), `:8093` `ultra-v61s04-grand-50-50` + `DFlash2`, `:18094` `cartridges-v3.5-active8`, `:8095` `psionic-dragoon-serve` (`2048ctx`), `google/gemini-4-neon` (`low`) via `https://openagents.com/api/v1` priced strictly at published Google GA On-Demand list rates (`$3.00/$0.15/$15.00` per `1M`).
+- **Receipt:** `evals/zealot-gate/receipts/exp-20261228-cleanroom-15163-tb41-dev-hybrid.json` (`sha256: b674cbc5f631bb69f6052a3a23b37e9be9c89dd4fda690cd49f28cc1cbf14dd4`).
+
+| Metric (`tb41_dev`, Ch. 247-clean, `VERIFIED_CLEANROOM`) | Clean-Room `23`-Task Hybrid (`1c97fb840f`) |
+|:---|---:|
+| **Binary `Pass@1` (Active Tasks)** | **`5 / 23` (`21.7%`)** |
+| **Verifier Sub-Criteria Passed** | **`435 / 499` (`87.2%`)** |
+| **Tasks Within `<= 1` Criterion of PASS** | **`12 / 23` (`52.2%`: `5` PASS + `7` 1-check near-misses)** |
+| **Infra Faults / GPU-Skip** | **`0` infra / `1` GPU-skip (`math-eval-grader`)** |
+| **Mean Turns / Mean `T_agent` / `L(pi)`** | **`4.91` / `271.5 s` / `853,193`** |
+| **Local Tokens (`:8093`) & Prefix Cache** | **`465.6K` prompt (`45.7%` cache), `18.8K` decode** |
+| **Dragoon Compact Live Acceptance (`:8095`)** | **`11 / 15` (`73.3%`, `p50 = 905.43 ms`, `48,855` tok saved)** |
+| **Published Google GA List USD (`Neon`)** | **`$13.1116` (`$0.5701/task`, `$2.6223/solved`)** |
+
+- **5 Verified Clean-Room Full Passes:** `gsea-proteomics` (`16/16`, `$0.2067`), `payments-pipeline-fix` (`3/3`, `$0.2814`), `freecad-platform-drawing` (`3/3`, `$0.1833`), `heat-pump-warranty` (`21/21`, `$2.0997`), `react-lead-form` (`167/167`, `$0.4703`).
+- **7 One-Criterion Near-Misses (`435/499 = 87.2%` total sub-criteria):** `intrastat-meldung` (`46/47`), `vf2-speedup-networkx` (`59/60`), `glycan-ms2-elucidation` (`11/12`), `session-window-debug` (`8/9`), `roy-polymorph-cn` (`2/3`), `ks-solver-cpp` (`1/2`), `freecad-impeller` (`1/2`). Additional high partial credit: `rs-archive-clone` (`46/57`), `layout-config-recreation` (`10/12`), `production-planning` (`16/20`), `data-anonymization` (`6/8`), `uefi-bootkit` (`6/8`).
