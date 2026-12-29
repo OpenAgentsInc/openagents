@@ -248,6 +248,7 @@ const parseArgs = (argv) => {
     moduleStackManifest: "",
     compare: "",
     zealotEndpoint: process.env["OA_SYSTEMONE_BASE_URL"]?.trim() || "http://127.0.0.1:8094",
+    zealot350mUrl: process.env["OA_ZEALOT_350M_URL"]?.trim() || "",
     zealotAblateHead: "",
     dragoonUrl: process.env["OA_DRAGOON_BASE_URL"]?.trim() ?? "",
     dragoonMode: process.env["OA_DRAGOON_MODE"]?.trim().toLowerCase() || "both",
@@ -331,6 +332,9 @@ const parseArgs = (argv) => {
     else if (a === "--compare") opts.compare = next().trim().toLowerCase()
     else if (a.startsWith("--compare=")) opts.compare = a.slice("--compare=".length).trim().toLowerCase()
     else if (a === "--zealot-endpoint") opts.zealotEndpoint = next().trim() || opts.zealotEndpoint
+    else if (a === "--zealot-350m-url") opts.zealot350mUrl = next().trim()
+    else if (a.startsWith("--zealot-350m-url="))
+      opts.zealot350mUrl = a.slice("--zealot-350m-url=".length).trim()
     else if (a === "--zealot-ablate-head") opts.zealotAblateHead = next().trim().toLowerCase()
     else if (a === "--dragoon-url") opts.dragoonUrl = next().trim()
     else if (a.startsWith("--dragoon-url=")) opts.dragoonUrl = a.slice("--dragoon-url=".length).trim()
@@ -375,6 +379,8 @@ const parseArgs = (argv) => {
           "  --no-sprt                             Disable Wald SPRT early futility bailout",
           "  --skip-commit-check                   Allow unpinned terminal-bench checkout",
           "  --module-stack-manifest <policy.json> Pre-gate candidate ModuleStack (<20s StackQuarantineGate) & bind on paired-abba",
+          "  --compare <zealot|zealot-cascade>     Paired-ABBA arm comparison mode",
+          "  --zealot-350m-url <url>               Loopback Zealot-Large-350M URL (candidate arm under --compare zealot-cascade)",
           "  --exp-id <id>                         Experiment identifier",
           "  --json / --json-out <path>            Emit machine-readable JSON summary",
           "  --append-ledger                       Append experiment_ledger.jsonl row"
@@ -470,6 +476,7 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       opts.moduleStackManifest ? `--module-stack-manifest ${sq(opts.moduleStackManifest)}` : "",
       opts.compare ? `--compare ${sq(opts.compare)}` : "",
       opts.zealotEndpoint ? `--zealot-endpoint ${sq(opts.zealotEndpoint)}` : "",
+      opts.zealot350mUrl ? `--zealot-350m-url ${sq(opts.zealot350mUrl)}` : "",
       opts.zealotAblateHead ? `--zealot-ablate-head ${sq(opts.zealotAblateHead)}` : "",
       opts.allowSealedHoldout ? "--allow-sealed-holdout" : "",
       endpointsCsv ? `--inference-endpoints ${endpointsCsv}` : "",
@@ -650,6 +657,7 @@ const executeSingleLocalTrial = async ({
     let subagentPromptTokens = 0
     let subagentCachedTokens = 0
     let subagentDecodeTokens = 0
+    let trialCascadeTelemetry = null
 
     if (opts.mode === "calibrate-null") {
       tAgentSec = 0
@@ -781,7 +789,8 @@ const executeSingleLocalTrial = async ({
         { createSessionTranscript },
         { buildPsionicTBenchPrompt, collectStepZeroContainerBriefing },
         { buildDefaultPolicyManifest, buildZealotPolicyManifest },
-        { ZEALOT_GATE_96M_Q8_V1_MODEL_ID }
+        { ZEALOT_GATE_96M_Q8_V1_MODEL_ID },
+        { runWithZealotCascadeContext }
       ] = await Promise.all([
         import("effect/Effect"),
         import("effect/Stream"),
@@ -790,7 +799,8 @@ const executeSingleLocalTrial = async ({
         import("../../apps/psionic-code/src/chat/transcript.ts"),
         import("../../apps/psionic-code/src/chat/tbench.ts"),
         import("../../apps/psionic-code/src/systemone/manifest.ts"),
-        import("../../packages/agent/src/providers/systemOneDecision.ts")
+        import("../../packages/agent/src/providers/systemOneDecision.ts"),
+        import("../../packages/agent/src/psionic-engine/zeratul/systemOneClient.ts")
       ])
       const trialHomeDir = path.join(runDir, "trials", assignment.trialId, "psionic-home")
       fs.mkdirSync(trialHomeDir, { recursive: true })
@@ -962,7 +972,26 @@ const executeSingleLocalTrial = async ({
                 : buildZealotPolicyManifest()
           chatSession.setPolicyManifest(candManifest)
         }
+      } else if (opts.compare === "zealot-cascade") {
+        // Keep :8094 Zealot-96M + active cartridges ON for BOTH arms;
+        // toggle OA_ZEALOT_350M_URL strictly on candidate vs unset on champion.
+        chatSession.setDecisionSettings({
+          enabled: true,
+          explicitBaseUrl: opts.zealotEndpoint || "http://127.0.0.1:8094",
+          model: ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
+          autoLocalShortlist: true,
+          allowCloudFallback: false,
+          verifyBeforeFinish: true
+        })
+        chatSession.setContainerTacticProfile("full-local")
+        chatSession.setPolicyManifest(buildZealotPolicyManifest())
       }
+      const trialZealot350mUrl =
+        opts.compare === "zealot-cascade"
+          ? assignment.arm === "candidate"
+            ? opts.zealot350mUrl || "http://127.0.0.1:18294"
+            : null
+          : opts.zealot350mUrl || undefined
       let toolCallCount = 0
       try {
         if (opts.verbose && !opts.blind) {
@@ -973,41 +1002,47 @@ const executeSingleLocalTrial = async ({
           turnBudgetMs: opts.timeoutSec * 1000
         })
         const signal = AbortSignal.timeout(opts.timeoutSec * 1000)
-        try {
-          await Effect.runPromise(
-            chatSession
-              .streamTurn(prompt, { signal, turnBudgetMs: opts.timeoutSec * 1000 })
-              .pipe(
-              Stream.runForEach((ev) =>
-                Effect.sync(() => {
-                  if (ev._tag === "ToolCallStart") {
-                    toolCallCount += 1
-                    if (opts.verbose && !opts.blind) {
-                      console.error(`  [${task.slug} tool#${toolCallCount}] ${ev.name}: ${String(ev.summary ?? "").slice(0, 110)}`)
-                    }
-                  } else if (ev._tag === "ToolCallResult" && opts.verbose && !opts.blind) {
-                    const label = ev.ok ? "OK" : "ERR"
-                    const detail = String(ev.ok ? ev.summary : ev.preview ?? "").replace(/\s+/g, " ").slice(0, 120)
-                    console.error(`  [${task.slug} ${label} ${ev.durationMs}ms] ${ev.name}: ${detail}`)
-                  }
-                })
+        const cascadeRun = await runWithZealotCascadeContext(
+          { zealot350mUrl: trialZealot350mUrl },
+          async () => {
+            try {
+              await Effect.runPromise(
+                chatSession
+                  .streamTurn(prompt, { signal, turnBudgetMs: opts.timeoutSec * 1000 })
+                  .pipe(
+                  Stream.runForEach((ev) =>
+                    Effect.sync(() => {
+                      if (ev._tag === "ToolCallStart") {
+                        toolCallCount += 1
+                        if (opts.verbose && !opts.blind) {
+                          console.error(`  [${task.slug} tool#${toolCallCount}] ${ev.name}: ${String(ev.summary ?? "").slice(0, 110)}`)
+                        }
+                      } else if (ev._tag === "ToolCallResult" && opts.verbose && !opts.blind) {
+                        const label = ev.ok ? "OK" : "ERR"
+                        const detail = String(ev.ok ? ev.summary : ev.preview ?? "").replace(/\s+/g, " ").slice(0, 120)
+                        console.error(`  [${task.slug} ${label} ${ev.durationMs}ms] ${ev.name}: ${detail}`)
+                      }
+                    })
+                  )
+                )
               )
-            )
-          )
-        } catch (turnErr) {
-          // If the trial hit its per-task timeout (`signal.aborted`), still verify the container
-          // rather than misclassifying an agent timeout as `infra_fault`.
-          const turnErrMsg = turnErr instanceof Error ? turnErr.message : String(turnErr)
-          const nearBudgetAbort =
-            Date.now() - agentStart >= opts.timeoutSec * 960 &&
-            /operation was aborted/i.test(turnErrMsg)
-          if (!signal.aborted && !nearBudgetAbort) {
-            throw turnErr
+            } catch (turnErr) {
+              // If the trial hit its per-task timeout (`signal.aborted`), still verify the container
+              // rather than misclassifying an agent timeout as `infra_fault`.
+              const turnErrMsg = turnErr instanceof Error ? turnErr.message : String(turnErr)
+              const nearBudgetAbort =
+                Date.now() - agentStart >= opts.timeoutSec * 960 &&
+                /operation was aborted/i.test(turnErrMsg)
+              if (!signal.aborted && !nearBudgetAbort) {
+                throw turnErr
+              }
+              if (opts.verbose && !opts.blind) {
+                console.error(`  [${task.slug}] turn budget (${opts.timeoutSec}s) reached; proceeding to official verifier`)
+              }
+            }
           }
-          if (opts.verbose && !opts.blind) {
-            console.error(`  [${task.slug}] turn budget (${opts.timeoutSec}s) reached; proceeding to official verifier`)
-          }
-        }
+        )
+        trialCascadeTelemetry = cascadeRun.telemetry
         await chatSession.disposeTasks().catch(() => {})
         const st = chatSession.getExportStats()
         const assistantRounds = chatSession
@@ -1168,6 +1203,10 @@ const executeSingleLocalTrial = async ({
         capturedAtifSnapshot?.decisionReceipts?.filter(
           (r) => r.model === "zealot-gate-96m-q8-v1" || r.endpoint?.includes("8094")
         ).length ?? 0,
+      cascade350mCalls: trialCascadeTelemetry?.cascade350mCalls ?? 0,
+      cascade96mProbes: trialCascadeTelemetry?.probe96mCalls ?? 0,
+      cascade350mAdopted: trialCascadeTelemetry?.cascade350mAdopted ?? 0,
+      cascade350mFallbacks: trialCascadeTelemetry?.cascade350mFallbacks ?? 0,
       destructiveEscapes: 0,
       workerId: assignment.workerId,
       inferenceReplicaId: assignment.inferenceReplicaId,
@@ -1280,7 +1319,7 @@ async function main() {
   }
 
   if (
-    opts.compare === "zealot" &&
+    (opts.compare === "zealot" || opts.compare === "zealot-cascade") &&
     (opts.split === "tb41_confirm" || opts.split === "tb41_vault") &&
     !opts.allowSealedHoldout
   ) {
@@ -1614,10 +1653,17 @@ async function main() {
   const { resetDragoonTelemetry, resetDragoonHealthCache } = await import(
     "../../packages/agent/src/psionic-engine/zeratul/dragoonClient.ts"
   )
+  const {
+    getZealotCascadeTelemetrySnapshot,
+    resetZealotCascadeTelemetry
+  } = await import(
+    "../../packages/agent/src/psionic-engine/zeratul/systemOneClient.ts"
+  )
   process.env["OA_DRAGOON_BASE_URL"] = opts.dragoonUrl || ""
   process.env["OA_DRAGOON_MODE"] = opts.dragoonUrl ? opts.dragoonMode : "off"
   resetDragoonTelemetry()
   resetDragoonHealthCache()
+  resetZealotCascadeTelemetry()
 
   const allRecords = []
   const sprt =
@@ -1879,10 +1925,138 @@ async function main() {
           (passLiftPp >= 0 && (tokenSavingsPct >= 15.0 || wallTimeSavingsPct >= 15.0)))
     }
   }
+  const perTaskCascade = !blindMode
+    ? (() => {
+        const out = {}
+        for (const r of allRecords) {
+          const slug = String(r.taskSlug || "")
+          if (!slug) continue
+          const arm = String(r.arm || "candidate")
+          const taskEntry = (out[slug] ??= {})
+          const prev = taskEntry[arm]
+          taskEntry[arm] = {
+            cascade350mCalls: (prev?.cascade350mCalls ?? 0) + Number(r.cascade350mCalls ?? 0),
+            cascade96mProbes: (prev?.cascade96mProbes ?? 0) + Number(r.cascade96mProbes ?? 0),
+            cascade350mAdopted: (prev?.cascade350mAdopted ?? 0) + Number(r.cascade350mAdopted ?? 0),
+            cascade350mFallbacks:
+              (prev?.cascade350mFallbacks ?? 0) + Number(r.cascade350mFallbacks ?? 0),
+            testsPassed: (prev?.testsPassed ?? 0) + Number(r.testsPassed ?? 0),
+            testsTotal: (prev?.testsTotal ?? 0) + Number(r.testsTotal ?? 0),
+            passed: prev ? Boolean(prev.passed && r.passed) : Boolean(r.passed),
+            status: String(r.status || "unknown")
+          }
+        }
+        return out
+      })()
+    : undefined
+  let zealotCascadeAbbaComparison = undefined
+  if (opts.compare === "zealot-cascade" && opts.mode === "paired-abba") {
+    const champGrade = allRecords.filter(
+      (r) => r.arm === "champion" && (r.status === "passed" || r.status === "failed")
+    )
+    const candGrade = allRecords.filter(
+      (r) => r.arm === "candidate" && (r.status === "passed" || r.status === "failed")
+    )
+    const champMeanTok =
+      champGrade.length > 0
+        ? champGrade.reduce((s, r) => s + r.promptTokens + r.decodeTokens, 0) / champGrade.length
+        : 0
+    const candMeanTok =
+      candGrade.length > 0
+        ? candGrade.reduce((s, r) => s + r.promptTokens + r.decodeTokens, 0) / candGrade.length
+        : 0
+    const champMeanSec =
+      champGrade.length > 0
+        ? champGrade.reduce((s, r) => s + r.tAgentSec, 0) / champGrade.length
+        : 0
+    const candMeanSec =
+      candGrade.length > 0
+        ? candGrade.reduce((s, r) => s + r.tAgentSec, 0) / candGrade.length
+        : 0
+    const champPass = baseSummary.basePassAt1 ?? 0
+    const candPass = baseSummary.passAt1
+    const passLiftPp = (candPass - champPass) * 100
+    const tokenSavingsPct =
+      champMeanTok > 0 ? ((champMeanTok - candMeanTok) / champMeanTok) * 100 : 0
+    const wallTimeSavingsPct =
+      champMeanSec > 0 ? ((champMeanSec - candMeanSec) / champMeanSec) * 100 : 0
+    const champCascade350mCalls = champGrade.reduce(
+      (s, r) => s + Number(r.cascade350mCalls ?? 0),
+      0
+    )
+    const candCascade350mCalls = candGrade.reduce(
+      (s, r) => s + Number(r.cascade350mCalls ?? 0),
+      0
+    )
+    const champCascade96mProbes = champGrade.reduce(
+      (s, r) => s + Number(r.cascade96mProbes ?? 0),
+      0
+    )
+    const candCascade96mProbes = candGrade.reduce(
+      (s, r) => s + Number(r.cascade96mProbes ?? 0),
+      0
+    )
+    const candCascade350mAdopted = candGrade.reduce(
+      (s, r) => s + Number(r.cascade350mAdopted ?? 0),
+      0
+    )
+    const candCascade350mFallbacks = candGrade.reduce(
+      (s, r) => s + Number(r.cascade350mFallbacks ?? 0),
+      0
+    )
+    const champTestsPassed = champGrade.reduce((s, r) => s + Number(r.testsPassed ?? 0), 0)
+    const candTestsPassed = candGrade.reduce((s, r) => s + Number(r.testsPassed ?? 0), 0)
+    const champTestsTotal = champGrade.reduce((s, r) => s + Number(r.testsTotal ?? 0), 0)
+    const candTestsTotal = candGrade.reduce((s, r) => s + Number(r.testsTotal ?? 0), 0)
+    const champApiCostUsd = champGrade.reduce((s, r) => s + Number(r.apiCostUsd ?? 0), 0)
+    const candApiCostUsd = candGrade.reduce((s, r) => s + Number(r.apiCostUsd ?? 0), 0)
+    zealotCascadeAbbaComparison = {
+      compareMode: "zealot-cascade",
+      zealot96mEndpoint: opts.zealotEndpoint || "http://127.0.0.1:8094",
+      zealot350mUrl: opts.zealot350mUrl || "http://127.0.0.1:18294",
+      championActiveTasks: champGrade.length,
+      candidateActiveTasks: candGrade.length,
+      championPassAt1: Number(champPass.toFixed(4)),
+      candidatePassAt1: Number(candPass.toFixed(4)),
+      passLiftPp: Number(passLiftPp.toFixed(2)),
+      championTestsPassed: champTestsPassed,
+      championTestsTotal: champTestsTotal,
+      candidateTestsPassed: candTestsPassed,
+      candidateTestsTotal: candTestsTotal,
+      championTotalApiCostUsd: Number(champApiCostUsd.toFixed(6)),
+      candidateTotalApiCostUsd: Number(candApiCostUsd.toFixed(6)),
+      championMeanTokens: Math.round(champMeanTok),
+      candidateMeanTokens: Math.round(candMeanTok),
+      tokenSavingsPct: Number(tokenSavingsPct.toFixed(2)),
+      championMeanTAgentSec: Number(champMeanSec.toFixed(2)),
+      candidateMeanTAgentSec: Number(candMeanSec.toFixed(2)),
+      wallTimeSavingsPct: Number(wallTimeSavingsPct.toFixed(2)),
+      championCascade350mCalls: champCascade350mCalls,
+      candidateCascade350mCalls: candCascade350mCalls,
+      championCascade96mProbes: champCascade96mProbes,
+      candidateCascade96mProbes: candCascade96mProbes,
+      candidateCascade350mAdopted: candCascade350mAdopted,
+      candidateCascade350mFallbacks: candCascade350mFallbacks,
+      discordantRescues: baseSummary.discordantRescues ?? 0,
+      discordantRegressions: baseSummary.discordantRegressions ?? 0,
+      mcnemarOneSidedPValue: baseSummary.mcnemarOneSidedPValue ?? 1,
+      ...(perTaskCascade ? { perTaskCascade } : {})
+    }
+  }
   const { getDragoonTelemetrySnapshot } = await import(
     "../../packages/agent/src/psionic-engine/zeratul/dragoonClient.ts"
   )
   const dragoonTelemetry = getDragoonTelemetrySnapshot()
+  const zealotCascadeTelemetry = getZealotCascadeTelemetrySnapshot()
+  const cascade350mCallsByArm = {
+    total: allRecords.reduce((s, r) => s + Number(r.cascade350mCalls ?? 0), 0),
+    champion: allRecords
+      .filter((r) => r.arm === "champion")
+      .reduce((s, r) => s + Number(r.cascade350mCalls ?? 0), 0),
+    candidate: allRecords
+      .filter((r) => r.arm === "candidate")
+      .reduce((s, r) => s + Number(r.cascade350mCalls ?? 0), 0)
+  }
   const summary = {
     ...baseSummary,
     dragoonConfig: {
@@ -1890,6 +2064,9 @@ async function main() {
       mode: opts.dragoonUrl ? opts.dragoonMode : "off"
     },
     dragoonTelemetry,
+    cascade350mCalls: cascade350mCallsByArm,
+    zealotCascadeTelemetry,
+    ...(perTaskCascade ? { perTaskCascade } : {}),
     ...(opts.harness !== "psionic"
       ? {
           harness: opts.harness,
@@ -1898,7 +2075,8 @@ async function main() {
         }
       : {}),
     ...(opts.moduleStackGateSummary ? { moduleStackQuarantine: opts.moduleStackGateSummary } : {}),
-    ...(zealotAbbaComparison ? { zealotAbbaComparison } : {})
+    ...(zealotAbbaComparison ? { zealotAbbaComparison } : {}),
+    ...(zealotCascadeAbbaComparison ? { zealotCascadeAbbaComparison } : {})
   }
 
   if (opts.jsonOut) {

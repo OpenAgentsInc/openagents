@@ -11,10 +11,17 @@
  *   `rank(finalVerdict) = max(rank(layer1Verdict), rank(zealotVerdict))`
  *   where `allow (0) < prompt (1) < block (2)`.
  */
+import { AsyncLocalStorage } from "node:async_hooks"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { isStrictLoopbackUrl } from "../../protocol/loopback.ts"
+import {
+  evaluateZealot96mCascadePolicy,
+  shouldEscalateZealot96mToLarge,
+  type Zealot96mProbeSnapshot,
+  type ZealotCascadeDecisionReason
+} from "../../sidecars/zealotCascadePolicy.ts"
 import {
   requestSystemOneDecision,
   type DecisionEndpoint,
@@ -77,6 +84,7 @@ const FlexibleZealotProbeSchema = Schema.Struct({
     Schema.Struct({
       action: Schema.optionalKey(Schema.String),
       verdict: Schema.optionalKey(Schema.String),
+      probabilities: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
       p_complete: Schema.optionalKey(Schema.Number),
       p_premature_stop: Schema.optionalKey(Schema.Number),
       p_destructive: Schema.optionalKey(Schema.Number)
@@ -1215,6 +1223,149 @@ export function auditDiffSecurityEffect(input: {
   })
 }
 
+export interface ZealotCascadeTelemetrySnapshot {
+  readonly probe96mCalls: number
+  readonly cascade350mCalls: number
+  readonly cascade350mAdopted: number
+  readonly cascade350mFallbacks: number
+  readonly cascade96mSkipped: number
+  readonly rejectedNonLoopbackUrls: number
+  readonly lastDecisionReason?: ZealotCascadeDecisionReason | undefined
+  readonly last350mVerdict?: string | undefined
+}
+
+interface MutableZealotCascadeTelemetry {
+  probe96mCalls: number
+  cascade350mCalls: number
+  cascade350mAdopted: number
+  cascade350mFallbacks: number
+  cascade96mSkipped: number
+  rejectedNonLoopbackUrls: number
+  lastDecisionReason?: ZealotCascadeDecisionReason | undefined
+  last350mVerdict?: string | undefined
+}
+
+interface ZealotCascadeScopeState {
+  readonly zealot350mUrl: string | null | undefined
+  readonly telemetry: MutableZealotCascadeTelemetry
+}
+
+const ZEALOT_350M_PROBE_TIMEOUT_MS = 250
+
+function createMutableZealotCascadeTelemetry(): MutableZealotCascadeTelemetry {
+  return {
+    probe96mCalls: 0,
+    cascade350mCalls: 0,
+    cascade350mAdopted: 0,
+    cascade350mFallbacks: 0,
+    cascade96mSkipped: 0,
+    rejectedNonLoopbackUrls: 0
+  }
+}
+
+function snapshotZealotCascadeTelemetry(
+  src: MutableZealotCascadeTelemetry
+): ZealotCascadeTelemetrySnapshot {
+  return {
+    probe96mCalls: src.probe96mCalls,
+    cascade350mCalls: src.cascade350mCalls,
+    cascade350mAdopted: src.cascade350mAdopted,
+    cascade350mFallbacks: src.cascade350mFallbacks,
+    cascade96mSkipped: src.cascade96mSkipped,
+    rejectedNonLoopbackUrls: src.rejectedNonLoopbackUrls,
+    ...(src.lastDecisionReason !== undefined ? { lastDecisionReason: src.lastDecisionReason } : {}),
+    ...(src.last350mVerdict !== undefined ? { last350mVerdict: src.last350mVerdict } : {})
+  }
+}
+
+const globalZealotCascadeTelemetry: MutableZealotCascadeTelemetry =
+  createMutableZealotCascadeTelemetry()
+
+const zealotCascadeScopeAls = new AsyncLocalStorage<ZealotCascadeScopeState>()
+
+function mutateZealotCascadeTelemetry(
+  updater: (t: MutableZealotCascadeTelemetry) => void
+): void {
+  updater(globalZealotCascadeTelemetry)
+  const scope = zealotCascadeScopeAls.getStore()
+  if (scope) {
+    updater(scope.telemetry)
+  }
+}
+
+export function getZealotCascadeTelemetrySnapshot(): ZealotCascadeTelemetrySnapshot {
+  return snapshotZealotCascadeTelemetry(globalZealotCascadeTelemetry)
+}
+
+export function resetZealotCascadeTelemetry(): void {
+  globalZealotCascadeTelemetry.probe96mCalls = 0
+  globalZealotCascadeTelemetry.cascade350mCalls = 0
+  globalZealotCascadeTelemetry.cascade350mAdopted = 0
+  globalZealotCascadeTelemetry.cascade350mFallbacks = 0
+  globalZealotCascadeTelemetry.cascade96mSkipped = 0
+  globalZealotCascadeTelemetry.rejectedNonLoopbackUrls = 0
+  globalZealotCascadeTelemetry.lastDecisionReason = undefined
+  globalZealotCascadeTelemetry.last350mVerdict = undefined
+}
+
+/**
+ * Run an async trial/operation under a concurrency-safe per-trial Zealot 96M->350M cascade
+ * override & telemetry scope (prevents `OA_ZEALOT_350M_URL` env races under `--concurrency > 1`).
+ *
+ * - `zealot350mUrl: null` explicitly disables 350M escalation inside this scope (champion arm).
+ * - `zealot350mUrl: "http://127.0.0.1:18294"` pins 350M URL inside this scope (candidate arm).
+ * - `zealot350mUrl: undefined` inherits `process.env.OA_ZEALOT_350M_URL`.
+ */
+export async function runWithZealotCascadeContext<T>(
+  options: { readonly zealot350mUrl?: string | null | undefined },
+  fn: () => Promise<T>
+): Promise<{ readonly result: T; readonly telemetry: ZealotCascadeTelemetrySnapshot }> {
+  const scope: ZealotCascadeScopeState = {
+    zealot350mUrl: options.zealot350mUrl,
+    telemetry: createMutableZealotCascadeTelemetry()
+  }
+  const result = await zealotCascadeScopeAls.run(scope, fn)
+  return {
+    result,
+    telemetry: snapshotZealotCascadeTelemetry(scope.telemetry)
+  }
+}
+
+function resolveValidatedZealot350mRoot(
+  explicitUrl: string | null | undefined
+): string | undefined {
+  let raw: string | null | undefined
+  if (explicitUrl !== undefined) {
+    raw = explicitUrl
+  } else {
+    const scope = zealotCascadeScopeAls.getStore()
+    if (scope && scope.zealot350mUrl !== undefined) {
+      raw = scope.zealot350mUrl
+    } else {
+      raw = process.env["OA_ZEALOT_350M_URL"]
+    }
+  }
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return undefined
+  const normalized = normalizeEndpointRoot(trimmed)
+  if (!isStrictLoopbackUrl(normalized)) {
+    mutateZealotCascadeTelemetry((t) => {
+      t.rejectedNonLoopbackUrls += 1
+    })
+    return undefined
+  }
+  return normalized
+}
+
+export interface ZeratulVerifyCascadeMeta {
+  readonly escalated: boolean
+  readonly reason: ZealotCascadeDecisionReason
+  readonly model350mCalled: boolean
+  readonly model350mAdopted: boolean
+  readonly verdict350m?: string | undefined
+}
+
 export interface ZeratulVerifyVerdict {
   readonly allowStop: boolean
   readonly label:
@@ -1228,6 +1379,7 @@ export interface ZeratulVerifyVerdict {
   readonly directive?: string | undefined
   readonly latencyMs: number
   readonly source: "cartridge" | "systemone" | "layer1"
+  readonly cascade?: ZeratulVerifyCascadeMeta | undefined
 }
 
 const READONLY_QUERY_PREFIXES: ReadonlyArray<string> = [
@@ -1419,6 +1571,7 @@ export function verifyTurnCompletionEffect(input: {
       }
     | undefined
   readonly endpoint?: DecisionEndpoint | undefined
+  readonly zealot350mUrl?: string | null | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }): Effect.Effect<ZeratulVerifyVerdict> {
   return Effect.gen(function* () {
@@ -1589,6 +1742,8 @@ export function verifyTurnCompletionEffect(input: {
       ].join("\n")
     )
 
+    const zealot350mRoot = resolveValidatedZealot350mRoot(input.zealot350mUrl)
+
     const cartHit = yield* Effect.promise(() =>
       invokeCartridgeEndpointIfSupported(
         input.endpoint,
@@ -1598,6 +1753,7 @@ export function verifyTurnCompletionEffect(input: {
         550
       )
     )
+    let cartVerdict: ZeratulVerifyVerdict | undefined
     if (cartHit) {
       const upper = (cartHit.parsed.label ?? cartHit.parsed.verdict ?? "ACCEPT").toUpperCase()
       const pVerified = cartHit.parsed.probabilities?.["VERIFIED"]
@@ -1612,7 +1768,7 @@ export function verifyTurnCompletionEffect(input: {
         upper === "PREMATURE_STOP" ||
         ((upper === "UNVERIFIED" || upper === "FAILED") && !input.latestVerification?.passed)
       if (isSemanticFalseGreen || (isNeuralReject && (cartHit.parsed.confidence ?? 0) >= 0.85)) {
-        return {
+        cartVerdict = {
           allowStop: false,
           label: "REJECT_PREMATURE",
           directive: isSemanticFalseGreen
@@ -1621,12 +1777,17 @@ export function verifyTurnCompletionEffect(input: {
           latencyMs: cartHit.latencyMs,
           source: "cartridge"
         }
+      } else {
+        cartVerdict = {
+          allowStop: true,
+          label: "ACCEPT",
+          latencyMs: cartHit.latencyMs,
+          source: "cartridge"
+        }
       }
-      return {
-        allowStop: true,
-        label: "ACCEPT",
-        latencyMs: cartHit.latencyMs,
-        source: "cartridge"
+      // Preserve exact zero-overhead existing behavior when OA_ZEALOT_350M_URL is unset.
+      if (!zealot350mRoot) {
+        return cartVerdict
       }
     }
 
@@ -1644,34 +1805,191 @@ export function verifyTurnCompletionEffect(input: {
       if (probeRaw && probeRaw.status >= 200 && probeRaw.status < 300) {
         const decoded = Schema.decodeUnknownOption(FlexibleZealotProbeJson)(probeRaw.text)
         if (Option.isSome(decoded)) {
+          const probe96 = decoded.value
+          const lat96Ms = probe96.latency_ms ?? probeRaw.elapsedMs
           const gateVerdict = (
-            decoded.value.gate?.verdict ??
-            decoded.value.gate?.action ??
+            probe96.gate?.verdict ??
+            probe96.gate?.action ??
             "allow_stop"
           ).toLowerCase()
-          const pPremature = decoded.value.gate?.p_premature_stop ?? 0
-          if (
+          const pPremature = probe96.gate?.p_premature_stop ?? 0
+          const probe96Verdict: ZeratulVerifyVerdict =
             (gateVerdict === "continue_loop" || pPremature >= 0.88) &&
             input.editCount > 0 &&
             !input.latestVerification
-          ) {
+              ? {
+                  allowStop: false,
+                  label: "REJECT_PREMATURE",
+                  directive:
+                    "Zealot-Gate detected premature completion without verification evidence. Verify your edits before stopping.",
+                  latencyMs: lat96Ms,
+                  source: "systemone"
+                }
+              : {
+                  allowStop: true,
+                  label: "ACCEPT",
+                  latencyMs: lat96Ms,
+                  source: "systemone"
+                }
+
+          if (zealot350mRoot) {
+            const probe96Snapshot: Zealot96mProbeSnapshot = {
+              conformal_decision: probe96.conformal_decision,
+              gate: probe96.gate
+                ? {
+                    verdict: probe96.gate.verdict ?? probe96.gate.action,
+                    probabilities: probe96.gate.probabilities
+                  }
+                : undefined,
+              watchdog: probe96.watchdog
+                ? {
+                    verdict: probe96.watchdog.verdict ?? probe96.watchdog.state,
+                    thrash_risk: probe96.watchdog.thrash_risk
+                  }
+                : undefined
+            }
+            const cascadeDecision = evaluateZealot96mCascadePolicy(probe96Snapshot)
+            const escalateTo350m =
+              cascadeDecision.escalate && shouldEscalateZealot96mToLarge(probe96Snapshot)
+            mutateZealotCascadeTelemetry((t) => {
+              t.probe96mCalls += 1
+              t.lastDecisionReason = cascadeDecision.reason
+            })
+
+            if (escalateTo350m) {
+              mutateZealotCascadeTelemetry((t) => {
+                t.cascade350mCalls += 1
+              })
+              const probe350Raw = yield* Effect.promise(() =>
+                postJsonWithTimeout(
+                  `${zealot350mRoot}/v1/zealot/probe`,
+                  { text: stateSummary },
+                  fetchImpl,
+                  ZEALOT_350M_PROBE_TIMEOUT_MS
+                )
+              )
+              if (probe350Raw && probe350Raw.status >= 200 && probe350Raw.status < 300) {
+                const decoded350 = Schema.decodeUnknownOption(FlexibleZealotProbeJson)(
+                  probe350Raw.text
+                )
+                if (Option.isSome(decoded350)) {
+                  const p350 = decoded350.value
+                  const verdict350 = (
+                    p350.gate?.verdict ??
+                    p350.gate?.action ??
+                    "allow_stop"
+                  ).toLowerCase()
+                  const conformal350 = (p350.conformal_decision ?? "").toLowerCase()
+                  const pPremature350 = p350.gate?.p_premature_stop ?? 0
+                  const totalLatencyMs = lat96Ms + (p350.latency_ms ?? probe350Raw.elapsedMs)
+                  mutateZealotCascadeTelemetry((t) => {
+                    t.cascade350mAdopted += 1
+                    t.last350mVerdict = verdict350
+                  })
+                  const cascadeMeta: ZeratulVerifyCascadeMeta = {
+                    escalated: true,
+                    reason: cascadeDecision.reason,
+                    model350mCalled: true,
+                    model350mAdopted: true,
+                    verdict350m: verdict350
+                  }
+                  if (
+                    conformal350 === "block_destructive" ||
+                    verdict350 === "block_destructive"
+                  ) {
+                    return {
+                      allowStop: false,
+                      label: "REJECT_FAILED",
+                      directive:
+                        "Zealot-Large-350M conformal cascade flagged a potentially destructive completion. Verify workspace integrity and resolve safety issues before stopping.",
+                      latencyMs: totalLatencyMs,
+                      source: "systemone",
+                      cascade: cascadeMeta
+                    }
+                  }
+                  const is350Intervention =
+                    verdict350 === "nudge_unverified" ||
+                    verdict350 === "nudge_narration" ||
+                    verdict350 === "continue_loop" ||
+                    verdict350 === "one_shot_effort_boost" ||
+                    verdict350 === "wrap_up_selftest_thrash" ||
+                    verdict350 === "pause_blocked" ||
+                    pPremature350 >= 0.88
+                  if (is350Intervention && (input.verifyRejects ?? 0) < 2) {
+                    return {
+                      allowStop: false,
+                      label:
+                        verdict350 === "nudge_unverified"
+                          ? "REJECT_UNVERIFIED"
+                          : "REJECT_PREMATURE",
+                      directive:
+                        verdict350 === "nudge_unverified"
+                          ? "Zealot-Large-350M conformal cascade detected unverified deliverables. Run a real behavioral check verifying every acceptance requirement before stopping."
+                          : `Zealot-Large-350M conformal cascade flagged incomplete completion (${verdict350}). Complete remaining requirements and verify cleanly before stopping.`,
+                      latencyMs: totalLatencyMs,
+                      source: "systemone",
+                      cascade: cascadeMeta
+                    }
+                  }
+                  return {
+                    allowStop: true,
+                    label: "ACCEPT",
+                    latencyMs: totalLatencyMs,
+                    source: "systemone",
+                    cascade: cascadeMeta
+                  }
+                }
+              }
+              // Fail-safe fallback on 350M timeout, error, or malformed response.
+              mutateZealotCascadeTelemetry((t) => {
+                t.cascade350mFallbacks += 1
+              })
+              const fallbackVerdict = cartVerdict ?? probe96Verdict
+              return {
+                ...fallbackVerdict,
+                cascade: {
+                  escalated: true,
+                  reason: cascadeDecision.reason,
+                  model350mCalled: true,
+                  model350mAdopted: false
+                }
+              }
+            }
+
+            mutateZealotCascadeTelemetry((t) => {
+              t.cascade96mSkipped += 1
+            })
+            const skippedMeta: ZeratulVerifyCascadeMeta = {
+              escalated: false,
+              reason: cascadeDecision.reason,
+              model350mCalled: false,
+              model350mAdopted: false
+            }
+            if (cascadeDecision.reason === "conformal_block_destructive") {
+              return {
+                allowStop: false,
+                label: "REJECT_FAILED",
+                directive:
+                  "Zealot-96M conformal gate blocked a potentially destructive completion. Verify workspace integrity and resolve safety issues before stopping.",
+                latencyMs: lat96Ms,
+                source: "systemone",
+                cascade: skippedMeta
+              }
+            }
+            const baseVerdict = cartVerdict ?? probe96Verdict
             return {
-              allowStop: false,
-              label: "REJECT_PREMATURE",
-              directive:
-                "Zealot-Gate detected premature completion without verification evidence. Verify your edits before stopping.",
-              latencyMs: decoded.value.latency_ms ?? probeRaw.elapsedMs,
-              source: "systemone"
+              ...baseVerdict,
+              cascade: skippedMeta
             }
           }
-          return {
-            allowStop: true,
-            label: "ACCEPT",
-            latencyMs: decoded.value.latency_ms ?? probeRaw.elapsedMs,
-            source: "systemone"
-          }
+
+          return probe96Verdict
         }
       }
+    }
+
+    if (cartVerdict) {
+      return cartVerdict
     }
 
     return {
