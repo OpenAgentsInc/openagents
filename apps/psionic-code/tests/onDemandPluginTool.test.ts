@@ -81,7 +81,13 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
     const snap = buildDesktopPluginSnapshot({ homeDir })
 
     const res = resolvePluginIdsFromQueries(
-      ["filesystem", "bash", "psionic/core-search", "editor,grep", "nonexistent-xyz"],
+      [
+        "filesystem",
+        ":core-shell",
+        "psionic:core-search",
+        "editor,grep",
+        "nonexistent-xyz"
+      ],
       snap
     )
     expect(res.resolvedIds).toContain("psionic/core-filesystem")

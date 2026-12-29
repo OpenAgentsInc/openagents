@@ -129,17 +129,23 @@ export function resolvePluginIdsFromQueries(
       .map((s) => s.trim())
       .filter((s) => s.length > 0)
     for (const part of parts) {
-      const lower = part.toLowerCase()
+      const cleaned = part.replace(/^[\s"'`:/@#]+|[\s"'`:/@#]+$/g, "")
+      if (cleaned.length === 0) continue
+      const lower = cleaned.toLowerCase()
+      const slashNormalized = lower.replace(/:/g, "/")
       if (lower === "all" || lower === "defaults" || lower === "default") {
         requestedAllDefaults = true
         continue
       }
-      const exactId = byId.get(lower)
+      const exactId = byId.get(lower) ?? byId.get(slashNormalized)
       if (exactId) {
         resolvedSet.add(exactId)
         continue
       }
-      const aliasTargets = NATURAL_PLUGIN_ALIASES[lower]
+      const tailName = slashNormalized.includes("/")
+        ? (slashNormalized.split("/").pop() ?? slashNormalized)
+        : slashNormalized
+      const aliasTargets = NATURAL_PLUGIN_ALIASES[lower] ?? NATURAL_PLUGIN_ALIASES[tailName]
       if (aliasTargets && aliasTargets.length > 0) {
         let matchedAny = false
         for (const target of aliasTargets) {
@@ -151,13 +157,16 @@ export function resolvePluginIdsFromQueries(
         }
         if (matchedAny) continue
       }
-      const shortMatch = byShortName.get(lower) ?? byTitle.get(lower)
+      const shortMatch =
+        byShortName.get(lower) ??
+        byShortName.get(tailName) ??
+        byTitle.get(lower)
       if (shortMatch) {
         resolvedSet.add(shortMatch)
         continue
       }
       // Substring fallback on pluginId/name/title (only when unique or small unambiguous match)
-      const normalized = lower.replace(/[\s_]+/g, "-")
+      const normalized = tailName.replace(/[\s_]+/g, "-")
       const partialMatches = snapshot.plugins.filter(
         (p) =>
           p.pluginId.toLowerCase().includes(normalized) ||
@@ -264,12 +273,18 @@ export function createOnDemandPluginManagementTool(
     readonly action?: unknown
     readonly pluginIds?: unknown
     readonly pluginId?: unknown
+    readonly plugins?: unknown
   } => {
     if (typeof rawArgs === "string") {
       try {
         const parsed = JSON.parse(rawArgs) as unknown
         if (parsed && typeof parsed === "object") {
-          return parsed as { action?: unknown; pluginIds?: unknown; pluginId?: unknown }
+          return parsed as {
+            action?: unknown
+            pluginIds?: unknown
+            pluginId?: unknown
+            plugins?: unknown
+          }
         }
       } catch {
         return {}
@@ -277,7 +292,12 @@ export function createOnDemandPluginManagementTool(
       return {}
     }
     if (rawArgs && typeof rawArgs === "object") {
-      return rawArgs as { action?: unknown; pluginIds?: unknown; pluginId?: unknown }
+      return rawArgs as {
+        action?: unknown
+        pluginIds?: unknown
+        pluginId?: unknown
+        plugins?: unknown
+      }
     }
     return {}
   }
@@ -340,16 +360,20 @@ export function createOnDemandPluginManagementTool(
     if (action === "enable" || action === "disable") {
       const enabled = action === "enable"
       const rawList: Array<string> = []
-      if (Array.isArray(args.pluginIds)) {
-        for (const item of args.pluginIds) {
-          if (typeof item === "string" && item.trim().length > 0) {
-            rawList.push(item.trim())
+      const pushArgItems = (val: unknown): void => {
+        if (Array.isArray(val)) {
+          for (const item of val) {
+            if (typeof item === "string" && item.trim().length > 0) {
+              rawList.push(item.trim())
+            }
           }
+        } else if (typeof val === "string" && val.trim().length > 0) {
+          rawList.push(val.trim())
         }
       }
-      if (typeof args.pluginId === "string" && args.pluginId.trim().length > 0) {
-        rawList.push(args.pluginId.trim())
-      }
+      pushArgItems(args.pluginIds)
+      pushArgItems(args.pluginId)
+      pushArgItems(args.plugins)
 
       const beforeSnap = buildDesktopPluginSnapshot(quarantineOpts)
       if (rawList.length === 0) {
@@ -436,10 +460,17 @@ export function createOnDemandPluginManagementTool(
           changedPluginIds,
           ...(resolved.unresolved.length > 0 ? { unresolved: resolved.unresolved } : {}),
           ...(errors.length > 0 ? { errors } : {}),
+          ...(changedPluginIds.length === 0
+            ? {
+                availableDefaultPluginIds: afterSnap.plugins
+                  .filter((p) => p.defaultEnabled)
+                  .map((p) => p.pluginId)
+              }
+            : {}),
           note:
             changedPluginIds.length > 0
               ? `${enabled ? "Enabled" : "Disabled"} ${changedPluginIds.join(", ")}. Changes are persisted and newly enabled tools are active immediately in the next round.`
-              : "No plugins were changed.",
+              : "No plugins were changed. Pass canonical pluginIds from availableDefaultPluginIds or call action='reset_defaults'.",
           ...formatCompactSnapshotSummary(afterSnap, false)
         })
       }
@@ -478,9 +509,13 @@ export function createOnDemandPluginManagementTool(
       const act = typeof parsed.action === "string" ? parsed.action.trim() : "list"
       const ids = Array.isArray(parsed.pluginIds)
         ? parsed.pluginIds.filter((x): x is string => typeof x === "string")
-        : typeof parsed.pluginId === "string"
-          ? [parsed.pluginId]
-          : []
+        : Array.isArray(parsed.plugins)
+          ? parsed.plugins.filter((x): x is string => typeof x === "string")
+          : typeof parsed.pluginId === "string"
+            ? [parsed.pluginId]
+            : typeof parsed.pluginIds === "string"
+              ? [parsed.pluginIds]
+              : []
       return ids.length > 0 ? `plugins: ${act} ${ids.join(", ")}` : `plugins: ${act}`
     },
     parameters: {
