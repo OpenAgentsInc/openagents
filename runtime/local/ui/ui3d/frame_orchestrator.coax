@@ -1515,9 +1515,10 @@ fo_emit_minimal_chat :: (
         } else {
           max_inner_w := max_f32(120.0, floor(col.col_w * 0.78) - 28.0);
           actual_w := fo_measure_max_line_w(st, UI3D_STYLE_SANS_BODY, max_inner_w, msg.text_off, msg.text_len);
-          bubble_w0 := min_f32(floor(col.col_w * 0.78), max_f32(actual_w + 36.0, 84.0));
+          bubble_w0 := min_f32(floor(col.col_w * 0.78), max_f32(actual_w + 28.0, 44.0));
+          pad_x0 := max_f32(14.0, (bubble_w0 - actual_w) * 0.5);
           bubble_x0 := col.col_x + col.col_w - bubble_w0;
-          end_y := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, bubble_x0 + 14.0, 10.0, bubble_w0 - 28.0, stream_clip, msg.text_off, msg.text_len, false, false);
+          end_y := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, bubble_x0 + pad_x0, 10.0, max_f32(16.0, bubble_w0 - 28.0), stream_clip, msg.text_off, msg.text_len, false, false);
           bubble_h = max_f32(38.0, end_y + 8.0);
           st[0].msg_cached_h[mi] = bubble_h;
           st[0].msg_cached_w[mi] = col.col_w;
@@ -1527,14 +1528,15 @@ fo_emit_minimal_chat :: (
         if cur_y + bubble_h >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
           max_inner_w := max_f32(120.0, floor(col.col_w * 0.78) - 28.0);
           actual_w := fo_measure_max_line_w(st, UI3D_STYLE_SANS_BODY, max_inner_w, msg.text_off, msg.text_len);
-          bubble_w := min_f32(floor(col.col_w * 0.78), max_f32(actual_w + 36.0, 84.0));
+          bubble_w := min_f32(floor(col.col_w * 0.78), max_f32(actual_w + 28.0, 44.0));
+          pad_x := max_f32(14.0, (bubble_w - actual_w) * 0.5);
           bubble_x := col.col_x + col.col_w - bubble_w;
           _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
             rect = v4(bubble_x, cur_y, bubble_w, bubble_h), clip_rect = stream_clip,
             fill_color = pal.bubble_bg, accent_color = ui3d_with_alpha(pal.accent, 0.55),
             params = v4(9.0, 0.0, 0.0, 12.0), extra = v4(2.0, 2.0, 0.85, 0.0)
           });
-          _ := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, bubble_x + 14.0, cur_y + 10.0, bubble_w - 28.0, stream_clip, msg.text_off, msg.text_len, false, true);
+          _ := fo_render_markdown(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, bubble_x + pad_x, cur_y + 10.0, max_f32(16.0, bubble_w - 28.0), stream_clip, msg.text_off, msg.text_len, false, true);
         }
         cur_y = cur_y + bubble_h + 14.0;
         total_h = total_h + bubble_h + 14.0;
@@ -1839,11 +1841,11 @@ fo_emit_minimal_chat :: (
     if st[0].turn_running != 0 && st[0].msg_count > 0 && st[0].msgs[cast(int)st[0].msg_count - 1].kind == UI3D_MSG_USER {
       if cur_y + 24.0 >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
         _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-          rect = v4(col.col_x, cur_y + 3.0, 14.0, 14.0), clip_rect = stream_clip,
-          fill_color = pal.card_bg, accent_color = pal.accent_bright,
-          params = v4(7.0, 0.0, 0.0, 2.0), extra = v4(1.0, 0.0, 0.0, 0.0)
+          rect = v4(col.col_x, cur_y + 4.0, 13.0, 13.0), clip_rect = stream_clip,
+          fill_color = v4(0.0, 0.0, 0.0, 0.0), accent_color = pal.accent_bright,
+          params = v4(0.0, 0.0, 0.0, 13.0), extra = v4(0.0, 0.0, 0.0, 0.0)
         });
-        fo_emit_str(cur, runs, utf8_buf, col.col_x + 22.0, cur_y + 2.0, stream_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Thinking...");
+        fo_emit_str(cur, runs, utf8_buf, col.col_x + 20.0, cur_y + 15.0, stream_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Thinking...");
       }
       cur_y = cur_y + 28.0;
       total_h = total_h + 28.0;
