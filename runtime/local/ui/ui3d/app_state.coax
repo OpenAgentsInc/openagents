@@ -127,6 +127,8 @@ UI3D_HTTP_ANALYSIS_RUN       :: 38;
 UI3D_HTTP_ANALYSIS_FIX       :: 39;
 UI3D_HTTP_ANALYSIS_ISSUE     :: 40;
 UI3D_HTTP_LOCAL_RESOLVE_CONTENTION :: 41;
+UI3D_HTTP_ANALYSIS_PIN_GOLDEN  :: 42;
+UI3D_HTTP_ANALYSIS_MARK_FUCKED :: 43;
 
 // ---- App Hit Target Kinds (above CUI3D_HIT_ERGO_SETTINGS_CLOSE = 24) ----
 UI3D_HIT_APP_PERM_CYCLE          :: 30;
@@ -206,6 +208,8 @@ UI3D_HIT_APP_ANALYSIS_RUN             :: 107;
 UI3D_HIT_APP_ANALYSIS_FIX             :: 108;
 UI3D_HIT_APP_ANALYSIS_ISSUE           :: 109;
 UI3D_HIT_APP_ANALYSIS_OPEN_ISSUE      :: 110;
+UI3D_HIT_APP_ANALYSIS_PIN_GOLDEN      :: 111;
+UI3D_HIT_APP_ANALYSIS_MARK_FUCKED     :: 112;
 
 UI3D_ANALYSIS_PANEL_W_PT :: 344.0;
 
@@ -635,12 +639,21 @@ Ui3dAppState :: struct {
   pending_analysis_fix: u32;
   pending_analysis_issue: u32;
   pending_analysis_attach_fix: u32;
+  pending_analysis_pin_golden: u32;
+  pending_analysis_mark_fucked: u32;
+  analysis_gates_passed: u32;     // 0..6 hard gates passed
+  analysis_ceiling_score: u32;    // 0..100 Physics-Ceiling J(trace)
+  analysis_bucket_code: u32;      // 0=none, 1=harness, 2=reanchor, 3=zct1, 4=executor
+  analysis_failed_gates_len: u32;
+  analysis_golden_pinned: u32;
+  analysis_fucked_marked: u32;
   analysis_pad0: u32;
   analysis_scroll_y: f32;
   analysis_max_scroll_y: f32;
   analysis_finding_sev: [4] u32;
   analysis_finding_len: [4] u32;
   analysis_findings: [384] u8;
+  analysis_failed_gates: [64] u8;
   analysis_zone: [32] u8;
   analysis_summary: [256] u8;
   analysis_root_cause: [256] u8;
@@ -952,6 +965,14 @@ cui3d_app_init :: (
   st[0].pending_analysis_fix = 0;
   st[0].pending_analysis_issue = 0;
   st[0].pending_analysis_attach_fix = 0;
+  st[0].pending_analysis_pin_golden = 0;
+  st[0].pending_analysis_mark_fucked = 0;
+  st[0].analysis_gates_passed = 6;
+  st[0].analysis_ceiling_score = 100;
+  st[0].analysis_bucket_code = 0;
+  st[0].analysis_failed_gates_len = 0;
+  st[0].analysis_golden_pinned = 0;
+  st[0].analysis_fucked_marked = 0;
   st[0].analysis_pad0 = 0;
   st[0].analysis_scroll_y = 0.0;
   st[0].analysis_max_scroll_y = 0.0;
@@ -2325,6 +2346,15 @@ cui3d_app_push_input :: (
         iu_off := app_arena_push(st, st[0].analysis_issue_url[0..<iu_len]);
         ec = app_push_effect_ex(out_effects, ec, UI3D_EFFECT_OPEN_URL, iu_off, cast(u32)iu_len, 0, v4(cast(f32)iu_len, 0.0, 0.0, 0.0), 0);
       }
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_PIN_GOLDEN {
+      st[0].analysis_golden_pinned = 1;
+      app_push_toast(st, 0, "Pinning golden trace...");
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_PIN_GOLDEN, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    } else if h_kind == UI3D_HIT_APP_ANALYSIS_MARK_FUCKED {
+      st[0].analysis_fucked_marked = 1;
+      st[0].analysis_status_code = 1;
+      app_push_toast(st, 0, "Marking run & diagnosing...");
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_ANALYSIS_MARK_FUCKED, st[0].analysis_model_code, v4(0.0, 0.0, 0.0, 0.0), 0);
     } else if h_kind == UI3D_HIT_APP_FIND_PREV {
       if st[0].find_match_count > 0 {
         st[0].find_active_idx = (st[0].find_active_idx + st[0].find_match_count - 1) % st[0].find_match_count;

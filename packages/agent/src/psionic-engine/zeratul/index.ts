@@ -269,3 +269,36 @@ export {
   type ZeratulPreparedEngineRound,
   type ZeratulTurnHooks
 } from "./turnLoopHooks.ts"
+
+export {
+  ZERATUL_TRAJECTORY_CONTRACT_SCHEMA_ID,
+  ZERATUL_GOLDEN_TRACE_SCHEMA_ID,
+  ZERATUL_FUCKED_RUN_SCHEMA_ID,
+  ZERATUL_CONTRACT_GATE_IDS,
+  ZERATUL_FAILURE_BUCKETS,
+  ZERATUL_LOCAL_WM_HARD_CAP_TOKENS,
+  ZERATUL_S2_WM_DEFAULT_CAP_TOKENS,
+  ZERATUL_AUTO_FLAG_SCORE_THRESHOLD,
+  ZERATUL_PHYSICS_CEILING_TARGETS,
+  ZERATUL_PUBLISHED_GA_RATES_PER_MILLION,
+  computePublishedGaListCostUsd,
+  normalizeFailureBucket,
+  failureBucketToWireCode,
+  computeLocalToolP95Ms,
+  inferZeratulFailureBucket,
+  evaluateZeratulTrajectoryContract,
+  evaluateZeratulTrajectoryContractEffect,
+  type ZeratulContractGateId,
+  type ZeratulFailureBucket,
+  type ZeratulTrajectoryMode,
+  type ZeratulVerifyLabel,
+  type ZeratulGaPricedModelId,
+  type ZeratulHardNegativeActionTupleV1,
+  type ZeratulTrajectoryContractInputV1,
+  type ZeratulContractGateResultV1,
+  type ZeratulContractPenaltyBreakdownV1,
+  type ZeratulTrajectoryContractReportV1,
+  type GoldenTraceBaselineContractV1,
+  type GoldenTraceEntryV1,
+  type FuckedRunReceiptV1
+} from "./trajectoryContract.ts"

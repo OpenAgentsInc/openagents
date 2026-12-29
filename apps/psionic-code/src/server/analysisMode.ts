@@ -15,10 +15,25 @@
  *   - Zero hardcoded cloud hostnames (routes strictly via `cloudCapabilities.buildOpenAgentsCloudEndpoint`
  *     so `local-psionic` bundle stays 100% cloud-free).
  */
+import crypto from "node:crypto"
 import fs from "node:fs"
+import path from "node:path"
 import * as Effect from "effect/Effect"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { EventFeedShape } from "@openagentsinc/agent/server/eventFeed.ts"
+import {
+  ZERATUL_FUCKED_RUN_SCHEMA_ID,
+  ZERATUL_GOLDEN_TRACE_SCHEMA_ID,
+  computeLocalToolP95Ms,
+  evaluateZeratulTrajectoryContract,
+  normalizeFailureBucket,
+  type FuckedRunReceiptV1,
+  type GoldenTraceEntryV1,
+  type ZeratulFailureBucket,
+  type ZeratulHardNegativeActionTupleV1,
+  type ZeratulTrajectoryContractReportV1,
+  type ZeratulVerifyLabel
+} from "@openagentsinc/agent/psionic-engine/zeratul/index.ts"
 import {
   ChatTurnEvent,
   requestNonStreamingChatTurnAsync,
@@ -85,6 +100,8 @@ export interface AnalysisMetricsV1 {
 export interface AnalysisCritiqueV1 {
   readonly summary: string
   readonly rootCause: string
+  readonly bucket: ZeratulFailureBucket
+  readonly hardNegativeActionTuple?: ZeratulHardNegativeActionTupleV1 | null | undefined
   readonly suspectedFiles: ReadonlyArray<string>
   readonly fixPrompt: string
   readonly issueTitle: string
@@ -98,6 +115,8 @@ export interface AnalysisReportV1 {
   readonly turnNumber: number
   readonly severity: AnalysisSeverity
   readonly score: number
+  readonly contract: ZeratulTrajectoryContractReportV1
+  readonly bucket?: ZeratulFailureBucket | undefined
   readonly metrics: AnalysisMetricsV1
   readonly findings: ReadonlyArray<AnalysisFindingV1>
   readonly critiqueStatus: AnalysisCritiqueStatus
@@ -108,6 +127,8 @@ export interface AnalysisReportV1 {
   readonly lastFixSessionId?: string | undefined
   readonly lastIssueNumber?: number | undefined
   readonly lastIssueUrl?: string | undefined
+  readonly lastGoldenEntryId?: string | undefined
+  readonly lastFuckedReceiptId?: string | undefined
   readonly updatedAt: string
 }
 
@@ -137,6 +158,10 @@ export interface AnalysisObservedZeratulTrace {
   readonly s1LatencyMs?: number | undefined
   readonly escalatedToS2?: boolean | undefined
   readonly s2GaCostUsd?: number | undefined
+  readonly wmPeakTokens?: number | undefined
+  readonly verifyLabel?: ZeratulVerifyLabel | undefined
+  readonly falseAnswerStop?: boolean | undefined
+  readonly wrongToolLock?: boolean | undefined
 }
 
 export interface AnalysisTurnSnapshotInput {
@@ -382,12 +407,21 @@ export function readLatestTurnFromTranscriptJsonl(
           : typeof f["latencyMs"] === "number"
             ? f["latencyMs"]
             : undefined
+      const rawVerify = typeof f["verifyLabel"] === "string" ? f["verifyLabel"].toUpperCase() : undefined
+      const verifyLabel: ZeratulVerifyLabel | undefined =
+        rawVerify === "VERIFIED" || rawVerify === "OFFLINE" || rawVerify === "FAILED" || rawVerify === "UNVERIFIED"
+          ? rawVerify
+          : undefined
       zeratulTraces.push({
         actionZone: typeof f["actionZone"] === "string" ? f["actionZone"] : undefined,
         lockedTool: typeof f["lockedTool"] === "string" ? f["lockedTool"] : undefined,
         s1LatencyMs: s1Lat,
         escalatedToS2: f["escalatedToS2"] === true || f["escalated"] === true,
-        s2GaCostUsd: typeof f["gaListCostUsd"] === "number" ? f["gaListCostUsd"] : undefined
+        s2GaCostUsd: typeof f["gaListCostUsd"] === "number" ? f["gaListCostUsd"] : undefined,
+        wmPeakTokens: typeof f["wmPeakTokens"] === "number" ? f["wmPeakTokens"] : undefined,
+        verifyLabel,
+        falseAnswerStop: f["falseAnswerStop"] === true,
+        wrongToolLock: f["wrongToolLock"] === true
       })
     } else if (kind === "assistant_turn") {
       if (typeof rec["text"] === "string") assistantText = rec["text"]
@@ -496,18 +530,36 @@ export function analyzeSessionTurn(
   // Tool call anomalies
   const seenToolKeys = new Map<string, number>()
   let duplicateToolCalls = 0
+  let blockedDuplicateCalls = 0
+  let unblockedDuplicateCalls = 0
   let toolErrors = 0
   let maxConsecutiveErrors = 0
   let curConsecutiveErrors = 0
   let unknownOrSchemaErrorCount = 0
   let maxToolDurationMs = 0
   let stalledToolName = ""
+  let hasWorkspaceMutations = false
 
   for (const tc of toolCalls) {
-    const key = `${tc.name.trim().toLowerCase()}::${normalizeToolArgKey(tc.rawArgs)}`
+    const toolNorm = tc.name.trim().toLowerCase()
+    if (
+      toolNorm === "edit" ||
+      toolNorm === "write" ||
+      toolNorm === "patch" ||
+      toolNorm === "apply_patch" ||
+      toolNorm === "write_file" ||
+      toolNorm === "edit_file"
+    ) {
+      hasWorkspaceMutations = true
+    }
+    const key = `${toolNorm}::${normalizeToolArgKey(tc.rawArgs)}`
     const prev = seenToolKeys.get(key) ?? 0
-    if (prev > 0 || tc.deduped === true) {
+    if (tc.deduped === true) {
       duplicateToolCalls += 1
+      blockedDuplicateCalls += 1
+    } else if (prev > 0) {
+      duplicateToolCalls += 1
+      unblockedDuplicateCalls += 1
     }
     seenToolKeys.set(key, prev + 1)
 
@@ -534,18 +586,49 @@ export function analyzeSessionTurn(
   let actionZone = "none"
   let lockedTool = ""
   let s1LatencyMs = 0
+  let totalS1LatencyMs = 0
   let s2Escalations = input.s2Escalations ?? 0
   let traceCostUsd = 0
+  let traceWmPeakTokens = 0
+  let zone12TraceCount = 0
+  let verifyLabel: ZeratulVerifyLabel = "OFFLINE"
+  let falseAnswerStops = 0
+  let wrongToolLocks = 0
   for (const tr of zeratulTraces) {
-    if (tr.actionZone && tr.actionZone.trim().length > 0) actionZone = tr.actionZone.trim()
+    if (tr.actionZone && tr.actionZone.trim().length > 0) {
+      actionZone = tr.actionZone.trim()
+      const zl = actionZone.toLowerCase()
+      if (
+        zl === "zone1" ||
+        zl === "zone2" ||
+        zl === "zone_1" ||
+        zl === "zone_2" ||
+        zl === "read_only" ||
+        zl === "edit_patch" ||
+        zl === "locked" ||
+        zl === "auto" ||
+        (tr.lockedTool && tr.lockedTool.trim().length > 0)
+      ) {
+        zone12TraceCount += 1
+      }
+    } else if (tr.lockedTool && tr.lockedTool.trim().length > 0) {
+      zone12TraceCount += 1
+    }
     if (tr.lockedTool && tr.lockedTool.trim().length > 0) lockedTool = tr.lockedTool.trim()
-    if (typeof tr.s1LatencyMs === "number" && tr.s1LatencyMs > s1LatencyMs) {
-      s1LatencyMs = Math.round(tr.s1LatencyMs)
+    if (typeof tr.s1LatencyMs === "number") {
+      if (tr.s1LatencyMs > s1LatencyMs) s1LatencyMs = Math.round(tr.s1LatencyMs)
+      if (tr.s1LatencyMs > 0) totalS1LatencyMs += tr.s1LatencyMs
     }
     if (tr.escalatedToS2) s2Escalations += 1
     if (typeof tr.s2GaCostUsd === "number" && Number.isFinite(tr.s2GaCostUsd)) {
       traceCostUsd += tr.s2GaCostUsd
     }
+    if (typeof tr.wmPeakTokens === "number" && tr.wmPeakTokens > traceWmPeakTokens) {
+      traceWmPeakTokens = tr.wmPeakTokens
+    }
+    if (tr.verifyLabel) verifyLabel = tr.verifyLabel
+    if (tr.falseAnswerStop) falseAnswerStops += 1
+    if (tr.wrongToolLock) wrongToolLocks += 1
   }
 
   let gaCostUsd = Math.max(input.gaCostUsd ?? 0, traceCostUsd)
@@ -663,11 +746,63 @@ export function analyzeSessionTurn(
   }
   const score = Math.max(0, Math.min(100, 100 - penalty))
 
+  // Evaluate ZeratulTrajectoryContractV1 (6 Hard Gates + Physics-Ceiling scalar J(trace) ∈ [0, 100])
+  const lowModel = model.toLowerCase()
+  const contractMode =
+    s2Escalations > 0 || lowModel.includes("gemini") || lowModel.includes("openagents/")
+      ? ("escalated_s2" as const)
+      : ("local_s1" as const)
+  const roundMaxIn =
+    roundUsages.length > 0
+      ? roundUsages.reduce((mx, r) => Math.max(mx, Math.max(0, r.inputTokens)), 0)
+      : sumIn
+  const wmPeakTokens = Math.max(traceWmPeakTokens, roundMaxIn)
+  const localToolP95Ms = computeLocalToolP95Ms(toolCalls)
+  const zone12Coverage =
+    zeratulTraces.length > 0
+      ? zone12TraceCount / zeratulTraces.length
+      : rounds >= 2
+        ? 0
+        : 1
+  const contract = evaluateZeratulTrajectoryContract({
+    mode: contractMode,
+    wmPeakTokens,
+    rawToolDumpBytes: 0,
+    s1LatencyMs: totalS1LatencyMs > 0 ? totalS1LatencyMs : s1LatencyMs,
+    localToolP95Ms,
+    ttftMs,
+    totalMs,
+    rounds,
+    cacheHitPct,
+    midTurnCompacts,
+    duplicateLoopRounds: unblockedDuplicateCalls,
+    blockedDuplicateCalls,
+    toolSchemaErrors: unknownOrSchemaErrorCount,
+    toolErrors,
+    proseToolLeaks: PROSE_TOOL_LEAK_RE.test(assistantText) ? 1 : 0,
+    emptyReply: !input.aborted && turnNumber > 0 && assistantText.trim().length === 0,
+    refusalBoilerplate:
+      !input.aborted && prompt.trim().length >= 16 && REFUSAL_BOILERPLATE_RE.test(assistantText),
+    falseAnswerStops,
+    wrongToolLocks,
+    verifyLabel,
+    hasWorkspaceMutations,
+    zone12Coverage,
+    midWordSplits: 0,
+    unstreamedS2Dump: false,
+    stuckRunningState: false,
+    missingCitedPaths: 0,
+    gaCostUsd,
+    taskBudgetUsd: contractMode === "local_s1" ? 0 : 1.0
+  })
+
   return {
     sessionId: input.sessionId,
     turnNumber,
     severity,
     score,
+    contract,
+    bucket: contract.inferredBucket,
     metrics: {
       ttftMs,
       totalMs,
@@ -699,7 +834,8 @@ export function buildSanitizedTraceExcerpt(
 ): string {
   const lines: Array<string> = [
     `Session: ${snapshot.sessionId} | Turn: ${report.turnNumber} | Model: ${report.metrics.model}`,
-    `Severity: ${report.severity} | Score: ${report.score}/100 | TTFT: ${report.metrics.ttftMs}ms | Total: ${report.metrics.totalMs}ms | KV Cache: ${report.metrics.cacheHitPct}% | Rounds: ${report.metrics.rounds} | Tools: ${report.metrics.toolCalls} (${report.metrics.toolErrors} err, ${report.metrics.duplicateToolCalls} dup) | S2 Esc: ${report.metrics.s2Escalations} | Zone: ${report.metrics.actionZone}${report.metrics.lockedTool ? ` (locked=${report.metrics.lockedTool})` : ""} | GA Cost: $${report.metrics.gaCostUsd.toFixed(4)}`,
+    `Severity: ${report.severity} | Score: ${report.score}/100 | Contract: ${report.contract.gatesPassed}/6 gates (J=${report.contract.ceilingScore}/100, gap=${report.contract.ceilingGap})${report.contract.failedGates.length > 0 ? ` | Failed: ${report.contract.failedGates.join(", ")}` : ""}${report.bucket ? ` | Bucket: ${report.bucket}` : ""}`,
+    `TTFT: ${report.metrics.ttftMs}ms | Total: ${report.metrics.totalMs}ms | KV Cache: ${report.metrics.cacheHitPct}% | Rounds: ${report.metrics.rounds} | Tools: ${report.metrics.toolCalls} (${report.metrics.toolErrors} err, ${report.metrics.duplicateToolCalls} dup) | S2 Esc: ${report.metrics.s2Escalations} | Zone: ${report.metrics.actionZone}${report.metrics.lockedTool ? ` (locked=${report.metrics.lockedTool})` : ""} | GA Cost: $${report.metrics.gaCostUsd.toFixed(4)}`,
     `Findings (${report.findings.length}):`,
     ...(report.findings.length > 0
       ? report.findings.map((f) => `  - [${f.severity}] ${f.code}: ${f.title} — ${f.detail}`)
@@ -777,9 +913,34 @@ function parseCritiqueJsonPayload(
       : `[Analysis] Turn ${report.turnNumber} review (${report.metrics.model})`
   const fallbackIssueBody = `## Summary\n${fallbackSummary}\n\n## Root Cause\n${fallbackRootCause}`
 
+  const parsedBucket =
+    normalizeFailureBucket(parsed?.["bucket"]) ?? report.contract.inferredBucket ?? "harness_bug"
+
+  let hardNegativeActionTuple: ZeratulHardNegativeActionTupleV1 | null = null
+  const rawTuple = parsed?.["hardNegativeActionTuple"]
+  if (rawTuple && typeof rawTuple === "object" && !Array.isArray(rawTuple)) {
+    const t = rawTuple as Record<string, unknown>
+    if (
+      typeof t["stateQuery"] === "string" &&
+      t["stateQuery"].trim().length > 0 &&
+      typeof t["wrongAction"] === "string" &&
+      t["wrongAction"].trim().length > 0 &&
+      typeof t["goldenAction"] === "string" &&
+      t["goldenAction"].trim().length > 0
+    ) {
+      hardNegativeActionTuple = {
+        stateQuery: redactAnalysisText(t["stateQuery"].trim()).slice(0, 320),
+        wrongAction: redactAnalysisText(t["wrongAction"].trim()).slice(0, 120),
+        goldenAction: redactAnalysisText(t["goldenAction"].trim()).slice(0, 120)
+      }
+    }
+  }
+
   return {
     summary: pickStr("summary", fallbackSummary, 400),
     rootCause: pickStr("rootCause", fallbackRootCause, 800),
+    bucket: parsedBucket,
+    hardNegativeActionTuple,
     suspectedFiles,
     fixPrompt: pickStr("fixPrompt", fallbackFixPrompt, 2400),
     issueTitle: pickStr("issueTitle", fallbackIssueTitle, 140),
@@ -828,10 +989,17 @@ export const runDeepTurnCritiqueEffect = (
           role: "system" as const,
           content: [
             "You are Psionic Code's Live Turn Critic.",
-            "Analyze the agent turn telemetry and trace excerpt below.",
+            "Analyze the agent turn telemetry, ZeratulTrajectoryContractV1 gates, and trace excerpt below.",
+            "Classify the primary structural failure into STRICTLY ONE bucket (never suggest prompt whack-a-mole or task regexes):",
+            '- "harness_bug": tool/UI/stream/WM/dedupe/sandbox/daemon code defect',
+            '- "reanchor_threshold": calibration cutoff (action abstention, route-agy over/under-escalation, verify threshold)',
+            '- "zct1_cartridge": Zealot ZCT1 ranker/classifier mistake (evidence ranking, wrong Zone-2 tool lock, false ANSWER)',
+            '- "executor_model": Dragoon-Compact / Dragoon-Apply / PQ4A executor output defect (prose tool leak, hallucinated path, stripped error)',
             "Return STRICT JSON ONLY (no markdown fences, no prose outside JSON) with keys:",
             '- "summary": concise 1-sentence verdict (<= 28 words)',
             '- "rootCause": concrete technical root cause (<= 60 words)',
+            '- "bucket": strictly one of "harness_bug" | "reanchor_threshold" | "zct1_cartridge" | "executor_model"',
+            '- "hardNegativeActionTuple": null OR {"stateQuery":"...","wrongAction":"...","goldenAction":"..."} when an S1 action/cartridge ranking mistake occurred',
             '- "suspectedFiles": array of up to 5 likely repo-relative file paths (strings)',
             '- "fixPrompt": actionable engineering prompt to fix the root cause in a fresh coding session',
             '- "issueTitle": concise GitHub issue title (<= 85 chars)',
@@ -1090,11 +1258,14 @@ export class DaemonAnalysisService {
 
   buildEmptyReport(sessionId: string, config?: AnalysisConfigV1): AnalysisReportV1 {
     const cfg = config ?? this.getConfig(sessionId)
+    const contract = evaluateZeratulTrajectoryContract({ mode: "local_s1" })
     return {
       sessionId,
       turnNumber: 0,
       severity: "ok",
       score: 100,
+      contract,
+      bucket: contract.inferredBucket,
       metrics: {
         ttftMs: 0,
         totalMs: 0,
@@ -1184,6 +1355,30 @@ export class DaemonAnalysisService {
     return next
   }
 
+  recordGoldenPin(sessionId: string, entryId: string): AnalysisReportV1 {
+    const cur = this.getReport(sessionId)
+    const next: AnalysisReportV1 = {
+      ...cur,
+      lastGoldenEntryId: entryId,
+      updatedAt: new Date().toISOString()
+    }
+    this.reports.set(sessionId, next)
+    this.publishReport(next)
+    return next
+  }
+
+  recordFuckedRun(sessionId: string, receiptId: string): AnalysisReportV1 {
+    const cur = this.getReport(sessionId)
+    const next: AnalysisReportV1 = {
+      ...cur,
+      lastFuckedReceiptId: receiptId,
+      updatedAt: new Date().toISOString()
+    }
+    this.reports.set(sessionId, next)
+    this.publishReport(next)
+    return next
+  }
+
   private publishReport(report: AnalysisReportV1): void {
     const feed = this.getEventFeed?.()
     if (!feed) return
@@ -1209,7 +1404,9 @@ export class DaemonAnalysisService {
         ...analyzeSessionTurn(snapshot, cfg),
         ...(prev?.lastFixSessionId ? { lastFixSessionId: prev.lastFixSessionId } : {}),
         ...(prev?.lastIssueNumber !== undefined ? { lastIssueNumber: prev.lastIssueNumber } : {}),
-        ...(prev?.lastIssueUrl ? { lastIssueUrl: prev.lastIssueUrl } : {})
+        ...(prev?.lastIssueUrl ? { lastIssueUrl: prev.lastIssueUrl } : {}),
+        ...(prev?.lastGoldenEntryId ? { lastGoldenEntryId: prev.lastGoldenEntryId } : {}),
+        ...(prev?.lastFuckedReceiptId ? { lastFuckedReceiptId: prev.lastFuckedReceiptId } : {})
       }
       self.snapshots.set(snapshot.sessionId, snapshot)
       self.reports.set(snapshot.sessionId, report)
@@ -1280,6 +1477,7 @@ export class DaemonAnalysisService {
           Effect.match({
             onSuccess: (critique): AnalysisReportV1 => ({
               ...runningReport,
+              bucket: critique.bucket,
               critiqueStatus: "ready",
               critiqueModel: model,
               critiqueError: undefined,
@@ -1302,4 +1500,215 @@ export class DaemonAnalysisService {
       return result
     })
   }
+}
+
+export function resolveEvalCorpusPath(
+  kind: "golden" | "fucked",
+  cwd: string,
+  explicitOverride?: string | undefined
+): string {
+  if (explicitOverride && explicitOverride.trim().length > 0) {
+    return path.resolve(explicitOverride.trim())
+  }
+  const envKey = kind === "golden" ? "PSIONIC_GOLDEN_CORPUS_PATH" : "PSIONIC_FUCKED_CORPUS_PATH"
+  const envVal = process.env[envKey]?.trim()
+  if (envVal && envVal.length > 0) {
+    return path.resolve(envVal)
+  }
+  const rel =
+    kind === "golden"
+      ? path.join("evals", "golden-traces", "corpus.jsonl")
+      : path.join("evals", "fucked-runs", "corpus.jsonl")
+
+  let cur = path.resolve(cwd || process.cwd())
+  for (let depth = 0; depth < 10; depth += 1) {
+    if (fs.existsSync(path.join(cur, "evals")) && fs.existsSync(path.join(cur, ".git"))) {
+      return path.join(cur, rel)
+    }
+    const parent = path.dirname(cur)
+    if (parent === cur) break
+    cur = parent
+  }
+  return path.join(path.resolve(cwd || process.cwd()), rel)
+}
+
+function extractObservedWorkspaceFiles(
+  snapshot: AnalysisTurnSnapshotInput,
+  report: AnalysisReportV1,
+  cwd: string
+): ReadonlyArray<string> {
+  const seen = new Set<string>()
+  const out: Array<string> = []
+  const pushRel = (raw: string): void => {
+    const trimmed = redactAnalysisText(raw.trim())
+    if (!trimmed || trimmed.length > 200) return
+    let rel = trimmed
+    if (path.isAbsolute(trimmed) && cwd) {
+      const candidate = path.relative(cwd, trimmed)
+      if (!candidate.startsWith("..") && !path.isAbsolute(candidate)) {
+        rel = candidate
+      }
+    }
+    rel = rel.replaceAll("\\", "/")
+    if (!seen.has(rel) && out.length < 8) {
+      seen.add(rel)
+      out.push(rel)
+    }
+  }
+  for (const tc of snapshot.toolCalls ?? []) {
+    if (!tc.rawArgs.trim()) continue
+    try {
+      const parsed = JSON.parse(tc.rawArgs) as Record<string, unknown>
+      for (const key of ["path", "filePath", "file", "targetPath"]) {
+        if (typeof parsed[key] === "string") pushRel(parsed[key] as string)
+      }
+    } catch {
+      // ignore non-JSON tool args
+    }
+  }
+  for (const f of report.critique?.suspectedFiles ?? []) {
+    pushRel(f)
+  }
+  return out
+}
+
+function formatUtcStampCompact(date: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, "0")
+  return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}_${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}`
+}
+
+function sanitizeIdFragment(raw: string): string {
+  let out = ""
+  for (const ch of raw.toLowerCase()) {
+    if ((ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9")) {
+      out += ch
+      if (out.length >= 12) break
+    }
+  }
+  return out || "turn"
+}
+
+export function buildGoldenTraceEntryV1(
+  snapshot: AnalysisTurnSnapshotInput,
+  report: AnalysisReportV1,
+  options: {
+    readonly cwd: string
+    readonly repoCommit?: string | undefined
+    readonly explicitId?: string | undefined
+    readonly expectedFiles?: ReadonlyArray<string> | undefined
+    readonly requiredSubstrings?: ReadonlyArray<string> | undefined
+    readonly now?: Date | undefined
+  }
+): GoldenTraceEntryV1 {
+  const now = options.now ?? new Date()
+  const safePrompt = redactAnalysisText(snapshot.prompt || "(empty prompt)").slice(0, 1200)
+  const safeReply = redactAnalysisText(snapshot.assistantText || "").slice(0, 1600)
+  const digest = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        sessionId: snapshot.sessionId,
+        turnNumber: report.turnNumber,
+        prompt: safePrompt,
+        reply: safeReply,
+        metrics: report.metrics
+      })
+    )
+    .digest("hex")
+  const observedFiles =
+    options.expectedFiles && options.expectedFiles.length > 0
+      ? options.expectedFiles.map((f) => redactAnalysisText(f.trim()).slice(0, 180)).filter(Boolean).slice(0, 8)
+      : extractObservedWorkspaceFiles(snapshot, report, options.cwd)
+  const requiredSubstrings =
+    options.requiredSubstrings && options.requiredSubstrings.length > 0
+      ? options.requiredSubstrings.map((s) => redactAnalysisText(s.trim()).slice(0, 120)).filter(Boolean).slice(0, 8)
+      : observedFiles.slice(0, 4).map((p) => path.basename(p, path.extname(p)))
+
+  const wmPeakTokens =
+    snapshot.roundUsages && snapshot.roundUsages.length > 0
+      ? snapshot.roundUsages.reduce((mx, r) => Math.max(mx, Math.max(0, r.inputTokens)), 0)
+      : Math.max(0, snapshot.inputTokens ?? 0)
+
+  const id =
+    options.explicitId && options.explicitId.trim().length > 0
+      ? redactAnalysisText(options.explicitId.trim()).slice(0, 64)
+      : `gt_${formatUtcStampCompact(now)}_${sanitizeIdFragment(snapshot.sessionId)}`
+
+  return {
+    schema: ZERATUL_GOLDEN_TRACE_SCHEMA_ID,
+    id,
+    pinnedAt: now.toISOString(),
+    source: "desktop_analysis_pin",
+    repoCommit: options.repoCommit && options.repoCommit.trim().length > 0 ? options.repoCommit.trim().slice(0, 16) : "unknown",
+    cwdRel: ".",
+    prompt: safePrompt,
+    expectedMode: report.contract.mode,
+    expectedFiles: observedFiles,
+    requiredSubstrings,
+    baselineContract: {
+      score: report.contract.ceilingScore,
+      gatesPassed: report.contract.gatesPassed,
+      wmPeakTokens,
+      wallMs: report.metrics.totalMs,
+      gaCostUsd: report.metrics.gaCostUsd
+    },
+    atifDigest: `sha256:${digest}`
+  }
+}
+
+export function buildFuckedRunReceiptV1(
+  snapshot: AnalysisTurnSnapshotInput,
+  report: AnalysisReportV1,
+  options: {
+    readonly cwd: string
+    readonly trigger?: "user_mark_fucked" | "auto_contract_gate_fail" | undefined
+    readonly note?: string | undefined
+    readonly now?: Date | undefined
+  }
+): FuckedRunReceiptV1 {
+  const now = options.now ?? new Date()
+  const bucket: ZeratulFailureBucket =
+    report.critique?.bucket ?? report.bucket ?? report.contract.inferredBucket ?? "harness_bug"
+  const rawCause =
+    report.critique?.rootCause ||
+    (options.note && options.note.trim().length > 0 ? options.note.trim() : "") ||
+    (report.findings.length > 0
+      ? report.findings.map((f) => `${f.title}: ${f.detail}`).join("; ")
+      : report.contract.failedGates.length > 0
+        ? `Failed contract gates: ${report.contract.failedGates.join(", ")}`
+        : `Marked fucked by user (ceiling J=${report.contract.ceilingScore}/100).`)
+  const suspectedFiles =
+    report.critique && report.critique.suspectedFiles.length > 0
+      ? report.critique.suspectedFiles.map((f) => redactAnalysisText(f).slice(0, 180))
+      : extractObservedWorkspaceFiles(snapshot, report, options.cwd)
+
+  return {
+    schema: ZERATUL_FUCKED_RUN_SCHEMA_ID,
+    id: `fr_${formatUtcStampCompact(now)}_${sanitizeIdFragment(snapshot.sessionId)}`,
+    recordedAt: now.toISOString(),
+    sessionId: snapshot.sessionId,
+    turnNumber: report.turnNumber,
+    trigger: options.trigger ?? "user_mark_fucked",
+    bucket,
+    failedGates: report.contract.failedGates,
+    contractScore: report.contract.ceilingScore,
+    rootCause: redactAnalysisText(rawCause).slice(0, 800),
+    suspectedFiles,
+    hardNegativeActionTuple: report.critique?.hardNegativeActionTuple ?? null,
+    repairedByCommit: null
+  }
+}
+
+export function appendAnalysisJsonlRecordEffect(
+  filePath: string,
+  record: unknown
+): Effect.Effect<void, Error> {
+  return Effect.tryPromise({
+    try: async () => {
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true })
+      const line = `${JSON.stringify(record)}\n`
+      await fs.promises.appendFile(filePath, line, "utf8")
+    },
+    catch: (err) => (err instanceof Error ? err : new Error(String(err)))
+  })
 }

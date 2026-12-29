@@ -1874,6 +1874,27 @@ dw_copy_json_unescaped :: (src: [] const u8, sp: Ui3dByteSpan, dst: [] u8) -> u3
   return cast(u32)w;
 }
 
+dw_bucket_code_from_span :: (bytes: [] const u8, sp: Ui3dByteSpan) -> u32 #effects(reads, traps) #budget(heap_allocs = 0) {
+  if sp.found == 0 || sp.len == 0 {
+    return 0;
+  }
+  o := cast(int)sp.off;
+  l := cast(int)sp.len;
+  if dw_bytes_eq_str(bytes, o, l, "harness_bug") || dw_bytes_eq_str(bytes, o, l, "harness") {
+    return 1;
+  }
+  if dw_bytes_eq_str(bytes, o, l, "reanchor_threshold") || dw_bytes_eq_str(bytes, o, l, "reanchor") {
+    return 2;
+  }
+  if dw_bytes_eq_str(bytes, o, l, "zct1_cartridge") || dw_bytes_eq_str(bytes, o, l, "zct1") {
+    return 3;
+  }
+  if dw_bytes_eq_str(bytes, o, l, "executor_model") || dw_bytes_eq_str(bytes, o, l, "executor") {
+    return 4;
+  }
+  return 0;
+}
+
 dw_reduce_analysis_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   n := bytes.count;
   if n < 2 {
@@ -1891,6 +1912,20 @@ dw_reduce_analysis_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
       st[0].msg_count = 0;
       st[0].draft_len = 0;
       st[0].turn_running = 1;
+    }
+  }
+
+  // Handle POST /analysis/pin-golden (`{ ok: true, entryId, report }`) & POST /analysis/mark-fucked (`{ ok: true, receiptId, report }`)
+  if dw_find_json_bool(bytes, 0, n, "ok", 0) != 0 {
+    eid := dw_find_json_str(bytes, 0, n, "entryId");
+    if eid.found != 0 && eid.len > 0 {
+      st[0].analysis_golden_pinned = 1;
+      app_push_toast(st, 0, "Pinned to Golden Corpus");
+    }
+    rid := dw_find_json_str(bytes, 0, n, "receiptId");
+    if rid.found != 0 && rid.len > 0 {
+      st[0].analysis_fucked_marked = 1;
+      app_push_toast(st, 0, "Logged Fucked Run receipt");
     }
   }
 
@@ -1933,6 +1968,70 @@ dw_reduce_analysis_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
   }
   st[0].analysis_score = dw_find_json_u32(bytes, r0, r1, "score", st[0].analysis_score);
   st[0].analysis_turn_number = dw_find_json_u32(bytes, r0, r1, "turnNumber", st[0].analysis_turn_number);
+
+  // ZeratulTrajectoryContractV1 sub-object (`gatesPassed`, `ceilingScore`, `failedGates`, `inferredBucket`)
+  ct_pos := dw_find_key_val_start(bytes, r0, r1, "contract");
+  if ct_pos >= 0 && ct_pos < r1 && bytes[ct_pos] == '{' {
+    ct_end := dw_find_obj_end(bytes, ct_pos, r1);
+    gp := dw_find_json_u32(bytes, ct_pos, ct_end, "gatesPassed", st[0].analysis_gates_passed);
+    if gp > 6 { gp = 6; }
+    st[0].analysis_gates_passed = gp;
+    cs := dw_find_json_u32(bytes, ct_pos, ct_end, "ceilingScore", st[0].analysis_ceiling_score);
+    if cs > 100 { cs = 100; }
+    st[0].analysis_ceiling_score = cs;
+    ib_sp := dw_find_json_str(bytes, ct_pos, ct_end, "inferredBucket");
+    ib_code := dw_bucket_code_from_span(bytes, ib_sp);
+    if ib_code != 0 {
+      st[0].analysis_bucket_code = ib_code;
+    } else if gp == 6 && cs >= 85 {
+      st[0].analysis_bucket_code = 0;
+    }
+    fg_pos := dw_find_key_val_start(bytes, ct_pos, ct_end, "failedGates");
+    if fg_pos >= 0 && fg_pos < ct_end && bytes[fg_pos] == '[' {
+      gw := 0;
+      gc := fg_pos + 1;
+      for step: 0..<256 {
+        if gc >= ct_end || bytes[gc] == ']' || gw >= 60 { break; }
+        if bytes[gc] == '"' {
+          gc = gc + 1;
+          gs := gc;
+          for q: 0..<48 {
+            if gc >= ct_end || bytes[gc] == '"' { break; }
+            gc = gc + 1;
+          }
+          // Copy compact gate prefix before '_' (e.g. "G2" from "G2_FAST_S1_AND_TOOLS")
+          ge := gs;
+          for p: gs..<gc {
+            if bytes[p] == '_' { break; }
+            ge = p + 1;
+          }
+          if ge > gs {
+            if gw > 0 && gw + 2 < 64 {
+              st[0].analysis_failed_gates[gw] = ',';
+              st[0].analysis_failed_gates[gw + 1] = ' ';
+              gw = gw + 2;
+            }
+            for k: gs..<ge {
+              if gw >= 64 { break; }
+              st[0].analysis_failed_gates[gw] = bytes[k];
+              gw = gw + 1;
+            }
+          }
+          if gc < ct_end && bytes[gc] == '"' { gc = gc + 1; }
+          continue;
+        }
+        gc = gc + 1;
+      }
+      st[0].analysis_failed_gates_len = cast(u32)gw;
+    }
+  }
+
+  // Top-level bucket override (if present outside critique)
+  tb_sp := dw_find_json_str(bytes, r0, r1, "bucket");
+  tb_code := dw_bucket_code_from_span(bytes, tb_sp);
+  if tb_code != 0 {
+    st[0].analysis_bucket_code = tb_code;
+  }
 
   cs_sp := dw_find_json_str(bytes, r0, r1, "critiqueStatus");
   if cs_sp.found != 0 {
@@ -2019,10 +2118,15 @@ dw_reduce_analysis_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
     st[0].analysis_finding_count = fc;
   }
 
-  // Critique sub-object (`summary`, `rootCause`, `suspectedFiles`)
+  // Critique sub-object (`summary`, `rootCause`, `bucket`, `suspectedFiles`)
   cr_pos := dw_find_key_val_start(bytes, r0, r1, "critique");
   if cr_pos >= 0 && cr_pos < r1 && bytes[cr_pos] == '{' {
     cr_end := dw_find_obj_end(bytes, cr_pos, r1);
+    cb_sp := dw_find_json_str(bytes, cr_pos, cr_end, "bucket");
+    cb_code := dw_bucket_code_from_span(bytes, cb_sp);
+    if cb_code != 0 {
+      st[0].analysis_bucket_code = cb_code;
+    }
     sum_sp := dw_find_json_str(bytes, cr_pos, cr_end, "summary");
     if sum_sp.found != 0 {
       st[0].analysis_summary_len = dw_copy_json_unescaped(bytes, sum_sp, st[0].analysis_summary[..]);
@@ -2091,6 +2195,14 @@ dw_reduce_analysis_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
   liurl := dw_find_json_str(bytes, r0, r1, "lastIssueUrl");
   if liurl.found != 0 && liurl.len > 0 {
     st[0].analysis_issue_url_len = dw_copy_span(bytes, liurl, st[0].analysis_issue_url[..]);
+  }
+  lgid := dw_find_json_str(bytes, r0, r1, "lastGoldenEntryId");
+  if lgid.found != 0 && lgid.len > 0 {
+    st[0].analysis_golden_pinned = 1;
+  }
+  lfid := dw_find_json_str(bytes, r0, r1, "lastFuckedReceiptId");
+  if lfid.found != 0 && lfid.len > 0 {
+    st[0].analysis_fucked_marked = 1;
   }
 }
 
@@ -2492,6 +2604,26 @@ cui3d_app_push_daemon_bytes :: (
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_ANALYSIS_JSON, eb2[0..<ej2.count]);
   #assert st[0].analysis_status_code == 3 && st[0].analysis_summary_len == 20;
   #assert cast(string)st[0].analysis_summary[0..<20] == "Daemon route missing";
+
+  // Verify ZeratulTrajectoryContractV1 gatesPassed, ceilingScore, failedGates, 4-bucket parsing, pin-golden & mark-fucked
+  cj := "{\"severity\":\"warn\",\"score\":72,\"turnNumber\":5,\"contract\":{\"gatesPassed\":4,\"ceilingScore\":52.5,\"failedGates\":[\"G2_FAST_S1_AND_TOOLS\",\"G3_ZERO_SPIN_AND_GARBAGE\"],\"inferredBucket\":\"harness_bug\"},\"critiqueStatus\":\"ready\",\"critique\":{\"summary\":\"Tool spin\",\"rootCause\":\"Bad lock\",\"bucket\":\"zct1_cartridge\",\"suspectedFiles\":[]}}";
+  cb: [512]u8;
+  for i: 0..<cj.count { cb[i] = cj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_ANALYSIS_JSON, cb[0..<cj.count]);
+  #assert st[0].analysis_gates_passed == 4 && st[0].analysis_ceiling_score == 52 && st[0].analysis_bucket_code == 3;
+  #assert st[0].analysis_failed_gates_len == 6 && cast(string)st[0].analysis_failed_gates[0..<6] == "G2, G3";
+
+  pgj := "{\"ok\":true,\"entryId\":\"gt_20261229_voice_arch\",\"report\":{\"contract\":{\"gatesPassed\":6,\"ceilingScore\":70,\"failedGates\":[],\"inferredBucket\":\"reanchor_threshold\"}}}";
+  pgb: [256]u8;
+  for i: 0..<pgj.count { pgb[i] = pgj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_ANALYSIS_JSON, pgb[0..<pgj.count]);
+  #assert st[0].analysis_golden_pinned == 1 && st[0].analysis_gates_passed == 6 && st[0].analysis_ceiling_score == 70 && st[0].analysis_bucket_code == 2;
+
+  mfj := "{\"ok\":true,\"receiptId\":\"fr_20261229_01\",\"report\":{\"bucket\":\"executor_model\",\"contract\":{\"gatesPassed\":5,\"ceilingScore\":64,\"failedGates\":[\"G3_ZERO_SPIN_AND_GARBAGE\"]}}}";
+  mfb: [256]u8;
+  for i: 0..<mfj.count { mfb[i] = mfj[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_ANALYSIS_JSON, mfb[0..<mfj.count]);
+  #assert st[0].analysis_fucked_marked == 1 && st[0].analysis_gates_passed == 5 && st[0].analysis_ceiling_score == 64 && st[0].analysis_bucket_code == 4;
 }
 
 #test "daemon_wire coalesces streaming Delta across interleaved session.updated arena writes without splitting words" {

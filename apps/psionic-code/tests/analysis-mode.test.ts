@@ -56,6 +56,10 @@ describe("Analysis Mode — Layer 1 deterministic auditor", () => {
     expect(rep.findings).toHaveLength(0)
     expect(rep.metrics.cacheHitPct).toBe(90)
     expect(rep.metrics.actionZone).toBe("read_only")
+    expect(rep.contract.passedAllGates).toBe(true)
+    expect(rep.contract.gatesPassed).toBe(6)
+    expect(rep.contract.ceilingScore).toBeGreaterThanOrEqual(96)
+    expect(rep.bucket).toBeUndefined()
   })
 
   it("detects slow TTFT, low KV cache hit, duplicate tool calls, consecutive tool errors, and prose-leaked tool markup", () => {
@@ -98,6 +102,10 @@ describe("Analysis Mode — Layer 1 deterministic auditor", () => {
     expect(codes.has("prose_tool_leak")).toBe(true)
     expect(codes.has("s2_escalation_churn")).toBe(true)
     expect(codes.has("high_cost")).toBe(true)
+    expect(rep.contract.passedAllGates).toBe(false)
+    expect(rep.contract.failedGates).toContain("G2_FAST_S1_AND_TOOLS")
+    expect(rep.contract.failedGates).toContain("G3_ZERO_SPIN_AND_GARBAGE")
+    expect(rep.bucket).toBe("harness_bug")
   })
 
   it("hydrates turn telemetry from session JSONL transcript when live fields are omitted", () => {
@@ -218,6 +226,8 @@ describe("Analysis Mode — Hybrid cadence, loop prevention & daemon HTTP routes
           return {
             summary: "Fixed KV cache miss caused by unstable tool prompt.",
             rootCause: "Dynamic timestamp injected into system prefix.",
+            bucket: "harness_bug",
+            hardNegativeActionTuple: null,
             suspectedFiles: ["apps/psionic-code/src/chat/session.ts"],
             fixPrompt: "Remove dynamic timestamp from system prefix.",
             issueTitle: "[Analysis] KV cache miss on multi-round turn",
@@ -299,6 +309,12 @@ describe("Analysis Mode — Hybrid cadence, loop prevention & daemon HTTP routes
         Effect.succeed({
           summary: `Critiqued with ${opts.model}`,
           rootCause: "Repeated identical bash call failed due to missing cwd.",
+          bucket: "zct1_cartridge" as const,
+          hardNegativeActionTuple: {
+            stateQuery: "Round 0 read-only repo inspection",
+            wrongAction: "bash",
+            goldenAction: "read"
+          },
           suspectedFiles: ["apps/psionic-code/src/server/analysisMode.ts"],
           fixPrompt: "Verify cwd before invoking bash tool.",
           issueTitle: "[Analysis] Duplicate bash tool failures",
@@ -410,6 +426,68 @@ describe("Analysis Mode — Hybrid cadence, loop prevention & daemon HTTP routes
       expect(filedIssues).toHaveLength(1)
       expect(filedIssues[0]!.body).not.toContain("oa_secret_should_never_leak_999999")
       expect(filedIssues[0]!.body).toContain("[REDACTED_OA_KEY]")
+
+      // POST /api/sessions/ses_live_1/analysis/pin-golden -> appends redacted GoldenTraceEntryV1
+      const pinRes = await fetch(`${reg.url}/api/sessions/ses_live_1/analysis/pin-golden`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          expectedFiles: ["apps/psionic-code/src/server/analysisMode.ts"],
+          requiredSubstrings: ["analyzeSessionTurn"]
+        })
+      })
+      expect(pinRes.status).toBe(200)
+      const pinBody = (await pinRes.json()) as {
+        ok: boolean
+        entryId: string
+        path: string
+        entry: { schema: string; prompt: string; baselineContract: { gatesPassed: number; score: number } }
+        report: { lastGoldenEntryId?: string; contract: { gatesPassed: number; ceilingScore: number } }
+      }
+      expect(pinBody.ok).toBe(true)
+      expect(pinBody.entryId.startsWith("gt_")).toBe(true)
+      expect(pinBody.entry.schema).toBe("zeratul.golden_trace.v1")
+      expect(pinBody.entry.prompt).not.toContain("oa_secret_should_never_leak_999999")
+      expect(pinBody.entry.prompt).toContain("[REDACTED_OA_KEY]")
+      expect(pinBody.report.lastGoldenEntryId).toBe(pinBody.entryId)
+      const goldenRaw = fs.readFileSync(pinBody.path, "utf8")
+      expect(goldenRaw).toContain(pinBody.entryId)
+      expect(goldenRaw).not.toContain("oa_secret_should_never_leak_999999")
+
+      // POST /api/sessions/ses_live_1/analysis/mark-fucked -> triggers 4-bucket critique & appends FuckedRunReceiptV1
+      const fuckedRes = await fetch(`${reg.url}/api/sessions/ses_live_1/analysis/mark-fucked`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ note: "Leaked tool prose with key oa_secret_should_never_leak_999999" })
+      })
+      expect(fuckedRes.status).toBe(200)
+      const fuckedBody = (await fuckedRes.json()) as {
+        ok: boolean
+        receiptId: string
+        path: string
+        receipt: {
+          schema: string
+          bucket: string
+          failedGates: Array<string>
+          hardNegativeActionTuple: { stateQuery: string; wrongAction: string; goldenAction: string } | null
+        }
+        report: { lastFuckedReceiptId?: string; bucket?: string }
+      }
+      expect(fuckedBody.ok).toBe(true)
+      expect(fuckedBody.receiptId.startsWith("fr_")).toBe(true)
+      expect(fuckedBody.receipt.schema).toBe("zeratul.fucked_run.v1")
+      expect(fuckedBody.receipt.bucket).toBe("zct1_cartridge")
+      expect(fuckedBody.receipt.failedGates).toContain("G3_ZERO_SPIN_AND_GARBAGE")
+      expect(fuckedBody.receipt.hardNegativeActionTuple).toEqual({
+        stateQuery: "Round 0 read-only repo inspection",
+        wrongAction: "bash",
+        goldenAction: "read"
+      })
+      expect(fuckedBody.report.lastFuckedReceiptId).toBe(fuckedBody.receiptId)
+      expect(fuckedBody.report.bucket).toBe("zct1_cartridge")
+      const fuckedRaw = fs.readFileSync(fuckedBody.path, "utf8")
+      expect(fuckedRaw).toContain(fuckedBody.receiptId)
+      expect(fuckedRaw).not.toContain("oa_secret_should_never_leak_999999")
     } finally {
       await server.stop()
       fs.rmSync(tmpDir, { recursive: true, force: true })

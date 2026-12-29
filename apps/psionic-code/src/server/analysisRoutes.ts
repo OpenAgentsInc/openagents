@@ -5,6 +5,8 @@
  *   POST /api/sessions/:id/analysis/run
  *   POST /api/sessions/:id/analysis/fix-session
  *   POST /api/sessions/:id/analysis/file-issue
+ *   POST /api/sessions/:id/analysis/pin-golden
+ *   POST /api/sessions/:id/analysis/mark-fucked
  *
  * Also accepts `/api/session/:id/analysis*` aliases and `:id = "active"` to resolve the
  * most recently active session cleanly.
@@ -13,9 +15,15 @@ import { execFile } from "node:child_process"
 import * as Effect from "effect/Effect"
 import type { SessionHostShape } from "@openagentsinc/agent/server/index.ts"
 import {
+  appendAnalysisJsonlRecordEffect,
+  buildFuckedRunReceiptV1,
+  buildGoldenTraceEntryV1,
   buildSanitizedTraceExcerpt,
+  readLatestTurnFromTranscriptJsonl,
   redactAnalysisText,
+  resolveEvalCorpusPath,
   type AnalysisReportV1,
+  type AnalysisTurnSnapshotInput,
   type DaemonAnalysisService
 } from "./analysisMode.ts"
 
@@ -40,10 +48,12 @@ export interface DaemonAnalysisRouteOptions {
   readonly defaultCwd: string
   readonly githubRepo?: string | undefined
   readonly createGitHubIssueEffect?: GitHubIssueRunner | undefined
+  readonly goldenCorpusPath?: string | undefined
+  readonly fuckedCorpusPath?: string | undefined
 }
 
 const ANALYSIS_ROUTE_RE =
-  /^\/api\/sessions?\/([^/]+)\/analysis(?:\/(config|run|fix-session|file-issue))?\/?$/
+  /^\/api\/sessions?\/([^/]+)\/analysis(?:\/(config|run|fix-session|file-issue|pin-golden|mark-fucked))?\/?$/
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -220,6 +230,70 @@ function buildGitHubIssueDraft(
   }
 }
 
+function readShortGitHeadEffect(cwd: string): Effect.Effect<string> {
+  return Effect.tryPromise({
+    try: () =>
+      new Promise<string>((resolve) => {
+        execFile(
+          "git",
+          ["rev-parse", "--short=10", "HEAD"],
+          { cwd, timeout: 2_000, maxBuffer: 16 * 1024 },
+          (err, stdout) => {
+            if (err) {
+              resolve("unknown")
+              return
+            }
+            const trimmed = stdout.trim()
+            resolve(trimmed.length > 0 ? trimmed : "unknown")
+          }
+        )
+      }),
+    catch: () => "unknown"
+  }).pipe(Effect.orElseSucceed(() => "unknown"))
+}
+
+function hydrateSnapshotForCapture(
+  sessionId: string,
+  report: AnalysisReportV1,
+  existing: AnalysisTurnSnapshotInput | undefined,
+  transcriptPath: string | undefined
+): AnalysisTurnSnapshotInput {
+  if (existing && (existing.prompt.length > 0 || existing.assistantText.length > 0)) {
+    return existing
+  }
+  const sup = transcriptPath
+    ? readLatestTurnFromTranscriptJsonl(transcriptPath, report.turnNumber > 0 ? report.turnNumber : undefined)
+    : undefined
+  return {
+    sessionId,
+    turnNumber: report.turnNumber > 0 ? report.turnNumber : (sup?.turnNumber ?? 0),
+    prompt: existing?.prompt || sup?.prompt || "",
+    assistantText: existing?.assistantText || sup?.assistantText || "",
+    model: existing?.model ?? sup?.model ?? report.metrics.model,
+    provider: existing?.provider ?? sup?.provider,
+    ttftMs: existing?.ttftMs ?? sup?.ttftMs ?? report.metrics.ttftMs,
+    totalMs: existing?.totalMs ?? sup?.totalMs ?? report.metrics.totalMs,
+    inputTokens: existing?.inputTokens ?? sup?.inputTokens,
+    cachedInputTokens: existing?.cachedInputTokens ?? sup?.cachedInputTokens,
+    outputTokens: existing?.outputTokens ?? sup?.outputTokens,
+    rounds: existing?.rounds ?? sup?.rounds ?? report.metrics.rounds,
+    midTurnCompacts: existing?.midTurnCompacts ?? sup?.midTurnCompacts ?? report.metrics.midTurnCompacts,
+    toolCalls:
+      existing?.toolCalls && existing.toolCalls.length > 0
+        ? existing.toolCalls
+        : (sup?.toolCalls ?? []),
+    roundUsages:
+      existing?.roundUsages && existing.roundUsages.length > 0
+        ? existing.roundUsages
+        : (sup?.roundUsages ?? []),
+    zeratulTraces:
+      existing?.zeratulTraces && existing.zeratulTraces.length > 0
+        ? existing.zeratulTraces
+        : (sup?.zeratulTraces ?? []),
+    transcriptPath
+  }
+}
+
 function readJsonBodyEffect(req: Request): Effect.Effect<Record<string, unknown>> {
   return Effect.tryPromise({
     try: async () => {
@@ -380,6 +454,100 @@ export const handleDaemonAnalysisRequestEffect = (
           ok: true,
           issueNumber: created.right.issueNumber,
           issueUrl: created.right.issueUrl,
+          report: updatedReport
+        },
+        200
+      )
+    }
+
+    if (req.method === "POST" && action === "pin-golden") {
+      const body = yield* readJsonBodyEffect(req)
+      const report = options.analysis.getReport(sessionId, transcriptPath)
+      const snapshot = hydrateSnapshotForCapture(
+        sessionId,
+        report,
+        options.analysis.getSnapshot(sessionId),
+        transcriptPath
+      )
+      const repoCommit = yield* readShortGitHeadEffect(cwd)
+      const expectedFiles = Array.isArray(body["expectedFiles"])
+        ? body["expectedFiles"].filter((x): x is string => typeof x === "string")
+        : undefined
+      const requiredSubstrings = Array.isArray(body["requiredSubstrings"])
+        ? body["requiredSubstrings"].filter((x): x is string => typeof x === "string")
+        : undefined
+      const entry = buildGoldenTraceEntryV1(snapshot, report, {
+        cwd,
+        repoCommit,
+        explicitId: typeof body["id"] === "string" ? body["id"] : undefined,
+        expectedFiles,
+        requiredSubstrings
+      })
+      const targetPath = resolveEvalCorpusPath("golden", cwd, options.goldenCorpusPath)
+      const written = yield* appendAnalysisJsonlRecordEffect(targetPath, entry).pipe(
+        Effect.match({
+          onSuccess: () => ({ _tag: "Right" as const }),
+          onFailure: (left) => ({ _tag: "Left" as const, left })
+        })
+      )
+      if (written._tag === "Left") {
+        return jsonResponse({ ok: false, error: redactAnalysisText(written.left.message) }, 500)
+      }
+      const updatedReport = options.analysis.recordGoldenPin(sessionId, entry.id)
+      return jsonResponse(
+        {
+          ok: true,
+          entryId: entry.id,
+          path: targetPath,
+          entry,
+          report: updatedReport
+        },
+        200
+      )
+    }
+
+    if (req.method === "POST" && action === "mark-fucked") {
+      const body = yield* readJsonBodyEffect(req)
+      const baseReport = options.analysis.getReport(sessionId, transcriptPath)
+      const critiquedReport = yield* options.analysis.runDeepCritiqueEffect(
+        sessionId,
+        body["model"],
+        transcriptPath
+      )
+      const effectiveReport =
+        critiquedReport.turnNumber > 0 || baseReport.turnNumber === 0 ? critiquedReport : baseReport
+      const snapshot = hydrateSnapshotForCapture(
+        sessionId,
+        effectiveReport,
+        options.analysis.getSnapshot(sessionId),
+        transcriptPath
+      )
+      const trigger =
+        body["trigger"] === "auto_contract_gate_fail"
+          ? ("auto_contract_gate_fail" as const)
+          : ("user_mark_fucked" as const)
+      const receipt = buildFuckedRunReceiptV1(snapshot, effectiveReport, {
+        cwd,
+        trigger,
+        note: typeof body["note"] === "string" ? body["note"] : undefined
+      })
+      const targetPath = resolveEvalCorpusPath("fucked", cwd, options.fuckedCorpusPath)
+      const written = yield* appendAnalysisJsonlRecordEffect(targetPath, receipt).pipe(
+        Effect.match({
+          onSuccess: () => ({ _tag: "Right" as const }),
+          onFailure: (left) => ({ _tag: "Left" as const, left })
+        })
+      )
+      if (written._tag === "Left") {
+        return jsonResponse({ ok: false, error: redactAnalysisText(written.left.message) }, 500)
+      }
+      const updatedReport = options.analysis.recordFuckedRun(sessionId, receipt.id)
+      return jsonResponse(
+        {
+          ok: true,
+          receiptId: receipt.id,
+          path: targetPath,
+          receipt,
           report: updatedReport
         },
         200
