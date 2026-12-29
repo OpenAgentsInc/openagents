@@ -249,6 +249,7 @@ export function streamIntoSubagentRecord(
                 }
                 activeThinking.text += text
                 summarizer?.noteActivity()
+                hooks.onStreamEvent?.(event)
                 notify(false)
               },
               Delta: ({ text }) => {
@@ -261,6 +262,7 @@ export function streamIntoSubagentRecord(
                 }
                 activeReply.text += text
                 summarizer?.noteActivity()
+                hooks.onStreamEvent?.(event)
                 notify(false)
               },
               ToolCallDraft: ({ index, name }) => {
@@ -313,6 +315,7 @@ export function streamIntoSubagentRecord(
                   toolCallId: callIdStr,
                   toolSummary: boundedSummary
                 })
+                hooks.onStreamEvent?.(event)
               },
               ToolCallProgress: ({ id, name, detail, chunk, elapsedMs }) => {
                 const callIdStr = String(id)
@@ -349,6 +352,7 @@ export function streamIntoSubagentRecord(
                   toolCallId: callIdStr,
                   toolSummary: entry?.summary
                 })
+                hooks.onStreamEvent?.(event)
               },
               SystemOneNotice: ({ component, summary }) => {
                 if (component === "round_discard") {
@@ -432,6 +436,7 @@ export function streamIntoSubagentRecord(
                     preview: boundedPreview
                   }
                 )
+                hooks.onStreamEvent?.(event)
               },
               Done: ({ text, reasoning, usage }) => {
                 if (reasoning.length > 0 && !activeThinking && turnTools === 0) {

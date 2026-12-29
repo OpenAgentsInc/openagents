@@ -38,7 +38,7 @@ import { completeDrivenModelRound, type RoundModelDonePayload } from "./sessionR
 import { handleDecodeRepetitionLoopAbortEffect, handleDrivenRoundStreamError, handleTtsrStreamInterruptEffect, runRoundCompactionPreflightEffect } from "./sessionRoundRecovery.ts"
 import { finalizeDrivenTurnDoneEvent } from "./sessionTurnFinalize.ts"
 import { createInitialSessionDrivenTurnMutableState, executeSessionTurnPreflightHooksAndSystemOne, resolveDrivenRoundReasoningEffort } from "./sessionTurnPreflight.ts"
-import { maybeRunZeratulProactiveEscalationEffect, resolveZeratulExecutorInfo } from "../../systemone/zeratulEscalation.ts"
+import { hasAlreadyStreamedDirectS2Answer, maybeRunZeratulProactiveEscalationEffect, resolveZeratulExecutorInfo } from "../../systemone/zeratulEscalation.ts"
 
 const STREAM_INTERRUPTION_RECOVERY_NUDGE =
   "[Stream Interruption Recovery] Your previous response stream was interrupted before completion (timeout or connection reset — commonly triggered when generating one or more large `write`/`edit` tool-call payloads in a single turn). Continue the user's task immediately without asking for confirmation: keep reasoning concise, and if creating or editing large files or multiple documents, write one file per turn (or create a concise initial file `<= 150` lines and expand sections incrementally with `edit`) instead of batching multiple large writes in one response."
@@ -1010,17 +1010,12 @@ export function createChatSessionTurnDriver(
                 })
                 if (escalatedRound) {
                   zeratulRound = escalatedRound
-                  const directS2Answer =
-                    zeratulHooks.controller.consumeDirectReadOnlySpecialistAnswer()
+                  const directS2Answer = zeratulHooks.controller.consumeDirectReadOnlySpecialistAnswer()
                   if (directS2Answer) {
-                    emitChat(ChatTurnEvent.cases.Delta.make({ text: directS2Answer }))
-                    return makeDoneStep({
-                      finalText: directS2Answer,
-                      reasoning: "",
-                      round,
-                      forcedSynthesis: false,
-                      schedulePostTurnWork: true
-                    })
+                    if (!hasAlreadyStreamedDirectS2Answer(escalatedRound.streamedDirectAnswerText, directS2Answer)) {
+                      emitChat(ChatTurnEvent.cases.Delta.make({ text: directS2Answer }))
+                    }
+                    return makeDoneStep({ finalText: directS2Answer, reasoning: "", round, forcedSynthesis: false, schedulePostTurnWork: true })
                   }
                 }
               }

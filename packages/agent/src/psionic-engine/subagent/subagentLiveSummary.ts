@@ -598,6 +598,7 @@ export interface SubagentRuntimeHooks {
   readonly fetchImpl?: typeof fetch | undefined
   readonly onProgress?: ((detail: string) => void) | undefined
   readonly onSubagentProgress?: ((progress: SubagentProgressPayload) => void) | undefined
+  readonly onStreamEvent?: ((event: ChatTurnEvent) => void) | undefined
   readonly onApprovalRequest?: StructuredToolApprovalHandlerLike | undefined
   readonly parentForkSnapshot?: PsionicParentForkSnapshot | undefined
   readonly allowedToolsOverride?: ReadonlyArray<string> | undefined

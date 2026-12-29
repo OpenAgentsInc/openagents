@@ -476,6 +476,74 @@ dw_append_streaming_delta :: (st: [] Ui3dAppState, msg_kind: u32, delta: [] cons
   }
 }
 
+dw_msg_title_eq_span :: (st: [] Ui3dAppState, msg_idx: int, bytes: [] const u8, sp: Ui3dByteSpan) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 || sp.found == 0 || sp.len == 0 || msg_idx < 0 || msg_idx >= cast(int)st[0].msg_count {
+    return false;
+  }
+  m := st[0].msgs[msg_idx];
+  if m.title_len != sp.len {
+    return false;
+  }
+  t_off := cast(int)m.title_off;
+  t_len := cast(int)m.title_len;
+  s_off := cast(int)sp.off;
+  if t_off < 0 || t_off + t_len > UI3D_APP_ARENA_CAP || s_off < 0 || s_off + t_len > bytes.count {
+    return false;
+  }
+  for i: 0..<t_len {
+    if st[0].arena[t_off + i] != bytes[s_off + i] {
+      return false;
+    }
+  }
+  return true;
+}
+
+dw_msg_title_eq_str :: (st: [] Ui3dAppState, msg_idx: int, lit: string) -> bool #effects(reads, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 || msg_idx < 0 || msg_idx >= cast(int)st[0].msg_count {
+    return false;
+  }
+  m := st[0].msgs[msg_idx];
+  if cast(int)m.title_len != lit.count {
+    return false;
+  }
+  t_off := cast(int)m.title_off;
+  if t_off < 0 || t_off + lit.count > UI3D_APP_ARENA_CAP {
+    return false;
+  }
+  for i: 0..<lit.count {
+    if st[0].arena[t_off + i] != lit[i] {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Finds the matching running UI3D_MSG_TOOL row across the full message ring:
+// matches by tool name first when present, else falls back to the most recent running tool row.
+dw_find_running_tool_msg :: (st: [] Ui3dAppState, bytes: [] const u8, name_sp: Ui3dByteSpan) -> int #effects(reads, traps) #budget(heap_allocs = 0) {
+  if st.count < 1 || st[0].msg_count == 0 {
+    return -1;
+  }
+  fallback_i := -1;
+  mi := cast(int)st[0].msg_count - 1;
+  for back: 0..<UI3D_APP_MAX_MSGS {
+    if mi < 0 { break; }
+    if st[0].msgs[mi].kind == UI3D_MSG_TOOL && (st[0].msgs[mi].flags & 1) != 0 {
+      if fallback_i < 0 {
+        fallback_i = mi;
+      }
+      if name_sp.found == 0 || name_sp.len == 0 {
+        return mi;
+      }
+      if dw_msg_title_eq_span(st, mi, bytes, name_sp) {
+        return mi;
+      }
+    }
+    mi = mi - 1;
+  }
+  return fallback_i;
+}
+
 dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   n := bytes.count;
   if dw_find_json_bool(bytes, 0, n, "daemonConnected", 1) == 0 {
@@ -609,7 +677,42 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
         }
         t_neon := [21]u8.['E','s','c','a','l','a','t','e','d',' ','S','1',' ','-','>',' ','N','e','o','n',' '];
         t_carb := [22]u8.['E','s','c','a','l','a','t','e','d',' ','S','1',' ','-','>',' ','C','a','r','b','o','n'];
-        if is_carbon {
+        // Check if S2 already streamed its final assistant message after the specialist `agent` row
+        // (or if the latest message is an active streaming assistant answer). Never append a stray
+        // tool card below the final assistant answer; update the existing `agent` row in place instead.
+        agent_i := -1;
+        seen_asst_after_agent := false;
+        mi := cast(int)st[0].msg_count - 1;
+        for back: 0..<UI3D_APP_MAX_MSGS {
+          if mi < 0 { break; }
+          mk := st[0].msgs[mi].kind;
+          if mk == UI3D_MSG_USER { break; }
+          if mk == UI3D_MSG_ASSISTANT && st[0].msgs[mi].text_len > 0 && agent_i < 0 {
+            seen_asst_after_agent = true;
+          } else if mk == UI3D_MSG_TOOL && dw_msg_title_eq_str(st, mi, "agent") {
+            agent_i = mi;
+            break;
+          }
+          mi = mi - 1;
+        }
+        last_is_streaming_asst := st[0].msg_count > 0 &&
+          st[0].msgs[cast(int)st[0].msg_count - 1].kind == UI3D_MSG_ASSISTANT &&
+          (st[0].msgs[cast(int)st[0].msg_count - 1].flags & 1) != 0;
+        if (agent_i >= 0 && seen_asst_after_agent) || last_is_streaming_asst {
+          if agent_i >= 0 {
+            new_t_off := ifx is_carbon then app_arena_push(st, t_carb[..]) else app_arena_push(st, t_neon[0..<20]);
+            new_t_len: u32 = ifx is_carbon then cast(u32)22 else cast(u32)20;
+            new_b_off := st[0].arena_used;
+            new_b_len := dw_arena_push_unescaped_json(st, bytes[s_off..<s_off + s_len]);
+            st[0].msgs[agent_i].title_off = new_t_off;
+            st[0].msgs[agent_i].title_len = new_t_len;
+            if new_b_len > 0 {
+              st[0].msgs[agent_i].text_off = new_b_off;
+              st[0].msgs[agent_i].text_len = new_b_len;
+            }
+            st[0].msgs[agent_i].flags = st[0].msgs[agent_i].flags & 0xFFFFFFFE;
+          }
+        } else if is_carbon {
           _ := cui3d_app_append_msg(st, UI3D_MSG_TOOL, t_carb[..], bytes[s_off..<s_off + s_len], 0, 0, 0);
         } else {
           _ := cui3d_app_append_msg(st, UI3D_MSG_TOOL, t_neon[0..<20], bytes[s_off..<s_off + s_len], 0, 0, 0);
@@ -678,17 +781,36 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
     }
     return;
   }
+  if dw_bytes_eq_str(bytes, e_off, e_len, "ToolCallProgress") || dw_bytes_eq_str(bytes, e_off, e_len, "tool_progress") || dw_bytes_eq_str(bytes, e_off, e_len, "tool_call_progress") {
+    name_sp := dw_find_json_str(bytes, 0, n, "name");
+    if name_sp.found == 0 { name_sp = dw_find_json_str(bytes, 0, n, "toolName"); }
+    det_sp := dw_find_json_str(bytes, 0, n, "detail");
+    if det_sp.found == 0 { det_sp = dw_find_json_str(bytes, 0, n, "summary"); }
+    if det_sp.found != 0 && det_sp.len > 0 {
+      ti := dw_find_running_tool_msg(st, bytes, name_sp);
+      if ti >= 0 {
+        prev := st[0].msgs[ti];
+        if prev.text_off + prev.text_len == st[0].arena_used && prev.text_off != prev.title_off {
+          st[0].arena_used = prev.text_off;
+        }
+        b_off := st[0].arena_used;
+        b_len := dw_arena_push_unescaped_json(st, bytes[cast(int)det_sp.off..<cast(int)(det_sp.off + det_sp.len)]);
+        if b_len > 0 {
+          st[0].msgs[ti].text_off = b_off;
+          st[0].msgs[ti].text_len = b_len;
+        }
+      }
+    }
+    return;
+  }
   if dw_bytes_eq_str(bytes, e_off, e_len, "tool_end") || dw_bytes_eq_str(bytes, e_off, e_len, "ToolCallEnd") || dw_bytes_eq_str(bytes, e_off, e_len, "ToolCallResult") || dw_bytes_eq_str(bytes, e_off, e_len, "tool_result") {
     failed := dw_find_json_bool(bytes, 0, n, "isError", 0);
     if failed == 0 && dw_find_json_bool(bytes, 0, n, "ok", 1) == 0 { failed = 1; }
-    mi := cast(int)st[0].msg_count - 1;
-    for back: 0..<8 {
-      if mi < 0 { break; }
-      if st[0].msgs[mi].kind == UI3D_MSG_TOOL && (st[0].msgs[mi].flags & 1) != 0 {
-        st[0].msgs[mi].flags = (st[0].msgs[mi].flags & 0xFFFFFFFE) | (ifx failed != 0 then cast(u32)4 else cast(u32)0);
-        break;
-      }
-      mi = mi - 1;
+    name_sp := dw_find_json_str(bytes, 0, n, "name");
+    if name_sp.found == 0 { name_sp = dw_find_json_str(bytes, 0, n, "toolName"); }
+    ti := dw_find_running_tool_msg(st, bytes, name_sp);
+    if ti >= 0 {
+      st[0].msgs[ti].flags = (st[0].msgs[ti].flags & 0xFFFFFFFE) | (ifx failed != 0 then cast(u32)4 else cast(u32)0);
     }
     return;
   }
@@ -1933,4 +2055,89 @@ cui3d_app_push_daemon_bytes :: (
   for i: 0..<sr_j.count { bsr[i] = sr_j[i]; }
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bsr[0..<sr_j.count]);
   #assert st[0].session_count == 0;
+}
+
+#test "daemon_wire streams Zeratul S2 thinking, >8 inner tools, ToolCallProgress, and final Delta without stray box or stuck spinner" {
+  st: [1]Ui3dAppState;
+  cui3d_app_init(st[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
+
+  // 1. zeratul:escalate notice
+  e0 := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"SystemOneNotice\",\"component\":\"zeratul:escalate\",\"summary\":\"proactive_daytoday_neon -> google/gemini-4-neon (high)\"}}";
+  b0: [220]u8;
+  for i: 0..<e0.count { b0[i] = e0[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b0[0..<e0.count]);
+  #assert st[0].active_backend == 1 && st[0].s2_escalations == 1;
+
+  // 2. Outer agent ToolCallStart (msg 0)
+  e1 := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"ToolCallStart\",\"id\":\"call_s2\",\"name\":\"agent\",\"summary\":\"System-Two specialist (proactive_daytoday_neon · google/gemini-4-neon)\"}}";
+  b1: [240]u8;
+  for i: 0..<e1.count { b1[i] = e1[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b1[0..<e1.count]);
+  #assert st[0].msg_count == 1 && st[0].msgs[0].kind == UI3D_MSG_TOOL && (st[0].msgs[0].flags & 1) == 1;
+
+  // 3. ToolCallProgress updates outer agent row detail live
+  e2 := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"ToolCallProgress\",\"id\":\"call_s2\",\"name\":\"agent\",\"detail\":\"1 tool · running grep(pattern=foo)\",\"subagent\":{\"toolName\":\"grep\"}}}";
+  b2: [240]u8;
+  for i: 0..<e2.count { b2[i] = e2[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b2[0..<e2.count]);
+  #assert st[0].msg_count == 1 && cast(string)st[0].arena[cast(int)st[0].msgs[0].text_off..<cast(int)(st[0].msgs[0].text_off + st[0].msgs[0].text_len)] == "1 tool · running grep(pattern=foo)";
+
+  // 4. Live ReasoningDelta from S2 Neon (msg 1)
+  e3 := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"ReasoningDelta\",\"text\":\"Inspecting files in workspace...\"}}";
+  b3: [160]u8;
+  for i: 0..<e3.count { b3[i] = e3[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, b3[0..<e3.count]);
+  #assert st[0].msg_count == 2 && st[0].msgs[1].kind == UI3D_MSG_THINKING;
+
+  // 5. 10 inner ToolCallStart + ToolCallProgress + ToolCallResult pairs (exceeding old 8-row scan cap!)
+  in_start := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"ToolCallStart\",\"id\":\"call_s2_in\",\"name\":\"read\",\"summary\":\"src/file.ts\"}}";
+  in_prog  := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"ToolCallProgress\",\"id\":\"call_s2_in\",\"name\":\"read\",\"detail\":\"reading 120 lines\"}}";
+  in_end   := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"ToolCallResult\",\"id\":\"call_s2_in\",\"name\":\"read\",\"summary\":\"src/file.ts\",\"preview\":\"120 lines\",\"ok\":true,\"durationMs\":12}}";
+  bs: [180]u8;
+  bp: [180]u8;
+  be: [220]u8;
+  for i: 0..<in_start.count { bs[i] = in_start[i]; }
+  for i: 0..<in_prog.count  { bp[i] = in_prog[i]; }
+  for i: 0..<in_end.count   { be[i] = in_end[i]; }
+  for step: 0..<10 {
+    cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bs[0..<in_start.count]);
+    cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bp[0..<in_prog.count]);
+    cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, be[0..<in_end.count]);
+  }
+  // 1 outer agent + 1 thinking + 10 inner read tools = 12 messages; all 10 inner tools done, outer agent still running
+  #assert st[0].msg_count == 12;
+  #assert (st[0].msgs[0].flags & 1) == 1;
+  for k: 2..<12 {
+    #assert st[0].msgs[k].kind == UI3D_MSG_TOOL && (st[0].msgs[k].flags & 1) == 0;
+  }
+  #assert cast(string)st[0].arena[cast(int)st[0].msgs[11].text_off..<cast(int)(st[0].msgs[11].text_off + st[0].msgs[11].text_len)] == "reading 120 lines";
+
+  // 6. Streamed final answer Delta chunks from S2 Neon (msg 12)
+  d1 := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"Delta\",\"text\":\"Here is the \"}}";
+  d2 := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"Delta\",\"text\":\"live streamed answer.\"}}";
+  bd1: [128]u8;
+  bd2: [128]u8;
+  for i: 0..<d1.count { bd1[i] = d1[i]; }
+  for i: 0..<d2.count { bd2[i] = d2[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bd1[0..<d1.count]);
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bd2[0..<d2.count]);
+  #assert st[0].msg_count == 13 && st[0].msgs[12].kind == UI3D_MSG_ASSISTANT;
+  #assert cast(string)st[0].arena[cast(int)st[0].msgs[12].text_off..<cast(int)(st[0].msgs[12].text_off + st[0].msgs[12].text_len)] == "Here is the live streamed answer.";
+
+  // 7. Outer ToolCallResult(agent) clears spinning flag on msg 0 even across >8 inner tools!
+  e_res := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"ToolCallResult\",\"id\":\"call_s2\",\"name\":\"agent\",\"summary\":\"System-Two specialist\",\"preview\":\"10 tools\",\"ok\":true,\"durationMs\":4200}}";
+  bres: [240]u8;
+  for i: 0..<e_res.count { bres[i] = e_res[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bres[0..<e_res.count]);
+  #assert (st[0].msgs[0].flags & 1) == 0 && (st[0].msgs[0].flags & 4) == 0;
+
+  // 8. zeratul:escalate_done updates GA cost & outer agent row WITHOUT appending a stray box below the final answer
+  e_done := "{\"type\":\"turn_event\",\"event\":{\"_tag\":\"SystemOneNotice\",\"component\":\"zeratul:escalate_done\",\"summary\":\"ok=true model=google/gemini-4-neon usd=0.145000 session_usd=0.145000 cap_usd=25.00 profile=frugal band=OK duration_ms=4200\"}}";
+  bdone: [280]u8;
+  for i: 0..<e_done.count { bdone[i] = e_done[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bdone[0..<e_done.count]);
+  #assert st[0].ga_cost_micros == 145000 && st[0].active_backend == 1 && st[0].profile_code == UI3D_PROFILE_FRUGAL;
+  #assert st[0].msg_count == 13;
+  #assert st[0].msgs[12].kind == UI3D_MSG_ASSISTANT;
+  #assert cast(string)st[0].arena[cast(int)st[0].msgs[0].title_off..<cast(int)(st[0].msgs[0].title_off + st[0].msgs[0].title_len)] == "Escalated S1 -> Neon";
 }

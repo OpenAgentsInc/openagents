@@ -637,7 +637,18 @@ describe("Issue #15153 — Live S2 subagent progress & tool-call streaming", () 
           headers: { "content-type": "application/json" }
         })
       }
+      if (!url.startsWith(localEndpoint.baseUrl) || !url.endsWith("/chat/completions")) {
+        return new Response("not found", { status: 404 })
+      }
       const body = typeof init?.body === "string" ? init.body : ""
+      if (body.includes('"stream":false')) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ index: 0, message: { role: "assistant", content: "Subagent README Check" } }]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
       if (body.includes("Inspect README.md via subagent")) {
         childReq += 1
         if (childReq === 1) {

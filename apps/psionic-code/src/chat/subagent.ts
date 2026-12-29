@@ -1255,6 +1255,15 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           ...hooks,
           signal: bridgedAbort.signal,
           onApprovalRequest: wrappedApprovalForChild(bridgedAbort.signal),
+          ...(hooks.onStreamEvent
+            ? {
+                onStreamEvent: (ev) => {
+                  if (!promoted) {
+                    hooks.onStreamEvent?.(ev)
+                  }
+                }
+              }
+            : {}),
           onSubagentProgress: (ev) => {
             if (!promoted) {
               hooks.onSubagentProgress?.(ev)

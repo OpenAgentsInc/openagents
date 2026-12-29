@@ -208,6 +208,31 @@ export function recordQ4c1CompletionAndEvaluateEscalation(input: {
   }
 }
 
+export type ZeratulProactiveEscalationRoundResult = ZeratulPreparedEngineRound & {
+  readonly streamedDirectAnswerText?: string | undefined
+}
+
+export function hasAlreadyStreamedDirectS2Answer(
+  streamedText: string | undefined,
+  directAnswer: string
+): boolean {
+  const streamedTrimmed = streamedText?.trim() ?? ""
+  const directTrimmed = directAnswer.trim()
+  if (streamedTrimmed.length === 0 || directTrimmed.length === 0) {
+    return false
+  }
+  if (streamedTrimmed === directTrimmed) {
+    return true
+  }
+  const truncMarker = "\n…[truncated "
+  const truncIdx = directTrimmed.indexOf(truncMarker)
+  if (truncIdx > 0) {
+    const prefix = directTrimmed.slice(0, truncIdx)
+    return prefix.length > 0 && streamedTrimmed.startsWith(prefix)
+  }
+  return false
+}
+
 export function maybeRunZeratulProactiveEscalationEffect(input: {
   readonly host: PrefixAwareTurnLoopHost
   readonly controller: ZeratulTurnController
@@ -229,7 +254,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly emitChat: (event: ChatTurnEvent) => void
-}): Effect.Effect<ZeratulPreparedEngineRound | undefined> {
+}): Effect.Effect<ZeratulProactiveEscalationRoundResult | undefined> {
   return Effect.gen(function* () {
     const { host, controller, zeratulHooks, zeratulRound, round, toolMap } = input
     const maxEscalationsPerTurn = 3
@@ -356,11 +381,49 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
     const spentBefore = delegationHost.getSessionSpentUsd()
     const t0 = Date.now()
     let escalationOutcomeRecorded = false
+    let currentRoundStreamedDeltaText = ""
     pinLocalPsionicSidecar(8093)
     const outcome = yield* agentTool
       .executeWithHooks(rawArgs, input.toolContext, {
         signal: subagentSignal,
         fetchImpl: input.fetchImpl,
+        onStreamEvent: (ev) => {
+          if (ev._tag === "ReasoningDelta") {
+            input.emitChat(ChatTurnEvent.cases.ReasoningDelta.make({ text: ev.text }))
+          } else if (ev._tag === "Delta") {
+            currentRoundStreamedDeltaText += ev.text
+            input.emitChat(ChatTurnEvent.cases.Delta.make({ text: ev.text }))
+          } else if (ev._tag === "ToolCallStart") {
+            currentRoundStreamedDeltaText = ""
+            input.emitChat(
+              ChatTurnEvent.cases.ToolCallStart.make({
+                id: makeToolCallId(`${canonicalCallId}_s2_${String(ev.id)}`),
+                turnId: input.turnId,
+                name: ev.name,
+                summary: ev.summary,
+                ...(ev.rawArgs !== undefined ? { rawArgs: ev.rawArgs } : {})
+              })
+            )
+          } else if (ev._tag === "ToolCallProgress") {
+            const { _tag: _ignoredTag, ...rest } = ev
+            input.emitChat(
+              ChatTurnEvent.cases.ToolCallProgress.make({
+                ...rest,
+                id: makeToolCallId(`${canonicalCallId}_s2_${String(ev.id)}`),
+                turnId: input.turnId
+              })
+            )
+          } else if (ev._tag === "ToolCallResult") {
+            const { _tag: _ignoredTag, ...rest } = ev
+            input.emitChat(
+              ChatTurnEvent.cases.ToolCallResult.make({
+                ...rest,
+                id: makeToolCallId(`${canonicalCallId}_s2_${String(ev.id)}`),
+                turnId: input.turnId
+              })
+            )
+          }
+        },
         onSubagentProgress: (subagent) => {
           input.emitChat(
             ChatTurnEvent.cases.ToolCallProgress.make({
@@ -452,7 +515,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       cloudUsd: spentDelta
     })
 
-    return yield* zeratulHooks.prepareRoundEffect({
+    const prepared = yield* zeratulHooks.prepareRoundEffect({
       roundIndex: round,
       availableTools: input.wireTools,
       appendEquivalentMessages: input.turnMessages.map((m) => ({
@@ -460,5 +523,12 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
         content: typeof m.content === "string" ? m.content : ""
       }))
     })
+    if (!prepared) {
+      return undefined
+    }
+    const streamedTrimmed = outcome.ok ? currentRoundStreamedDeltaText.trim() : ""
+    return streamedTrimmed.length > 0
+      ? { ...prepared, streamedDirectAnswerText: streamedTrimmed }
+      : prepared
   })
 }
