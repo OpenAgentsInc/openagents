@@ -1,0 +1,128 @@
+{
+  "schema": "openagents.zeratul.core12-cleanroom-receipt.v1",
+  "generatedAt": "2026-12-29T04:01:00.000Z",
+  "commit": "7b05ccb4e2",
+  "issue": 15161,
+  "cleanroomStatus": "VERIFIED_CLEANROOM",
+  "psionicCodeDisableMemory": true,
+  "pricingPolicy": "published_vendor_ga_list_rates_only",
+  "hardware": "apple-m5-max-128gb-colima-oa-agent0-aarch64-qemu-x86_64",
+  "model": "psionic/zeratul",
+  "localBackend": "pq4a-v69-metal4-:8093 + zealot-:8094 + dragoon-:8095",
+  "escalationModel": "google/gemini-4-neon (low)",
+  "passed": 9,
+  "total": 12,
+  "passRate": 0.75,
+  "totalGaApiCostUsd": 1.147624,
+  "notes": "9/10 passed on non-QEMU-bottlenecked tasks (configure-git-webserver failed test_hello_html_exists); sqlite-with-gcov (422.3s) and query-optimize (1200s) timed out under arm64 Colima x86_64 QEMU emulation. Re-run on native x86_64 Thelio Mira once Tailscale SSH check is refreshed.",
+  "trials": [
+    {
+      "slug": "configure-git-webserver",
+      "passed": false,
+      "testsPassed": 0,
+      "testsTotal": 1,
+      "tAgentSec": 78.645,
+      "apiCostUsd": 0.083212,
+      "status": "failed"
+    },
+    {
+      "slug": "count-dataset-tokens",
+      "passed": true,
+      "testsPassed": 1,
+      "testsTotal": 1,
+      "tAgentSec": 112.333,
+      "apiCostUsd": 0.145119,
+      "status": "passed"
+    },
+    {
+      "slug": "db-wal-recovery",
+      "passed": true,
+      "testsPassed": 7,
+      "testsTotal": 7,
+      "tAgentSec": 34.956,
+      "apiCostUsd": 0.055477,
+      "status": "passed"
+    },
+    {
+      "slug": "filter-js-from-html",
+      "passed": true,
+      "testsPassed": 2,
+      "testsTotal": 2,
+      "tAgentSec": 75.124,
+      "apiCostUsd": 0.110048,
+      "status": "passed"
+    },
+    {
+      "slug": "git-leak-recovery",
+      "passed": true,
+      "testsPassed": 5,
+      "testsTotal": 5,
+      "tAgentSec": 52.522,
+      "apiCostUsd": 0.082253,
+      "status": "passed"
+    },
+    {
+      "slug": "merge-diff-arc-agi-task",
+      "passed": true,
+      "testsPassed": 5,
+      "testsTotal": 5,
+      "tAgentSec": 120.102,
+      "apiCostUsd": 0.138055,
+      "status": "passed"
+    },
+    {
+      "slug": "nginx-request-logging",
+      "passed": true,
+      "testsPassed": 8,
+      "testsTotal": 8,
+      "tAgentSec": 62.846,
+      "apiCostUsd": 0.078962,
+      "status": "passed"
+    },
+    {
+      "slug": "overfull-hbox",
+      "passed": true,
+      "testsPassed": 4,
+      "testsTotal": 4,
+      "tAgentSec": 133.746,
+      "apiCostUsd": 0.209602,
+      "status": "passed"
+    },
+    {
+      "slug": "password-recovery",
+      "passed": true,
+      "testsPassed": 2,
+      "testsTotal": 2,
+      "tAgentSec": 53.537,
+      "apiCostUsd": 0.091899,
+      "status": "passed"
+    },
+    {
+      "slug": "pypi-server",
+      "passed": true,
+      "testsPassed": 1,
+      "testsTotal": 1,
+      "tAgentSec": 72.328,
+      "apiCostUsd": 0.090447,
+      "status": "passed"
+    },
+    {
+      "slug": "sqlite-with-gcov",
+      "passed": false,
+      "testsPassed": 0,
+      "testsTotal": 0,
+      "tAgentSec": 422.3,
+      "apiCostUsd": 0.06255,
+      "status": "timeout_420s_qemu_x86_on_arm64"
+    },
+    {
+      "slug": "query-optimize",
+      "passed": false,
+      "testsPassed": 0,
+      "testsTotal": 0,
+      "tAgentSec": 1200.0,
+      "apiCostUsd": 0.0,
+      "status": "timeout_1200s_qemu_x86_on_arm64"
+    }
+  ]
+}
