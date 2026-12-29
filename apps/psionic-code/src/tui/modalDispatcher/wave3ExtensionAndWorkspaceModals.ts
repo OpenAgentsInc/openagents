@@ -16,6 +16,15 @@ import {
 } from "../../runtime/settingsCascade.ts"
 import type { AskUserQuestionRequest, AskUserQuestionResponse } from "../../tools/askUserQuestionTool.ts"
 import { ALLOWED_SESSION_COLORS, type SessionAccentColor } from "../../tools/configTool.ts"
+import {
+  createSessionAnalysisFix,
+  fetchSessionAnalysis,
+  fileSessionAnalysisIssue,
+  markSessionFuckedRun,
+  pinSessionGoldenTrace,
+  runSessionAnalysisCritique,
+  updateSessionAnalysisConfig
+} from "../daemonZeratulClient.ts"
 import { getDefaultKeybindingsTemplate, resolveKeybindingsFilePath } from "../keymap.ts"
 import type { ModalKeyInput, ModalOverlayDescriptor } from "../modalPrimitives.ts"
 import type { TeamMemberView } from "../modals/teamModal.ts"
@@ -808,6 +817,50 @@ export function mountExtensionWave3Modal(
     case "rewind":
       deps.onOpenRewindModal?.()
       return Boolean(deps.onOpenRewindModal)
+
+    case "analysis": {
+      const mod = loadModalModuleSync("analysis")
+      if (!mod) return false
+      const daemonSessionId =
+        session?.getDaemonSessionId?.() ?? String(session?.getSessionId() ?? "active")
+      const clientOpts = { homeDir: deps.getHomeDir?.() }
+      let unsubAnalysis: (() => void) | undefined
+      const { controller, descriptor } = mod.createAnalysisModalDescriptor({
+        sessionId: daemonSessionId,
+        initialReport: session?.getLatestAnalysisReport?.(),
+        actions: {
+          refresh: () => fetchSessionAnalysis(daemonSessionId, clientOpts),
+          runCritique: (model) => runSessionAnalysisCritique(daemonSessionId, model, clientOpts),
+          toggleEnabled: (enabled) =>
+            updateSessionAnalysisConfig(daemonSessionId, { enabled }, clientOpts),
+          setModel: (model) =>
+            updateSessionAnalysisConfig(daemonSessionId, { enabled: true, model }, clientOpts),
+          pinGolden: () => pinSessionGoldenTrace(daemonSessionId, undefined, clientOpts),
+          markFucked: () => markSessionFuckedRun(daemonSessionId, undefined, clientOpts),
+          createFixSession: () => createSessionAnalysisFix(daemonSessionId, clientOpts),
+          fileIssue: () => fileSessionAnalysisIssue(daemonSessionId, clientOpts)
+        },
+        onChange: () => {
+          deps.onUpdateChrome?.()
+          redraw()
+        },
+        onClose: () => {
+          unsubAnalysis?.()
+          unsubAnalysis = undefined
+          redraw()
+        }
+      })
+      unsubAnalysis = session?.subscribeAnalysis?.((nextReport) => {
+        controller.applyExternalReport(nextReport)
+      })
+      void fetchSessionAnalysis(daemonSessionId, clientOpts).then((res) => {
+        if (res.ok && res.report) {
+          controller.applyExternalReport(res.report)
+        }
+      })
+      pushWithRedraw(descriptor)
+      return true
+    }
 
     case "bypass-permissions":
     case "invalid-settings":

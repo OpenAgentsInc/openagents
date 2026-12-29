@@ -112,6 +112,14 @@ import {
   handleClientSlashInput,
   mapSummaryTaskToState
 } from "./clientSessionSlash.ts"
+import {
+  fetchDaemonDayToDayConfig,
+  normalizeAnalysisReportPayload,
+  readLocalDayToDayState,
+  type TuiAnalysisReport,
+  type TuiDayToDayState
+} from "./daemonZeratulClient.ts"
+import { normalizeDayToDayProfileName } from "./zeratulHud.ts"
 import type { UiEffectRunner } from "./uiEffectRunner.ts"
 
 export { createUnconnectedSlashController, handleClientSlashInput }
@@ -340,6 +348,39 @@ export async function connectTuiClientSession(
       )
     )
   }
+  const analysisReportsBySession = new Map<string, TuiAnalysisReport>()
+  const analysisListeners = new Set<(report: TuiAnalysisReport) => void>()
+  const notifyAnalysisListeners = (report: TuiAnalysisReport): void => {
+    for (const fn of analysisListeners) {
+      try {
+        fn(report)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  let latestDayToDayState: TuiDayToDayState = readLocalDayToDayState()
+  const dayToDayListeners = new Set<(state: TuiDayToDayState) => void>()
+  const notifyDayToDayListeners = (next: TuiDayToDayState): void => {
+    for (const fn of dayToDayListeners) {
+      try {
+        fn(next)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  let sessionGaCostUsd = 0
+  if (process.env["VITEST"] !== "true") {
+    void fetchDaemonDayToDayConfig()
+      .then((hydrated) => {
+        if (!eventSubActive) return
+        latestDayToDayState = hydrated
+        notifyDayToDayListeners(hydrated)
+      })
+      .catch(() => undefined)
+  }
+
   let pendingConfigSyncCount = 0
   let eventSubActive = true
   uiEffectRunner.runFireAndForget(
@@ -348,6 +389,44 @@ export async function connectTuiClientSession(
       Stream.takeWhile(() => eventSubActive),
       Stream.runForEach((ev) =>
         Effect.sync(() => {
+          if (ev.type === "daytoday.updated") {
+            const data = ev.data
+            latestDayToDayState = {
+              enabled: data["enabled"] !== false,
+              profile: normalizeDayToDayProfileName(data["profile"], latestDayToDayState.profile),
+              budgetUsd:
+                typeof data["budgetUsd"] === "number" && Number.isFinite(data["budgetUsd"])
+                  ? data["budgetUsd"]
+                  : latestDayToDayState.budgetUsd,
+              updatedAtMs:
+                typeof data["updatedAtMs"] === "number" && Number.isFinite(data["updatedAtMs"])
+                  ? data["updatedAtMs"]
+                  : Date.now(),
+              ...(typeof data["escalateS2Threshold"] === "number"
+                ? { escalateS2Threshold: data["escalateS2Threshold"] }
+                : {}),
+              source: "daemon"
+            }
+            notifyDayToDayListeners(latestDayToDayState)
+            return
+          }
+          if (ev.type === "analysis.updated") {
+            const normalized = normalizeAnalysisReportPayload(ev.data)
+            const targetSid =
+              (typeof ev.sessionID === "string" && ev.sessionID.length > 0
+                ? ev.sessionID
+                : undefined) ??
+              (normalized?.sessionId && normalized.sessionId.length > 0
+                ? normalized.sessionId
+                : undefined)
+            if (normalized && targetSid) {
+              analysisReportsBySession.set(targetSid, normalized)
+              if (targetSid === serverSessionId) {
+                notifyAnalysisListeners(normalized)
+              }
+            }
+            return
+          }
           if (ev.sessionID !== serverSessionId) return
           if (ev.type === "session.updated") {
             const data = ev.data
@@ -817,6 +896,27 @@ export async function connectTuiClientSession(
           rawHostProv && rawHostProv.length > 0 ? rawHostProv : lastTurnCapabilityProvenance
         ) ?? []
       )
+    },
+    getDaemonSessionId: () => serverSessionId,
+    getLatestAnalysisReport: () => analysisReportsBySession.get(serverSessionId),
+    subscribeAnalysis: (listener) => {
+      analysisListeners.add(listener)
+      return () => {
+        analysisListeners.delete(listener)
+      }
+    },
+    getDayToDayState: () => latestDayToDayState,
+    subscribeDayToDay: (listener) => {
+      dayToDayListeners.add(listener)
+      return () => {
+        dayToDayListeners.delete(listener)
+      }
+    },
+    getSessionGaCostUsd: () => sessionGaCostUsd,
+    recordSessionGaCostUsd: (usd) => {
+      if (Number.isFinite(usd) && usd >= 0) {
+        sessionGaCostUsd = Math.max(sessionGaCostUsd, usd)
+      }
     },
     reloadHooks: () => {
       getRawHost()?.reloadHooks?.()

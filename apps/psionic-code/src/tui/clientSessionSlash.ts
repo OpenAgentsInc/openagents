@@ -7,10 +7,21 @@ import type { SlashActionResult } from "../chat/commandRegistry.ts"
 import { GoalStore } from "../chat/goalMode.ts"
 import { parseAgentPermissionMode, type AgentPermissionMode } from "../chat/permissions.ts"
 import type { ReasoningEffortProfile } from "../chat/preferences.ts"
+import { ensureZeratulStackReady } from "@openagentsinc/agent/sidecars/zeratulZealotStack.ts"
 import {
-  ensureZeratulStackReady,
-  inspectZeratulZealotStackOnDisk
-} from "@openagentsinc/agent/sidecars/zeratulZealotStack.ts"
+  formatDayToDayProfileStatusText,
+  readLocalDayToDayState,
+  writeLocalDayToDayState
+} from "./daemonZeratulClient.ts"
+import {
+  EXPECTED_ZEALOT_CARTRIDGE_COUNT,
+  countVerifiedDiskCartridges
+} from "./zeratulDiagnostics.ts"
+import {
+  formatDayToDayProfileLabel,
+  isValidDayToDayProfileInput,
+  normalizeDayToDayProfileName
+} from "./zeratulHud.ts"
 import {
   PSIONIC_ZERATUL_MODEL_ID,
   isSupportedLocalZeratulModel,
@@ -302,14 +313,16 @@ export function handleClientSlashInput(
     }
     if (lower.length === 0 || lower === "status") {
       const ep = state.getEndpoint()
-      const disk = inspectZeratulZealotStackOnDisk()
+      const diskInfo = countVerifiedDiskCartridges()
       const strategy =
         ep.executionStrategy ?? (isSupportedLocalZeratulModel(ep.model) ? "zeratul-crafted" : "kv-append")
+      const dayToDay = readLocalDayToDayState()
       return {
         kind: "output",
         text: [
           `Active primary target: ${ep.model} (${ep.provider} · strategy=${strategy})`,
-          `Zealot System One:     ${disk.allArtifactsReady ? `ready (${disk.cartridges.length}/5 ZCT1 v2 cartridges verified)` : `missing [${disk.missingItems.join(", ")}]`}`,
+          `Zealot System One:     ${diskInfo.count > 0 ? `verified (${diskInfo.count}/${EXPECTED_ZEALOT_CARTRIDGE_COUNT} ZCT1 cartridges on disk)` : `missing [${diskInfo.missingItems.join(", ")}]`}`,
+          `Day-to-Day Profile:    ${formatDayToDayProfileLabel(dayToDay.profile)} (cap $${dayToDay.budgetUsd.toFixed(2)} GA)`,
           "Usage: /agent zeratul | /agent pq4a | /agent status  (or press Shift+Tab to cycle)"
         ].join("\n")
       }
@@ -343,6 +356,33 @@ export function handleClientSlashInput(
       kind: "output",
       text: `Switched model to ${nextEp.model} (${nextEp.provider}).`,
       switchedEndpoint: nextEp
+    }
+  }
+  if (cmd === "profile") {
+    const low = arg.trim().toLowerCase()
+    if (low.length === 0 || low === "status") {
+      const cur = readLocalDayToDayState()
+      return { kind: "output", text: formatDayToDayProfileStatusText(cur) }
+    }
+    if (!isValidDayToDayProfileInput(low)) {
+      return {
+        kind: "output",
+        text: "Usage: /profile <frugal|balanced|max-speed|status>"
+      }
+    }
+    const nextProfile = normalizeDayToDayProfileName(low)
+    const updated = writeLocalDayToDayState({ profile: nextProfile })
+    return {
+      kind: "output",
+      text: `Day-to-Day profile switched to ${formatDayToDayProfileLabel(updated.profile)} (cap $${updated.budgetUsd.toFixed(2)} GA).`
+    }
+  }
+  if (cmd === "analysis") {
+    return {
+      kind: "output",
+      text: "",
+      openModal: "analysis",
+      ...(arg.length > 0 ? { modalArgs: arg } : {})
     }
   }
   if (cmd === "model") {

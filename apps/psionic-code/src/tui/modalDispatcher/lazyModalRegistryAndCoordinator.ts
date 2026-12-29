@@ -43,6 +43,7 @@ import {
   type ModalStackController
 } from "../modalPrimitives.ts"
 import type { AgentsModalState } from "../modals/agentsModal.ts"
+import type { AnalysisModalState } from "../modals/analysisModal.ts"
 import type { ExportModalState } from "../modals/exportModal.ts"
 import type { HooksModalState } from "../modals/hooksModal.ts"
 import type { MemoryModalState } from "../modals/memoryModal.ts"
@@ -77,6 +78,7 @@ export interface LazyModalModuleMap {
   historySearch: typeof import("../historySearchModal.ts")
   mcp: typeof import("../mcpManagerModal.ts")
   agents: typeof import("../modals/agentsModal.ts")
+  analysis: typeof import("../modals/analysisModal.ts")
   export: typeof import("../modals/exportModal.ts")
   hooks: typeof import("../modals/hooksModal.ts")
   memory: typeof import("../modals/memoryModal.ts")
@@ -114,6 +116,7 @@ const LAZY_MODAL_ASYNC_LOADERS: { readonly [K in LazyModalKey]: () => Promise<La
   historySearch: () => import("../historySearchModal.ts"),
   mcp: () => import("../mcpManagerModal.ts"),
   agents: () => import("../modals/agentsModal.ts"),
+  analysis: () => import("../modals/analysisModal.ts"),
   export: () => import("../modals/exportModal.ts"),
   hooks: () => import("../modals/hooksModal.ts"),
   memory: () => import("../modals/memoryModal.ts"),
@@ -191,7 +194,7 @@ export const WAVE3_MODAL_IDS = [
   "resume", "context", "doctor", "help", "shortcuts", "keybindings",
   "btw", "mcp", "plugins", "hooks", "agents", "skills", "wallet", "earn", "memory", "team", "export",
   "stats", "terminal-setup", "search", "history-search", "theme", "output-style",
-  "color", "rewind", "bypass-permissions", "invalid-settings", "mcp-multiselect", "worktree-exit"
+  "color", "rewind", "analysis", "bypass-permissions", "invalid-settings", "mcp-multiselect", "worktree-exit"
 ] as const
 
 export type Wave3ModalId = (typeof WAVE3_MODAL_IDS)[number]
@@ -380,6 +383,12 @@ function renderModalByKind(
       const mod = loadModalModuleSync("historySearch")
       if (!mod) { void loadModalModule("historySearch"); return false }
       container.add(mod.renderHistorySearchModal(renderer, state as HistorySearchModalState, theme))
+      return true
+    }
+    case "analysis": {
+      const mod = loadModalModuleSync("analysis")
+      if (!mod) { void loadModalModule("analysis"); return false }
+      mod.renderAnalysisModal(renderer, container, theme, state as AnalysisModalState)
       return true
     }
     default:
@@ -788,6 +797,7 @@ export function modalIdToLazyKey(id: string): LazyModalKey | undefined {
     case "terminal-setup": return "terminalSetup"
     case "search": return "globalSearch"
     case "history-search": return "historySearch"
+    case "analysis": return "analysis"
     case "bypass-permissions":
     case "invalid-settings":
     case "mcp-multiselect":

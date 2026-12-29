@@ -49,7 +49,8 @@ export const CommandModalId = Schema.Literals([
   "output-style",
   "color",
   "search",
-  "history-search"
+  "history-search",
+  "analysis"
 ])
 export type CommandModalId = typeof CommandModalId.Type
 
@@ -97,8 +98,21 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "agent",
     kind: "local-tui",
-    description: "Switch active primary agent (zeratul | pq4a) or inspect Zeratul System One status",
+    description: "Switch active primary agent (zeratul | pq4a) or inspect live 3-tier Zeratul stack",
     argumentHint: "[zeratul|pq4a|status]"
+  },
+  {
+    name: "profile",
+    kind: "local-tui",
+    description: "Inspect or switch Zeratul Day-to-Day escalation & GA budget profile",
+    argumentHint: "[frugal|balanced|max-speed|status]"
+  },
+  {
+    name: "analysis",
+    kind: "local-tui",
+    description: "Inspect Zeratul Live Analysis Mode, Golden Trace Contract & 1-key actions",
+    argumentHint: "[on|off|run|neon|carbon|pin|fucked|fix|issue]",
+    modal: "analysis"
   },
   {
     name: "models",

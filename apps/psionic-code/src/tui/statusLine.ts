@@ -119,6 +119,14 @@ export interface StatusLineSessionSnapshot {
         readonly indicator: string
       }
     | undefined
+  readonly zeratul?:
+    | {
+        readonly backend: string
+        readonly profile: string
+        readonly ga_cost_usd: number
+        readonly budget_band: string
+      }
+    | undefined
 }
 
 export interface BuildStatusLineSnapshotInput {
@@ -153,6 +161,14 @@ export interface BuildStatusLineSnapshotInput {
   readonly capabilityProvenance?: ReadonlyArray<CapabilityProvenanceItem> | undefined
   readonly voiceState?:
     | Pick<TuiVoiceSessionState, "active" | "muted" | "speaking" | "mode">
+    | undefined
+  readonly zeratul?:
+    | {
+        readonly backend: string
+        readonly profile: string
+        readonly gaCostUsd: number
+        readonly budgetBand: string
+      }
     | undefined
 }
 
@@ -315,6 +331,16 @@ export function buildStatusLineSnapshot(
       ...(input.streaming !== undefined ? { streaming: input.streaming } : {}),
       ...(input.bareModelMode !== undefined ? { bare_model: input.bareModelMode } : {})
     },
+    ...(input.zeratul
+      ? {
+          zeratul: {
+            backend: input.zeratul.backend,
+            profile: input.zeratul.profile,
+            ga_cost_usd: Number(Math.max(0, input.zeratul.gaCostUsd).toFixed(6)),
+            budget_band: input.zeratul.budgetBand
+          }
+        }
+      : {}),
     ...(() => {
       const safeProvenance = sanitizeCapabilityProvenanceList(input.capabilityProvenance)
       if (!safeProvenance || safeProvenance.length === 0) return {}

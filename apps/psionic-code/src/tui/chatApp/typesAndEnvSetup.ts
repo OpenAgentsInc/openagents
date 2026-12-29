@@ -41,6 +41,7 @@ import type {
   PluginMcpServerRegistration
 } from "../../mcp/client.ts"
 import type { StartupProfiler } from "../../telemetry/startupProfiler.ts"
+import type { DayToDayProfileName } from "../zeratulHud.ts"
 import type {
   AskUserQuestionRequest,
   AskUserQuestionResponse
@@ -112,6 +113,8 @@ export interface LaunchChatTuiOptions {
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
   readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
+  readonly profile?: DayToDayProfileName | undefined
+  readonly analysis?: boolean | undefined
   readonly fallbackModel?: string | undefined
   readonly subagentModel?: string | undefined
   readonly apiKey?: string | undefined

@@ -9,6 +9,7 @@ import { PSIONIC_HEADLESS_SCHEMA_VERSION } from "@openagentsinc/shared/psionic-c
 import { resolveUiJarvisConfig } from "@openagentsinc/shared/ui-jarvis.ts"
 import { writeCliDebugLog } from "../cliArgs.ts"
 import { getOrCreateTuiJarvisExecutor } from "../tui/uiJarvisTuiExecutor.ts"
+import { updateDaemonDayToDayConfig } from "../tui/daemonZeratulClient.ts"
 import type { HeadlessRunOptions, HeadlessSlashDispatchResult } from "../server/headlessHost.ts"
 import {
   DEFAULT_AUTO_PRINT_STDIN_PEEK_TIMEOUT_MS,
@@ -193,6 +194,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     }
   }
 
+  if (options.profile) {
+    await updateDaemonDayToDayConfig(
+      { profile: options.profile },
+      { daemonDir: options.daemonDir, homeDir: options.homeDir }
+    ).catch(() => undefined)
+  }
+
   const canFastAttachDaemon =
     options.server !== undefined ||
     (options.standalone !== true &&
@@ -275,6 +283,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           systemPrompt: options.systemPrompt,
           permissionMode: options.permissionMode,
           reasoningEffort: options.reasoningEffort,
+          profile: options.profile,
+          analysis: options.analysis,
           outputFormat,
           eventEmitter,
           emitNdjson,

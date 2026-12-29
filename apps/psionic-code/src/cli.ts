@@ -225,7 +225,9 @@ function applyDebugAndRuntimeEnv(p: ParsedCliArgs, resolvedAppend?: string): voi
     ["PSIONIC_FORK_SESSION", p.forkSession ? "1" : undefined],
     ["PSIONIC_NO_SESSION_PERSISTENCE", p.noSessionPersistence ? "1" : undefined],
     ["PSIONIC_TMUX", p.tmux ? (p.tmux === "classic" ? "classic" : "1") : undefined],
-    ["PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO", p.experimentalMistral5Nano ? "1" : undefined]
+    ["PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO", p.experimentalMistral5Nano ? "1" : undefined],
+    ["PSIONIC_DAYTODAY_PROFILE", p.profile],
+    ["PSIONIC_ANALYSIS_MODE", p.analysis ? "1" : undefined]
   ]
   for (const [k, v] of envPairs) if (v !== undefined) process.env[k] = v
 }
@@ -358,6 +360,8 @@ async function runChatOrPrint(
     systemPrompt: ctx.promptResolution.baseSystemPrompt,
     appendSystemPrompt: ctx.promptResolution.appendSystemPrompt,
     reasoningEffort: ctx.effectiveEffort,
+    profile: parsed.profile,
+    analysis: parsed.analysis,
     subagentEffort: parsed.subagentEffort,
     permissionMode: parsed.permissionMode,
     continueSession: parsed.continueSession,

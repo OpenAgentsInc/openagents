@@ -134,6 +134,13 @@ export function getDoctorStatusColor(
 export function extractDoctorSidecarConfinementBadge(
   check: DoctorCheckResult
 ): string | undefined {
+  if (check.id === "zeratul-stack" && check.metadata) {
+    const liveTiers = check.metadata["liveTiers"]
+    const profile = check.metadata["profile"]
+    if (typeof liveTiers === "number") {
+      return `${liveTiers}/3 Zeratul${typeof profile === "string" ? ` · ${profile}` : ""}`
+    }
+  }
   if (check.id !== "psionic-ports" || !check.metadata) return undefined
   const livePorts = check.metadata["livePorts"]
   if (!Array.isArray(livePorts) || livePorts.length === 0) return undefined
@@ -160,7 +167,11 @@ export function createDoctorModalState(
       : []
   )
   for (const check of options.initialReport.checks) {
-    if (check.id === "psionic-ports" && check.status === "warn" && check.fix) {
+    if (
+      (check.id === "psionic-ports" || check.id === "zeratul-stack") &&
+      check.status === "warn" &&
+      check.fix
+    ) {
       autoExpandedIds.add(check.id)
     }
   }

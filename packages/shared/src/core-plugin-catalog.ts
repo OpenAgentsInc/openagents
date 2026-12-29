@@ -761,6 +761,8 @@ export const CORE_PLUGIN_SLASH_COMMAND_MAP: Readonly<Record<string, AnyFirstPart
   model: CORE_PLUGIN_IDS.sessionCommands,
   models: CORE_PLUGIN_IDS.sessionCommands,
   agent: CORE_PLUGIN_IDS.sessionCommands,
+  profile: CORE_PLUGIN_IDS.sessionCommands,
+  analysis: CORE_PLUGIN_IDS.sessionCommands,
   "upgrade-model": CORE_PLUGIN_IDS.sessionCommands,
   "model-upgrade": CORE_PLUGIN_IDS.sessionCommands,
   effort: CORE_PLUGIN_IDS.sessionCommands,

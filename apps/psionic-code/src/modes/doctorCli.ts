@@ -56,6 +56,10 @@ import {
   type HostMemoryGuardSnapshot
 } from "../runtime/hostMemoryGuard.ts"
 import { loadUserKeybindings } from "../tui/keymap.ts"
+import {
+  buildZeratulDoctorCheck,
+  probeZeratulThreeTierStack
+} from "../tui/zeratulDiagnostics.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
 const execFileAsync = promisify(execFile)
@@ -1101,7 +1105,8 @@ export async function runDoctorChecks(options: RunDoctorChecksOptions = {}): Pro
   }
   const expectedQwen4Binary = expectedBinaryPathsByPort[8093]
 
-  const [binariesCheck, portsCheck, ripgrepCheck, gitCheck] = await Promise.all([
+  const zeratulStartedAt = Date.now()
+  const [binariesCheck, portsCheck, zeratulSnap, ripgrepCheck, gitCheck] = await Promise.all([
     checkPsionicBinaries(homeDir, env, platform, options.binaryDirs),
     checkPsionicServingPorts(fetchImpl, probeTimeoutMs, {
       expectedBinaryPath: expectedQwen4Binary,
@@ -1112,9 +1117,16 @@ export async function runDoctorChecks(options: RunDoctorChecksOptions = {}): Pro
       env,
       strictConfinement: options.strictConfinement
     }),
+    probeZeratulThreeTierStack({
+      homeDir,
+      env,
+      fetchImpl,
+      timeoutMs: probeTimeoutMs
+    }),
     checkRipgrep(cwd, execImpl, execTimeoutMs),
     checkGit(cwd, execImpl, execTimeoutMs)
   ])
+  const zeratulCheck = buildZeratulDoctorCheck(zeratulSnap, Math.max(1, Date.now() - zeratulStartedAt))
 
   const settingsCheck = checkSettingsAndManagedPolicy(
     cwd,
@@ -1135,6 +1147,7 @@ export async function runDoctorChecks(options: RunDoctorChecksOptions = {}): Pro
   const checks: ReadonlyArray<DoctorCheckResult> = [
     binariesCheck,
     portsCheck,
+    zeratulCheck,
     ripgrepCheck,
     gitCheck,
     settingsCheck,

@@ -41,7 +41,6 @@ import {
   getCachedPsionicHealthGenerate,
   getCachedPsionicServerInfo,
   inspectInstalledPq4aLoraCheckpoint,
-  inspectZeratulZealotStackOnDisk,
   localPsionicProviderName,
   makeUnsupportedPsionicHealthGenerateResult,
   probePsionicHealthGenerate,
@@ -75,6 +74,20 @@ import {
 } from "../chat/provider.ts"
 import { resolveSubagentEndpoint } from "../chat/subagent.ts"
 import { getOrCreateTuiJarvisExecutor } from "../tui/uiJarvisTuiExecutor.ts"
+import {
+  formatDayToDayProfileStatusText,
+  readLocalDayToDayState,
+  writeLocalDayToDayState
+} from "../tui/daemonZeratulClient.ts"
+import {
+  EXPECTED_ZEALOT_CARTRIDGE_COUNT,
+  countVerifiedDiskCartridges
+} from "../tui/zeratulDiagnostics.ts"
+import {
+  formatDayToDayProfileLabel,
+  isValidDayToDayProfileInput,
+  normalizeDayToDayProfileName
+} from "../tui/zeratulHud.ts"
 import type {
   CommandHandler,
   CommandSessionAdapter,
@@ -874,14 +887,16 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
     }
     if (lower.length === 0 || lower === "status") {
       const ep = ctx.getEndpoint()
-      const disk = inspectZeratulZealotStackOnDisk({ homeDir: ctx.getHomeDir?.() })
+      const diskInfo = countVerifiedDiskCartridges(ctx.getHomeDir?.())
       const strategy =
         ep.executionStrategy ?? (isSupportedLocalZeratulModel(ep.model) ? "zeratul-crafted" : "kv-append")
+      const dayToDay = readLocalDayToDayState({ homeDir: ctx.getHomeDir?.() })
       return {
         kind: "output",
         text: [
           `Active primary target: ${ep.model} (${ep.provider} · strategy=${strategy})`,
-          `Zealot System One:     ${disk.allArtifactsReady ? `ready (${disk.cartridges.length}/5 ZCT1 v2 cartridges verified)` : `missing [${disk.missingItems.join(", ")}]`}`,
+          `Zealot System One:     ${diskInfo.count > 0 ? `verified (${diskInfo.count}/${EXPECTED_ZEALOT_CARTRIDGE_COUNT} ZCT1 cartridges on disk)` : `missing [${diskInfo.missingItems.join(", ")}]`}`,
+          `Day-to-Day Profile:    ${formatDayToDayProfileLabel(dayToDay.profile)} (cap $${dayToDay.budgetUsd.toFixed(2)} GA)`,
           "Usage: /agent zeratul | /agent pq4a | /agent status  (or press Shift+Tab to cycle)"
         ].join("\n")
       }
@@ -931,6 +946,37 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
           ? "local/pq4a"
           : trimmed
     return SESSION_AND_SURFACE_COMMAND_HANDLERS.model!(targetModel, raw, ctx, registry)
+  },
+
+  profile: (args, _raw, ctx) => {
+    const trimmed = args.trim().toLowerCase()
+    const homeDir = ctx.getHomeDir?.()
+    if (trimmed.length === 0 || trimmed === "status") {
+      const cur = readLocalDayToDayState({ homeDir })
+      return { kind: "output", text: formatDayToDayProfileStatusText(cur) }
+    }
+    if (!isValidDayToDayProfileInput(trimmed)) {
+      return {
+        kind: "output",
+        text: "Usage: /profile <frugal|balanced|max-speed|status>"
+      }
+    }
+    const nextProfile = normalizeDayToDayProfileName(trimmed)
+    const updated = writeLocalDayToDayState({ profile: nextProfile }, { homeDir })
+    return {
+      kind: "output",
+      text: `Day-to-Day profile switched to ${formatDayToDayProfileLabel(updated.profile)} (cap $${updated.budgetUsd.toFixed(2)} GA).`
+    }
+  },
+
+  analysis: (args) => {
+    const trimmed = args.trim()
+    return {
+      kind: "output",
+      text: "",
+      openModal: "analysis",
+      ...(trimmed.length > 0 ? { modalArgs: trimmed } : {})
+    }
   },
 
   models: (args, _raw, ctx) => {

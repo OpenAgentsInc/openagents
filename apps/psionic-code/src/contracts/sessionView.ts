@@ -9,6 +9,7 @@ import type * as Effect from "effect/Effect"
 import type * as Stream from "effect/Stream"
 import * as Schema from "effect/Schema"
 import type { CapabilityProvenanceItem } from "@openagentsinc/shared/plugin-vnext.ts"
+import type { TuiAnalysisReport, TuiDayToDayState } from "../tui/daemonZeratulClient.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
@@ -566,6 +567,13 @@ export interface TuiSessionController {
   disposeLsp(): void
   disposeTasks(): Promise<void>
   getLastTurnCapabilityProvenance?(): ReadonlyArray<CapabilityProvenanceItem>
+  getDaemonSessionId?(): string
+  getLatestAnalysisReport?(): TuiAnalysisReport | undefined
+  subscribeAnalysis?(listener: (report: TuiAnalysisReport) => void): () => void
+  getDayToDayState?(): TuiDayToDayState | undefined
+  subscribeDayToDay?(listener: (state: TuiDayToDayState) => void): () => void
+  getSessionGaCostUsd?(): number
+  recordSessionGaCostUsd?(usd: number): void
   runPluginStudioWorkflow?(rawInput: string): Promise<{
     readonly kind: "drafted" | "confirmed" | "discarded" | "status" | "error"
     readonly text: string

@@ -75,6 +75,7 @@ import {
   type HeadlessWorktreeInfo
 } from "./headless/observersAndSlash.ts"
 import { tryRefusePreflightBudgetOffline } from "./headless/preflightBudget.ts"
+import { ANALYSIS_MODEL_NEON, analyzeSessionTurn } from "./analysisMode.ts"
 
 export * from "./headless/observersAndSlash.ts"
 
@@ -240,6 +241,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         systemPrompt: options.systemPrompt,
         permissionMode: options.permissionMode,
         reasoningEffort: options.reasoningEffort,
+        profile: options.profile,
+        analysis: options.analysis,
         outputFormat,
         eventEmitter,
         emitNdjson,
@@ -799,6 +802,24 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       const extraGoalBudget = goalBudgetState !== undefined ? { goalBudget: goalBudgetState } : {}
       const extraPartialProgress =
         input.partialProgress !== undefined ? { partialProgress: input.partialProgress } : {}
+      const standaloneAnalysis = options.analysis
+        ? analyzeSessionTurn(
+            {
+              sessionId: String(session.getSessionId()),
+              turnNumber: Math.max(1, reportedTurns),
+              prompt: combinedPrompt,
+              assistantText: input.text,
+              model: ep.model,
+              provider: ep.provider,
+              cwd: effectiveCwd,
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              gaCostUsd: input.budgetEstimatedUsd ?? estimatedCostUsd,
+              transcriptPath: session.getTranscriptPath()
+            },
+            { enabled: true, model: ANALYSIS_MODEL_NEON, autoOnAnomaly: false }
+          )
+        : undefined
       if (isJsonEnvelope) {
         emitJsonEnvelope({
           schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -816,6 +837,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           ...extraWorktree,
           ...extraGoalBudget,
           ...extraPartialProgress,
+          ...(options.profile !== undefined ? { profile: options.profile } : {}),
+          ...(standaloneAnalysis !== undefined ? { analysis: standaloneAnalysis } : {}),
           stopReason: input.stopReason,
           ...extraError
         })

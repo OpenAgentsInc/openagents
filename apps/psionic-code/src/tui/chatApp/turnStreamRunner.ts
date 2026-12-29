@@ -26,6 +26,29 @@ import { createChatAppSelectionBootstrapper } from "./sessionSelectionBoot.ts"
 import type { ChatAppActionHandlers } from "./slashAndBashActions.ts"
 import { errorToString, type ChatAppContext, type RunPromptOptions } from "./typesAndEnvSetup.ts"
 import { getOrCreateTuiJarvisExecutor } from "../uiJarvisTuiExecutor.ts"
+import {
+  createSessionAnalysisFix,
+  fetchDaemonDayToDayConfig,
+  fetchSessionAnalysis,
+  fileSessionAnalysisIssue,
+  formatAnalysisSummaryText,
+  formatDayToDayProfileStatusText,
+  markSessionFuckedRun,
+  pinSessionGoldenTrace,
+  runSessionAnalysisCritique,
+  updateDaemonDayToDayConfig,
+  updateSessionAnalysisConfig
+} from "../daemonZeratulClient.ts"
+import {
+  formatZeratulAgentStatusReport,
+  probeZeratulThreeTierStack
+} from "../zeratulDiagnostics.ts"
+import {
+  formatDayToDayProfileLabel,
+  isValidDayToDayProfileInput,
+  normalizeDayToDayProfileName,
+  parseZeratulSystemOneNotice
+} from "../zeratulHud.ts"
 
 export interface ChatAppTurnAndSelectionController {
   readonly refreshSelection: (nextMode: ExecutionMode) => Promise<void>
@@ -152,6 +175,210 @@ export function createChatAppTurnAndSelectionController(
       const text = await jarvisExec.handleSlashSubcommandAsync(jarvisSlashMatch[1] ?? "")
       const themeNow = ctx.getTheme()
       transcript.appendNotice(text, themeNow.text.secondary)
+      return
+    }
+    if (
+      isHostSlashCommandEnabled("agent", ctx.getSession()) &&
+      /^\/agent(?:\s+status)?\s*$/i.test(trimmed)
+    ) {
+      const activeSession = ctx.getSession()
+      const snap = await probeZeratulThreeTierStack({
+        sessionGaCostUsd: activeSession?.getSessionGaCostUsd?.() ?? chrome.getZeratulHudState().sessionGaCostUsd
+      })
+      chrome.updateZeratulHud({
+        profile: snap.dayToDay.profile,
+        budgetCapUsd: snap.dayToDay.budgetUsd
+      })
+      chrome.updateChrome()
+      transcript.appendNotice(
+        formatZeratulAgentStatusReport(snap, activeSession?.getEndpoint()),
+        ctx.getTheme().text.secondary
+      )
+      return
+    }
+    const profileSlashMatch = /^\/profile(?:\s+([\s\S]*))?$/i.exec(trimmed)
+    if (profileSlashMatch && isHostSlashCommandEnabled("profile", ctx.getSession())) {
+      const rawProfileArg = (profileSlashMatch[1] ?? "").trim().toLowerCase()
+      const themeNow = ctx.getTheme()
+      const sessionGaUsd =
+        ctx.getSession()?.getSessionGaCostUsd?.() ?? chrome.getZeratulHudState().sessionGaCostUsd
+      if (rawProfileArg.length === 0 || rawProfileArg === "status") {
+        const cur = await fetchDaemonDayToDayConfig()
+        chrome.updateZeratulHud({ profile: cur.profile, budgetCapUsd: cur.budgetUsd })
+        chrome.updateChrome()
+        transcript.appendNotice(
+          formatDayToDayProfileStatusText(cur, sessionGaUsd),
+          themeNow.text.secondary
+        )
+        return
+      }
+      if (!isValidDayToDayProfileInput(rawProfileArg)) {
+        transcript.appendNotice(
+          "Usage: /profile <frugal|balanced|max-speed|status>",
+          themeNow.feedback.warning
+        )
+        return
+      }
+      const nextProfile = normalizeDayToDayProfileName(rawProfileArg)
+      const updated = await updateDaemonDayToDayConfig({ profile: nextProfile })
+      chrome.updateZeratulHud({
+        profile: updated.state.profile,
+        budgetCapUsd: updated.state.budgetUsd
+      })
+      chrome.updateChrome()
+      const label = formatDayToDayProfileLabel(updated.state.profile)
+      transcript.appendNotice(
+        updated.ok
+          ? `Day-to-Day profile switched to ${label} (cap $${updated.state.budgetUsd.toFixed(2)} GA · ${updated.state.source}).`
+          : `Day-to-Day profile updated locally to ${label} (${updated.error ?? "daemon unreachable"}).`,
+        updated.ok ? themeNow.feedback.success : themeNow.feedback.warning
+      )
+      return
+    }
+    const analysisSlashMatch = /^\/analysis(?:\s+([\s\S]*))?$/i.exec(trimmed)
+    if (analysisSlashMatch && isHostSlashCommandEnabled("analysis", ctx.getSession())) {
+      const rawArgs = (analysisSlashMatch[1] ?? "").trim()
+      const themeNow = ctx.getTheme()
+      const activeSession = ctx.getSession()
+      const daemonSid =
+        activeSession?.getDaemonSessionId?.() ?? String(activeSession?.getSessionId() ?? "active")
+      if (rawArgs.length === 0) {
+        await wave3Modals.openModalAsync("analysis")
+        return
+      }
+      const [sub = "", ...rest] = rawArgs.split(/\s+/)
+      const subLower = sub.toLowerCase()
+      if (subLower === "on" || subLower === "off") {
+        const enabled = subLower === "on"
+        const res = await updateSessionAnalysisConfig(daemonSid, { enabled })
+        chrome.updateZeratulHud({
+          analysisEnabled: res.report?.config.enabled ?? enabled,
+          ...(res.report
+            ? {
+                analysisScore: res.report.contract?.scoreJ ?? res.report.score,
+                ...(res.report.contract
+                  ? {
+                      analysisGatesPassed: res.report.contract.gatesPassed,
+                      analysisGatesTotal: res.report.contract.gatesTotal
+                    }
+                  : {})
+              }
+            : {})
+        })
+        chrome.updateChrome()
+        transcript.appendNotice(
+          res.ok
+            ? `Analysis Mode ${enabled ? "enabled" : "disabled"} (${res.report?.critiqueModel.includes("carbon") ? "Carbon" : "Neon"}).`
+            : `Analysis config update failed: ${res.error ?? "unknown error"}`,
+          res.ok ? themeNow.feedback.success : themeNow.feedback.error
+        )
+        return
+      }
+      if (subLower === "neon" || subLower === "carbon") {
+        const model = subLower === "carbon" ? "google/gemini-4-carbon" : "google/gemini-4-neon"
+        const res = await updateSessionAnalysisConfig(daemonSid, { enabled: true, model })
+        chrome.updateZeratulHud({ analysisEnabled: true })
+        chrome.updateChrome()
+        transcript.appendNotice(
+          res.ok
+            ? `Analysis Mode enabled with Gemini 4 ${subLower === "carbon" ? "Carbon" : "Neon"}.`
+            : `Failed to switch Analysis model: ${res.error ?? "unknown error"}`,
+          res.ok ? themeNow.feedback.success : themeNow.feedback.error
+        )
+        return
+      }
+      if (subLower === "run") {
+        const optModel = rest[0]?.toLowerCase()
+        const targetModel =
+          optModel === "carbon"
+            ? "google/gemini-4-carbon"
+            : optModel === "neon"
+              ? "google/gemini-4-neon"
+              : undefined
+        await actions.runBusyTask(
+          "Running Zeratul deep analysis…",
+          async () => {
+            const res = await runSessionAnalysisCritique(daemonSid, targetModel)
+            if (res.ok && res.report) {
+              chrome.updateZeratulHud({
+                analysisEnabled: res.report.config.enabled,
+                analysisScore: res.report.contract?.scoreJ ?? res.report.score,
+                ...(res.report.contract
+                  ? {
+                      analysisGatesPassed: res.report.contract.gatesPassed,
+                      analysisGatesTotal: res.report.contract.gatesTotal
+                    }
+                  : {})
+              })
+              chrome.updateChrome()
+              transcript.appendNotice(formatAnalysisSummaryText(res.report), themeNow.text.secondary)
+            } else {
+              transcript.appendNotice(
+                `Analysis run failed: ${res.error ?? "unknown error"}`,
+                themeNow.feedback.error
+              )
+            }
+          },
+          { errorPrefix: "Analysis run failed", stopOnFinish: true }
+        )
+        return
+      }
+      if (subLower === "pin" || subLower === "pin-golden") {
+        const note = rest.join(" ").trim() || undefined
+        const res = await pinSessionGoldenTrace(daemonSid, note)
+        transcript.appendNotice(
+          res.ok
+            ? `★ Pinned Golden Trace${res.id ? ` (${res.id})` : ""}${res.corpusPath ? ` → ${res.corpusPath}` : ""}`
+            : `Pin Golden failed: ${res.error ?? "unknown error"}`,
+          res.ok ? themeNow.feedback.success : themeNow.feedback.error
+        )
+        return
+      }
+      if (subLower === "fucked" || subLower === "bad" || subLower === "mark-fucked") {
+        const reason = rest.join(" ").trim() || undefined
+        const res = await markSessionFuckedRun(daemonSid, reason)
+        transcript.appendNotice(
+          res.ok
+            ? `👎 Marked Fucked Run${res.id ? ` (${res.id})` : ""}${res.bucket ? ` · bucket=${res.bucket}` : ""}`
+            : `Mark Fucked failed: ${res.error ?? "unknown error"}`,
+          res.ok ? themeNow.feedback.warning : themeNow.feedback.error
+        )
+        return
+      }
+      if (subLower === "fix" || subLower === "fix-session") {
+        const res = await createSessionAnalysisFix(daemonSid)
+        transcript.appendNotice(
+          res.ok
+            ? `Created isolated Analysis fix session: ${res.newSessionId ?? "ready"}`
+            : `Fix session failed: ${res.error ?? "unknown error"}`,
+          res.ok ? themeNow.feedback.success : themeNow.feedback.error
+        )
+        return
+      }
+      if (subLower === "issue" || subLower === "file-issue") {
+        const res = await fileSessionAnalysisIssue(daemonSid)
+        transcript.appendNotice(
+          res.ok
+            ? `Filed GitHub issue ${res.issueNumber ? `#${res.issueNumber}` : ""}${res.issueUrl ? ` · ${res.issueUrl}` : ""}`.trim()
+            : `File issue failed: ${res.error ?? "unknown error"}`,
+          res.ok ? themeNow.feedback.success : themeNow.feedback.error
+        )
+        return
+      }
+      if (subLower === "status") {
+        const res = await fetchSessionAnalysis(daemonSid)
+        transcript.appendNotice(
+          res.ok && res.report
+            ? formatAnalysisSummaryText(res.report)
+            : `Analysis status unavailable: ${res.error ?? "no report yet"}`,
+          res.ok ? themeNow.text.secondary : themeNow.feedback.warning
+        )
+        return
+      }
+      transcript.appendNotice(
+        "Usage: /analysis [on|off|run|neon|carbon|pin|fucked|fix|issue|status]",
+        themeNow.feedback.warning
+      )
       return
     }
     if (!trimmed.startsWith("/")) {
@@ -1075,7 +1302,7 @@ export function createChatAppTurnAndSelectionController(
                       if (ext.name === "agent") chrome.updateSpinnerVerb(`Subagent · ${ext.detail}`)
                       renderer.requestRender()
                     },
-                    SystemOneNotice: ({ component, summary, fallback }) => {
+                    SystemOneNotice: ({ component, summary, latencyMs, fallback }) => {
                       chrome.stalledRetryTracker.recordStreamActivity(Date.now())
                       if (component === "round_discard") {
                         enteredResponse = false
@@ -1097,25 +1324,51 @@ export function createChatAppTurnAndSelectionController(
                         chrome.renderSpinnerFrame()
                         return
                       }
-                      if (component === "zeratul:status") {
-                        if (summary.trim().length > 0) {
-                          chrome.setZeratulStatusText?.(summary.trim())
+                      const parsedZeratul = parseZeratulSystemOneNotice(
+                        component,
+                        summary,
+                        latencyMs,
+                        fallback
+                      )
+                      if (parsedZeratul.handled) {
+                        const th = ctx.getTheme()
+                        if (parsedZeratul.hudPatch) {
+                          chrome.updateZeratulHud(parsedZeratul.hudPatch)
+                          if (parsedZeratul.hudPatch.sessionGaCostUsd !== undefined) {
+                            session.recordSessionGaCostUsd?.(
+                              parsedZeratul.hudPatch.sessionGaCostUsd
+                            )
+                          }
                           chrome.updateChrome()
                         }
+                        if (parsedZeratul.promptDetail) {
+                          liveTurn.attachPromptDetail?.(parsedZeratul.promptDetail)
+                        }
+                        if (parsedZeratul.streamLine) {
+                          const lineColor =
+                            parsedZeratul.tone === "accent"
+                              ? th.text.accent
+                              : parsedZeratul.tone === "success"
+                                ? th.feedback.success
+                                : parsedZeratul.tone === "warning"
+                                  ? th.feedback.warning
+                                  : parsedZeratul.tone === "error"
+                                    ? th.feedback.error
+                                    : parsedZeratul.tone === "subtle"
+                                      ? th.text.subtle
+                                      : th.text.muted
+                          liveTurn.appendTurnNotice(parsedZeratul.streamLine, lineColor)
+                        }
+                        if (parsedZeratul.spinnerVerb) {
+                          chrome.updateSpinnerVerb(parsedZeratul.spinnerVerb)
+                          chrome.renderSpinnerFrame()
+                        }
+                        renderer.requestRender()
                         return
                       }
                       if (component === "turn_briefing") {
                         if (summary.trim().length > 0) {
                           liveTurn.attachPromptDetail?.(summary.trim())
-                        }
-                        return
-                      }
-                      if (component === "zeratul:verify") {
-                        if (summary.trim().length > 0) {
-                          liveTurn.attachPromptDetail?.(summary.trim())
-                          chrome.updateSpinnerVerb("Verifying…")
-                          chrome.renderSpinnerFrame()
-                          renderer.requestRender()
                         }
                         return
                       }

@@ -102,6 +102,29 @@ import {
   type StdoutGuardOptions
 } from "../../modes/streamJsonProtocol.ts"
 import type { TaskState } from "../../runtime/taskRuntime.ts"
+import {
+  createSessionAnalysisFix,
+  fetchDaemonDayToDayConfig,
+  fetchSessionAnalysis,
+  fileSessionAnalysisIssue,
+  formatAnalysisSummaryText,
+  formatDayToDayProfileStatusText,
+  markSessionFuckedRun,
+  pinSessionGoldenTrace,
+  runSessionAnalysisCritique,
+  updateDaemonDayToDayConfig,
+  updateSessionAnalysisConfig
+} from "../../tui/daemonZeratulClient.ts"
+import {
+  formatZeratulAgentStatusReport,
+  probeZeratulThreeTierStack
+} from "../../tui/zeratulDiagnostics.ts"
+import {
+  formatDayToDayProfileLabel,
+  isValidDayToDayProfileInput,
+  normalizeDayToDayProfileName,
+  type DayToDayProfileName
+} from "../../tui/zeratulHud.ts"
 
 export interface HeadlessSessionObserversHandle {
   readonly detach: () => void
@@ -651,7 +674,6 @@ export async function dispatchHeadlessSlashCommand(
     return { kind: "not-slash", prompt: rawInput }
   }
 
-  const action = session.handleInput(trimmed)
   const out = (
     actionKind: SlashActionResult["kind"],
     text: string,
@@ -666,6 +688,137 @@ export async function dispatchHeadlessSlashCommand(
     ok,
     exitCode
   })
+
+  const lowerCmd = commandToken.toLowerCase()
+  const lowerArgs = rawArgs.trim().toLowerCase()
+  if (lowerCmd === "agent" && (lowerArgs.length === 0 || lowerArgs === "status")) {
+    const snap = await probeZeratulThreeTierStack({ fetchImpl: options.fetchImpl })
+    return out("output", formatZeratulAgentStatusReport(snap, session.getEndpoint()), true, 0)
+  }
+  if (lowerCmd === "profile") {
+    if (lowerArgs.length === 0 || lowerArgs === "status") {
+      const cur = await fetchDaemonDayToDayConfig({ fetchImpl: options.fetchImpl })
+      return out("output", formatDayToDayProfileStatusText(cur), true, 0)
+    }
+    if (!isValidDayToDayProfileInput(lowerArgs)) {
+      return out("output", "Usage: /profile <frugal|balanced|max-speed|status>", false, 2)
+    }
+    const nextProfile = normalizeDayToDayProfileName(lowerArgs)
+    const updated = await updateDaemonDayToDayConfig(
+      { profile: nextProfile },
+      { fetchImpl: options.fetchImpl }
+    )
+    const label = formatDayToDayProfileLabel(updated.state.profile)
+    return out(
+      "output",
+      `Day-to-Day profile switched to ${label} (cap $${updated.state.budgetUsd.toFixed(2)} GA · ${updated.state.source}).`,
+      updated.ok,
+      updated.ok ? 0 : 1
+    )
+  }
+  if (lowerCmd === "analysis") {
+    const [sub = "status", ...rest] = rawArgs.trim().split(/\s+/).filter(Boolean)
+    const subLower = sub.toLowerCase()
+    const targetSid = "active"
+    const clientOpts = { fetchImpl: options.fetchImpl }
+    if (subLower === "on" || subLower === "off") {
+      const enabled = subLower === "on"
+      const res = await updateSessionAnalysisConfig(targetSid, { enabled }, clientOpts)
+      return out(
+        "output",
+        res.ok
+          ? `Analysis Mode ${enabled ? "enabled" : "disabled"}.`
+          : `Analysis config update failed: ${res.error ?? "unknown error"}`,
+        res.ok,
+        res.ok ? 0 : 1
+      )
+    }
+    if (subLower === "neon" || subLower === "carbon") {
+      const model = subLower === "carbon" ? "google/gemini-4-carbon" : "google/gemini-4-neon"
+      const res = await updateSessionAnalysisConfig(targetSid, { enabled: true, model }, clientOpts)
+      return out(
+        "output",
+        res.ok
+          ? `Analysis Mode enabled with Gemini 4 ${subLower === "carbon" ? "Carbon" : "Neon"}.`
+          : `Failed to switch Analysis model: ${res.error ?? "unknown error"}`,
+        res.ok,
+        res.ok ? 0 : 1
+      )
+    }
+    if (subLower === "run") {
+      const optModel = rest[0]?.toLowerCase()
+      const targetModel =
+        optModel === "carbon"
+          ? "google/gemini-4-carbon"
+          : optModel === "neon"
+            ? "google/gemini-4-neon"
+            : undefined
+      const res = await runSessionAnalysisCritique(targetSid, targetModel, clientOpts)
+      return out(
+        "output",
+        res.ok && res.report
+          ? formatAnalysisSummaryText(res.report)
+          : `Analysis run failed: ${res.error ?? "unknown error"}`,
+        res.ok,
+        res.ok ? 0 : 1
+      )
+    }
+    if (subLower === "pin" || subLower === "pin-golden") {
+      const res = await pinSessionGoldenTrace(targetSid, rest.join(" ").trim() || undefined, clientOpts)
+      return out(
+        "output",
+        res.ok
+          ? `Pinned Golden Trace${res.id ? ` (${res.id})` : ""}${res.corpusPath ? ` -> ${res.corpusPath}` : ""}`
+          : `Pin Golden failed: ${res.error ?? "unknown error"}`,
+        res.ok,
+        res.ok ? 0 : 1
+      )
+    }
+    if (subLower === "fucked" || subLower === "bad" || subLower === "mark-fucked") {
+      const res = await markSessionFuckedRun(targetSid, rest.join(" ").trim() || undefined, clientOpts)
+      return out(
+        "output",
+        res.ok
+          ? `Marked Fucked Run${res.id ? ` (${res.id})` : ""}${res.bucket ? ` · bucket=${res.bucket}` : ""}`
+          : `Mark Fucked failed: ${res.error ?? "unknown error"}`,
+        res.ok,
+        res.ok ? 0 : 1
+      )
+    }
+    if (subLower === "fix" || subLower === "fix-session") {
+      const res = await createSessionAnalysisFix(targetSid, clientOpts)
+      return out(
+        "output",
+        res.ok
+          ? `Created isolated Analysis fix session: ${res.newSessionId ?? "ready"}`
+          : `Fix session failed: ${res.error ?? "unknown error"}`,
+        res.ok,
+        res.ok ? 0 : 1
+      )
+    }
+    if (subLower === "issue" || subLower === "file-issue") {
+      const res = await fileSessionAnalysisIssue(targetSid, clientOpts)
+      return out(
+        "output",
+        res.ok
+          ? `Filed GitHub issue ${res.issueNumber ? `#${res.issueNumber}` : ""}${res.issueUrl ? ` · ${res.issueUrl}` : ""}`.trim()
+          : `File issue failed: ${res.error ?? "unknown error"}`,
+        res.ok,
+        res.ok ? 0 : 1
+      )
+    }
+    const res = await fetchSessionAnalysis(targetSid, clientOpts)
+    return out(
+      "output",
+      res.ok && res.report
+        ? formatAnalysisSummaryText(res.report)
+        : `Analysis status unavailable: ${res.error ?? "no report yet"}`,
+      res.ok,
+      res.ok ? 0 : 1
+    )
+  }
+
+  const action = session.handleInput(trimmed)
 
   switch (action.kind) {
     case "prompt":
@@ -900,6 +1053,8 @@ export interface HeadlessRunOptions {
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
   readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
+  readonly profile?: DayToDayProfileName | undefined
+  readonly analysis?: boolean | undefined
   readonly subagentModel?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined

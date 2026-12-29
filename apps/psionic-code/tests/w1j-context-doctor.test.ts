@@ -205,10 +205,11 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
 
     expect(report.ok).toBe(true)
     expect(report.counts.fail).toBe(0)
-    expect(report.counts.total).toBe(8)
+    expect(report.counts.total).toBe(9)
 
     const byId = new Map(report.checks.map((c) => [c.id, c]))
     expect(byId.get("psionic-ports")?.status).toBe("pass")
+    expect(byId.get("zeratul-stack")).toBeDefined()
     expect(byId.get("decision-8b")).toBeUndefined()
     expect(byId.get("ripgrep")?.status).toBe("pass")
     expect(byId.get("git")?.status).toBe("pass")
@@ -251,7 +252,7 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     })
     const parsedJson = JSON.parse(jsonStdout) as { readonly ok: boolean; readonly checks: ReadonlyArray<unknown> }
     expect(parsedJson.ok).toBe(true)
-    expect(parsedJson.checks).toHaveLength(8)
+    expect(parsedJson.checks).toHaveLength(9)
   })
 
   it("flags invalid JSON configs, non-loopback Decision URL, missing ripgrep, and oversized instructions", async () => {

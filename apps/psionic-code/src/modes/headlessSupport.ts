@@ -33,6 +33,12 @@ import {
   type HeadlessUserInputMessage,
   type HeadlessWorktreeInfo
 } from "./streamJsonProtocol.ts"
+import {
+  fetchSessionAnalysis,
+  formatAnalysisSummaryText,
+  updateSessionAnalysisConfig
+} from "../tui/daemonZeratulClient.ts"
+import type { DayToDayProfileName } from "../tui/zeratulHud.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
 const runSupportBoundary = Effect.runPromiseWith(Context.empty())
@@ -1153,6 +1159,8 @@ export interface DaemonHeadlessTurnDispatchOptions {
   readonly systemPrompt?: string | undefined
   readonly permissionMode?: string | undefined
   readonly reasoningEffort?: string | undefined
+  readonly profile?: DayToDayProfileName | undefined
+  readonly analysis?: boolean | undefined
   readonly outputFormat: HeadlessOutputFormat
   readonly eventEmitter: HeadlessEventEmitter
   readonly emitNdjson: (event: HeadlessNdjsonEvent) => void
@@ -1208,6 +1216,16 @@ export async function tryRunAttachedDaemonHeadlessTurn(
           permissionMode: opts.permissionMode,
           reasoningEffort: opts.reasoningEffort
         })
+
+        if (opts.analysis) {
+          yield* Effect.promise(() =>
+            updateSessionAnalysisConfig(
+              created.id,
+              { enabled: true },
+              { daemonDir: opts.daemonDir }
+            ).catch(() => undefined)
+          )
+        }
 
         const initialWorktreeInfo = opts.worktree
           ? buildHeadlessWorktreeInfo(opts.worktree)
@@ -1394,6 +1412,13 @@ export async function tryRunAttachedDaemonHeadlessTurn(
         }
 
         const wtInfo = finalizeWt(0)
+        const analysisReport = opts.analysis
+          ? yield* Effect.promise(() =>
+              fetchSessionAnalysis(created.id, { daemonDir: opts.daemonDir })
+                .then((r) => (r.ok ? r.report : undefined))
+                .catch(() => undefined)
+            )
+          : undefined
         if (opts.outputFormat === "json") {
           opts.emitJsonEnvelope({
             schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1406,6 +1431,8 @@ export async function tryRunAttachedDaemonHeadlessTurn(
             turns: 1,
             usage,
             estimatedCostUsd,
+            ...(opts.profile !== undefined ? { profile: opts.profile } : {}),
+            ...(analysisReport !== undefined ? { analysis: analysisReport } : {}),
             ...(wtInfo !== undefined ? { worktree: wtInfo } : {}),
             stopReason: "end_turn"
           })
@@ -1423,8 +1450,13 @@ export async function tryRunAttachedDaemonHeadlessTurn(
             ...(wtInfo !== undefined ? { worktree: wtInfo } : {}),
             stopReason: "end_turn"
           })
-        } else if (wtInfo !== undefined) {
-          opts.writeStderr(formatHeadlessWorktreeNotice(wtInfo))
+        } else {
+          if (analysisReport) {
+            opts.writeStderr(`\n${formatAnalysisSummaryText(analysisReport)}\n`)
+          }
+          if (wtInfo !== undefined) {
+            opts.writeStderr(formatHeadlessWorktreeNotice(wtInfo))
+          }
         }
 
         return { handled: true as const, exitCode: 0 }

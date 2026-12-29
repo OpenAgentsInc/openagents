@@ -133,6 +133,8 @@ const NO_ARG_SAFE_NAMES = new Set<string>([
   "model",
   "models",
   "agent",
+  "profile",
+  "analysis",
   "upgrade-model",
   "model-upgrade",
   "effort"

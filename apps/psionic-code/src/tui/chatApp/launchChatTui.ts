@@ -82,6 +82,10 @@ import {
 } from "../theme.ts"
 import { TodoOverlayController } from "../todoOverlay.ts"
 import { createTranscriptController } from "../transcriptController.ts"
+import {
+  updateDaemonDayToDayConfig,
+  updateSessionAnalysisConfig
+} from "../daemonZeratulClient.ts"
 import { createUiEffectRunner } from "../uiEffectRunner.ts"
 import {
   applyChatAppConfigSettingToggle,
@@ -1192,7 +1196,10 @@ export async function launchChatTui(
     runPrompt: (raw, opts) => turnController.runPrompt(raw, opts)
   })
 
+  let unsubSessionZeratul: Array<() => void> = []
   const bindWave2BSessionHandlers = (target: TuiSessionController): void => {
+    for (const unsub of unsubSessionZeratul) unsub()
+    unsubSessionZeratul = []
     const seam = target as unknown as ChatSessionWave2BSeam
     seam.setAskUserQuestionHandler?.((request) =>
       promptQuestionModal({
@@ -1207,6 +1214,56 @@ export async function launchChatTui(
         onFocusInput: () => input.focus()
       })
     )
+    const u1 = target.subscribeDayToDay?.((nextState) => {
+      chrome.updateZeratulHud({ profile: nextState.profile, budgetCapUsd: nextState.budgetUsd })
+      chrome.updateChrome()
+    })
+    if (u1) unsubSessionZeratul.push(u1)
+    const u2 = target.subscribeAnalysis?.((report) => {
+      chrome.updateZeratulHud({
+        analysisEnabled: report.config.enabled,
+        analysisScore: report.contract?.scoreJ ?? report.score,
+        ...(report.contract
+          ? {
+              analysisGatesPassed: report.contract.gatesPassed,
+              analysisGatesTotal: report.contract.gatesTotal
+            }
+          : {})
+      })
+      chrome.updateChrome()
+    })
+    if (u2) unsubSessionZeratul.push(u2)
+    if (options.profile) {
+      chrome.updateZeratulHud({ profile: options.profile })
+      void updateDaemonDayToDayConfig({ profile: options.profile }).then((res) => {
+        chrome.updateZeratulHud({
+          profile: res.state.profile,
+          budgetCapUsd: res.state.budgetUsd
+        })
+        chrome.updateChrome()
+      })
+    } else {
+      const curProfile = target.getDayToDayState?.()
+      if (curProfile) {
+        chrome.updateZeratulHud({
+          profile: curProfile.profile,
+          budgetCapUsd: curProfile.budgetUsd
+        })
+      }
+    }
+    if (options.analysis) {
+      chrome.updateZeratulHud({ analysisEnabled: true })
+      const daemonSid = target.getDaemonSessionId?.() ?? String(target.getSessionId())
+      void updateSessionAnalysisConfig(daemonSid, { enabled: true }).then((res) => {
+        if (res.ok && res.report) {
+          chrome.updateZeratulHud({
+            analysisEnabled: res.report.config.enabled,
+            analysisScore: res.report.contract?.scoreJ ?? res.report.score
+          })
+          chrome.updateChrome()
+        }
+      })
+    }
   }
 
   const shutdownCoordinator = new ShutdownCoordinator({

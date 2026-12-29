@@ -104,6 +104,8 @@ export const HeadlessJsonResultSchema = Schema.Struct({
   worktree: Schema.optionalKey(HeadlessWorktreeInfoSchema),
   goalBudget: Schema.optionalKey(HeadlessGoalBudgetStateSchema),
   partialProgress: Schema.optionalKey(HeadlessGoalPartialProgressSchema),
+  profile: Schema.optionalKey(Schema.String),
+  analysis: Schema.optionalKey(Schema.Unknown),
   stopReason: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String)
 })

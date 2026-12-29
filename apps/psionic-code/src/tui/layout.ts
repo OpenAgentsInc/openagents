@@ -916,8 +916,16 @@ export function buildFooterLeftStyledText(
     chunks.push(fg(theme.text.muted)(` (${effortLabel})`))
   }
   if (options.zeratulBadge && options.zeratulBadge.trim().length > 0) {
+    const trimmedBadge = options.zeratulBadge.trim()
     pushSep()
-    chunks.push(fg(theme.text.accent)(options.zeratulBadge.trim()))
+    const badgeColor = trimmedBadge.includes("[CAPPED]")
+      ? theme.feedback.error
+      : trimmedBadge.includes("[WARN]")
+        ? theme.feedback.warning
+        : trimmedBadge.startsWith("S2 ")
+          ? theme.text.accent
+          : theme.feedback.success
+    chunks.push(fg(badgeColor)(trimmedBadge))
   }
 
   if (options.mode !== "auto") {

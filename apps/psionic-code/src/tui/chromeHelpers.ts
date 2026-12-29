@@ -94,6 +94,11 @@ import {
   type ToastQueueSnapshot
 } from "./toastQueue.ts"
 import { buildStartupStatusNotices, renderWelcomeCard } from "./welcomeCard.ts"
+import {
+  DEFAULT_ZERATUL_HUD_STATE,
+  formatZeratulHudBadge,
+  type ZeratulHudState
+} from "./zeratulHud.ts"
 
 const SPINNER_INTERVAL_MS = PSIONIC_LOADER_INTERVAL_MS
 export {
@@ -492,6 +497,8 @@ export interface ChromeController {
   readonly getFooterRightText: () => string
   readonly setWalletBalanceText: (badgeText: string) => void
   readonly setEarnBadgeText: (badgeText: string) => void
+  readonly getZeratulHudState: () => ZeratulHudState
+  readonly updateZeratulHud: (patch: Partial<ZeratulHudState>) => void
   readonly setZeratulStatusText?: ((badgeText: string) => void) | undefined
   readonly setProvenancePills: (items: ReadonlyArray<CapabilityProvenanceItem> | undefined) => void
   readonly refreshAgentPanel: () => void
@@ -806,7 +813,13 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
         cacheReadTokens: session.getCachedInputTokens(),
         gitBranch: deps.getGitBranch(),
         capabilityProvenance: resolveSessionProvenance(session),
-        bareModelMode: session.isBareModelMode ? session.isBareModelMode() : false
+        bareModelMode: session.isBareModelMode ? session.isBareModelMode() : false,
+        zeratul: {
+          backend: zeratulHudState.backend,
+          profile: zeratulHudState.profile,
+          gaCostUsd: zeratulHudState.sessionGaCostUsd,
+          budgetBand: zeratulHudState.budgetBand
+        }
       })
     )
   }
@@ -893,9 +906,29 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       (active.executionStrategy === "zeratul-crafted" ||
         active.model.trim().toLowerCase() === "psionic/zeratul" ||
         active.model.trim().toLowerCase() === "zeratul")
+    const sessionDayToDay = session?.getDayToDayState?.()
+    const sessionAnalysis = session?.getLatestAnalysisReport?.()
+    const effectiveHudState: ZeratulHudState = {
+      ...zeratulHudState,
+      ...(sessionDayToDay ? { profile: sessionDayToDay.profile, budgetCapUsd: sessionDayToDay.budgetUsd } : {}),
+      ...(sessionAnalysis
+        ? {
+            analysisEnabled: sessionAnalysis.config.enabled,
+            analysisScore: sessionAnalysis.contract?.scoreJ ?? sessionAnalysis.score,
+            ...(sessionAnalysis.contract
+              ? {
+                  analysisGatesPassed: sessionAnalysis.contract.gatesPassed,
+                  analysisGatesTotal: sessionAnalysis.contract.gatesTotal
+                }
+              : {})
+          }
+        : {})
+    }
     const zeratulBadge = isZeratulActive
-      ? (lastZeratulStatusText || "PQ4A + Zealot")
-      : undefined
+      ? formatZeratulHudBadge(effectiveHudState)
+      : effectiveHudState.s2Active || effectiveHudState.sessionGaCostUsd > 0
+        ? formatZeratulHudBadge(effectiveHudState)
+        : undefined
     const effectiveProvenance = resolveSessionProvenance(session)
     const hud = buildHudFooterSnapshot({
       endpoint: active,
@@ -1072,9 +1105,19 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     renderer.requestRender()
   }
 
-  let lastZeratulStatusText = ""
+  let zeratulHudState: ZeratulHudState = { ...DEFAULT_ZERATUL_HUD_STATE }
+  const getZeratulHudState = (): ZeratulHudState => zeratulHudState
+  const updateZeratulHud = (patch: Partial<ZeratulHudState>): void => {
+    zeratulHudState = {
+      ...zeratulHudState,
+      ...patch
+    }
+  }
   const setZeratulStatusText = (statusText: string): void => {
-    lastZeratulStatusText = statusText.trim()
+    zeratulHudState = {
+      ...zeratulHudState,
+      lastStatusSummary: statusText.trim()
+    }
   }
 
   const setProvenancePills = (items: ReadonlyArray<CapabilityProvenanceItem> | undefined): void => {
@@ -1095,6 +1138,8 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     getFooterRightText,
     setWalletBalanceText,
     setEarnBadgeText,
+    getZeratulHudState,
+    updateZeratulHud,
     setZeratulStatusText,
     setProvenancePills,
     refreshAgentPanel,

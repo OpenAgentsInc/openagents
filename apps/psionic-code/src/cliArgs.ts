@@ -31,6 +31,7 @@ import type {
   ReasoningEffortProfile
 } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
+import type { DayToDayProfileName } from "./tui/zeratulHud.ts"
 import {
   Commands,
   PrintLogs,
@@ -276,6 +277,8 @@ export interface ParsedCliArgs {
   readonly systemPromptFile?: string | undefined
   readonly appendSystemPromptFile?: string | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly profile?: DayToDayProfileName | undefined
+  readonly analysis?: boolean | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly dangerouslySkipPermissions?: boolean | undefined
@@ -453,6 +456,8 @@ export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliA
     systemPromptFile: opt(shared.systemPromptFile),
     appendSystemPromptFile: opt(shared.appendSystemPromptFile),
     reasoningEffort: opt(shared.effort),
+    profile: opt(shared.profile),
+    analysis: opt(shared.analysis),
     subagentEffort: opt(shared.subagentEffort),
     permissionMode: dangerSkip ? "bypassPermissions" : opt(shared.permissionMode),
     dangerouslySkipPermissions: dangerSkip,

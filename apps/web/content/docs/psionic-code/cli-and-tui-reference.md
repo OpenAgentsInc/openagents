@@ -42,6 +42,8 @@ Usage:
 | `-m, --model MODEL` | Select main model ID or alias (e.g. `neon`, `carbon`, `openagents/pq4a`, `local/pq4a`) |
 | `--subagent-model MODEL` | Default model for subagents (e.g. `neon`, `carbon`, `inherit`) |
 | `--effort LEVEL` | Reasoning level for Cloud & Local models: `off`, `low`, `medium`, `high`, `xhigh`, `auto` |
+| `--profile PROFILE` | Zeratul Day-to-Day escalation & published-GA budget profile: `frugal`, `balanced`, or `max-speed` |
+| `--analysis` | Enable Zeratul Live Analysis Mode & Golden Trace Contract auditing for the session |
 | `--subagent-effort LEVEL` | Default reasoning level for subagents: `off`, `low`, `medium`, `high`, `xhigh`, `auto`, `inherit` |
 | `--harness PROFILE` | PQ4A local decoder harness profile: `off`, `fast`, `balanced`, `peak`, `auto` |
 | `--base-url URL` | Explicit OpenAI-compatible or local Psionic server URL |
@@ -124,6 +126,9 @@ Usage:
 | `/plugin-studio [<workflow> \| confirm <digest> \| discard \| status]` | Scaffold and verify a candidate plugin in `$TMPDIR` scratch with Psionic Gym (`0` live writes until `confirm <digest>`) |
 | `/earn [on\|off\|status\|lanes\|traces\|history\|<question>]` | Open the zero-cost Google Gemini Helium Earn Mode concierge (`psionic/oa-earn`) to sell scrubbed `ATIF-v2.0` traces via Dave (`0`-fee Spark sats) and pre-configure upcoming Earn lanes |
 | `/skills` & `/<skill-name> [args]` | List or invoke discovered `SKILL.md` skills and custom Markdown commands |
+| `/agent [zeratul\|pq4a\|status]` | Switch primary agent (`zeratul` / `pq4a`) or inspect live 3-tier Zeratul stack (`:8093` PQ4A, `:8094` Zealot `N/10` ZCT1, `:8095` Dragoon `Compact`/`Apply`/`Tassadar`) |
+| `/profile [frugal\|balanced\|max-speed\|status]` | Inspect or switch Zeratul Day-to-Day escalation & published-GA budget profile (`Frugal`, `Balanced`, `Max-Speed`) |
+| `/analysis [on\|off\|run\|neon\|carbon\|pin\|fucked\|fix\|issue]` | Open Zeratul Live Analysis Mode & Golden Trace Contract modal (`6`-gate strip, Physics-Ceiling `J` score, 4-bucket critique, `Pin Golden`, `Mark Fucked`, `Fix session`, `File issue`) |
 | `/agent jarvis [on\|off\|status\|confirm\|undo\|<utterance>]` | Toggle or invoke the opt-in System-1 JARVIS UI navigation executor (`OA_UI_JARVIS_ENABLED=1`, `oa.ui.cmd.v1`) for modulo pane batches, `#authority`-locked config inspection, confirmation-gated doc ops, and 3D floor-grid pane docking |
 | `/status`, `/usage`, `/log` | Show active endpoint/goal/persistent state, token usage, or JSONL log path |
 | `/clear`, `/help`, `/exit` | Clear conversation, show help, or exit cleanly |

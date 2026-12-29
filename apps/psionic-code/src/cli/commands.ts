@@ -16,6 +16,7 @@ import type { HeadlessInputFormat, HeadlessOutputFormat } from "../modes/streamJ
 import type { RunnerExecutionMode } from "../remote/runner.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { SettingSourceName } from "../runtime/settingsCascade.ts"
+import type { DayToDayProfileName } from "../tui/zeratulHud.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME } from "../version.ts"
 import { CliFlag } from "./flag.ts"
 import { Spec } from "./spec.ts"
@@ -37,6 +38,11 @@ export const CLI_EFFORT_VALUES: ReadonlyArray<ReasoningEffortProfile> = [
   "high",
   "xhigh",
   "auto"
+]
+export const CLI_DAYTODAY_PROFILE_VALUES: ReadonlyArray<DayToDayProfileName> = [
+  "frugal",
+  "balanced",
+  "max-speed"
 ]
 export const CLI_SUBAGENT_EFFORT_VALUES: ReadonlyArray<ReasoningEffortProfile | "inherit"> = [
   ...CLI_EFFORT_VALUES,
@@ -359,6 +365,18 @@ export const SharedFlags = {
     return val
   }, "Explicit local Psionic loopback URL (e.g. http://127.0.0.1:8093/v1)"),
   effort: CliFlag.parsedOpt("effort", parseEffort, `Reasoning level: ${CLI_EFFORT_VALUES.join(", ")}`),
+  profile: CliFlag.parsedOpt(
+    "profile",
+    (raw): DayToDayProfileName => {
+      const norm = raw.trim().toLowerCase()
+      if (norm === "frugal") return "frugal"
+      if (norm === "balanced") return "balanced"
+      if (norm === "max-speed" || norm === "max_speed" || norm === "maxspeed") return "max-speed"
+      throw new Error("frugal, balanced, or max-speed")
+    },
+    `Zeratul Day-to-Day escalation & GA budget profile: ${CLI_DAYTODAY_PROFILE_VALUES.join(", ")}`
+  ),
+  analysis: CliFlag.boolOpt("analysis", "Enable Zeratul Live Analysis Mode & Golden Trace Contract auditing"),
   subagentEffort: CliFlag.parsedOpt("subagent-effort", (raw): ReasoningEffortProfile | "inherit" => raw.trim().toLowerCase() === "inherit" ? "inherit" : parseEffort(raw), `Subagent reasoning level: ${CLI_SUBAGENT_EFFORT_VALUES.join(", ")}`),
   theme: choiceOpt("theme", THEME_SET, "dark, light, dark-daltonized, light-daltonized, dark-ansi, light-ansi, none, or auto", "Color theme preset"),
   fullscreen: CliFlag.boolDef("fullscreen", "Run TUI in alternate-screen fullscreen mode"),
