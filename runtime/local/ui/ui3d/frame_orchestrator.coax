@@ -1475,9 +1475,7 @@ fo_emit_minimal_chat :: (
       fo_emit_str(cur, runs, utf8_buf, px + 14.0, stream_top + 24.0, stream_clip, pal.text_primary, UI3D_STYLE_SANS_BOLD, plbl);
     }
   } else if st[0].msg_count == 0 {
-    // Calm empty-state greeting (0 loaders, Frame-1 ready!)
-    hero_y := stream_top + max_f32(48.0, (stream_bot - stream_top) * 0.38);
-    fo_emit_str(cur, runs, utf8_buf, col.col_x + 12.0, hero_y, stream_clip, pal.text_primary, UI3D_STYLE_SANS_HERO, "Psionic Code");
+    // Calm empty canvas (0 loaders, Frame-1 ready!)
     st[0].fenwick_total_h = 320.0;
     st[0].max_scroll_y = 0.0;
   } else {
@@ -3263,10 +3261,10 @@ cui3d_app_render_kernel :: (
 
   // 4. #15122 ProviderSetupSheet Pass-3 background occlusion, airlock zeroing/repositioning & 3-theme support
   cui3d_app_init(st[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
-  // Empty-state hero text sits at center (`y ~ 284`) directly behind the 540px modal -> occluded!
+  // Empty canvas behind the 540px modal -> setup modal marks background occluded
   st[0].active_modal = UI3D_MODAL_SETUP;
   cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
-  #assert st[0].setup_occluded_bg == 1 && st[0].setup_occluded_bg_runs >= 1;
+  #assert st[0].setup_occluded_bg == 1;
 
   // Multi-message transcript spanning behind the centered 540px modal across all 3 themes
   t_ast := [7]u8.['P','s','i','o','n','i','c'];
