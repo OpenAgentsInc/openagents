@@ -7,10 +7,13 @@
 #include <curl/curl.h>
 
 #include <atomic>
+#include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -36,7 +39,25 @@ static std::string extractJsonStrField(const std::string &json, const char *key)
     return (q2 == std::string::npos) ? std::string{} : json.substr(q1 + 1, q2 - q1 - 1);
 }
 
+static long extractJsonIntField(const std::string &json, const char *key) {
+    std::string needle = std::string("\"") + key + "\"";
+    size_t k = json.find(needle);
+    if (k == std::string::npos) return -1;
+    size_t colon = json.find(':', k + needle.size());
+    if (colon == std::string::npos) return -1;
+    size_t i = colon + 1;
+    while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\n' || json[i] == '\r')) ++i;
+    if (i >= json.size() || (json[i] < '0' || json[i] > '9')) return -1;
+    return std::strtol(json.c_str() + i, nullptr, 10);
+}
+
+static bool pidAlive(long pid) {
+    if (pid <= 0) return true;
+    return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno != ESRCH;
+}
+
 struct CurlBytePipe {
+    std::mutex cfgMu;
     std::string baseUrl;
     std::string bearerToken;
     std::string activeSessionId;
@@ -44,11 +65,31 @@ struct CurlBytePipe {
     std::atomic<bool> stopFlag{false};
     std::mutex mu;
     std::vector<QueuedDaemonPayload> inbox;
+    std::mutex sseMu;
     std::thread sseThread;
+    std::shared_ptr<std::atomic<bool>> sseCancel;
     std::thread sessionSseThread;
+    std::shared_ptr<std::atomic<bool>> sessionSseCancel;
+    std::vector<std::thread> retiredSseThreads;
     std::string sessionSseSid;
 
-    void loadServiceJson() {
+    void getConfig(std::string &outUrl, std::string &outTok) {
+        std::lock_guard<std::mutex> lock(cfgMu);
+        outUrl = baseUrl;
+        outTok = bearerToken;
+    }
+
+    std::string getActiveSessionId() {
+        std::lock_guard<std::mutex> lock(cfgMu);
+        return activeSessionId;
+    }
+
+    void setActiveSessionId(const std::string &sid) {
+        std::lock_guard<std::mutex> lock(cfgMu);
+        activeSessionId = sid;
+    }
+
+    bool loadServiceJson() {
         const char *envDir = std::getenv("PSIONIC_DAEMON_DIR");
         const char *home = std::getenv("HOME");
         std::vector<std::string> cands;
@@ -63,15 +104,20 @@ struct CurlBytePipe {
             if (!ifs) continue;
             std::stringstream ss; ss << ifs.rdbuf();
             std::string raw = ss.str();
+            long pid = extractJsonIntField(raw, "pid");
+            if (pid > 0 && !pidAlive(pid)) continue;
             std::string url = extractJsonStrField(raw, "url");
             std::string tok = extractJsonStrField(raw, "token");
             if (!url.empty() && !tok.empty()) {
                 if (url.back() == '/') url.pop_back();
+                std::lock_guard<std::mutex> lock(cfgMu);
+                bool changed = (baseUrl != url || bearerToken != tok);
                 baseUrl = url;
                 bearerToken = tok;
-                return;
+                return changed;
             }
         }
+        return false;
     }
 
     void enqueue(uint32_t kind, const uint8_t *data, size_t len) {
@@ -92,12 +138,19 @@ struct CurlBytePipe {
 
     struct SseCtx {
         CurlBytePipe *pipe = nullptr;
+        std::shared_ptr<std::atomic<bool>> cancel;
         std::string buf;
     };
 
+    static int xferProgressCb(void *clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+        auto *ctx = static_cast<SseCtx *>(clientp);
+        if (!ctx || ctx->pipe->stopFlag.load() || (ctx->cancel && ctx->cancel->load())) return 1;
+        return 0;
+    }
+
     static size_t writeSseCb(char *ptr, size_t size, size_t nmemb, void *userdata) {
         auto *ctx = static_cast<SseCtx *>(userdata);
-        if (ctx->pipe->stopFlag.load()) return 0;
+        if (ctx->pipe->stopFlag.load() || (ctx->cancel && ctx->cancel->load())) return 0;
         size_t total = size * nmemb;
         ctx->buf.append(ptr, total);
         for (;;) {
@@ -121,16 +174,19 @@ struct CurlBytePipe {
         return total;
     }
 
-    bool performSync(const std::string &method, const std::string &path, const std::string &body, std::vector<uint8_t> &resp) {
+    bool performSyncOnce(const std::string &method, const std::string &path, const std::string &body, std::vector<uint8_t> &resp, long &httpCode, CURLcode &rcOut) {
+        std::string bUrl, tok;
+        getConfig(bUrl, tok);
         CURL *curl = curl_easy_init();
-        if (!curl) return false;
+        if (!curl) { rcOut = CURLE_FAILED_INIT; return false; }
         struct curl_slist *hdrs = curl_slist_append(nullptr, "Content-Type: application/json");
-        if (!bearerToken.empty()) hdrs = curl_slist_append(hdrs, ("Authorization: Bearer " + bearerToken).c_str());
-        std::string url = baseUrl + path;
+        if (!tok.empty()) hdrs = curl_slist_append(hdrs, ("Authorization: Bearer " + tok).c_str());
+        std::string url = bUrl + path;
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeBufCb);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
         if (method == "POST") {
@@ -138,10 +194,25 @@ struct CurlBytePipe {
             curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
             curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
         }
-        CURLcode rc = curl_easy_perform(curl);
+        rcOut = curl_easy_perform(curl);
+        httpCode = 0;
+        if (rcOut == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
         curl_slist_free_all(hdrs);
         curl_easy_cleanup(curl);
-        return rc == CURLE_OK && !resp.empty();
+        return rcOut == CURLE_OK && httpCode >= 200 && httpCode < 300 && !resp.empty();
+    }
+
+    bool performSync(const std::string &method, const std::string &path, const std::string &body, std::vector<uint8_t> &resp) {
+        long httpCode = 0;
+        CURLcode rc = CURLE_OK;
+        if (performSyncOnce(method, path, body, resp, httpCode, rc)) return true;
+        if (rc != CURLE_OK || httpCode == 401 || httpCode == 403) {
+            if (loadServiceJson()) {
+                resp.clear();
+                return performSyncOnce(method, path, body, resp, httpCode, rc);
+            }
+        }
+        return false;
     }
 
     void requestAsync(const std::string &method, const std::string &path, const std::string &body, uint32_t kind) {
@@ -153,41 +224,55 @@ struct CurlBytePipe {
         }).detach();
     }
 
-    void spawnSseLoop(std::thread &slot, const std::string &path, bool reconnect) {
-        if (slot.joinable()) slot.join();
-        std::string url = baseUrl + path;
-        slot = std::thread([this, url, reconnect]() {
+    void spawnSseLoop(std::thread &slot, std::shared_ptr<std::atomic<bool>> &cancelSlot, const std::string &path, bool reconnect) {
+        if (cancelSlot) cancelSlot->store(true);
+        if (slot.joinable()) {
+            retiredSseThreads.push_back(std::move(slot));
+        }
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        cancelSlot = cancel;
+        slot = std::thread([this, cancel, path, reconnect]() {
             do {
+                loadServiceJson();
+                std::string bUrl, tok;
+                getConfig(bUrl, tok);
+                std::string url = bUrl + path;
                 CURL *curl = curl_easy_init();
                 if (!curl) break;
-                SseCtx ctx{this, {}};
+                SseCtx ctx{this, cancel, {}};
                 struct curl_slist *hdrs = curl_slist_append(nullptr, "Accept: text/event-stream");
-                std::string authHdr = bearerToken.empty() ? std::string{} : ("Authorization: Bearer " + bearerToken);
+                std::string authHdr = tok.empty() ? std::string{} : ("Authorization: Bearer " + tok);
                 if (!authHdr.empty()) hdrs = curl_slist_append(hdrs, authHdr.c_str());
                 curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
                 curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
                 curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
+                curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+                curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+                curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xferProgressCb);
+                curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &ctx);
                 curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeSseCb);
                 curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
                 curl_easy_perform(curl);
                 curl_slist_free_all(hdrs);
                 curl_easy_cleanup(curl);
-                for (int i = 0; reconnect && i < 20 && !stopFlag.load(); ++i) {
+                for (int i = 0; reconnect && i < 20 && !stopFlag.load() && !cancel->load(); ++i) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
-            } while (reconnect && !stopFlag.load());
+            } while (reconnect && !stopFlag.load() && !cancel->load());
         });
     }
 
     void startSse(const std::string &path) {
+        std::lock_guard<std::mutex> lock(sseMu);
         if (sseThread.joinable()) return;
-        spawnSseLoop(sseThread, path, true);
+        spawnSseLoop(sseThread, sseCancel, path, true);
     }
 
     void startSessionSse(const std::string &sid) {
+        std::lock_guard<std::mutex> lock(sseMu);
         if (sessionSseSid == sid && sessionSseThread.joinable()) return;
         sessionSseSid = sid;
-        spawnSseLoop(sessionSseThread, "/api/session/" + sid + "/log?after=0&follow=true", false);
+        spawnSseLoop(sessionSseThread, sessionSseCancel, "/api/session/" + sid + "/log?after=0&follow=true", false);
     }
 };
 
@@ -207,7 +292,7 @@ void curl_pipe_send_prompt(void *raw, const char *promptJson, const char *permMo
     std::string pm = permMode ? permMode : "bypassPermissions";
     std::thread([p, body, pm]() {
         if (p->stopFlag.load()) return;
-        std::string sid = p->activeSessionId;
+        std::string sid = p->getActiveSessionId();
         if (sid.empty()) {
             std::vector<uint8_t> resp;
             std::string createBody = std::string("{\"title\":\"Psionic Code Desktop\",\"permissionMode\":\"") + pm + "\",\"executionStrategy\":\"zeratul-crafted\"}";
@@ -217,7 +302,7 @@ void curl_pipe_send_prompt(void *raw, const char *promptJson, const char *permMo
                 if (sid.empty()) sid = extractJsonStrField(s, "sessionId");
                 if (sid.empty()) sid = extractJsonStrField(s, "id");
                 if (!sid.empty()) {
-                    p->activeSessionId = sid;
+                    p->setActiveSessionId(sid);
                     p->startSessionSse(sid);
                 }
             }
@@ -239,26 +324,45 @@ void curl_pipe_destroy(void *raw) {
     auto *p = static_cast<CurlBytePipe *>(raw);
     if (!p) return;
     p->stopFlag.store(true);
-    if (p->sseThread.joinable()) p->sseThread.join();
-    if (p->sessionSseThread.joinable()) p->sessionSseThread.join();
+    std::thread tMain, tSess;
+    std::vector<std::thread> retired;
+    {
+        std::lock_guard<std::mutex> lock(p->sseMu);
+        if (p->sseCancel) p->sseCancel->store(true);
+        if (p->sessionSseCancel) p->sessionSseCancel->store(true);
+        tMain = std::move(p->sseThread);
+        tSess = std::move(p->sessionSseThread);
+        retired.swap(p->retiredSseThreads);
+    }
+    if (tMain.joinable()) tMain.join();
+    if (tSess.joinable()) tSess.join();
+    for (auto &t : retired) {
+        if (t.joinable()) t.join();
+    }
     delete p;
 }
 
 void curl_pipe_session_post(void *raw, const char *suffix, const char *bodyJson) {
     auto *p = static_cast<CurlBytePipe *>(raw);
-    if (!p || !suffix || p->activeSessionId.empty()) return;
-    p->requestAsync("POST", "/api/session/" + p->activeSessionId + suffix, bodyJson ? bodyJson : "{}", CUI3D_DAEMON_KIND_SSE_EVENT);
+    if (!p || !suffix) return;
+    std::string sid = p->getActiveSessionId();
+    if (sid.empty()) return;
+    p->requestAsync("POST", "/api/session/" + sid + suffix, bodyJson ? bodyJson : "{}", CUI3D_DAEMON_KIND_SSE_EVENT);
 }
 
 void curl_pipe_reset_session(void *raw) {
     auto *p = static_cast<CurlBytePipe *>(raw);
-    if (p) p->activeSessionId.clear();
+    if (!p) return;
+    p->setActiveSessionId({});
+    std::lock_guard<std::mutex> lock(p->sseMu);
+    if (p->sessionSseCancel) p->sessionSseCancel->store(true);
+    p->sessionSseSid.clear();
 }
 
 void curl_pipe_attach_session(void *raw, const char *sid) {
     auto *p = static_cast<CurlBytePipe *>(raw);
     if (!p || !sid || !*sid) return;
-    p->activeSessionId = sid;
+    p->setActiveSessionId(sid);
     p->startSessionSse(sid);
 }
 

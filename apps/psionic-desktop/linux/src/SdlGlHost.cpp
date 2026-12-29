@@ -775,6 +775,7 @@ static int runInteractive(const std::string &resDir) {
     std::string draft;
     bool running = true;
     bool needsRedraw = true;
+    uint64_t lastFrameNs = monotonicNs();
     while (running) {
         if (curl_pipe_drain_to_coax(pipe)) {
             needsRedraw = true;
@@ -786,6 +787,9 @@ static int runInteractive(const std::string &resDir) {
             }
         }
         cui3d_app_snapshot_t snap = cui3d_app_get_snapshot(host.state);
+        if (snap.static_pause_eligible == 0u) {
+            needsRedraw = true;
+        }
         SDL_Event e{};
         bool got = (!needsRedraw && snap.static_pause_eligible != 0u)
             ? SDL_WaitEventTimeout(&e, 250)
@@ -841,8 +845,11 @@ static int runInteractive(const std::string &resDir) {
                     }
                 } else if (e.key.key == SDLK_ESCAPE) kc = CUI3D_KEY_ESCAPE;
                 else if (e.key.key == SDLK_TAB) kc = CUI3D_KEY_TAB;
+                else if (e.key.key == SDLK_UP) kc = CUI3D_KEY_UP;
+                else if (e.key.key == SDLK_DOWN) kc = CUI3D_KEY_DOWN;
                 else if (e.key.key == SDLK_BACKSPACE && !draft.empty()) {
-                    draft.pop_back();
+                    while (!draft.empty() && (static_cast<unsigned char>(draft.back()) & 0xC0u) == 0x80u) draft.pop_back();
+                    if (!draft.empty()) draft.pop_back();
                     cui3d_app_push_daemon_bytes(host.state, CUI3D_DAEMON_KIND_DRAFT_UTF8, reinterpret_cast<const uint8_t *>(draft.data()), draft.size());
                     needsRedraw = true;
                 } else if (hasCmd && e.key.key == SDLK_K) kc = CUI3D_KEY_CMD_K;
@@ -866,11 +873,14 @@ static int runInteractive(const std::string &resDir) {
             got = SDL_PollEvent(&e);
         }
         if (needsRedraw && running) {
+            uint64_t nowNs = monotonicNs();
+            float dt = std::clamp(static_cast<float>(elapsedMs(lastFrameNs, nowNs) / 1000.0), 0.001f, 0.05f);
+            lastFrameNs = nowNs;
             int ww = 1280, wh = 840, pw = 1280, ph = 840;
             SDL_GetWindowSize(win, &ww, &wh);
             SDL_GetWindowSizeInPixels(win, &pw, &ph);
             float scale = ww > 0 ? static_cast<float>(pw) / static_cast<float>(ww) : 1.0f;
-            host.renderFrame(static_cast<float>(ww), static_cast<float>(wh), scale, 0.016f, 0);
+            host.renderFrame(static_cast<float>(ww), static_cast<float>(wh), scale, dt, 0);
             SDL_GL_SwapWindow(win);
             needsRedraw = false;
         }
