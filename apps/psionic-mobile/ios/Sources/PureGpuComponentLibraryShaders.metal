@@ -44,74 +44,10 @@ fragment float4 cui3dBgFragment(
     BgVertOut in [[stage_in]],
     constant Cui3dUniforms& u [[buffer(0)]]
 ) {
+    // Authentic Zeron-Psionic OLED #000000 canvas ground (calm, zero noisy grid/scanlines)
     float2 res = max(u.viewportPt, float2(1.0));
-    float2 p = (in.uv - 0.5) * 2.0;
-    float aspect = res.x / res.y;
-    p.x *= aspect;
-
-    float t = (u.reducedMotion > 0.5) ? 1.0 : u.time;
-    float3 accent = float3(u.accentR, u.accentG, u.accentB);
-    float3 voidBlack = float3(0.0, 0.0, 0.0); // True OLED obsidian #000000
-    float3 deepTone = mix(voidBlack, accent * 0.12, 0.15);
-
-    float3 ro = float3(0.0, 0.30, 5.45);
-    float3 ta = float3(0.0, 0.0, 0.0);
-    float3 forward = normalize(ta - ro);
-    float3 right = normalize(cross(forward, float3(0.0, 1.0, 0.0)));
-    float3 up = cross(right, forward);
-    float3 rd = normalize(p.x * right + p.y * up + 1.92 * forward);
-
-    float3 col = voidBlack;
-    float skyGlow = exp(-pow(max(rd.y + 0.03, 0.0) * 2.4, 2.0));
-    float centerGlow = exp(-length(p * float2(0.75, 1.18)) * 1.48);
-    col += mix(deepTone, accent, 0.18) * (skyGlow * 0.036 + centerGlow * 0.030);
-
-    // Subtle darklit micro-dot lattice (neutral steel with faint accent whisper)
-    float2 pxPt = in.uv * res;
-    float2 dotCell = fract(pxPt / 26.0) - 0.5;
-    float dotDist = length(dotCell * 26.0);
-    float dotAlpha = smoothstep(1.15, 0.35, dotDist);
-    col += mix(float3(0.18, 0.19, 0.22), accent, 0.22) * dotAlpha * 0.032;
-
-    // Subtle electrochromic horizon sweep scanline (disabled under Reduce Motion)
-    if (u.reducedMotion < 0.5) {
-        float scanY = fract(t * 0.075);
-        float scanLine = exp(-abs(in.uv.y - scanY) * 95.0);
-        col += mix(float3(0.30, 0.34, 0.40), accent, 0.45) * scanLine * 0.014;
-    }
-
-    const float planeY = -1.35;
-    if (rd.y < -0.002) {
-        float tp = (planeY - ro.y) / rd.y;
-        if (tp > 0.0 && tp < 54.0) {
-            float3 gp = ro + rd * tp;
-            float2 gridUv = gp.xz * 0.72;
-            gridUv.y += t * 0.14;
-
-            float2 fw = max(fwidth(gridUv), float2(0.0005));
-            float2 cell = abs(fract(gridUv - 0.5) - 0.5) / fw;
-            float majorLine = 1.0 - min(min(cell.x, cell.y), 1.0);
-
-            float2 subUv = gridUv * 2.0;
-            float2 subCell = abs(fract(subUv - 0.5) - 0.5) / max(fwidth(subUv), float2(0.0005));
-            float minorLine = (1.0 - min(min(subCell.x, subCell.y), 1.0)) * 0.24;
-
-            float distFade = exp(-tp * 0.105);
-            float radial = length(gp.xz - float2(0.0, -0.8));
-            float wave = smoothstep(0.11, 0.0, abs(fract(radial * 0.09 - t * 0.12) - 0.5));
-            float pulse = wave * exp(-radial * 0.068);
-
-            float3 gridBase = mix(float3(0.09, 0.10, 0.12), accent, 0.20);
-            col += gridBase * (majorLine * 0.18 + minorLine * 0.07) * distFade;
-            col += mix(accent, float3(0.84, 0.90, 0.95), 0.30) * majorLine * pulse * 0.20 * distFade;
-        }
-    }
-
-    float vig = smoothstep(1.90, 0.22, length(in.uv - 0.5) * 2.0);
-    col *= (0.50 + 0.50 * vig);
-
     float dither = (cuiHash21(in.uv * res + fract(u.time)) - 0.5) / 255.0;
-    return float4(max(col + dither, float3(0.0)), 1.0);
+    return float4(max(float3(0.0) + dither, float3(0.0)), 1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +100,53 @@ static inline float cuiSdSeg(float2 p, float2 a, float2 b) {
     return length(pa - ba * h);
 }
 
+static inline float4 cuiOver(float4 dst, float3 srcRgb, float srcA) {
+    float sa = clamp(srcA, 0.0, 1.0);
+    if (sa <= 0.0005) return dst;
+    float inv = 1.0 - sa;
+    return float4(srcRgb * sa + dst.rgb * inv, clamp(sa + dst.a * inv, 0.0, 1.0));
+}
+
+static inline float cuiHash2(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+static inline float cuiGlyph5x7(float gid, float gx, float gy) {
+    if (gx < 0.0 || gx > 4.0 || gy < 0.0 || gy > 6.0) return 0.0;
+    if (gid < 1.5) return (abs(gx - 2.0) < 0.5 && abs(gy - 3.0) < 0.5) ? 1.0 : 0.0;
+    if (gid < 2.5) return (abs(gx - 2.0) < 0.5 && (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5)) ? 1.0 : 0.0;
+    if (gid < 3.5) return (abs(gy - 3.0) < 0.5 && gx >= 1.0 && gx <= 3.0) ? 1.0 : 0.0;
+    if (gid < 4.5) return ((abs(gx - 2.0) < 0.5 && gy >= 1.0 && gy <= 5.0) || (abs(gy - 3.0) < 0.5 && gx >= 0.0 && gx <= 4.0)) ? 1.0 : 0.0;
+    if (gid < 5.5) return (abs(gx - 2.0) <= 1.0 && (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5)) ? 1.0 : 0.0;
+    if (gid < 6.5) return (abs((gx - 2.0) - (gy - 3.0) * 0.5) < 0.65 || abs((gx - 2.0) + (gy - 3.0) * 0.5) < 0.65) ? 1.0 : 0.0;
+    if (gid < 7.5) return ((abs(gx - 1.0) < 0.5 || abs(gx - 3.0) < 0.5) && gy >= 1.0 && gy <= 5.0) ? 1.0 : 0.0;
+    if (gid < 8.5) return ((abs(gx - 1.0) < 0.5 || abs(gx - 3.0) < 0.5) || (abs(gy - 2.0) < 0.5 || abs(gy - 4.0) < 0.5)) ? 1.0 : 0.0;
+    return (gx >= 0.5 && gx <= 3.5 && gy >= 1.0 && gy <= 5.0) ? 1.0 : 0.0;
+}
+
+static inline float2 cuiSpinDash(float2 lp, float lpLen, float thDeg, float rRing, float hw, float aa, float pull, float amp, float cDeg) {
+    float dlRaw = pull - cDeg;
+    float dl = dlRaw - 360.0 * rint(dlRaw / 360.0);
+    float sig = (dl < 0.0) ? 26.0 : 40.0;
+    float gv = amp * exp(-(dl * dl) / (sig * sig));
+    float sgnDl = (dl >= 0.0) ? 1.0 : -1.0;
+    float centerDeg = cDeg + sgnDl * 9.0 * gv;
+    float ha = 10.95 * (1.0 + 1.3 * gv);
+    float daRaw = thDeg - centerDeg;
+    float da = daRaw - 360.0 * rint(daRaw / 360.0);
+    float dArc;
+    if (abs(da) <= ha) {
+        dArc = abs(lpLen - rRing) - hw;
+    } else {
+        float sgnDa = (da >= 0.0) ? 1.0 : -1.0;
+        float eRad = (centerDeg + sgnDa * ha) * (M_PI_F / 180.0);
+        float2 endPt = float2(sin(eRad) * rRing, -cos(eRad) * rRing);
+        dArc = length(lp - endPt) - hw;
+    }
+    float cov = 1.0 - smoothstep(-aa, aa, dArc);
+    return float2(cov, gv * cov);
+}
+
 vertex SlabVertOut cui3dSlabVertex(
     uint vid [[vertex_id]],
     uint iid [[instance_id]],
@@ -214,27 +197,9 @@ fragment float4 cui3dSlabFragment(
     float press = in.params.z;
     float kind = in.params.w;
 
-    float d = cuiSdRoundBox(lp, halfSz - radius, radius);
-    if (kind < 0.5) {
-        // UNN electrochromic glass cards: crisp 45-deg chamfers (skip huge full-bleed sheets)
-        float ch = min(radius * 0.68, 9.0);
-        if (ch >= 3.0) {
-            d = cuiSdChamferBox(lp, halfSz, ch);
-        }
-    } else if (kind < 1.5) {
-        // Recessed wells: tighter subtle chamfer
-        float ch = min(radius * 0.48, 5.5);
-        if (ch >= 2.5) {
-            d = cuiSdChamferBox(lp, halfSz, ch);
-        }
-    } else if (kind < 2.5) {
-        // UNN bevel buttons: crisp chamfered corners
-        float ch = min(radius * 0.62, 6.5);
-        if (ch >= 2.5 && halfSz.x > 16.0 && halfSz.y > 10.0) {
-            d = cuiSdChamferBox(lp, halfSz, ch);
-        }
-    }
-    float aa = max(fwidth(d), 0.7);
+    // Pure Zeron circular rounded rect SDF (0 chamfers, 0 tactical brackets)
+    float d = cuiSdRoundBox(lp, max(halfSz - radius, float2(0.0)), radius);
+    float aa = max(fwidth(d), 0.65);
 
     // Kind 6: crisp solid/rounded bar (diff gutter, cursor pill, inline code chip)
     if (kind > 5.5 && kind < 6.5) {
@@ -248,29 +213,41 @@ fragment float4 cui3dSlabFragment(
         return float4(c, a);
     }
 
-    // Kind 3: Animated SDF RingGlyph (working/ok/warn/alert)
+    // Kind 3: Zeron 8-Dash Elastic Spinner (when ringProg < 0.99) or crisp Zeron StatusDot (ringProg >= 0.99)
     if (kind > 2.5 && kind < 3.5) {
-        float rOuter = min(halfSz.x, halfSz.y) - 1.5;
-        float thick = max(1.6, rOuter * 0.24);
-        float dRing = abs(length(lp) - rOuter) - thick * 0.5;
-        float trackA = smoothstep(aa, -aa, dRing) * 0.22;
-
-        float angle = atan2(lp.y, lp.x);
-        float phase = in.extra.x;
         float progress = in.extra.w;
-        float arcA = 0.0;
-        if (progress < 0.99) {
-            float rel = fract((angle - phase) / (2.0 * M_PI_F));
-            float arcMask = step(rel, max(progress, 0.14));
-            arcA = smoothstep(aa, -aa, dRing) * arcMask;
-        } else {
-            arcA = smoothstep(aa, -aa, dRing);
+        if (progress >= 0.99) {
+            float dotR = min(halfSz.x, halfSz.y) * 0.72;
+            float cov = 1.0 - smoothstep(-0.65, 0.65, length(lp) - dotR);
+            float outA = cov * in.accentColor.a;
+            if (outA < 0.003) discard_fragment();
+            return float4(in.accentColor.rgb, outA);
         }
-        float glow = exp(-max(dRing, 0.0) * 0.55) * 0.26 * (progress < 0.99 ? 1.0 : 0.65);
-        float alpha = clamp(max(trackA, arcA) + glow, 0.0, 1.0) * in.accentColor.a;
-        if (alpha < 0.003) discard_fragment();
-        float3 rgb = mix(in.fillColor.rgb, in.accentColor.rgb, clamp(arcA + glow * 1.4, 0.0, 1.0));
-        return float4(rgb, alpha);
+        float uScale = max(min(halfSz.x, halfSz.y) * 2.0 / 24.0, 0.28);
+        float rRing = 10.0 * uScale;
+        float hw = max(0.85, uScale);
+        float runS = 3.9;
+        float periodS = 4.8;
+        float rawTime = max(u.time, 0.0);
+        float tMod = (u.reducedMotion >= 0.5) ? 1.2 : fmod(rawTime, periodS);
+        float ph = clamp(tMod, 0.0, runS);
+        float amp = smoothstep(0.0, 0.55, ph) * (1.0 - smoothstep(runS - 0.75, runS, ph));
+        float tau = clamp(ph / runS, 0.0, 1.0);
+        float lead = 720.0 * (0.5 - 0.5 * cos(M_PI_F * tau));
+        float pull = lead - 14.0 * sin(M_PI_F * tau);
+        float lpLen = length(lp);
+        float thDeg = atan2(lp.x, -lp.y) * (180.0 / M_PI_F);
+        float a = 0.0;
+        float lit = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            float2 dv = cuiSpinDash(lp, lpLen, thDeg, rRing, hw, 0.65, pull, amp, float(i) * 45.0);
+            a = max(a, dv.x);
+            lit = max(lit, dv.y);
+        }
+        float outA = clamp(a, 0.0, 1.0) * in.accentColor.a;
+        if (outA < 0.003) discard_fragment();
+        float3 rgb = mix(in.accentColor.rgb, float3(0.96, 0.98, 1.0), clamp(0.6 * lit / max(a, 0.001), 0.0, 1.0));
+        return float4(rgb, outA);
     }
 
     // Kind 4: SDF Copy -> Checkmark morph icon
@@ -296,86 +273,64 @@ fragment float4 cui3dSlabFragment(
         return float4(rgb, a * in.accentColor.a);
     }
 
-    // Kind 5: Live 120 Hz 16-bar Voice Waveform / Telemetry Ribbon
+    // Kind 5: Authentic Zeron VoiceWave (3px rounded capsule bars, 3px gap, live PCM spectrum)
     if (kind > 4.5 && kind < 5.5) {
         float bodyA = smoothstep(aa, -aa, d);
         if (bodyA < 0.002) discard_fragment();
-        float2 uv = (in.ptPos - in.rect.xy) / max(in.rect.zw, float2(1.0));
-        float barCount = 16.0;
-        float bx = uv.x * barCount;
-        int bIdx = clamp(int(floor(bx)), 0, 15);
-        float idx = float(bIdx);
-        float fbx = fract(bx) - 0.5;
+        float lx = in.ptPos.x - in.rect.x;
+        float ly = in.ptPos.y - in.rect.y;
+        float rw = max(in.rect.z, 1.0);
+        float rh = max(in.rect.w, 1.0);
         float t = (u.reducedMotion > 0.5) ? 0.8 : u.time;
-
-        float liveBar = -1.0;
-        if (bIdx < 4) liveBar = u.voiceBars0[bIdx];
-        else if (bIdx < 8) liveBar = u.voiceBars1[bIdx - 4];
-        else if (bIdx < 12) liveBar = u.voiceBars2[bIdx - 8];
-        else liveBar = u.voiceBars3[bIdx - 12];
-
-        float h1 = 0.5 + 0.5 * sin(t * 4.2 + idx * 0.72);
-        float h2 = 0.5 + 0.5 * sin(t * 6.9 - idx * 1.15);
-        float env = sin(clamp((idx + 0.5) / barCount, 0.0, 1.0) * M_PI_F);
-        float synth = 0.12 + 0.72 * (h1 * 0.62 + h2 * 0.38) * (0.35 + 0.65 * env);
-
-        float barH;
-        if (liveBar >= 0.0) {
-            float breath = (0.10 + 0.10 * (h1 * 0.6 + h2 * 0.4) * (0.4 + 0.6 * env)) * clamp(in.extra.x, 0.20, 1.0);
-            barH = clamp(max(breath, 0.10 + liveBar * 0.82 * (0.58 + 0.42 * env)), 0.08, 0.92);
-        } else {
-            float energy = clamp(in.extra.x + u.voiceEnergy, 0.20, 1.0);
-            barH = synth * energy;
-        }
-
-        float distY = abs(uv.y - 0.5) * 2.0;
-        float inBarX = smoothstep(0.34, 0.22, abs(fbx));
-        float inBarY = smoothstep(barH, max(barH - 0.10, 0.0), distY);
-        float bar = inBarX * inBarY;
-        float barGlow = inBarX * exp(-max(distY - barH, 0.0) * 6.5) * 0.30;
-        float3 brightIce = float3(0.76, 0.93, 0.98);
+        float pitch = 6.0;
+        float k = floor(lx / pitch);
+        float inCell = lx - k * pitch;
         float3 rgb = in.fillColor.rgb;
-        float topShadow = smoothstep(-halfSz.y, -halfSz.y + 14.0, lp.y);
-        rgb *= (0.80 + 0.20 * topShadow);
-        rgb += mix(in.accentColor.rgb, brightIce, clamp(1.0 - distY, 0.0, 1.0) * 0.55) * (bar * 0.92 + barGlow);
+        if (inCell <= 3.2) {
+            int bIdx = clamp(int(floor((lx / rw) * 16.0)), 0, 15);
+            float liveBar = (bIdx < 4) ? u.voiceBars0[bIdx] : ((bIdx < 8) ? u.voiceBars1[bIdx - 4] : ((bIdx < 12) ? u.voiceBars2[bIdx - 8] : u.voiceBars3[bIdx - 12]));
+            float wave = t / 1.4 - k / 18.0;
+            float swell = pow(max(0.5 + 0.5 * sin(wave * 2.0 * M_PI_F), 0.0), 3.0);
+            float synthLvl = clamp(0.16 + 0.72 * swell * (0.45 + 0.55 * cuiHash2(float2(k, 3.0))), 0.08, 0.95);
+            float lvl = (liveBar >= 0.0)
+                ? clamp(max(0.14 * clamp(in.extra.x, 0.2, 1.0), 0.12 + liveBar * 0.82), 0.08, 0.95)
+                : synthLvl * clamp(in.extra.x + u.voiceEnergy, 0.22, 1.0);
+            float barH = max(3.5, lvl * (rh - 10.0));
+            float dBar = cuiSdRoundBox(float2(inCell - 1.5, ly - rh * 0.5), float2(0.0, max(barH * 0.5 - 1.5, 0.0)), 1.5);
+            float cov = 1.0 - smoothstep(-0.65, 0.65, dBar);
+            float fadeEdges = smoothstep(0.0, 20.0, lx) * smoothstep(0.0, 20.0, rw - lx);
+            rgb = mix(rgb, in.accentColor.rgb, cov * fadeEdges * (0.55 + 0.45 * lvl));
+        }
         if (in.extra.z > 0.01) {
-            float border = smoothstep(1.25, 0.0, abs(d + 0.65));
-            rgb += in.accentColor.rgb * border * in.extra.z;
+            float innerCov = 1.0 - smoothstep(-aa, aa, d + 1.0);
+            rgb = mix(rgb, in.accentColor.rgb, clamp(bodyA - innerCov, 0.0, 1.0) * in.extra.z * 0.45);
         }
         return float4(rgb, bodyA * in.fillColor.a);
     }
 
-    // Kind 8: Analytic SDF Voice & Action Icons (0=Mic, 1=Check, 2=CancelCross, 3=SoundwaveMode)
+    // Kind 8: Crisp Zeron SDF Vector Icons (0=Mic, 1=Check, 2=CloseX, 3=Soundwave, 4=ArrowUp, 5=Plus, 6=Ellipsis)
     if (kind > 7.5 && kind < 8.5) {
         float scale = min(halfSz.x, halfSz.y) * 2.0;
         float2 np = lp / max(scale, 1.0);
         float dIcon = 1.0;
         if (in.extra.x < 0.5) {
-            // Studio condenser microphone: capsule + C1 U-cradle + stem + base
-            float dCap = cuiSdRoundBox(np - float2(0.0, -0.105), float2(0.0, 0.085), 0.108);
-            float2 cp = np - float2(0.0, -0.055);
-            float dCradle;
-            if (cp.y >= 0.0) {
-                dCradle = abs(length(cp) - 0.205) - 0.034;
-            } else {
-                float uy = clamp(cp.y, -0.065, 0.0);
-                dCradle = length(float2(abs(cp.x) - 0.205, cp.y - uy)) - 0.034;
-            }
-            float dStem = cuiSdSeg(np, float2(0.0, 0.155), float2(0.0, 0.295)) - 0.034;
-            float dFoot = cuiSdSeg(np, float2(-0.125, 0.295), float2(0.125, 0.295)) - 0.034;
+            float dCap = abs(cuiSdRoundBox(np - float2(0.0, -0.10), float2(0.0, 0.085), 0.105)) - 0.036;
+            float2 cp = np - float2(0.0, -0.045);
+            float dCradle = (cp.y >= 0.0)
+                ? (abs(length(cp) - 0.21) - 0.036)
+                : (length(float2(abs(cp.x) - 0.21, cp.y - clamp(cp.y, -0.06, 0.0))) - 0.036);
+            float dStem = cuiSdSeg(np, float2(0.0, 0.165), float2(0.0, 0.30)) - 0.036;
+            float dFoot = cuiSdSeg(np, float2(-0.12, 0.30), float2(0.12, 0.30)) - 0.036;
             dIcon = min(min(dCap, dCradle), min(dStem, dFoot));
         } else if (in.extra.x < 1.5) {
-            // Crisp checkmark "✓"
-            float d1 = cuiSdSeg(np, float2(-0.25, 0.02), float2(-0.06, 0.21)) - 0.056;
-            float d2 = cuiSdSeg(np, float2(-0.06, 0.21), float2(0.27, -0.19)) - 0.056;
+            float d1 = cuiSdSeg(np, float2(-0.25, 0.02), float2(-0.06, 0.21)) - 0.050;
+            float d2 = cuiSdSeg(np, float2(-0.06, 0.21), float2(0.27, -0.19)) - 0.050;
             dIcon = min(d1, d2);
         } else if (in.extra.x < 2.5) {
-            // Crisp cancel cross "✕"
-            float d1 = cuiSdSeg(np, float2(-0.21, -0.21), float2(0.21, 0.21)) - 0.054;
-            float d2 = cuiSdSeg(np, float2(-0.21, 0.21), float2(0.21, -0.21)) - 0.054;
+            float d1 = cuiSdSeg(np, float2(-0.21, -0.21), float2(0.21, 0.21)) - 0.046;
+            float d2 = cuiSdSeg(np, float2(-0.21, 0.21), float2(0.21, -0.21)) - 0.046;
             dIcon = min(d1, d2);
-        } else {
-            // 5-bar Voice Mode soundwave icon
+        } else if (in.extra.x < 3.5) {
             float t = (u.reducedMotion > 0.5) ? 0.0 : u.time;
             float activeAnim = in.extra.y;
             const float xs[5] = { -0.26, -0.13, 0.0, 0.13, 0.26 };
@@ -386,13 +341,25 @@ fragment float4 cui3dSlabFragment(
                 float db = cuiSdSeg(np, float2(xs[bi], -hBar), float2(xs[bi], hBar)) - 0.036;
                 dIcon = min(dIcon, db);
             }
+        } else if (in.extra.x < 4.5) {
+            // 4: ArrowUp (Send)
+            float stem = cuiSdSeg(np, float2(0.0, 0.27), float2(0.0, -0.25)) - 0.052;
+            float lh = cuiSdSeg(np, float2(0.0, -0.27), float2(-0.21, -0.05)) - 0.052;
+            float rh = cuiSdSeg(np, float2(0.0, -0.27), float2(0.21, -0.05)) - 0.052;
+            dIcon = min(stem, min(lh, rh));
+        } else if (in.extra.x < 5.5) {
+            // 5: Plus
+            dIcon = min(cuiSdSeg(np, float2(-0.26, 0.0), float2(0.26, 0.0)), cuiSdSeg(np, float2(0.0, -0.26), float2(0.0, 0.26))) - 0.046;
+        } else {
+            // 6: Ellipsis (3 crisp dots)
+            float d0 = length(np - float2(-0.24, 0.0)) - 0.068;
+            float d1 = length(np) - 0.068;
+            float d2 = length(np - float2(0.24, 0.0)) - 0.068;
+            dIcon = min(d0, min(d1, d2));
         }
-        float a = smoothstep(0.032, -0.016, dIcon);
-        float glow = exp(-max(dIcon, 0.0) * 14.0) * 0.22;
-        float outA = clamp(a + glow, 0.0, 1.0) * in.accentColor.a;
-        if (outA < 0.004) discard_fragment();
-        float3 rgb = mix(in.fillColor.rgb, in.accentColor.rgb, clamp(a + glow * 0.6, 0.0, 1.0));
-        return float4(rgb, outA);
+        float a = smoothstep(0.032, -0.016, dIcon) * in.accentColor.a;
+        if (a < 0.004) discard_fragment();
+        return float4(in.accentColor.rgb, a);
     }
 
     // Kind 7: 4-tile component grid glyph (or back chevron when extra.x > 0.5)
@@ -504,81 +471,157 @@ fragment float4 cui3dSlabFragment(
         return float4(rgb, bodyA);
     }
 
-    // Standard 3D Beveled Slabs:
-    //   0 = glassCard, 1 = recessedWell, 2 = bevelButton
-    float fillA = smoothstep(aa, -aa, d);
-    float borderAmt = (in.extra.z > 0.0 ? in.extra.z : (kind > 1.5 ? 0.42 : 0.24));
-    float isActiveOrSemantic = smoothstep(0.42, 0.62, borderAmt + press * 0.65);
-    float outerGlow = exp(-max(d, 0.0) * 0.34) * (isActiveOrSemantic * (kind > 1.5 ? (0.08 + 0.12 * press) : 0.055));
-    if (fillA < 0.002 && outerGlow < 0.004) discard_fragment();
-
-    // Pseudo-3D analytic bevel normal for crisp Obsidian/Glass lighting
-    float2 bevelN = float2(0.0);
-    float edgeDist = clamp(-d / max(radius * 0.55 + 6.0, 6.0), 0.0, 1.0);
-    if (edgeDist < 1.0) {
-        bevelN = normalize(lp + float2(0.0, 0.0001)) * (1.0 - edgeDist) * bevel;
-    }
-    float3 n = normalize(float3(bevelN.x * 0.55, -bevelN.y * 0.55, 1.0));
-    float3 keyDir = normalize(float3(0.20, 0.65, 0.90));
-    float ndl = max(dot(n, keyDir), 0.0);
-    float spec = pow(max(dot(normalize(keyDir + float3(0, 0, 1)), n), 0.0), 28.0);
-
-    float3 specNeutral = float3(0.84, 0.87, 0.92);
-    float3 neutralBorder = float3(0.32, 0.34, 0.39);
-    float3 rgb = in.fillColor.rgb;
-    if (kind < 0.5) {
-        float topGrad = smoothstep(halfSz.y, -halfSz.y, lp.y);
-        rgb *= (0.86 + 0.22 * ndl + 0.08 * topGrad);
-        rgb += specNeutral * spec * 0.12 * bevel;
-        float scan = 0.5 + 0.5 * sin(in.ptPos.y * 1.5708);
-        rgb *= (0.985 + 0.015 * scan);
-        rgb += in.accentColor.rgb * press * 0.08;
-    } else if (kind < 1.5) {
-        float topShadow = smoothstep(-halfSz.y, -halfSz.y + 18.0, lp.y);
-        rgb *= (0.76 + 0.24 * topShadow);
-        rgb += in.accentColor.rgb * isActiveOrSemantic * 0.025;
-    } else {
-        rgb *= (0.82 + 0.28 * ndl);
-        rgb += in.accentColor.rgb * (0.015 + 0.14 * press + 0.04 * isActiveOrSemantic);
-        rgb += specNeutral * spec * 0.16 * (1.0 - 0.35 * press);
+    // Kind 11: Zeron Switch (`36x20` / `40x24` pill track + circular white thumb, extra.x = onT 0..1)
+    if (kind > 10.5 && kind < 11.5) {
+        float onT = clamp(in.extra.x, 0.0, 1.0);
+        float pillR = min(halfSz.x, halfSz.y);
+        float dPill = cuiSdRoundBox(lp, max(halfSz - pillR, float2(0.0)), pillR);
+        float aaP = max(fwidth(dPill), 0.65);
+        float trCov = 1.0 - smoothstep(-aaP, aaP, dPill);
+        float3 trCol = mix(in.fillColor.rgb, in.accentColor.rgb, onT);
+        float trA = mix(in.fillColor.a, in.accentColor.a, onT);
+        float4 outP = float4(trCol * (trCov * trA), trCov * trA);
+        if (onT < 0.98) {
+            float inCov = 1.0 - smoothstep(-aaP, aaP, dPill + 1.0);
+            outP = cuiOver(outP, float3(0.95, 0.95, 0.96), clamp(trCov - inCov, 0.0, 1.0) * 0.14 * (1.0 - onT));
+        }
+        float knobR = max(pillR - 3.0, 2.0);
+        float travel = max(halfSz.x - pillR, 0.0);
+        float knobX = mix(-travel, travel, onT);
+        float dKnob = length(float2(lp.x - knobX, lp.y)) - knobR;
+        float dKsh = length(float2(lp.x - knobX, lp.y - 1.0)) - knobR;
+        outP = cuiOver(outP, float3(0.0), (1.0 - smoothstep(-1.0, 2.2, dKsh)) * 0.28 * trCov);
+        float kCov = 1.0 - smoothstep(-0.65, 0.65, dKnob);
+        outP = cuiOver(outP, mix(float3(0.86, 0.86, 0.90), float3(0.98, 0.99, 1.0), onT), kCov);
+        if (outP.a < 0.002) discard_fragment();
+        return float4(outP.rgb / max(outP.a, 0.001), outP.a);
     }
 
-    // Crisp darklit neutral steel hairline at rest; vivid accent rim when active/focused/semantic
-    float border = smoothstep(1.25, 0.0, abs(d + 0.65));
-    float topRim = smoothstep(0.0, -halfSz.y, lp.y) * 0.32;
-    float accentMix = mix(kind > 1.5 ? 0.14 : 0.08, 0.92, isActiveOrSemantic);
-    float3 rimTint = mix(neutralBorder, in.accentColor.rgb, accentMix);
-    rgb += mix(rimTint, specNeutral, topRim * 0.45) * border * (borderAmt * 0.78 + 0.34 * press);
-
-    // Subtle 1px top specular catchlight
-    if (kind < 0.5 || kind > 1.5) {
-        float topEdge = smoothstep(1.3, 0.0, abs(lp.y + halfSz.y - 0.8)) * smoothstep(halfSz.x, halfSz.x - 10.0, abs(lp.x));
-        rgb += specNeutral * topEdge * (kind < 0.5 ? 0.10 : 0.14);
+    // Kind 12: Zeron AgentLoader 5x3 Squircle-Flip Grid (`"###.# / ##.## / #.###"`)
+    if (kind > 11.5 && kind < 12.5) {
+        float cols = 5.0, rows = 3.0;
+        float uX = clamp((in.ptPos.x - in.rect.x) / max(in.rect.z, 1.0), 0.0, 1.0) * cols;
+        float vY = clamp((in.ptPos.y - in.rect.y) / max(in.rect.w, 1.0), 0.0, 1.0) * rows;
+        float ci = clamp(floor(uX), 0.0, cols - 1.0);
+        float ri = clamp(floor(vY), 0.0, rows - 1.0);
+        float on = 0.0;
+        if (ri < 0.5) on = (abs(ci - 3.0) < 0.5) ? 0.0 : 1.0;
+        else if (ri < 1.5) on = (abs(ci - 2.0) < 0.5) ? 0.0 : 1.0;
+        else on = (abs(ci - 1.0) < 0.5) ? 0.0 : 1.0;
+        if (on < 0.5) discard_fragment();
+        float t = (u.reducedMotion >= 0.5) ? 0.45 : max(u.time, 0.0);
+        float ph = fract(t / 1.05 + (ri + ci) / (cols + rows));
+        float ang = (ph < 0.09) ? ((ph / 0.09) * M_PI_F) : ((ph < 0.55) ? (M_PI_F + ((ph - 0.09) / 0.46) * M_PI_F) : 0.0);
+        float cs = cos(ang);
+        float hw = max(0.08, 0.42 * abs(cs));
+        float qx = abs((uX - ci) - 0.5) / hw;
+        float qy = abs((vY - ri) - 0.5) / 0.40;
+        float sq = pow(max(qx, 0.0001), 4.0) + pow(max(qy, 0.0001), 4.0);
+        float cov = 1.0 - smoothstep(0.72, 1.15, sq);
+        float faceA = (cs >= 0.0) ? 0.88 : 0.28;
+        float outA = cov * faceA * in.accentColor.a;
+        if (outA < 0.002) discard_fragment();
+        return float4(in.accentColor.rgb, outA);
     }
 
-    // Micro corner L-brackets on highlighted/active cards only
-    if (kind < 0.5 && in.extra.z >= 0.48 && halfSz.x > 40.0 && halfSz.y > 24.0) {
-        float br = cuiCornerBrackets(lp, halfSz, 11.0, 1.35);
-        rgb = mix(rgb, mix(in.accentColor.rgb, specNeutral, 0.30), br * 0.58);
+    // Kind 13: Zeron EffortSlider 12fps 5x7 Glyph-Field Bar (extra.x = density 0.24..0.96)
+    if (kind > 12.5 && kind < 13.5) {
+        float mask = 1.0 - smoothstep(-aa, aa, d);
+        if (mask <= 0.002) discard_fragment();
+        float4 outP = float4(in.accentColor.rgb * (mask * 0.16 * in.accentColor.a), mask * 0.16 * in.accentColor.a);
+        float lx = in.ptPos.x - in.rect.x;
+        float ly = in.ptPos.y - in.rect.y;
+        float uX = clamp(lx / max(in.rect.z, 1.0), 0.0, 1.0);
+        float cx = floor(lx / 6.0), cy = floor(ly / 8.0);
+        float gx = floor(lx - cx * 6.0), gy = floor(ly - cy * 8.0);
+        float tRaw = (u.reducedMotion >= 0.5) ? 0.5 : max(u.time, 0.0);
+        float t12 = floor(tRaw * 12.0) * 0.13;
+        float nVal = cuiHash2(float2(cx + floor(t12 * 3.0), cy * 7.0 + floor(t12)));
+        float dens = mix(0.06, clamp(in.extra.x, 0.18, 0.96), pow(max(uX, 0.001), 1.35));
+        if (nVal < dens) {
+            float gid = clamp(floor((nVal / max(dens, 0.01)) * 9.0) + 1.0, 1.0, 9.0);
+            if (cuiGlyph5x7(gid, gx, gy) > 0.5) {
+                outP = cuiOver(outP, in.accentColor.rgb, mask * (0.40 + 0.52 * uX) * in.accentColor.a);
+            }
+        }
+        float inCov = 1.0 - smoothstep(-aa, aa, d + 1.0);
+        outP = cuiOver(outP, in.accentColor.rgb, clamp(mask - inCov, 0.0, 1.0) * 0.36 * in.accentColor.a);
+        if (outP.a < 0.002) discard_fragment();
+        return float4(outP.rgb / max(outP.a, 0.001), outP.a);
     }
 
-    // Left 2px active indicator bar on highlighted/active cards
-    if (kind < 0.5 && in.extra.z >= 0.54 && halfSz.x > 50.0) {
-        float leftBar = smoothstep(2.4, 0.8, lp.x + halfSz.x) * step(abs(lp.y), halfSz.y - 8.0);
-        rgb = mix(rgb, mix(in.accentColor.rgb, specNeutral, 0.25), leftBar * 0.85);
+    // Kind 14: Zeron Kbd Keycap (subtle bottom lip + 1px hairline)
+    if (kind > 13.5 && kind < 14.5) {
+        float fillCov = 1.0 - smoothstep(-aa, aa, d);
+        float lipD = cuiSdRoundBox(float2(lp.x, lp.y - 1.0), max(halfSz - radius, float2(0.0)), radius);
+        float lipCov = (1.0 - smoothstep(-aa, aa, lipD)) * (1.0 - fillCov);
+        float4 outP = float4(float3(0.0), lipCov * 0.48 * in.fillColor.a);
+        outP = cuiOver(outP, in.fillColor.rgb, fillCov * in.fillColor.a);
+        float bp = (in.extra.z > 0.0) ? clamp(in.extra.z, 0.0, 1.0) : 0.72;
+        float inCov = 1.0 - smoothstep(-aa, aa, d + 1.0);
+        outP = cuiOver(outP, in.accentColor.rgb, clamp(fillCov - inCov, 0.0, 1.0) * bp * in.accentColor.a);
+        if (outP.a < 0.002) discard_fragment();
+        return float4(outP.rgb / max(outP.a, 0.001), outP.a);
     }
 
-    // Optional shimmer sweep (e.g., on Copy confirmation)
+    // Kind 15: Zeron ProgressBar (smooth rounded track + fill, extra.x = frac 0..1)
+    if (kind > 14.5 && kind < 15.5) {
+        float trCov = 1.0 - smoothstep(-aa, aa, d);
+        if (trCov <= 0.002) discard_fragment();
+        float baseA = trCov * max(in.fillColor.a, 0.35);
+        float4 outP = float4(in.fillColor.rgb * baseA, baseA);
+        float frac = clamp(in.extra.x, 0.0, 1.0);
+        if (frac > 0.005) {
+            float fillW = max(in.rect.z * frac, radius * 2.0);
+            float2 fHalf = float2(min(fillW * 0.5, halfSz.x), halfSz.y);
+            float fCx = -halfSz.x + fHalf.x;
+            float fRad = min(radius, min(fHalf.x, fHalf.y));
+            float dBar = cuiSdRoundBox(float2(lp.x - fCx, lp.y), max(fHalf - fRad, float2(0.0)), fRad);
+            outP = cuiOver(outP, in.accentColor.rgb, (1.0 - smoothstep(-aa, aa, dBar)) * trCov * in.accentColor.a);
+        }
+        if (outP.a < 0.002) discard_fragment();
+        return float4(outP.rgb / max(outP.a, 0.001), outP.a);
+    }
+
+    // Kinds 0, 1, 2: Authentic Zeron-Psionic Pure Circular Rounded Surfaces
+    // (0 chamfers, 0 tactical corner brackets, 0 specular top glare, 0 CRT scanlines)
+    float fillMask = 1.0 - smoothstep(-aa, aa, d);
+    float4 outP = float4(0.0);
+
+    // Subtle soft neutral drop shadow on elevated cards & buttons
+    if (bevel > 0.35 && kind != 1.0) {
+        float shBlur = clamp(bevel * 6.0, 2.0, 8.0);
+        float dSh = cuiSdRoundBox(float2(lp.x, lp.y - 1.5), max(halfSz - radius, float2(0.0)), radius);
+        float shA = (1.0 - smoothstep(-1.0, shBlur, dSh)) * (1.0 - fillMask) * 0.32 * in.fillColor.a;
+        outP = float4(float3(0.0), shA);
+    }
+
+    float pressSat = clamp(press, 0.0, 1.0);
+    float3 rgb = mix(in.fillColor.rgb, float3(1.0), pressSat * 0.05);
+
+    // Optional shimmer sweep (e.g., Copy confirmation)
     float sweepPos = in.extra.y;
     if (sweepPos > 0.01 && sweepPos < 0.99) {
         float sx = ((in.ptPos.x - in.rect.x) / max(in.rect.z, 1.0)) - mix(-0.35, 1.35, sweepPos);
         float sweep = exp(-sx * sx * 22.0);
-        rgb += mix(in.accentColor.rgb, float3(0.90, 0.96, 1.0), 0.45) * sweep * 0.28;
+        rgb += mix(in.accentColor.rgb, float3(0.92, 0.96, 1.0), 0.45) * sweep * 0.24;
     }
 
-    float outA = clamp(fillA * in.fillColor.a + outerGlow * (1.0 - fillA), 0.0, 1.0);
-    float3 outRgb = mix(in.accentColor.rgb * 0.85, rgb, fillA);
-    return float4(outRgb, outA);
+    outP = cuiOver(outP, rgb, fillMask * in.fillColor.a);
+
+    // Uniform 1px crisp structural hairline border (neutral at rest, semantic/Psionic when accented)
+    float borderAmt = (in.extra.z >= 0.0) ? clamp(in.extra.z, 0.0, 1.0) : (kind > 1.5 ? 0.32 : 0.22);
+    if (borderAmt > 0.005) {
+        float isSemantic = smoothstep(0.45, 0.68, borderAmt + pressSat * 0.45);
+        float3 neutralRim = float3(1.0, 1.0, 1.0);
+        float3 rimCol = mix(neutralRim, in.accentColor.rgb, isSemantic);
+        float rimAlpha = mix(borderAmt * 0.34, borderAmt * 0.85, isSemantic) * in.accentColor.a;
+        float innerCov = 1.0 - smoothstep(-aa, aa, d + 1.0);
+        outP = cuiOver(outP, rimCol, clamp(fillMask - innerCov, 0.0, 1.0) * rimAlpha);
+    }
+
+    if (outP.a < 0.002) discard_fragment();
+    return float4(outP.rgb / max(outP.a, 0.001), outP.a);
 }
 
 // ---------------------------------------------------------------------------

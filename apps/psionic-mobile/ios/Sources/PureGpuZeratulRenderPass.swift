@@ -335,7 +335,13 @@ extension PureGpuZeratulViewController {
         if nodeCap == 0 && approvals.isEmpty {
             let showDemoChips = !isBusyBoot && isStandaloneMode && localDaemonHost.toolRuntime.repoWorkspace.hasMountedPack && scrollVisH >= 240
             let cy = scrollClip.y + scrollVisH * (showDemoChips ? 0.27 : 0.44)
-            pushSlab(x: vw * 0.5 - 16, y: cy - 36, w: 32, h: 32, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * (isBusyBoot ? 3.5 : 0.8), ringProg: isBusyBoot ? 0.58 : 0.99)
+            if isBusyBoot {
+                // Zeron 5x3 AgentLoader squircle-flip grid while booting on-device stack
+                pushSlab(x: vw * 0.5 - 15, y: cy - 30, w: 30, h: 18, clip: scrollClip, fill: cWell, accent: cAccent, kind: 12)
+            } else {
+                // Crisp Psionic brand emblem on calm OLED canvas
+                pushSlab(x: vw * 0.5 - 16, y: cy - 38, w: 32, h: 32, clip: scrollClip, fill: SIMD4<Float>(0, 0, 0, 1), accent: cAccent, radius: 9, kind: 10, border: 0.42)
+            }
             let msg = isBusyBoot ? (!activeActivity.isEmpty ? activeActivity : "Loading on-device stack...") : (isStandaloneMode ? "On-Device Zeratul ready." : "Speak, and Zeratul shall act.")
             let mw = atlas.measureWidth(msg, style: .sansBody)
             pushText(msg, x: (vw - mw) * 0.5, baselineY: cy + 16, style: .sansBody, color: cInk, clip: scrollClip)
@@ -428,7 +434,8 @@ extension PureGpuZeratulViewController {
                     let textW = atlas.measureWidth(trimmedUser, style: .sansBody) + cjkUserExtraW
                     let uw = min(max(textW + 30, 68), fullW * 0.82)
                     let ux = vw - 14 - uw
-                    pushSlab(x: ux, y: top, w: uw, h: h, clip: scrollClip, fill: cCardUser, accent: cIce, radius: 14, bevel: 0.7, kind: 0, border: 0.28)
+                    // Authentic Zeron 18px rounded UserMessage bubble
+                    pushSlab(x: ux, y: top, w: uw, h: h, clip: scrollClip, fill: cCardUser, accent: cIce, radius: 18, bevel: 0.0, kind: 0, border: 0.28)
                     for pg in n.placed {
                         let e = atlas.entry(for: pg.scalar, style: pg.style)
                         let sy = ((top + pg.y) * dpr).rounded() / dpr
@@ -446,8 +453,12 @@ extension PureGpuZeratulViewController {
                     let showBody = n.expanded || n.streaming
                     let animReveal = max(0, min(1, n.expandAnim))
                     let showBodyVisual = showBody || animReveal > 0.02
-                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: cAccent, radius: 11, bevel: 0.45, kind: 1, border: n.streaming ? 0.46 : 0.24)
-                    pushSlab(x: cardX + 12, y: top + 12.5, w: 12, h: 12, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * (n.streaming ? 4.2 : 0), ringProg: n.streaming ? 0.62 : 1.0)
+                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: cAccent, radius: 11, bevel: 0.0, kind: 1, border: n.streaming ? 0.52 : 0.24)
+                    if n.streaming {
+                        pushSlab(x: cardX + 10, y: top + 13, w: 18, h: 11, clip: scrollClip, fill: cWell, accent: cIce, kind: 12)
+                    } else {
+                        pushSlab(x: cardX + 12, y: top + 12.5, w: 10, h: 10, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: 0, ringProg: 1.0)
+                    }
 
                     let toggleLbl = showBody ? "Hide" : "Show"
                     let toggleW = atlas.measureWidth(toggleLbl, style: .sansSmall)
@@ -712,9 +723,9 @@ extension PureGpuZeratulViewController {
                 let baseStatus = activeActivity.isEmpty ? "Thinking..." : activeActivity
                 let waitSuffix = elapsedSec >= 12 ? " · \(elapsedSec)s (GPU may be busy)" : (elapsedSec >= 2 ? " · \(elapsedSec)s" : "")
                 let waitText = truncatedText(baseStatus + waitSuffix, style: .monoStat, maxWidth: fullW - 50)
-                pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cCard, accent: cAccent, radius: 12, bevel: 0.55, kind: 0, border: 0.34)
-                pushSlab(x: cardX + 12, y: top + 15.5, w: 13, h: 13, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * 4.2, ringProg: 0.62)
-                pushText(waitText, x: cardX + 34, baselineY: top + 26, style: .monoStat, color: cIce, clip: scrollClip)
+                pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cCard, accent: cAccent, radius: 12, bevel: 0.0, kind: 0, border: 0.30)
+                pushSlab(x: cardX + 12, y: top + 16.5, w: 18, h: 11, clip: scrollClip, fill: cWell, accent: cIce, kind: 12)
+                pushText(waitText, x: cardX + 38, baselineY: top + 26, style: .monoStat, color: cInk, clip: scrollClip)
             }
 
             for (ai, apr) in approvals.enumerated() {
@@ -729,8 +740,8 @@ extension PureGpuZeratulViewController {
 
                 let bw = (fullW - 32) * 0.5
                 let by = top + 69
-                pushSlab(x: cardX + 12, y: by, w: bw, h: 30, clip: scrollClip, fill: cBtnPrim, accent: cOk, radius: 8, kind: 2, border: 0.60)
-                pushText("Allow", x: cardX + 12 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, baselineY: by + 19.5, style: .sansButton, color: cOk, clip: scrollClip)
+                pushSlab(x: cardX + 12, y: by, w: bw, h: 30, clip: scrollClip, fill: cPrimarySolid, accent: cIce, radius: 8, bevel: 0.0, kind: 2, border: 0.28)
+                pushText("Allow", x: cardX + 12 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, baselineY: by + 19.5, style: .sansButton, color: cPrimaryInk, clip: scrollClip)
                 hitAllowRects.append((ai, CGRect(x: CGFloat(cardX + 12), y: CGFloat(by), width: CGFloat(bw), height: 30)))
 
                 let dx = cardX + 20 + bw
@@ -783,15 +794,12 @@ extension PureGpuZeratulViewController {
         pushSlab(x: voiceHdrX + 8, y: hdrY - 9, w: 18, h: 18, clip: fullClip, fill: vmActive ? cIce : cInk, accent: vmActive ? cIce : cInk, kind: 8, morph: 3.0, sheen: isVoiceDictating ? 1.0 : 0.0)
         hitVoiceModeHdrRect = CGRect(x: CGFloat(voiceHdrX), y: CGFloat(hdrY - 17), width: 34, height: 34)
 
-        pushSlab(x: newX, y: hdrY - 17, w: 34, h: 34, clip: fullClip, fill: cBtn, accent: cAccent, radius: 10, press: pressNew, kind: 2, border: 0.42)
-        pushSlab(x: newX + 10, y: hdrY - 1, w: 14, h: 2, clip: fullClip, fill: cInk, accent: cInk, radius: 1, kind: 6, border: 0)
-        pushSlab(x: newX + 16, y: hdrY - 7, w: 2, h: 14, clip: fullClip, fill: cInk, accent: cInk, radius: 1, kind: 6, border: 0)
+        pushSlab(x: newX, y: hdrY - 17, w: 34, h: 34, clip: fullClip, fill: cBtn, accent: cAccent, radius: 10, bevel: 0.0, press: pressNew, kind: 2, border: 0.30)
+        pushSlab(x: newX + 8, y: hdrY - 9, w: 18, h: 18, clip: fullClip, fill: cInk, accent: cInk, kind: 8, morph: 5.0)
         hitNewRect = CGRect(x: CGFloat(newX), y: CGFloat(hdrY - 17), width: 34, height: 34)
 
-        pushSlab(x: menuX, y: hdrY - 17, w: 34, h: 34, clip: fullClip, fill: cBtn, accent: cAccent, radius: 10, press: pressMenu, kind: 2, border: 0.42)
-        for dx: Float in [-7, 0, 7] {
-            pushSlab(x: menuX + 15.5 + dx, y: hdrY - 1.5, w: 3, h: 3, clip: fullClip, fill: cInk, accent: cInk, radius: 1.5, kind: 6, border: 0)
-        }
+        pushSlab(x: menuX, y: hdrY - 17, w: 34, h: 34, clip: fullClip, fill: cBtn, accent: cAccent, radius: 10, bevel: 0.0, press: pressMenu, kind: 2, border: 0.30)
+        pushSlab(x: menuX + 8, y: hdrY - 9, w: 18, h: 18, clip: fullClip, fill: cInk, accent: cInk, kind: 8, morph: 6.0)
         hitMenuRect = CGRect(x: CGFloat(menuX), y: CGFloat(hdrY - 17), width: 34, height: 34)
 
         let pillAnchorTop = composerTop - voiceDockOffset
@@ -949,7 +957,7 @@ extension PureGpuZeratulViewController {
             let showGhostMic = (!trimmedEmpty && !isRunning)
             let inpW = vw - (showGhostMic ? 132 : 86)
 
-            pushSlab(x: 16, y: composerTop, w: inpW, h: compHeightPt, clip: fullClip, fill: cWell, accent: cAccent, radius: 22, kind: 1, border: isComposerFocused ? 0.78 : 0.28)
+            pushSlab(x: 16, y: composerTop, w: inpW, h: compHeightPt, clip: fullClip, fill: cCard, accent: cAccent, radius: 22, bevel: 0.45, kind: 0, border: isComposerFocused ? 0.68 : 0.28)
             let activeDraftDisplay = composerMarkedImeText.isEmpty ? composerText : (composerText + composerMarkedImeText)
             if activeDraftDisplay.isEmpty {
                 let hasGhost = !composerSuggestion.isEmpty
@@ -967,12 +975,13 @@ extension PureGpuZeratulViewController {
                 if hasGhost {
                     let bx = 16 + inpW - badgeW - 8
                     let by = composerTop + (compHeightPt - 24) * 0.5
+                    // Authentic Zeron Kbd keycap (Kind 14)
                     pushSlab(
                         x: bx, y: by, w: badgeW, h: 24,
                         clip: fullClip,
                         fill: cBtn,
-                        accent: SIMD4<Float>(0.50, 0.54, 0.62, 1.0),
-                        radius: 8, kind: 6, border: 0.26
+                        accent: SIMD4<Float>(1.0, 1.0, 1.0, 0.22),
+                        radius: 6, kind: 14, border: 0.72
                     )
                     let lbl = "Use ⇥"
                     pushText(
@@ -980,7 +989,7 @@ extension PureGpuZeratulViewController {
                         x: bx + (badgeW - atlas.measureWidth(lbl, style: .monoStat)) * 0.5,
                         baselineY: by + 15.5,
                         style: .monoStat,
-                        color: cIce,
+                        color: cInk,
                         clip: fullClip
                     )
                     hitSuggestionAcceptRect = CGRect(x: CGFloat(bx - 6), y: CGFloat(composerTop), width: CGFloat(badgeW + 14), height: CGFloat(compHeightPt))
@@ -1011,27 +1020,27 @@ extension PureGpuZeratulViewController {
 
             if trimmedEmpty && !isRunning {
                 let micX = vw - 60
-                pushSlab(x: micX, y: btnTop, w: 44, h: 44, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 22, press: pressMic, kind: 2, border: 0.72)
-                pushSlab(x: micX + 10, y: btnTop + 10, w: 24, h: 24, clip: fullClip, fill: cIce, accent: cIce, kind: 8, morph: 0.0)
+                // Solid Psionic cyan circular primary CTA button
+                pushSlab(x: micX, y: btnTop, w: 44, h: 44, clip: fullClip, fill: cPrimarySolid, accent: cIce, radius: 22, bevel: 0.4, press: pressMic, kind: 2, border: 0.25)
+                pushSlab(x: micX + 10, y: btnTop + 10, w: 24, h: 24, clip: fullClip, fill: cPrimaryInk, accent: cPrimaryInk, kind: 8, morph: 0.0)
                 hitMicRect = CGRect(x: CGFloat(micX), y: CGFloat(btnTop), width: 44, height: 44)
                 hitSendRect = .zero
             } else {
                 if showGhostMic {
                     let ghostX = vw - 106
-                    pushSlab(x: ghostX, y: btnTop, w: 40, h: 44, clip: fullClip, fill: cBtn, accent: cAccent, radius: 20, press: pressMic, kind: 2, border: 0.42)
-                    pushSlab(x: ghostX + 9, y: btnTop + 11, w: 22, h: 22, clip: fullClip, fill: cAccent, accent: cAccent, kind: 8, morph: 0.0)
+                    pushSlab(x: ghostX, y: btnTop, w: 40, h: 44, clip: fullClip, fill: cBtn, accent: cAccent, radius: 20, bevel: 0.0, press: pressMic, kind: 2, border: 0.30)
+                    pushSlab(x: ghostX + 9, y: btnTop + 11, w: 22, h: 22, clip: fullClip, fill: cInk, accent: cInk, kind: 8, morph: 0.0)
                     hitMicRect = CGRect(x: CGFloat(ghostX), y: CGFloat(btnTop), width: 40, height: 44)
                 } else {
                     hitMicRect = .zero
                 }
                 let sendX = vw - 60
                 let showStop = (isRunning && trimmedEmpty)
-                pushSlab(x: sendX, y: btnTop, w: 44, h: 44, clip: fullClip, fill: showStop ? cBtnDanger : cBtnPrim, accent: showStop ? cAlert : cAccent, radius: 22, press: pressSend, kind: 2, border: 0.70)
+                pushSlab(x: sendX, y: btnTop, w: 44, h: 44, clip: fullClip, fill: showStop ? cBtnDanger : cPrimarySolid, accent: showStop ? cAlert : cIce, radius: 22, bevel: 0.4, press: pressSend, kind: 2, border: showStop ? 0.70 : 0.25)
                 if showStop {
                     pushSlab(x: sendX + 15.5, y: btnTop + 15.5, w: 13, h: 13, clip: fullClip, fill: cAlert, accent: cAlert, radius: 3, kind: 6, border: 0)
                 } else {
-                    let aw = atlas.measureWidth("↑", style: .sansTitle)
-                    pushText("↑", x: sendX + (44 - aw) * 0.5, baselineY: btnTop + 28.5, style: .sansTitle, color: cIce, clip: fullClip)
+                    pushSlab(x: sendX + 11, y: btnTop + 11, w: 22, h: 22, clip: fullClip, fill: cPrimaryInk, accent: cPrimaryInk, kind: 8, morph: 4.0)
                 }
                 hitSendRect = CGRect(x: CGFloat(sendX), y: CGFloat(btnTop), width: 44, height: 44)
             }
@@ -1129,8 +1138,10 @@ extension PureGpuZeratulViewController {
             pushSlab(x: infPillX, y: my + 7, w: infPillW, h: 20, clip: fullClip, fill: cBtn, accent: usingCloudBadge ? cOk : cAccent, radius: 6, kind: 2, border: 0.38)
             pushText(infBadgeLbl, x: infPillX + 7, baselineY: my + 20.5, style: .monoStat, color: usingCloudBadge ? cOk : cAccent, clip: fullClip)
 
-            let cbY = my + 33
-            let cbW = (mw - 34) / 4
+            // Zeron Segmented Control (`Auto | Local | Cloud | TEE`) inside sunken track
+            let cbY = my + 32
+            pushSlab(x: mx + 8, y: cbY, w: mw - 16, h: 30, clip: fullClip, fill: cWell, accent: cMuted, radius: 8, bevel: 0.0, kind: 1, border: 0.22)
+            let cbW = (mw - 24) / 4
             let computeTabs: [(key: String, label: String)] = [
                 ("auto", "Auto"),
                 ("local", "Local"),
@@ -1138,14 +1149,16 @@ extension PureGpuZeratulViewController {
                 ("tee", "TEE")
             ]
             for (ti, tab) in computeTabs.enumerated() {
-                let tx = mx + 8 + Float(ti) * (cbW + 6)
+                let tx = mx + 10 + Float(ti) * (cbW + 1.33)
                 let sel = (computeTarget == tab.key)
                 let isCloudTab = (tab.key == "cloud" || tab.key == "tee")
-                let tabAcc = (isCloudTab && sel) ? cOk : (sel ? cAccent : cMuted)
-                pushSlab(x: tx, y: cbY, w: cbW, h: 28, clip: fullClip, fill: sel ? cBtnPrim : cBtn, accent: tabAcc, radius: 8, kind: 2, border: sel ? 0.62 : 0.28)
+                let tabAcc = (isCloudTab && sel) ? cOk : cAccent
+                if sel {
+                    pushSlab(x: tx, y: cbY + 2, w: cbW, h: 26, clip: fullClip, fill: cBtnPrim, accent: tabAcc, radius: 6, bevel: 0.0, kind: 2, border: 0.62)
+                }
                 let tw = atlas.measureWidth(tab.label, style: .monoStat)
-                pushText(tab.label, x: tx + (cbW - tw) * 0.5, baselineY: cbY + 18, style: .monoStat, color: sel ? (isCloudTab ? cOk : cIce) : cInk, clip: fullClip)
-                let rect = CGRect(x: CGFloat(tx), y: CGFloat(cbY), width: CGFloat(cbW), height: 28)
+                pushText(tab.label, x: tx + (cbW - tw) * 0.5, baselineY: cbY + 19, style: .monoStat, color: sel ? (isCloudTab ? cOk : cInk) : cMuted, clip: fullClip)
+                let rect = CGRect(x: CGFloat(tx), y: CGFloat(cbY), width: CGFloat(cbW), height: 30)
                 if tab.key == "auto" { hitMenuComputeAutoRect = rect }
                 else if tab.key == "local" { hitMenuComputeLocalRect = rect }
                 else if tab.key == "cloud" { hitMenuComputeCloudRect = rect }
@@ -1176,9 +1189,10 @@ extension PureGpuZeratulViewController {
             hitMenuVoiceStyleRect = CGRect(x: CGFloat(mx + 8), y: CGFloat(vbY), width: CGFloat(styleW), height: 29)
 
             let sendXMenu = mx + 16 + styleW
-            let sendLbl = voiceSendOnRelease ? "Send on release · On" : "Send on release"
-            pushSlab(x: sendXMenu, y: vbY, w: autoW, h: 29, clip: fullClip, fill: voiceSendOnRelease ? cBtnPrim : cBtn, accent: voiceSendOnRelease ? cOk : cMuted, radius: 8, kind: 2, border: voiceSendOnRelease ? 0.62 : 0.30)
-            pushText(sendLbl, x: sendXMenu + (autoW - atlas.measureWidth(sendLbl, style: .monoStat)) * 0.5, baselineY: vbY + 18.5, style: .monoStat, color: voiceSendOnRelease ? cOk : cInk, clip: fullClip)
+            pushSlab(x: sendXMenu, y: vbY, w: autoW, h: 29, clip: fullClip, fill: cBtn, accent: voiceSendOnRelease ? cAccent : cMuted, radius: 8, bevel: 0.0, kind: 2, border: 0.28)
+            pushText("Auto-send", x: sendXMenu + 10, baselineY: vbY + 18.5, style: .monoStat, color: cInk, clip: fullClip)
+            // Real Zeron Switch (`34x18` pill track + circular white thumb, Kind 11)
+            pushSlab(x: sendXMenu + autoW - 42, y: vbY + 5.5, w: 34, h: 18, clip: fullClip, fill: cWell, accent: cAccent, radius: 9, kind: 11, morph: voiceSendOnRelease ? 1.0 : 0.0)
             hitMenuVoiceSendRect = CGRect(x: CGFloat(sendXMenu), y: CGFloat(vbY), width: CGFloat(autoW), height: 29)
 
             if let secLbl = secondaryChipLbl {
@@ -1229,7 +1243,7 @@ extension PureGpuZeratulViewController {
         if gymAnim > 0.01 {
             pushSlab(x: 0, y: 0, w: vw, h: vh, clip: fullClip, fill: SIMD4<Float>(0, 0, 0, 0.72 * gymAnim), accent: cAccent, radius: 0, kind: 6, border: 0)
             let gw = min(vw - 32, 340)
-            let gh: Float = 228
+            let gh: Float = 238
             let gx = (vw - gw) * 0.5
             let gy = (vh - gh) * 0.5 + (1.0 - gymAnim) * 28.0
             gymCardRect = CGRect(x: CGFloat(gx), y: CGFloat(gy), width: CGFloat(gw), height: CGFloat(gh))
@@ -1256,9 +1270,12 @@ extension PureGpuZeratulViewController {
                 ry += 30
             }
             let runLbl = gymRunningBench ? "Running…" : "Run bench"
-            pushSlab(x: gx + 14, y: gy + gh - 44, w: gw - 28, h: 32, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 9, kind: 2, border: 0.62)
-            pushText(runLbl, x: gx + 14 + (gw - 28 - atlas.measureWidth(runLbl, style: .sansButton)) * 0.5, baselineY: gy + gh - 23, style: .sansButton, color: cIce, clip: fullClip)
-            hitGymRunRect = CGRect(x: CGFloat(gx + 14), y: CGFloat(gy + gh - 44), width: CGFloat(gw - 28), height: 32)
+            // Zeron ProgressBar (`Kind 15`) showing live Zealot Gym stage progress
+            let gymFrac = max(0.06, min(1.0, Float(gymProgressPct) / 100.0))
+            pushSlab(x: gx + 14, y: gy + gh - 54, w: gw - 28, h: 6, clip: fullClip, fill: cWell, accent: gymStage == 4 ? cOk : cAccent, radius: 3, kind: 15, morph: gymFrac)
+            pushSlab(x: gx + 14, y: gy + gh - 42, w: gw - 28, h: 32, clip: fullClip, fill: cPrimarySolid, accent: cIce, radius: 9, bevel: 0.0, kind: 2, border: 0.28)
+            pushText(runLbl, x: gx + 14 + (gw - 28 - atlas.measureWidth(runLbl, style: .sansButton)) * 0.5, baselineY: gy + gh - 21, style: .sansButton, color: cPrimaryInk, clip: fullClip)
+            hitGymRunRect = CGRect(x: CGFloat(gx + 14), y: CGFloat(gy + gh - 42), width: CGFloat(gw - 28), height: 32)
         }
 
         // Layer 4: Wave V4 (#15076) Full-Screen 120 Hz Pure-OLED `#000000` `voice_orb` Zeratul Voice Call (<= 35 words, 0 ALL-CAPS)

@@ -59,12 +59,10 @@ static inline float pHash21(float2 p) {
     return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
 }
 
-// UNN 45-degree chamfered electrochromic glass slab in 3D (keeps exact outer bounds for 1:1 hit-testing)
+// Zeron-Psionic smooth rounded 3D glass slab (keeps exact outer bounds for 1:1 hit-testing)
 static inline float sdChamferBox3D(float3 p, float3 b, float ch) {
-    float3 q = abs(p) - b;
-    float dBox = max(q.x, max(q.y, q.z));
-    float dDiag = (q.x + q.y + ch) * 0.70710678;
-    return max(dBox, dDiag);
+    float r = min(ch, min(b.x, min(b.y, b.z * 0.9)));
+    return sdRoundBox3D(p, max(b - float3(r), float3(0.0)), r);
 }
 
 static inline float sdRoundBox2D(float2 p, float2 b, float r) {
@@ -368,10 +366,6 @@ fragment float4 pureGpuPairFragment(
             float innerEdge = length(max(innerBox, 0.0)) + min(max(innerBox.x, innerBox.y), 0.0) - 0.072;
             bc += mix(accent, brightIce, 0.45) * smoothstep(0.011, 0.0, abs(innerEdge)) * frontMask * (0.42 + 0.65 * u.pressScan);
 
-            if (u.mode < 0.5) {
-                float brackets = cornerBrackets(lp.xy / s, float2(0.850, 0.150), 0.14, 0.018) * frontMask;
-                bc += mix(accent, brightIce, 0.35) * brackets * (0.85 + 0.65 * u.pressScan);
-            }
             bc += accent * u.pressScan * 0.16;
             col = bc;
         } else if (matId < 2.5) {
