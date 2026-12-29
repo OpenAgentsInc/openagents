@@ -215,7 +215,7 @@ export interface ZeratulSceneActions {
   readonly copyInstallCmd: () => void
 }
 
-// Protoss Psionic Electricity UNN panel backdrop (live animated WebGPU shader!)
+// Protoss Psionic Electricity UNN panel backdrop (shared continuous scene masked per panel!)
 function drawProtossPsiPanel(
   ctx: ZeronFrameBuilder,
   x: number,
@@ -223,18 +223,9 @@ function drawProtossPsiPanel(
   w: number,
   h: number,
   r: number,
-  variant: "center" | "right"
+  sharedSceneRect: V4
 ): void {
-  ctx.psiElectricity(
-    x,
-    y,
-    w,
-    h,
-    r,
-    variant === "center" ? 1.4 : 4.8,
-    variant === "center" ? 1.15 : 1.05,
-    0.55
-  )
+  ctx.psiElectricity(x, y, w, h, r, 1.4, 1.12, 0.55, sharedSceneRect)
 }
 
 export function renderZeratulLandingFrame(
@@ -312,9 +303,9 @@ export function renderZeratulLandingFrame(
       borderWidth: 1.2
     })
 
-    // 3-line Display Headline (`Go Psionic.` / `The sovereign,` / `coding agent.`)
+    // 3-line Display Headline (`Go Psionic.` / `The sovereign` / `coding agent.`)
     ctx.textIn(lx, headlineY, 44, ZK_FONT_DISPLAY, [0.95, 0.98, 1.0, 1], "Go Psionic.")
-    ctx.textIn(lx, headlineY + 44, 44, ZK_FONT_DISPLAY, unnMuted, "The sovereign,")
+    ctx.textIn(lx, headlineY + 44, 44, ZK_FONT_DISPLAY, unnMuted, "The sovereign")
     ctx.textIn(lx, headlineY + 88, 44, ZK_FONT_DISPLAY, unnMuted, "coding agent.")
 
     // Primary Pill (`↓ Install`) + Secondary Glass Pill (`Docs`)
@@ -381,11 +372,14 @@ export function renderZeratulLandingFrame(
     }
   }
 
+  // Shared continuous Protoss psionic electricity scene frame spanning center + right panels
+  const unifiedPsiScene: V4 = [centerX, heroTop, rightX + rightW - centerX, heroH]
+
   // -------------------------------------------------------------------------
   // PANEL 2 (CENTER): PROTOSS PSIONIC ELECTRICITY + REAL PSIONIC CODE DESKTOP + DOCK
   // -------------------------------------------------------------------------
   {
-    drawProtossPsiPanel(ctx, centerX, heroTop, centerW, heroH, 18, "center")
+    drawProtossPsiPanel(ctx, centerX, heroTop, centerW, heroH, 18, unifiedPsiScene)
 
     // Clip floating desktop window cleanly inside center panel so right edge bleeds gently like reference
     ctx.withClip([centerX, heroTop, centerX + centerW, heroTop + heroH], () => {
@@ -616,7 +610,7 @@ export function renderZeratulLandingFrame(
   // PANEL 3 (RIGHT): PROTOSS PSIONIC ELECTRICITY + REAL PSIONIC CODE MOBILE iOS
   // -------------------------------------------------------------------------
   {
-    drawProtossPsiPanel(ctx, rightX, heroTop, rightW, heroH, 18, "right")
+    drawProtossPsiPanel(ctx, rightX, heroTop, rightW, heroH, 18, unifiedPsiScene)
 
     // Exact native iPhone 16 Pro aspect ratio (1206 / 2622 = 0.45995) so zero cropping or squishing!
     const maxPhoneH = Math.min(heroH - 96, 594)

@@ -54,14 +54,15 @@ const GLYPH_STRIDE_FLOATS = 16
 const GLYPH_STRIDE_BYTES = 64
 const ATLAS_DIM = 1024
 const LAYER_COUNT = 4
-const PSI_STRIDE_FLOATS = 16
-const PSI_STRIDE_BYTES = 64
+const PSI_STRIDE_FLOATS = 20
+const PSI_STRIDE_BYTES = 80
 const IMG_UNIFORM_BYTES = 96
 const MAX_IMG_QUADS = 16
 
 export interface ZeronPsiPanel {
   readonly rect: V4
   readonly clipRect: V4
+  readonly sceneRect: V4
   readonly radius: number
   readonly seed: number
   readonly intensity: number
@@ -580,12 +581,14 @@ export class ZeronFrameBuilder {
     r: number,
     seed: number,
     intensity = 1.0,
-    borderAlpha = 0.42
+    borderAlpha = 0.42,
+    sceneRect?: V4
   ): void {
     if (y + h < this.clip[1] - 64 || y > this.clip[3] + 64) return
     this.psiPanels.push({
       rect: [x, y, w, h],
       clipRect: this.clip,
+      sceneRect: sceneRect ?? [x, y, w, h],
       radius: r,
       seed,
       intensity,
@@ -1980,10 +1983,14 @@ export function mountZeronWebGpuSurface(
           psiF32[o + 9] = pp.clipRect[1]
           psiF32[o + 10] = pp.clipRect[2]
           psiF32[o + 11] = pp.clipRect[3]
-          psiF32[o + 12] = pp.radius
-          psiF32[o + 13] = pp.seed
-          psiF32[o + 14] = pp.intensity
-          psiF32[o + 15] = pp.borderAlpha
+          psiF32[o + 12] = pp.sceneRect[0]
+          psiF32[o + 13] = pp.sceneRect[1]
+          psiF32[o + 14] = pp.sceneRect[2]
+          psiF32[o + 15] = pp.sceneRect[3]
+          psiF32[o + 16] = pp.radius
+          psiF32[o + 17] = pp.seed
+          psiF32[o + 18] = pp.intensity
+          psiF32[o + 19] = pp.borderAlpha
           psiCursor += 1
         }
         psiCount[L] = psiCursor - psiStart[L]!

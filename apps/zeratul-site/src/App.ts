@@ -166,7 +166,7 @@ export function renderZeratulSiteView(
     .main([
       h
         .div([
-          h.h1("Go Psionic. The sovereign, coding agent."),
+          h.h1("Go Psionic. The sovereign coding agent."),
           h.p(
             "Coalesce + Effuse UNN Pure-GPU teaser powered by single-source Coax zeron_ui.wgsl and zeron_glyph.wgsl."
           )

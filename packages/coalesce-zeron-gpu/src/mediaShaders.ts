@@ -5,10 +5,12 @@ export const ZERON_PSI_ELECTRICITY_WGSL = `
 struct PsiParams {
   // viewport_and_dpr: (vw_px, vh_px, dpr, time_s)
   viewport_and_time: vec4f,
-  // rect: (x, y, w, h) in logical pt
+  // rect: (x, y, w, h) in logical pt (this panel's rounded mask & border)
   rect: vec4f,
   // clip_rect: (x0, y0, x1, y1) in logical pt
   clip_rect: vec4f,
+  // scene_rect: (sx, sy, sw, sh) shared continuous field coordinate frame
+  scene_rect: vec4f,
   // style: (radius, seed, intensity, border_alpha)
   style: vec4f,
 }
@@ -129,8 +131,11 @@ fn psi_fs(vin: PsiVaryings) -> @location(0) vec4f {
   let t = p.viewport_and_time.w;
   let seed = p.style.y;
   let intensity = p.style.z;
-  let aspect = p.rect.z / max(p.rect.w, 1.0);
-  let uv = vec2f((vin.uv.x - 0.5) * aspect, vin.uv.y - 0.5);
+  let s_w = max(p.scene_rect.z, 1.0);
+  let s_h = max(p.scene_rect.w, 1.0);
+  let aspect = s_w / s_h;
+  let s_uv = (pt - p.scene_rect.xy) / vec2f(s_w, s_h);
+  let uv = vec2f((s_uv.x - 0.5) * aspect, s_uv.y - 0.5);
 
   // Domain-warped Protoss psionic plasma field
   let warp1 = vec2f(
