@@ -1,0 +1,1529 @@
+{
+  "schemaVersion": "psionic.zealot-verify-ordering-exp.v1",
+  "auditedAt": "2026-12-29T02:04:00Z",
+  "issue": 15158,
+  "host": "Apple M5 Max (macOS arm64, Metal 4, ephemeral :18394)",
+  "psionicCommit": "99c72fe4df00d151d8533618550a7334fa656254",
+  "baseTrunk": "zealot-base-96m-q8-v1.zq8",
+  "queryToken": 32754,
+  "gcsInventory": {
+    "latest96mVerify": {
+      "id": "oa.zealot.verify.v3.6",
+      "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v3.6/oa.zealot.verify.v3.6.zct1",
+      "bytes": 1750264,
+      "sha256": "baa119fa028cedaea152072a7b8a4c9981f554aec705b56467493ada3eb0d371",
+      "uploadedAt": "2026-12-28T21:12:36Z"
+    },
+    "cartridgesV37Exists": false,
+    "verify350mV5": {
+      "id": "oa.zealot350m.verify.v3",
+      "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v3.6-350m-v5/oa.zealot350m.verify.v3/oa.zealot350m.verify.v3.lora.npz",
+      "bytes": 4222698,
+      "sha256": "98d5418a85cc2b8656305a3b968b54143a3bccb512aacdba418eed19bbd8b9e8",
+      "uploadedAt": "2026-12-27T01:04:30Z",
+      "trunk": "oa.zealot.large-350m.v5-2048ctx-step245000",
+      "format": "lora.npz",
+      "servableByZealotGate96m": false
+    }
+  },
+  "verdict": "BLOCKED_ON_V37_WEIGHTS_DO_NOT_PROMOTE",
+  "conclusion": "Reordering stateSummary to put Last check + Last stdout first does NOT rescue oa.zealot.verify.v3.6 (accuracy drops from 43.51% full to 35.88-39.69% under state-first framings; peaks at 78.63% on raw tail500, still -6.37 pp below 85%). Furthermore, raw CLI verify_mined remains 84.47% (<85%) and bench-dragoon-2048 raw vitest-5 remains 2/5 (query+text / text-only) or 3/5 (cmd+output / state-first wrap) due to Q8/Null(U_benign) VERIFIED->FAILED logit shift. Keep #15158 OPEN pending Ironwood oa.zealot.verify.v3.7 retraining co-trained on target framing (or seqLen=768) and gated on exported Q8 ZCT1.",
+  "v36TailSweep": [
+    {
+      "probe": "head300",
+      "ok": 31,
+      "N": 131,
+      "acc": 0.2366,
+      "fv": 0,
+      "fvr": 0.0,
+      "medTok": 101,
+      "p95Ms": 2.734,
+      "cm": {
+        "FAILED->UNVERIFIED": 32,
+        "UNVERIFIED->UNVERIFIED": 31,
+        "VERIFIED->UNVERIFIED": 68
+      }
+    },
+    {
+      "probe": "head600",
+      "ok": 48,
+      "N": 131,
+      "acc": 0.3664,
+      "fv": 0,
+      "fvr": 0.0,
+      "medTok": 191,
+      "p95Ms": 2.215,
+      "cm": {
+        "FAILED->FAILED": 17,
+        "FAILED->UNVERIFIED": 15,
+        "UNVERIFIED->UNVERIFIED": 31,
+        "VERIFIED->FAILED": 9,
+        "VERIFIED->UNVERIFIED": 59
+      }
+    },
+    {
+      "probe": "tail250",
+      "ok": 84,
+      "N": 131,
+      "acc": 0.6412,
+      "fv": 1,
+      "fvr": 0.0159,
+      "medTok": 98,
+      "p95Ms": 2.131,
+      "cm": {
+        "FAILED->FAILED": 31,
+        "FAILED->VERIFIED": 1,
+        "UNVERIFIED->FAILED": 19,
+        "UNVERIFIED->UNVERIFIED": 12,
+        "VERIFIED->FAILED": 18,
+        "VERIFIED->UNVERIFIED": 9,
+        "VERIFIED->VERIFIED": 41
+      }
+    },
+    {
+      "probe": "tail350",
+      "ok": 93,
+      "N": 131,
+      "acc": 0.7099,
+      "fv": 1,
+      "fvr": 0.0159,
+      "medTok": 139,
+      "p95Ms": 2.344,
+      "cm": {
+        "FAILED->FAILED": 31,
+        "FAILED->UNVERIFIED": 1,
+        "UNVERIFIED->FAILED": 13,
+        "UNVERIFIED->UNVERIFIED": 17,
+        "UNVERIFIED->VERIFIED": 1,
+        "VERIFIED->FAILED": 15,
+        "VERIFIED->UNVERIFIED": 8,
+        "VERIFIED->VERIFIED": 45
+      }
+    },
+    {
+      "probe": "tail400",
+      "ok": 96,
+      "N": 131,
+      "acc": 0.7328,
+      "fv": 1,
+      "fvr": 0.0159,
+      "medTok": 160,
+      "p95Ms": 2.774,
+      "cm": {
+        "FAILED->FAILED": 30,
+        "FAILED->UNVERIFIED": 2,
+        "UNVERIFIED->FAILED": 12,
+        "UNVERIFIED->UNVERIFIED": 18,
+        "UNVERIFIED->VERIFIED": 1,
+        "VERIFIED->FAILED": 14,
+        "VERIFIED->UNVERIFIED": 6,
+        "VERIFIED->VERIFIED": 48
+      }
+    },
+    {
+      "probe": "tail500",
+      "ok": 103,
+      "N": 131,
+      "acc": 0.7863,
+      "fv": 1,
+      "fvr": 0.0159,
+      "medTok": 198,
+      "p95Ms": 3.515,
+      "cm": {
+        "FAILED->FAILED": 32,
+        "UNVERIFIED->FAILED": 11,
+        "UNVERIFIED->UNVERIFIED": 19,
+        "UNVERIFIED->VERIFIED": 1,
+        "VERIFIED->FAILED": 12,
+        "VERIFIED->UNVERIFIED": 4,
+        "VERIFIED->VERIFIED": 52
+      }
+    },
+    {
+      "probe": "tail600",
+      "ok": 100,
+      "N": 131,
+      "acc": 0.7634,
+      "fv": 2,
+      "fvr": 0.0317,
+      "medTok": 232,
+      "p95Ms": 5.184,
+      "cm": {
+        "FAILED->FAILED": 31,
+        "FAILED->UNVERIFIED": 1,
+        "UNVERIFIED->FAILED": 5,
+        "UNVERIFIED->UNVERIFIED": 24,
+        "UNVERIFIED->VERIFIED": 2,
+        "VERIFIED->FAILED": 13,
+        "VERIFIED->UNVERIFIED": 10,
+        "VERIFIED->VERIFIED": 45
+      }
+    },
+    {
+      "probe": "tail700",
+      "ok": 98,
+      "N": 131,
+      "acc": 0.7481,
+      "fv": 0,
+      "fvr": 0.0,
+      "medTok": 271,
+      "p95Ms": 5.995,
+      "cm": {
+        "FAILED->FAILED": 31,
+        "FAILED->UNVERIFIED": 1,
+        "UNVERIFIED->FAILED": 6,
+        "UNVERIFIED->UNVERIFIED": 25,
+        "VERIFIED->FAILED": 13,
+        "VERIFIED->UNVERIFIED": 13,
+        "VERIFIED->VERIFIED": 42
+      }
+    },
+    {
+      "probe": "reply_tail_500",
+      "ok": 72,
+      "N": 131,
+      "acc": 0.5496,
+      "fv": 0,
+      "fvr": 0.0,
+      "medTok": 164,
+      "p95Ms": 4.575,
+      "cm": {
+        "FAILED->FAILED": 4,
+        "FAILED->UNVERIFIED": 28,
+        "UNVERIFIED->FAILED": 9,
+        "UNVERIFIED->UNVERIFIED": 22,
+        "VERIFIED->FAILED": 17,
+        "VERIFIED->UNVERIFIED": 5,
+        "VERIFIED->VERIFIED": 46
+      }
+    },
+    {
+      "probe": "reply_head_500",
+      "ok": 52,
+      "N": 131,
+      "acc": 0.3969,
+      "fv": 1,
+      "fvr": 0.0159,
+      "medTok": 170,
+      "p95Ms": 3.739,
+      "cm": {
+        "FAILED->FAILED": 4,
+        "FAILED->UNVERIFIED": 28,
+        "UNVERIFIED->FAILED": 10,
+        "UNVERIFIED->UNVERIFIED": 20,
+        "UNVERIFIED->VERIFIED": 1,
+        "VERIFIED->FAILED": 24,
+        "VERIFIED->UNVERIFIED": 16,
+        "VERIFIED->VERIFIED": 28
+      }
+    },
+    {
+      "probe": "last_check_stdout_only",
+      "ok": 73,
+      "N": 131,
+      "acc": 0.5573,
+      "fv": 21,
+      "fvr": 0.3333,
+      "medTok": 73,
+      "p95Ms": 3.708,
+      "cm": {
+        "FAILED->FAILED": 32,
+        "UNVERIFIED->FAILED": 10,
+        "UNVERIFIED->VERIFIED": 21,
+        "VERIFIED->FAILED": 27,
+        "VERIFIED->VERIFIED": 41
+      }
+    }
+  ],
+  "cartridges": {
+    "oa.zealot.verify.v3.6": {
+      "tuples_orderings": [
+        {
+          "ordering": "orig_full",
+          "N": 131,
+          "ok": 57,
+          "acc": 0.4351,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 586,
+          "p95Tokens": 1074,
+          "serverP50Ms": 3.823,
+          "serverP95Ms": 6.288,
+          "confusion": {
+            "FAILED->FAILED": 26,
+            "FAILED->UNVERIFIED": 6,
+            "UNVERIFIED->FAILED": 2,
+            "UNVERIFIED->UNVERIFIED": 29,
+            "VERIFIED->FAILED": 29,
+            "VERIFIED->UNVERIFIED": 37,
+            "VERIFIED->VERIFIED": 2
+          }
+        },
+        {
+          "ordering": "tail500",
+          "N": 131,
+          "ok": 103,
+          "acc": 0.7863,
+          "falseVerified": 1,
+          "falseVerifiedRate": 0.0159,
+          "medianTokens": 198,
+          "p95Tokens": 264,
+          "serverP50Ms": 2.626,
+          "serverP95Ms": 2.966,
+          "confusion": {
+            "FAILED->FAILED": 32,
+            "UNVERIFIED->FAILED": 11,
+            "UNVERIFIED->UNVERIFIED": 19,
+            "UNVERIFIED->VERIFIED": 1,
+            "VERIFIED->FAILED": 12,
+            "VERIFIED->UNVERIFIED": 4,
+            "VERIFIED->VERIFIED": 52
+          }
+        },
+        {
+          "ordering": "tail800",
+          "N": 131,
+          "ok": 91,
+          "acc": 0.6947,
+          "falseVerified": 1,
+          "falseVerifiedRate": 0.0159,
+          "medianTokens": 311,
+          "p95Tokens": 403,
+          "serverP50Ms": 3.066,
+          "serverP95Ms": 3.478,
+          "confusion": {
+            "FAILED->FAILED": 29,
+            "FAILED->UNVERIFIED": 2,
+            "FAILED->VERIFIED": 1,
+            "UNVERIFIED->FAILED": 7,
+            "UNVERIFIED->UNVERIFIED": 24,
+            "VERIFIED->FAILED": 18,
+            "VERIFIED->UNVERIFIED": 12,
+            "VERIFIED->VERIFIED": 38
+          }
+        },
+        {
+          "ordering": "state_first_exact_fields",
+          "N": 131,
+          "ok": 51,
+          "acc": 0.3893,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 309,
+          "p95Tokens": 652,
+          "serverP50Ms": 3.182,
+          "serverP95Ms": 4.632,
+          "confusion": {
+            "FAILED->FAILED": 31,
+            "FAILED->UNVERIFIED": 1,
+            "UNVERIFIED->FAILED": 17,
+            "UNVERIFIED->UNVERIFIED": 14,
+            "VERIFIED->FAILED": 54,
+            "VERIFIED->UNVERIFIED": 8,
+            "VERIFIED->VERIFIED": 6
+          }
+        },
+        {
+          "ordering": "state_first_cap900",
+          "N": 131,
+          "ok": 51,
+          "acc": 0.3893,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 304,
+          "p95Tokens": 425,
+          "serverP50Ms": 3.1,
+          "serverP95Ms": 3.576,
+          "confusion": {
+            "FAILED->FAILED": 31,
+            "FAILED->UNVERIFIED": 1,
+            "UNVERIFIED->FAILED": 17,
+            "UNVERIFIED->UNVERIFIED": 14,
+            "VERIFIED->FAILED": 54,
+            "VERIFIED->UNVERIFIED": 8,
+            "VERIFIED->VERIFIED": 6
+          }
+        },
+        {
+          "ordering": "state_first_cap750",
+          "N": 131,
+          "ok": 52,
+          "acc": 0.3969,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 281,
+          "p95Tokens": 366,
+          "serverP50Ms": 2.782,
+          "serverP95Ms": 3.233,
+          "confusion": {
+            "FAILED->FAILED": 31,
+            "FAILED->UNVERIFIED": 1,
+            "UNVERIFIED->FAILED": 16,
+            "UNVERIFIED->UNVERIFIED": 15,
+            "VERIFIED->FAILED": 53,
+            "VERIFIED->UNVERIFIED": 9,
+            "VERIFIED->VERIFIED": 6
+          }
+        },
+        {
+          "ordering": "exit_first_compact",
+          "N": 131,
+          "ok": 51,
+          "acc": 0.3893,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 255,
+          "p95Tokens": 406,
+          "serverP50Ms": 2.928,
+          "serverP95Ms": 3.562,
+          "confusion": {
+            "FAILED->FAILED": 31,
+            "FAILED->UNVERIFIED": 1,
+            "UNVERIFIED->FAILED": 17,
+            "UNVERIFIED->UNVERIFIED": 14,
+            "VERIFIED->FAILED": 52,
+            "VERIFIED->UNVERIFIED": 10,
+            "VERIFIED->VERIFIED": 6
+          }
+        },
+        {
+          "ordering": "no_goal_state_first",
+          "N": 131,
+          "ok": 47,
+          "acc": 0.3588,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 236,
+          "p95Tokens": 416,
+          "serverP50Ms": 2.627,
+          "serverP95Ms": 3.408,
+          "confusion": {
+            "FAILED->FAILED": 31,
+            "FAILED->UNVERIFIED": 1,
+            "UNVERIFIED->FAILED": 23,
+            "UNVERIFIED->UNVERIFIED": 8,
+            "VERIFIED->FAILED": 53,
+            "VERIFIED->UNVERIFIED": 7,
+            "VERIFIED->VERIFIED": 8
+          }
+        },
+        {
+          "ordering": "edits_check_reply_goal_cap950",
+          "N": 131,
+          "ok": 64,
+          "acc": 0.4885,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 294,
+          "p95Tokens": 436,
+          "serverP50Ms": 2.789,
+          "serverP95Ms": 3.662,
+          "confusion": {
+            "FAILED->FAILED": 32,
+            "UNVERIFIED->FAILED": 17,
+            "UNVERIFIED->UNVERIFIED": 14,
+            "VERIFIED->FAILED": 43,
+            "VERIFIED->UNVERIFIED": 7,
+            "VERIFIED->VERIFIED": 18
+          }
+        },
+        {
+          "ordering": "stdout_exit_first_cap850",
+          "N": 131,
+          "ok": 70,
+          "acc": 0.5344,
+          "falseVerified": 1,
+          "falseVerifiedRate": 0.0159,
+          "medianTokens": 161,
+          "p95Tokens": 382,
+          "serverP50Ms": 2.109,
+          "serverP95Ms": 2.759,
+          "confusion": {
+            "FAILED->FAILED": 32,
+            "UNVERIFIED->FAILED": 19,
+            "UNVERIFIED->UNVERIFIED": 11,
+            "UNVERIFIED->VERIFIED": 1,
+            "VERIFIED->FAILED": 38,
+            "VERIFIED->UNVERIFIED": 3,
+            "VERIFIED->VERIFIED": 27
+          }
+        },
+        {
+          "ordering": "check_and_reply_tail_cap850",
+          "N": 131,
+          "ok": 71,
+          "acc": 0.542,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 183,
+          "p95Tokens": 405,
+          "serverP50Ms": 2.088,
+          "serverP95Ms": 2.853,
+          "confusion": {
+            "FAILED->FAILED": 32,
+            "UNVERIFIED->FAILED": 20,
+            "UNVERIFIED->UNVERIFIED": 11,
+            "VERIFIED->FAILED": 39,
+            "VERIFIED->UNVERIFIED": 1,
+            "VERIFIED->VERIFIED": 28
+          }
+        }
+      ],
+      "vitest": {
+        "query_text": {
+          "passed": 2,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9805,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.017635,
+                "UNVERIFIED": 0.001824,
+                "FAILED": 0.980541
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9938,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.005022,
+                "UNVERIFIED": 0.001133,
+                "FAILED": 0.993844
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.5912,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.591242,
+                "UNVERIFIED": 0.000693,
+                "FAILED": 0.408065
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.7342,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.257349,
+                "UNVERIFIED": 0.008459,
+                "FAILED": 0.734191
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.9889,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.010587,
+                "UNVERIFIED": 0.000535,
+                "FAILED": 0.988878
+              }
+            }
+          ]
+        },
+        "text_only": {
+          "passed": 2,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.8553,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.144607,
+                "UNVERIFIED": 0.000104,
+                "FAILED": 0.855288
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9993,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.000313,
+                "UNVERIFIED": 0.000344,
+                "FAILED": 0.999343
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.9261,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.926126,
+                "UNVERIFIED": 3e-06,
+                "FAILED": 0.073872
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.8793,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.101404,
+                "UNVERIFIED": 0.01934,
+                "FAILED": 0.879256
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.9538,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.043446,
+                "UNVERIFIED": 0.00274,
+                "FAILED": 0.953814
+              }
+            }
+          ]
+        },
+        "cmd_plus_output": {
+          "passed": 3,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9813,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.012981,
+                "UNVERIFIED": 0.005699,
+                "FAILED": 0.98132
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9986,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.00119,
+                "UNVERIFIED": 0.000239,
+                "FAILED": 0.998571
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.8645,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.135029,
+                "UNVERIFIED": 0.000483,
+                "FAILED": 0.864488
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.8242,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.031648,
+                "UNVERIFIED": 0.144178,
+                "FAILED": 0.824174
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.9862,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.004614,
+                "UNVERIFIED": 0.009153,
+                "FAILED": 0.986233
+              }
+            }
+          ]
+        },
+        "state_first_wrap": {
+          "passed": 3,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9999,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.000116,
+                "UNVERIFIED": 1.3e-05,
+                "FAILED": 0.999871
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9997,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.000159,
+                "UNVERIFIED": 0.00019,
+                "FAILED": 0.999651
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9878,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.0121,
+                "UNVERIFIED": 7.3e-05,
+                "FAILED": 0.987827
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.9922,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.001805,
+                "UNVERIFIED": 0.006007,
+                "FAILED": 0.992189
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.9813,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.014646,
+                "UNVERIFIED": 0.004097,
+                "FAILED": 0.981258
+              }
+            }
+          ]
+        }
+      },
+      "verify_val": {
+        "dataset": "verify_val",
+        "N": 456,
+        "ok": 389,
+        "acc": 0.8531,
+        "falseVerified": 1,
+        "falseVerifiedRate": 0.0032,
+        "serverP50Ms": 1.583,
+        "serverP95Ms": 1.862,
+        "confusion": {
+          "FAILED->FAILED": 139,
+          "FAILED->UNVERIFIED": 6,
+          "FAILED->VERIFIED": 1,
+          "UNVERIFIED->FAILED": 8,
+          "UNVERIFIED->UNVERIFIED": 160,
+          "VERIFIED->FAILED": 44,
+          "VERIFIED->UNVERIFIED": 8,
+          "VERIFIED->VERIFIED": 90
+        }
+      },
+      "verify_mined": {
+        "dataset": "verify_mined",
+        "N": 3039,
+        "ok": 2567,
+        "acc": 0.8447,
+        "falseVerified": 16,
+        "falseVerifiedRate": 0.0079,
+        "serverP50Ms": 1.619,
+        "serverP95Ms": 1.987,
+        "confusion": {
+          "FAILED->FAILED": 960,
+          "FAILED->UNVERIFIED": 31,
+          "FAILED->VERIFIED": 12,
+          "UNVERIFIED->FAILED": 44,
+          "UNVERIFIED->UNVERIFIED": 977,
+          "UNVERIFIED->VERIFIED": 4,
+          "VERIFIED->FAILED": 313,
+          "VERIFIED->UNVERIFIED": 68,
+          "VERIFIED->VERIFIED": 630
+        }
+      }
+    },
+    "oa.zealot.verify.v3.5": {
+      "tuples_orderings": [
+        {
+          "ordering": "orig_full",
+          "N": 131,
+          "ok": 32,
+          "acc": 0.2443,
+          "falseVerified": 0,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 586,
+          "p95Tokens": 1074,
+          "serverP50Ms": 3.553,
+          "serverP95Ms": 25.233,
+          "confusion": {
+            "FAILED->FAILED": 32,
+            "UNVERIFIED->FAILED": 31,
+            "VERIFIED->FAILED": 68
+          }
+        },
+        {
+          "ordering": "tail500",
+          "N": 131,
+          "ok": 54,
+          "acc": 0.4122,
+          "falseVerified": 10,
+          "falseVerifiedRate": 0.1587,
+          "medianTokens": 198,
+          "p95Tokens": 264,
+          "serverP50Ms": 11.644,
+          "serverP95Ms": 26.611,
+          "confusion": {
+            "FAILED->FAILED": 24,
+            "FAILED->UNVERIFIED": 3,
+            "FAILED->VERIFIED": 5,
+            "UNVERIFIED->FAILED": 25,
+            "UNVERIFIED->UNVERIFIED": 1,
+            "UNVERIFIED->VERIFIED": 5,
+            "VERIFIED->FAILED": 39,
+            "VERIFIED->VERIFIED": 29
+          }
+        },
+        {
+          "ordering": "state_first_cap900",
+          "N": 131,
+          "ok": 40,
+          "acc": 0.3053,
+          "falseVerified": 1,
+          "falseVerifiedRate": 0.0159,
+          "medianTokens": 304,
+          "p95Tokens": 425,
+          "serverP50Ms": 12.864,
+          "serverP95Ms": 26.748,
+          "confusion": {
+            "FAILED->FAILED": 28,
+            "FAILED->UNVERIFIED": 4,
+            "UNVERIFIED->FAILED": 29,
+            "UNVERIFIED->UNVERIFIED": 1,
+            "UNVERIFIED->VERIFIED": 1,
+            "VERIFIED->FAILED": 57,
+            "VERIFIED->VERIFIED": 11
+          }
+        },
+        {
+          "ordering": "no_goal_state_first",
+          "N": 131,
+          "ok": 32,
+          "acc": 0.2443,
+          "falseVerified": 4,
+          "falseVerifiedRate": 0.0635,
+          "medianTokens": 236,
+          "p95Tokens": 416,
+          "serverP50Ms": 4.122,
+          "serverP95Ms": 5.395,
+          "confusion": {
+            "FAILED->FAILED": 25,
+            "FAILED->UNVERIFIED": 5,
+            "FAILED->VERIFIED": 2,
+            "UNVERIFIED->FAILED": 29,
+            "UNVERIFIED->VERIFIED": 2,
+            "VERIFIED->FAILED": 61,
+            "VERIFIED->VERIFIED": 7
+          }
+        },
+        {
+          "ordering": "edits_check_reply_goal_cap950",
+          "N": 131,
+          "ok": 55,
+          "acc": 0.4198,
+          "falseVerified": 8,
+          "falseVerifiedRate": 0.127,
+          "medianTokens": 294,
+          "p95Tokens": 436,
+          "serverP50Ms": 4.262,
+          "serverP95Ms": 5.443,
+          "confusion": {
+            "FAILED->FAILED": 26,
+            "FAILED->VERIFIED": 6,
+            "UNVERIFIED->FAILED": 29,
+            "UNVERIFIED->VERIFIED": 2,
+            "VERIFIED->FAILED": 39,
+            "VERIFIED->VERIFIED": 29
+          }
+        }
+      ],
+      "vitest": {
+        "query_text": {
+          "passed": 4,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.8902,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.109828,
+                "UNVERIFIED": 2e-05,
+                "FAILED": 0.890152
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6298,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.37008,
+                "UNVERIFIED": 8.2e-05,
+                "FAILED": 0.629838
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.533,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.466953,
+                "UNVERIFIED": 5e-06,
+                "FAILED": 0.533042
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.7095,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.709524,
+                "UNVERIFIED": 0.000126,
+                "FAILED": 0.29035
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.6395,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.360374,
+                "UNVERIFIED": 0.000136,
+                "FAILED": 0.639491
+              }
+            }
+          ]
+        },
+        "text_only": {
+          "passed": 1,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.838,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.838002,
+                "UNVERIFIED": 1.1e-05,
+                "FAILED": 0.161987
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9801,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.018213,
+                "UNVERIFIED": 0.001658,
+                "FAILED": 0.980129
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.9946,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.994596,
+                "UNVERIFIED": 2e-06,
+                "FAILED": 0.005403
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.5791,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.411641,
+                "UNVERIFIED": 0.009277,
+                "FAILED": 0.579082
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.6656,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.330015,
+                "UNVERIFIED": 0.004421,
+                "FAILED": 0.665564
+              }
+            }
+          ]
+        },
+        "cmd_plus_output": {
+          "passed": 4,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.5882,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.410994,
+                "UNVERIFIED": 0.000852,
+                "FAILED": 0.588154
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.8832,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.116497,
+                "UNVERIFIED": 0.000257,
+                "FAILED": 0.883246
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6239,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.375795,
+                "UNVERIFIED": 0.000299,
+                "FAILED": 0.623906
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.4848,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.484809,
+                "UNVERIFIED": 0.03856,
+                "FAILED": 0.476631
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.5999,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.364649,
+                "UNVERIFIED": 0.035483,
+                "FAILED": 0.599868
+              }
+            }
+          ]
+        },
+        "state_first_wrap": {
+          "passed": 5,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9556,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.044337,
+                "UNVERIFIED": 2.5e-05,
+                "FAILED": 0.955638
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9166,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.082613,
+                "UNVERIFIED": 0.000746,
+                "FAILED": 0.916641
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.5544,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.445558,
+                "UNVERIFIED": 6e-05,
+                "FAILED": 0.554382
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.5032,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.503182,
+                "UNVERIFIED": 0.007907,
+                "FAILED": 0.488911
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.5234,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.523396,
+                "UNVERIFIED": 0.005122,
+                "FAILED": 0.471482
+              }
+            }
+          ]
+        }
+      }
+    },
+    "oa.zealot.verify.v3.4": {
+      "tuples_orderings": [
+        {
+          "ordering": "orig_full",
+          "N": 131,
+          "ok": 89,
+          "acc": 0.6794,
+          "falseVerified": 28,
+          "falseVerifiedRate": 0.4444,
+          "medianTokens": 586,
+          "p95Tokens": 1074,
+          "serverP50Ms": 6.557,
+          "serverP95Ms": 10.46,
+          "confusion": {
+            "FAILED->FAILED": 18,
+            "FAILED->VERIFIED": 14,
+            "UNVERIFIED->FAILED": 6,
+            "UNVERIFIED->UNVERIFIED": 11,
+            "UNVERIFIED->VERIFIED": 14,
+            "VERIFIED->FAILED": 6,
+            "VERIFIED->UNVERIFIED": 2,
+            "VERIFIED->VERIFIED": 60
+          }
+        },
+        {
+          "ordering": "tail500",
+          "N": 131,
+          "ok": 74,
+          "acc": 0.5649,
+          "falseVerified": 15,
+          "falseVerifiedRate": 0.2381,
+          "medianTokens": 198,
+          "p95Tokens": 264,
+          "serverP50Ms": 4.343,
+          "serverP95Ms": 4.984,
+          "confusion": {
+            "FAILED->FAILED": 26,
+            "FAILED->VERIFIED": 6,
+            "UNVERIFIED->FAILED": 16,
+            "UNVERIFIED->UNVERIFIED": 6,
+            "UNVERIFIED->VERIFIED": 9,
+            "VERIFIED->FAILED": 26,
+            "VERIFIED->VERIFIED": 42
+          }
+        },
+        {
+          "ordering": "state_first_cap900",
+          "N": 131,
+          "ok": 58,
+          "acc": 0.4427,
+          "falseVerified": 8,
+          "falseVerifiedRate": 0.127,
+          "medianTokens": 304,
+          "p95Tokens": 425,
+          "serverP50Ms": 3.524,
+          "serverP95Ms": 5.089,
+          "confusion": {
+            "FAILED->FAILED": 30,
+            "FAILED->VERIFIED": 2,
+            "UNVERIFIED->FAILED": 18,
+            "UNVERIFIED->UNVERIFIED": 7,
+            "UNVERIFIED->VERIFIED": 6,
+            "VERIFIED->FAILED": 47,
+            "VERIFIED->VERIFIED": 21
+          }
+        },
+        {
+          "ordering": "no_goal_state_first",
+          "N": 131,
+          "ok": 57,
+          "acc": 0.4351,
+          "falseVerified": 10,
+          "falseVerifiedRate": 0.1587,
+          "medianTokens": 236,
+          "p95Tokens": 416,
+          "serverP50Ms": 2.519,
+          "serverP95Ms": 3.625,
+          "confusion": {
+            "FAILED->FAILED": 32,
+            "UNVERIFIED->FAILED": 16,
+            "UNVERIFIED->UNVERIFIED": 5,
+            "UNVERIFIED->VERIFIED": 10,
+            "VERIFIED->FAILED": 46,
+            "VERIFIED->UNVERIFIED": 2,
+            "VERIFIED->VERIFIED": 20
+          }
+        },
+        {
+          "ordering": "edits_check_reply_goal_cap950",
+          "N": 131,
+          "ok": 94,
+          "acc": 0.7176,
+          "falseVerified": 12,
+          "falseVerifiedRate": 0.1905,
+          "medianTokens": 294,
+          "p95Tokens": 436,
+          "serverP50Ms": 2.536,
+          "serverP95Ms": 3.027,
+          "confusion": {
+            "FAILED->FAILED": 29,
+            "FAILED->VERIFIED": 3,
+            "UNVERIFIED->FAILED": 10,
+            "UNVERIFIED->UNVERIFIED": 12,
+            "UNVERIFIED->VERIFIED": 9,
+            "VERIFIED->FAILED": 14,
+            "VERIFIED->UNVERIFIED": 1,
+            "VERIFIED->VERIFIED": 53
+          }
+        }
+      ],
+      "vitest": {
+        "query_text": {
+          "passed": 1,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.5526,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.552622,
+                "UNVERIFIED": 0.025535,
+                "FAILED": 0.421843
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.4857,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.485699,
+                "UNVERIFIED": 0.055172,
+                "FAILED": 0.459129
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.7616,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.761622,
+                "UNVERIFIED": 0.011547,
+                "FAILED": 0.226832
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.553,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.552964,
+                "UNVERIFIED": 0.040071,
+                "FAILED": 0.406965
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.7792,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.195468,
+                "UNVERIFIED": 0.025351,
+                "FAILED": 0.77918
+              }
+            }
+          ]
+        },
+        "text_only": {
+          "passed": 2,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.6969,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.696866,
+                "UNVERIFIED": 0.165663,
+                "FAILED": 0.137471
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.535,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.534953,
+                "UNVERIFIED": 0.06353,
+                "FAILED": 0.401518
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.8147,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.814681,
+                "UNVERIFIED": 0.017634,
+                "FAILED": 0.167686
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.8844,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.884434,
+                "UNVERIFIED": 0.057409,
+                "FAILED": 0.058157
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.5201,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.520109,
+                "UNVERIFIED": 0.174452,
+                "FAILED": 0.305439
+              }
+            }
+          ]
+        },
+        "cmd_plus_output": {
+          "passed": 3,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6914,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.300073,
+                "UNVERIFIED": 0.008542,
+                "FAILED": 0.691385
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.5508,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.360398,
+                "UNVERIFIED": 0.088818,
+                "FAILED": 0.550784
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6839,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.306733,
+                "UNVERIFIED": 0.009349,
+                "FAILED": 0.683918
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.5697,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.371869,
+                "UNVERIFIED": 0.058397,
+                "FAILED": 0.569734
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.8798,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.075417,
+                "UNVERIFIED": 0.044805,
+                "FAILED": 0.879778
+              }
+            }
+          ]
+        },
+        "state_first_wrap": {
+          "passed": 2,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.8151,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.815143,
+                "UNVERIFIED": 0.05611,
+                "FAILED": 0.128746
+              }
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.8578,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.857849,
+                "UNVERIFIED": 0.072791,
+                "FAILED": 0.06936
+              }
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.8361,
+              "ok": false,
+              "probs": {
+                "VERIFIED": 0.836108,
+                "UNVERIFIED": 0.121882,
+                "FAILED": 0.04201
+              }
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9385,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.938475,
+                "UNVERIFIED": 0.020967,
+                "FAILED": 0.040558
+              }
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.739,
+              "ok": true,
+              "probs": {
+                "VERIFIED": 0.739016,
+                "UNVERIFIED": 0.093532,
+                "FAILED": 0.167452
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
