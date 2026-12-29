@@ -19,7 +19,9 @@ import { renderPeonSiteView, type PeonMsg } from "../src/App.ts"
 import { PeonPagePropsSchema, type PeonPageProps } from "../src/shared/pageSchema.ts"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-export const SITE_ROOT = path.resolve(HERE, "..")
+export const SITE_ROOT = fs.existsSync(path.join(HERE, "dist"))
+  ? HERE
+  : path.resolve(HERE, "..")
 
 const MAX_TARBALL_BYTES = 25 * 1024 * 1024
 const MAX_CHAT_BODY_BYTES = 32 * 1024
@@ -225,8 +227,9 @@ function createLocalModelsHandler(localModelsDir: string) {
 export function createPeonSiteApp(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): DefinedCoalesceApp {
-  const distDir = path.join(SITE_ROOT, "dist")
-  const publicDir = fs.existsSync(distDir) ? distDir : path.join(SITE_ROOT, "public")
+  const siteRoot = env["PEON_SITE_ROOT"]?.trim() || SITE_ROOT
+  const distDir = path.join(siteRoot, "dist")
+  const publicDir = fs.existsSync(distDir) ? distDir : path.join(siteRoot, "public")
   const viteManifest = loadViteManifestIfBuilt(distDir)
   const siteOrigin = env["APP_URL"] ?? "https://peon.openagents.com"
 
@@ -245,10 +248,31 @@ export function createPeonSiteApp(
     middleware: {
       global: ["telemetry", "trustProxies", "trustHosts", "securityHeaders", "trimStrings"],
       api: ["forceJsonErrors", "throttle:api"],
-      trustedHosts: ["localhost", "127.0.0.1", "[::1]", "peon.openagents.com", "*.openagents.com", "*.vercel.app"]
+      trustedHosts: ["localhost", "127.0.0.1", "[::1]", "peon.openagents.com", "*.openagents.com", "*.run.app"]
     },
     routes: (router) => {
       router.health("/up")
+      router.get(
+        "/wasm/peon-core.wasm",
+        () =>
+          Effect.sync(() => {
+            const wasmPath = path.join(publicDir, "wasm", "peon-core.wasm")
+            if (!fs.existsSync(wasmPath)) {
+              return EffuseResponse.json({ error: "peon-core.wasm not found" }, { status: 404 })
+            }
+            const bytes = fs.readFileSync(wasmPath)
+            return new EffuseResponse({
+              statusCode: 200,
+              headers: {
+                "Content-Type": "application/wasm",
+                "Content-Length": String(bytes.byteLength),
+                "Cache-Control": "public, max-age=31536000, immutable"
+              },
+              bodyPayload: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+            })
+          }),
+        { name: "peon.wasm" }
+      )
       router.get(
         "/",
         (ctx: RequestContext) =>

@@ -2,12 +2,9 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
-## Provision `peon.openagents.com` Vercel Domain + `OPENAGENTS_API_KEY` for Peon Hybrid (2026-12-29)
+## Optional `OPENAGENTS_API_KEY` Secret on Cloud Run `peon-site` for Anonymous Peon Hybrid Demo (2026-12-29)
 
-- [ ] **Attach `peon.openagents.com` DNS & Vercel project for `apps/peon-site/`:** Milestones M1–M4 (`peon-core.wasm`, real S1 `Zealot-96M` WebGPU + OPFS CAS, real 100% Offline `Qwen3-0.6B` WebGPU @ `43.7–44.5 tok/s`, and Vercel Build Output v3 with 3 Edge Functions) are built and verified end-to-end. To publish live at `https://peon.openagents.com`:
-  1. Create/link a Vercel project for `apps/peon-site` (`pnpm --dir apps/peon-site build:vercel` -> `.vercel/output`), add custom domain `peon.openagents.com`, and point `peon.openagents.com` DNS CNAME to `cname.vercel-dns.com.`.
-  2. Set `OPENAGENTS_API_KEY` in the Vercel project's Production/Preview environment variables so `POST /api/peon/chat` can proxy `Peon Hybrid` (`openagents/pq4a`) turns to `https://openagents.com/api/v1/chat/completions` (fails closed with `401` until set).
-  3. *(Optional)* Mirror `zealot-gate-96m-q8-v1.{zq8,zbpe}` and `Qwen3-0.6B-Q8_0.gguf` onto `releases.openagents.com/models/` (currently pointing at live CORS-verified Hugging Face URLs).
+- [ ] **`peon-site` is deployed live on GCP Cloud Run (`us-central1`, `openagentsgemini`) with Global HTTPS Load Balancer (`34.110.200.146`) and Cloudflare DNS `peon.openagents.com` pointed directly.** `Peon Sandbox`, `S1 Zealot-96M` WebGPU, and 100% Offline `Qwen3-0.6B` WebGPU all work out of the box. If you also want anonymous visitors to run `Peon Hybrid` (`openagents/pq4a`) via `POST /api/peon/chat` (currently fails closed with `401`), create a GCP Secret Manager secret (e.g. `peon-openagents-api-key`) and redeploy with `OA_PEON_API_KEY_SECRET=peon-openagents-api-key pnpm --dir apps/peon-site deploy:cloudrun`.
 
 ## Decommission `oa-convex-1` GCE VM & `convex*.openagents.com` LB Rules After 72h Rollback Window (`#15138`, `#15139`, >= 2026-12-31T22:00Z)
 

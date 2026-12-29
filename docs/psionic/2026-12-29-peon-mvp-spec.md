@@ -2,7 +2,7 @@
 
 - **Date:** `2026-12-29`
 - **Product & Domain:** **`Peon`** — standalone browser coding agent at **`https://peon.openagents.com`** (`apps/peon-site/` + `@openagentsinc/peon`)
-- **Status:** Definitive MVP v0.1 Architecture & Ship Specification (**M1–M4 Code & Local WebGPU E2E Verified**; live `peon.openagents.com` DNS + Vercel `OPENAGENTS_API_KEY` logged in `NEEDS_OWNER.md`)
+- **Status:** Definitive MVP v0.1 Architecture & Ship Specification (**M1–M4 Shipped & Deployed to GCP Cloud Run `peon-site` + Cloudflare `peon.openagents.com`**)
 - **Baseline:** `OpenAgentsInc/openagents` `origin/main` (`ab179fe2fb`), `OpenAgentsInc/coax` (`vendor/coax`), `OpenAgentsInc/psionic` (`vendor/psionic`)
 - **Direct Inputs & Audits:**
   - [Peon — The Tiny Coding Agent in the Browser (Forensic Audit & Progressive WebGPU/WASM Blueprint)](./2026-12-29-peon-tiny-browser-coding-agent-audit.md)
@@ -39,7 +39,7 @@ Conversation `e3b96069-bfd1-4e9f-912f-3ceb5c476213` audited `vercel-labs/fx` (`v
 | :-: | :--- | :--- |
 | **1** | **Pure, zero-I/O kernel state machines (`step(state, event) -> Decision`)** (`LiveSteering`, `Recovery`, `Continuation`, `Quiesce`, `ToolRepair`) | Author in **`0`-mutant `#authority` Coax** (`zeratul-local-loop.coax`, `peon-steering.coax`, `peon-recovery.coax`, `peon-tool-repair.coax`, `qwen4/constrained-decode.coax`) and compile to a single synchronous **`peon-core.wasm`** reactor. |
 | **2** | **Strict CI byte ceilings & lazy subpath barrels** (`sdk/tests/package-size-ceilings.json`, `sdk/browser.js` separating agent vs. terminal) | Enforce hard CI ceilings (`peon-core.wasm <= 180 KB` gz — **`12×` smaller** than `fx-core.wasm`'s `2.28 MiB` ceiling — and `@openagentsinc/peon` JS+WGSL `<= 65 KB` gz). Split `@openagentsinc/peon/{core,zealot,qwen3,repo}` so Tier 0 never pulls ML kernels until requested. |
-| **3** | **Content-hashed immutable assets + SRI + streaming WASM compile** (`sdk/scripts/package-term-demo.mjs`, `wasm-module.js`) | `apps/peon-site/scripts/build-vercel.mjs` emits content-hashed JS/WASM with SRI `integrity="sha256-..."`, `Cache-Control: max-age=0, must-revalidate` on HTML, `public, max-age=31536000, immutable` on hashed assets, and `WebAssembly.compileStreaming()`. |
+| **3** | **Content-hashed immutable assets + streaming WASM compile** (`sdk/scripts/package-term-demo.mjs`, `wasm-module.js`) | `apps/peon-site/scripts/deploy-cloudrun.sh` builds content-hashed Vite assets and serves `application/wasm` with `Cache-Control: public, max-age=31536000, immutable` directly from the standalone Node 24 Cloud Run server for `WebAssembly.instantiateStreaming()`. |
 | **4** | **Append-only CRC32C session journal + 64 KiB snapshots + 300 ms debounced draft autosave** (`session_manager`, `draft_saver.zig`) | Persist every Peon thread in **OPFS (`peon-sessions/<id>/log.jsonl` + `snapshot.bin` + `draft.json`)** so reloading or closing the tab restores threads, CoW edits, and unsent drafts with zero data loss and crash-safe ambiguous-tool recovery (`idempotent: boolean` per tool). |
 | **5** | **Live mid-turn steering + `Fast Talker` over `task_snapshot`** (`live_steering.zig`, `talker.zig`, `task_snapshot.zig`, **`FX-A4`**) | `peon-steering.coax` maintains a bounded FIFO steering queue (`max_inputs = 16`, `max_queued_bytes = 64 KiB`, `0` mutants) admitted cleanly at step boundaries without incrementing round count. In M2+, local **S1 `Zealot-96M` (`4–18 ms`) acts as Peon's `Fast Talker`** over a bounded `task_snapshot` (`<= 24` redacted facts, `<= 256 B` each, zero full history) classifying mid-turn user input into strict `status` (answers immediately without interrupting S2!), `redirect` (queues into `peon-steering.coax`), or `clarify` (non-blocking inline card). |
 | **6** | **6-pass validate-then-repair tool args + O(N) rolling-hash `RepetitionDetector` + 3-stage `request_deadlines` + `SaveBeforeSend` crash-loop guard** (`tool_repair.zig`, `sse.zig`, `request_deadlines.zig`, `recovery.zig`, **`FX-A6`, `FX-A12`**) | `peon-tool-repair.coax` runs pure validate-then-repair coercion (never mutating valid args). `peon-recovery.coax` adds: (a) **`O(N)` lazy `16 KiB` ring-buffer `32 B` rolling-hash `RepetitionDetector`** (`scan_budget_per_byte = 8`, period `1..8192 B`, `8 KiB` cut relaxing to `64 KiB` only after 2 identical SHA-256 `cutFingerprint` cuts) guarding *both* local `0.6B` WebGPU decoding and Cloud SSE streams; (b) monotonic 3-stage `request_deadlines` (`connecting → awaiting_head → streaming`, saturating clock safe across laptop sleep); and (c) **32-byte OPFS `SaveBeforeSend` marker** (`crash_loop_after = 3`) so WebGPU device-lost/OOM tab crashes never loop infinitely on reload. |
@@ -90,11 +90,11 @@ flowchart TB
         WORKER --- OPFS
     end
 
-    subgraph EDGE["https://peon.openagents.com (Vercel Build Output v3 · apps/peon-site)"]
-        STATIC["Prerendered HTML (must-revalidate) + Content-Hashed SRI JS/WASM (immutable 1y)"]
+    subgraph CLOUDRUN["https://peon.openagents.com (GCP Cloud Run `peon-site` · Global HTTPS LB · apps/peon-site)"]
+        STATIC["SSR HTML + Content-Hashed JS/CSS + `application/wasm` (`peon-core.wasm`)"]
         TAR["GET /api/peon/github-tarball (Public Repo 1-Req Stream · <= 25 MiB · SSRF-Safe)"]
-        CHAT["POST /api/peon/chat (Anonymous Rate-Limited Demo OR OpenAgents Cookie -> openagents.com/api/v1)"]
-        MAN["GET /api/peon/models/manifest.json (Ed25519-Signed Immutable Weight Catalog)"]
+        CHAT["POST /api/peon/chat (Cloud Run Proxy -> openagents.com/api/v1)"]
+        MAN["GET /api/peon/models/manifest.json (Pinned SHA-256 Weight Catalog)"]
     end
 
     subgraph CLOUD["OpenAgents Cloud & Immutable Model CDN"]
@@ -102,7 +102,7 @@ flowchart TB
         CDN["CORS-Enabled Immutable Model CDN (releases.openagents.com/models + HF Mirror · HTTP Range)"]
     end
 
-    BROWSER --> EDGE
+    BROWSER --> CLOUDRUN
     CHAT --> OA
     WORKER -. "Streaming 8 MiB Range Fetch (1st Visit Only)" .-> CDN
 ```
@@ -156,7 +156,8 @@ packages/peon/                     # @openagentsinc/peon (reusable browser codin
 
 apps/peon-site/                    # Standalone site deployed to https://peon.openagents.com
   bootstrap/app.ts                 # CoalesceApp + Effuse SSR (effect/ui/html, zero React)
-  scripts/build-vercel.mjs         # .vercel/output v3: prerendered HTML + SRI hashed JS/WASM + Edge APIs
+  scripts/cloudrunMain.ts          # Standalone Node 24 ESM Cloud Run server entrypoint
+  scripts/deploy-cloudrun.sh       # Builds dist/ + peon-server.mjs -> Cloud Build -> Cloud Run `peon-site`
   scripts/build-demo-pack.mjs      # Builds public/demo/openagents-peon-demo.oarp1.zst (~1.2 MB)
   src/
     App.ts                         # Full-viewport Darklit/UNN Peon Workbench (file tree, thread, diff, composer)
@@ -209,9 +210,9 @@ Peon matches the exact 17-entry closed enum in `zeratul-local-loop.coax` (`ANSWE
 
 - **Default permission mode (`AGENTS.md` contract):** `bypassPermissions` (`Allow all`) for all sandboxed browser tools (workspace is inherently isolated in OPFS CoW overlay; zero host filesystem access!). Users can export their CoW changes as a downloadable `.patch` file (`git apply`) at any time.
 
-### 4.3 Edge API Routes on `https://peon.openagents.com`
+### 4.3 Cloud Run HTTP API Routes on `https://peon.openagents.com`
 
-Deployed cleanly as thin stateless Vercel Edge functions alongside `.vercel/output/static` (exact pattern of `apps/coalesce-site/scripts/build-vercel.mjs`):
+Served directly by the standalone Node 24 Effuse/Coalesce server on GCP Cloud Run (`peon-site`, `us-central1`, `openagentsgemini` — zero Vercel / zero edge functions):
 
 | Route | Purpose | Security & Rate-Limit Contract |
 | :--- | :--- | :--- |
@@ -253,7 +254,7 @@ Peon is a **tool-first coding workbench**, not a marketing brochure:
 | **M1 — `peon-core.wasm` + `OARP1` CoW Workbench** *(**SHIPPED @ `ab179fe2fb`**)* | Author `#authority` `peon-{steering,recovery,tool-repair}.coax` (`0` surviving mutants), build `peon-core.wasm` (`<= 180 KB` gz, `0` WASI imports, `0` JSPI); implement `PeonRepoPackWorkspace`, `PeonToolRuntime` (16 tools, parallel reads, `js_eval` Blob Worker), OPFS journal + `/trace`, and `apps/peon-site` Darklit/UNN workbench. | **Verified @ `ab179fe2fb`:** `peon-core.wasm` = **33,548 B raw / 15,655 B gz** (`0` WASI, `0` JSPI); `0` surviving mutants across all 3 `.coax` FSMs (`377/377` killed); initial page payload **~225 KiB** (86.5 KiB JS gz + 2.1 KiB CSS gz + 15.6 KiB wasm gz + 121.3 KiB demo pack); Vitest + Tear PBT (`8/8`) + Tear crash-recovery (`50/50` `--fixed`, planted bug caught in 3 steps); live headless Chrome E2E & OPFS reload persistence green. |
 | **M2 — Real In-Browser S1 `Zealot-96M` WebGPU + CPU Fallback + `Fast Talker`** *(**SHIPPED**)* | Implemented `ZQ8V0001` parser, exact `zealot-bpe-32k.zbpe` tokenizer, `ZCT1` surgical L4..L14 Q/O LoRA cartridges, 7 core-WGSL compute shaders + exact CPU fallback (`packages/peon/src/zealot/`), streaming `<= 8 MiB` OPFS CAS (`packages/peon/src/storage/opfsWeightCas.ts`), and S1 `Fast Talker` (`status \| redirect \| clarify` over bounded redacted `task_snapshot`, `FX-A4`). | **Verified on real weights:** `zealot-gate-96m-q8-v1.zq8` (`95,171,520 B`) + real `oa.zealot.flag-sec.v3.4.zct1` cartridge pass Vitest (`<|cand|>` permutation delta `< 1e-4`, `0` NaN/Inf) AND live headless Chrome Apple Silicon Metal-3 WebGPU (`22.1–22.6 ms`/pass, `< 25 ms` gate); page reload hits OPFS CAS (`cachedHit: true`, `0 B` network). |
 | **M3 — Peon Hybrid (`PQ4A`) + 100% Offline S2 (`Qwen3-0.6B` WebGPU) + Linter & Runaway Guards** *(**SHIPPED**)* | **M3a:** Wired `POST /api/peon/chat` → `https://openagents.com/api/v1/chat/completions` (`openagents/pq4a`) with pre-egress `maskSecretsAndPieces` + S1 BIO redaction, strict RFC 3986/WHATWG URL redactor (`FX-A8`), two-lane frozen KV prefix hash (`FX-A2`), and 3-stage `request_deadlines` (`FX-A6`).<br>**M3b:** Implemented streaming GGUF v3 reader + 151,936-token Qwen3 BPE + portable core-WGSL `Qwen3` engine (`Q8_0`/`Q4_0`/`Q6_K`, per-layer `4 MiB` KV cache, 4× `<= 48 MiB` `lm_head` shards), wired to `#authority peon-core.wasm` (`O(N)` `RepetitionDetector`, OPFS `SaveBeforeSend` crash-loop guard, `edit_range` SHA-256 anchors, zero-LLM synthesis linter). | **Verified:** `peon-core.wasm` = **`35,972 B` raw / `17,125 B` gz** (`0` WASI, `0` JSPI, `0` surviving mutants across `peon-recovery.coax` `64/64` & `peon-tool-repair.coax` `147/147`). **Offline E2E (Chrome DevTools `offline: true`, `0` network):** Real `Qwen3-0.6B-Q8_0.gguf` (`639 MB`) loads with `maxBufferBytes = 50,330,880 B` (`48.00 MiB <= 64 MiB`), synthesizes grounded English summary at **`43.7–44.5 tok/s`** on WebGPU (`metal-3`) with `0` `<tool_call>` leaks. `POST /api/peon/chat` fails closed honestly (`401`) when `OPENAGENTS_API_KEY` is unset. |
-| **M4 — Vercel Build Output v3 + CI Size Guard (`https://peon.openagents.com`)** *(**CODE SHIPPED; DNS/ENV IN `NEEDS_OWNER.md`**)* | Finalized `apps/peon-site/scripts/build-vercel.mjs` (`.vercel/output` v3 with 3 Edge Functions: `github-tarball`, `models/manifest.json`, `chat`; SRI + immutable cache headers) and `scripts/check-peon-size-guard.mjs` (`<= 180 KiB` wasm gz, `<= 1.8 MB` initial load, `+32 KiB` base-commit PR growth guard). | **Verified:** `pnpm --dir apps/peon-site build:vercel` green; `scripts/check-peon-size-guard.mjs` passes (`294 KiB` total initial payload vs `1.8 MB` ceiling); live headless Chrome WebGPU E2E + Darklit v2 visual screenshot audit passed with `0` console/page errors. DNS CNAME for `peon.openagents.com` + Vercel `OPENAGENTS_API_KEY` env var logged in `NEEDS_OWNER.md`. |
+| **M4 — Live GCP Cloud Run Deploy + Cloudflare DNS (`https://peon.openagents.com`)** *(**SHIPPED**)* | Built standalone Node 24 ESM Cloud Run server (`apps/peon-site/scripts/cloudrunMain.ts` + `deploy-cloudrun.sh`), deployed `peon-site` on GCP Cloud Run (`us-central1`, `openagentsgemini`), provisioned Global External HTTPS Load Balancer (`peon-site-ip` `34.110.200.146`, `peon-site-neg`, `peon-openagents-cert`) + Cloudflare `A peon.openagents.com`, and enforced `scripts/check-peon-size-guard.mjs`. | **Verified:** Live Cloud Run `peon-site` serving `/`, `/up`, `/wasm/peon-core.wasm` (`application/wasm`), `/demo/openagents-peon-demo.oarp1.zst`, `/api/peon/models/manifest.json`, `/api/peon/github-tarball`, and `POST /api/peon/chat`; `scripts/check-peon-size-guard.mjs` passes (`296 KiB` total initial payload vs `1.8 MB` ceiling); live headless Chrome E2E passes against deployed Cloud Run URL with `0` console/page errors. |
 
 ### 5.3 Trained Ironwood Model Fleet Pinned for Peon (`M2–M3`)
 

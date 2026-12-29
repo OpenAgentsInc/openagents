@@ -9,7 +9,7 @@
     "dev": "vp dev --port 5192 --strictPort",
     "build:assets": "node scripts/build-demo-pack.mjs",
     "build": "node scripts/build-demo-pack.mjs && vp build",
-    "build:vercel": "pnpm build && node scripts/build-vercel.mjs",
+    "deploy:cloudrun": "bash scripts/deploy-cloudrun.sh",
     "serve": "node scripts/serve.ts",
     "check": "tsc --noEmit -p tsconfig.json"
   },
