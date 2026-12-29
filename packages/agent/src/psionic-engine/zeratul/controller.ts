@@ -1558,19 +1558,6 @@ export class ZeratulTurnController {
         .getEditHistory()
         .slice(-5)
         .map((e) => `- [e${e.epoch}] ${e.path} (${e.toolName}): ${e.diffSummary}`)
-      const recentSteps = self.memory
-        .getRecentToolDigest()
-        .slice(-6)
-        .map((t) => `- [r${t.round}] ${t.toolName} (${t.ok ? "ok" : "err"}): ${t.summary}`)
-      const recentOut = self.memory
-        .getRecentToolOutputs()
-        .filter((o) => !latestVer || o.prunedOutput !== latestVer.prunedOutput)
-        .slice(-2)
-        .map(
-          (o) =>
-            `--- ${o.toolName} (${o.commandOrTarget}) ---\n${o.prunedOutput.slice(0, 600)}`
-        )
-
       const promptGateSummary = self.promptGate.hasActiveContract()
         ? self.promptGate.formatForContext(1_250)
         : ""
@@ -1580,6 +1567,21 @@ export class ZeratulTurnController {
         targetFiles: goal.targetFiles,
         checklistItemCount: checklistBullets.length
       })
+      const recentSteps = self.memory
+        .getRecentToolDigest()
+        .slice(-6)
+        .map((t) => `- [r${t.round}] ${t.toolName} (${t.ok ? "ok" : "err"}): ${t.summary}`)
+      const recentOutLimit = isMutationTask ? 2 : 4
+      const recentOutCharCap = isMutationTask ? 800 : 1_200
+      const recentOut = self.memory
+        .getRecentToolOutputs()
+        .filter((o) => !latestVer || o.prunedOutput !== latestVer.prunedOutput)
+        .slice(-recentOutLimit)
+        .map(
+          (o) =>
+            `--- ${o.toolName} (${o.commandOrTarget}) ---\n${o.prunedOutput.slice(0, recentOutCharCap)}`
+        )
+      const inspectedFiles = self.memory.getInspectedFileSummary(8)
       const executionContractLines = isMutationTask
         ? [
             `1. Complete and verify the Objective inside ${workspaceDir} using native workspace tools (\`read\`, \`grep\`, \`glob\`, \`edit\`, \`write\`, \`bash\`).`,
@@ -1587,9 +1589,10 @@ export class ZeratulTurnController {
             "3. Verify all modified files, services, and quantitative acceptance checks cleanly (removing temporary scratch files before finishing) and return a concise factual summary of changed files and observed verification outputs."
           ]
         : [
-            `1. Read-only analysis / audit / planning task inside ${workspaceDir}. Leave tracked workspace files unmodified unless the Objective asks to write one.`,
-            "2. PARALLEL TOOL BATCHING: Batch independent `read`, `grep`, `glob`, and `bash` calls in parallel per turn; chain dependent shell steps with `&&` (and independent checks with `;`).",
-            "3. Use targeted `grep` and bounded `read` slices to verify exact paths, symbols, and counts, then return the complete, ready-to-deliver final answer directly."
+            `1. Read-only analysis, audit, forensics, or planning task inside ${workspaceDir} — leave tracked workspace files unmodified unless [Objective] explicitly asks to create or edit one.`,
+            "2. PARALLEL TOOL BATCHING: Batch independent `read`, `grep`, `glob`, and `bash` calls in parallel per turn; chain dependent shell checks with `&&` (and independent checks with `;`).",
+            "3. Verify every numbered question, quoted search term, and delegated helper/method call in [Objective] directly against source and test files — following cross-file method definitions or sibling modules only when a queried threshold or invariant is defined outside the listed files, and emitting the final answer promptly once every item in [Objective] is verified.",
+            "4. Return a complete, ready-to-deliver final answer citing exact file paths, line numbers, symbol names, and every verbatim numeric count/threshold — writing zero counts immediately before the queried noun or symbol (`0 <queried noun or symbol>` directly, keeping the numeral and noun adjacent) and stating negative findings in full subject-negation form (`<subject> is not ...`)."
           ]
       const rawBrief = [
         `[System-Two Surgical Escalation (${trigger})]`,
@@ -1603,6 +1606,7 @@ export class ZeratulTurnController {
         ...(promptGateSummary ? ["", "[PromptGate Acceptance Contract]", promptGateSummary] : []),
         ...(envSnap ? ["", "[Environment Snapshot]", envSnap.slice(0, 750)] : []),
         ...(edits.length > 0 ? ["", "[Local Edits So Far]", ...edits] : []),
+        ...(inspectedFiles.length > 0 ? ["", "[Inspected Files So Far]", ...inspectedFiles] : []),
         ...(recentSteps.length > 0 ? ["", "[Recent Local Steps]", ...recentSteps] : []),
         ...(latestVer
           ? [

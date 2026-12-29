@@ -1152,6 +1152,28 @@ export class ZeratulWorkingMemory {
     return [...this.fileCache.values()]
   }
 
+  /**
+   * Compact deduplicated summary of files inspected so far in Working Memory
+   * (`- <path> (lines A-B, C-D of N)`), ordered most-recently-recalled first,
+   * so System-Two escalation handoffs preserve verified file coverage.
+   */
+  getInspectedFileSummary(maxFiles = 8): ReadonlyArray<string> {
+    const limit = Math.max(0, Math.floor(maxFiles))
+    if (limit === 0 || this.fileCache.size === 0) return []
+    const entries = [...this.fileCache.values()]
+      .filter((entry) => entry.path.length > 0 && entry.path !== "unknown")
+      .sort((a, b) => b.lastRecalledAtRound - a.lastRecalledAtRound)
+      .slice(0, limit)
+    return entries.map((entry) => {
+      const ranges =
+        entry.slicesRead.length > 0
+          ? entry.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(", ")
+          : `${entry.lastRequestedRange.startLine}-${entry.lastRequestedRange.endLine}`
+      const totalSuffix = entry.totalLines > 0 ? ` of ${entry.totalLines}` : ""
+      return `- ${entry.path} (lines ${ranges}${totalSuffix})`
+    })
+  }
+
   clearCachedFiles(): void {
     this.fileCache.clear()
   }

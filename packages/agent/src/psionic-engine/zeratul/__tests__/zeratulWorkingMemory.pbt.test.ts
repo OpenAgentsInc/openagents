@@ -1811,7 +1811,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     expect(neonDecision?.trigger).toBe("proactive_daytoday_neon")
     expect(neonDecision?.recommendedTier).toBe("neon")
     expect(neonDecision?.recommendedEffort).toBe("high")
-    expect(neonDecision?.scrubbedBrief).toContain("return the complete, ready-to-deliver final answer directly")
+    expect(neonDecision?.scrubbedBrief).toContain("Return a complete, ready-to-deliver final answer")
     expect(neonDecision?.scrubbedBrief).toContain("PARALLEL TOOL BATCHING")
     expect(neonDecision?.scrubbedBrief).toContain("&&")
     expect(neonDecision?.scrubbedBrief).not.toContain("< 220 words")
@@ -1910,7 +1910,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
     )
     expect(planDecision?.trigger).toBe("proactive_daytoday_neon")
     expect(planDecision?.recommendedTier).toBe("neon")
-    expect(planDecision?.scrubbedBrief).toContain("Read-only analysis / audit / planning task")
+    expect(planDecision?.scrubbedBrief).toContain("Read-only analysis, audit, forensics, or planning task")
     await Effect.runPromise(
       ctrlPlan.recordSystem2EscalationOutcomeEffect({
         ok: true,
@@ -1932,7 +1932,9 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       turnNumber: 2,
       prompt: wmConv.getGoalSpec().objective,
       memory: wmConv,
-      cwd: "/tmp/oa-zeratul-conv-test"
+      cwd: "/tmp/oa-zeratul-conv-test",
+      autoBootZealot: false,
+      fetchImpl: (() => Promise.reject(new Error("offline CI test fetch"))) as unknown as typeof fetch
     })
     const prep = await Effect.runPromise(
       ctrlConv.prepareRoundEffect({
@@ -2096,5 +2098,162 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       .map((r) => r.commandOrTarget)
     expect(recordedTargets).toContain("manage_plugins:list")
     expect(recordedTargets).toContain("manage_plugins:reset_defaults")
+  })
+
+  it("preserves up to 4 x 1,200-char S1 tool outputs, [Inspected Files So Far], positive cross-file read-only S2 contract, and verbatim directReadOnlySpecialistAnswer (#15161)", async () => {
+    const offlineFetch = (() =>
+      Promise.reject(new Error("offline CI test fetch"))) as unknown as typeof fetch
+    const readOnlyPrompt =
+      "Read-only audit of packages/agent/src/alpha.ts and packages/agent/src/beta.ts (do not modify any files): 1. Verify constants across sibling modules and test files. 2. Report exact counts and negative findings."
+    const wmRo = new ZeratulWorkingMemory(readOnlyPrompt)
+    const linesA = Array.from({ length: 120 }, (_, i) => `export const lineA_${i + 1} = ${i + 1}`).join("\n")
+    const linesB = Array.from({ length: 90 }, (_, i) => `export const lineB_${i + 1} = ${i + 1}`).join("\n")
+
+    // Recall overlapping + disjoint slices across rounds and verify deduplicated coalesced summary
+    wmRo.recall("packages/agent/src/alpha.ts", 1, 20, linesA)
+    wmRo.recall("./packages/agent/src/alpha.ts", 15, 30, linesA)
+    wmRo.recall("packages/agent/src/alpha.ts", 50, 80, linesA)
+    wmRo.noteRoundCompleted([{ name: "read", ok: true, summary: "read packages/agent/src/alpha.ts", readOnly: true }])
+    wmRo.recall("packages/agent/src/beta.ts", 10, 40, linesB)
+
+    const summary = wmRo.getInspectedFileSummary(8)
+    expect(summary).toEqual([
+      "- packages/agent/src/beta.ts (lines 10-40 of 90)",
+      "- packages/agent/src/alpha.ts (lines 1-30, 50-80 of 120)"
+    ])
+    expect(wmRo.getInspectedFileSummary(1)).toEqual(["- packages/agent/src/beta.ts (lines 10-40 of 90)"])
+    expect(wmRo.getInspectedFileSummary(0)).toEqual([])
+
+    // Record 4 distinct read-only tool outputs, each > 1,100 chars (well past the legacy 600-char cap)
+    const markers = ["MARKER_ONE_1150", "MARKER_TWO_1150", "MARKER_THREE_1150", "MARKER_FOUR_1150"]
+    for (let idx = 0; idx < markers.length; idx += 1) {
+      const payload = `${"x".repeat(900)}${markers[idx]}${"y".repeat(400)}`
+      wmRo.recordToolOutput({
+        round: idx + 1,
+        toolName: "grep",
+        commandOrTarget: `pattern_${idx + 1}`,
+        ok: true,
+        prunedOutput: payload,
+        rawLineCount: 1,
+        keptLineCount: 1
+      })
+    }
+
+    const ctrlRo = new ZeratulTurnController({
+      sessionId: "s-ro-s2-handoff",
+      turnId: "t-ro-1",
+      turnNumber: 1,
+      prompt: readOnlyPrompt,
+      memory: wmRo,
+      cwd: "/tmp/oa-zeratul-ro-handoff",
+      autoBootZealot: false,
+      fetchImpl: offlineFetch
+    })
+    const roDecision = await Effect.runPromise(
+      ctrlRo.evaluateProactiveSystem2EscalationEffect({
+        roundIndex: 1,
+        routeDecision: {
+          route: "DEEP_FRONTIER",
+          confidence: 0.9,
+          recommendedEffort: "high",
+          thrashRisk: 0.1,
+          latencyMs: 1,
+          source: "layer1"
+        },
+        maxEscalationsPerTurn: 3,
+        dayToDayHybridMode: true
+      })
+    )
+    expect(roDecision).toBeDefined()
+    const brief = roDecision!.scrubbedBrief
+    expect(brief).toContain("[Inspected Files So Far]")
+    expect(brief).toContain("- packages/agent/src/beta.ts (lines 10-40 of 90)")
+    expect(brief).toContain("- packages/agent/src/alpha.ts (lines 1-30, 50-80 of 120)")
+    for (const marker of markers) {
+      expect(brief).toContain(marker)
+    }
+    // Verify each read-only output is capped at 1,200 chars (payload is 900 + ~16 + 400 > 1,300)
+    expect(brief).not.toContain("y".repeat(350))
+
+    // Positive read-only execution contract: cross-file traversal + explicit zero/negative phrasing, zero negative rules
+    const contractSection = brief.slice(brief.indexOf("[Execution Contract]"))
+    expect(contractSection).toContain("following cross-file method definitions or sibling modules only when a queried threshold or invariant is defined outside the listed files")
+    expect(contractSection).toContain("every verbatim numeric count/threshold")
+    expect(contractSection).toContain("writing zero counts immediately before the queried noun or symbol")
+    expect(contractSection).toContain("stating negative findings in full subject-negation form")
+    expect(contractSection).not.toMatch(/\b(?:NEVER|do\s+NOT|DO\s+NOT|STOP)\b/)
+
+    // Mutation tasks stay bounded at 2 recent outputs capped at 800 chars each
+    const mutPrompt = "Fix the parser bug in packages/agent/src/alpha.ts and run tests."
+    const wmMut = new ZeratulWorkingMemory(mutPrompt)
+    for (let idx = 0; idx < 4; idx += 1) {
+      wmMut.recordToolOutput({
+        round: idx + 1,
+        toolName: "bash",
+        commandOrTarget: `check_${idx + 1}`,
+        ok: true,
+        prunedOutput: `${"a".repeat(700)}MUT_M${idx + 1}${"b".repeat(250)}TAIL_M${idx + 1}`,
+        rawLineCount: 1,
+        keptLineCount: 1
+      })
+    }
+    wmMut.noteRoundCompleted([{ name: "bash", ok: true, summary: "check", readOnly: true }])
+    const ctrlMut = new ZeratulTurnController({
+      sessionId: "s-mut-s2-handoff",
+      turnId: "t-mut-1",
+      turnNumber: 1,
+      prompt: mutPrompt,
+      memory: wmMut,
+      cwd: "/tmp/oa-zeratul-mut-handoff",
+      autoBootZealot: false,
+      fetchImpl: offlineFetch
+    })
+    const mutDecision = await Effect.runPromise(
+      ctrlMut.evaluateProactiveSystem2EscalationEffect({
+        roundIndex: 6,
+        routeDecision: {
+          route: "DEEP_FRONTIER",
+          confidence: 0.92,
+          recommendedEffort: "high",
+          thrashRisk: 0.2,
+          latencyMs: 1,
+          source: "layer1"
+        },
+        maxEscalationsPerTurn: 3,
+        dayToDayHybridMode: false
+      })
+    )
+    expect(mutDecision).toBeDefined()
+    expect(mutDecision!.scrubbedBrief).not.toContain("MUT_M1")
+    expect(mutDecision!.scrubbedBrief).not.toContain("MUT_M2")
+    expect(mutDecision!.scrubbedBrief).toContain("MUT_M3")
+    expect(mutDecision!.scrubbedBrief).toContain("MUT_M4")
+    expect(mutDecision!.scrubbedBrief).not.toContain("TAIL_M4")
+
+    // directReadOnlySpecialistAnswer passes through verbatim on completed read-only escalations
+    const verbatimAnswer =
+      "## Verified Audit\n1. `src/alpha.ts:15` defines `lineA_15 = 15`.\n2. Observed 0 deprecated hooks; `legacyModule` is not imported by `src/beta.ts`."
+    await Effect.runPromise(
+      ctrlRo.recordSystem2EscalationOutcomeEffect({
+        ok: true,
+        rawOutput: `<subagent_result id="sub-1" model="google/gemini-4-neon">\n${verbatimAnswer}\n</subagent_result>`,
+        summary: "audit complete",
+        cloudUsd: 0.09
+      })
+    )
+    expect(ctrlRo.consumeDirectReadOnlySpecialistAnswer()).toBe(verbatimAnswer)
+    expect(ctrlRo.consumeDirectReadOnlySpecialistAnswer()).toBeUndefined()
+
+    // Genuine truncation markers keep directReadOnlySpecialistAnswer unset
+    await Effect.runPromise(
+      ctrlRo.recordSystem2EscalationOutcomeEffect({
+        ok: true,
+        rawOutput:
+          "<subagent_result>Stopped after reaching 80 tool turns with partial findings only.</subagent_result>",
+        summary: "truncated",
+        cloudUsd: 0.12
+      })
+    )
+    expect(ctrlRo.consumeDirectReadOnlySpecialistAnswer()).toBeUndefined()
   })
 })
