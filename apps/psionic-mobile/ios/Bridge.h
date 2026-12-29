@@ -4,6 +4,7 @@
 #include "pmc_dragoon.h"
 #include "pmc_voice.h"
 #include "pmc_qwen3.h"
+#include "zeratul-local-loop-bridge.h"
 #include "coalesce-ui3d-bridge.h"
 #include "zeratul-jarvis-bridge.h"
 #include "coalesce-edge-bridge.h"

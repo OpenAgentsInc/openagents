@@ -280,108 +280,123 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
         )
     }
 
-    /// Streams tokens from a pre-formatted ChatML prompt (used by the multi-round `<tool_call>` Zeratul loop).
-    func generateChatML(
+    /// Stage A closed-enum logit scorer over `[ANSWER, <legal tools>]` with exact KV-cache prefix reuse.
+    func scoreChoices(
         chatml: String,
-        enableThinking: Bool = false,
-        maxTokens: Int32 = 384,
-        temperature: Float = 0.3,
-        onLoadProgress: (@Sendable (String, Int) -> Void)? = nil,
-        onToken: @escaping @Sendable (String, Bool) -> Void
-    ) async -> Result<GenerationResult, Error> {
-        let loadRes = await ensureLoaded(onProgress: onLoadProgress)
-        let modelInfo: ModelInfo
-        switch loadRes {
-        case .success(let info):
-            modelInfo = info
-        case .failure(let err):
-            return .failure(err)
+        choices: [String],
+        onLoadProgress: (@Sendable (String, Int) -> Void)? = nil
+    ) async -> Result<Int, Error> {
+        if case .failure(let err) = await ensureLoaded(onProgress: onLoadProgress) { return .failure(err) }
+        guard !choices.isEmpty else {
+            return .failure(NSError(domain: "PsionicQwen3", code: 400, userInfo: [NSLocalizedDescriptionKey: "Empty choices"]))
         }
-
         return await withCheckedContinuation { cont in
             inferQueue.async {
                 self.stateLock.lock()
                 let activeCtx = self.ctx
                 self.stateLock.unlock()
                 guard let activeCtx else {
-                    cont.resume(returning: .failure(NSError(
-                        domain: "PsionicQwen3",
-                        code: 503,
-                        userInfo: [NSLocalizedDescriptionKey: "On-device Qwen3 model unloaded"]
-                    )))
+                    cont.resume(returning: .failure(NSError(domain: "PsionicQwen3", code: 503, userInfo: [NSLocalizedDescriptionKey: "Qwen3 unloaded"])))
                     return
                 }
+                let cStrings = choices.map { strdup($0) }
+                defer { cStrings.forEach { if let p = $0 { free(p) } } }
+                var cPtrs: [UnsafePointer<CChar>?] = cStrings.map { UnsafePointer($0) }
+                var logprobs = [Float](repeating: -1e30, count: choices.count)
+                var errBuf = [CChar](repeating: 0, count: 256)
+                let winner = chatml.withCString { cPrompt in
+                    cPtrs.withUnsafeMutableBufferPointer {
+                        pmc_qwen3_score_choices(activeCtx, cPrompt, $0.baseAddress, Int32(choices.count), &logprobs, &errBuf, errBuf.count)
+                    }
+                }
+                if winner < 0 || Int(winner) >= choices.count {
+                    let msg = String(cString: errBuf)
+                    cont.resume(returning: .failure(NSError(domain: "PsionicQwen3", code: 500, userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "Choice scoring failed" : msg])))
+                    return
+                }
+                cont.resume(returning: .success(Int(winner)))
+            }
+        }
+    }
 
+    /// Stage B (JsSchema + jump-forward + repeat_penalty=1.0) & Stage C (forbid_tool_open) constrained generation.
+    func generateConstrained(
+        chatml: String,
+        forcedPrefix: String? = nil,
+        jsonSchema: String? = nil,
+        stopSuffix: String? = nil,
+        forbidToolOpen: Bool = false,
+        enableThinking: Bool = false,
+        maxTokens: Int32 = 384,
+        temperature: Float = 0.25,
+        onLoadProgress: (@Sendable (String, Int) -> Void)? = nil,
+        onToken: @escaping @Sendable (String, Bool) -> Void
+    ) async -> Result<GenerationResult, Error> {
+        let modelInfo: ModelInfo
+        switch await ensureLoaded(onProgress: onLoadProgress) {
+        case .success(let info): modelInfo = info
+        case .failure(let err): return .failure(err)
+        }
+        return await withCheckedContinuation { cont in
+            inferQueue.async {
+                self.stateLock.lock()
+                let activeCtx = self.ctx
+                self.stateLock.unlock()
+                guard let activeCtx else {
+                    cont.resume(returning: .failure(NSError(domain: "PsionicQwen3", code: 503, userInfo: [NSLocalizedDescriptionKey: "Qwen3 unloaded"])))
+                    return
+                }
                 final class StreamCollector {
-                    var answer: String = ""
-                    var reasoning: String = ""
+                    var answer = "", reasoning = ""
                     let cb: @Sendable (String, Bool) -> Void
                     init(_ cb: @escaping @Sendable (String, Bool) -> Void) { self.cb = cb }
                 }
                 let collector = StreamCollector(onToken)
                 let colPtr = Unmanaged.passRetained(collector).toOpaque()
                 defer { Unmanaged<StreamCollector>.fromOpaque(colPtr).release() }
-
                 let cTokCb: pmc_qwen3_token_cb = { piecePtr, isThinking, ud in
                     guard let piecePtr, let ud else { return true }
                     let col = Unmanaged<StreamCollector>.fromOpaque(ud).takeUnretainedValue()
                     let s = String(cString: piecePtr)
-                    if isThinking {
-                        col.reasoning += s
-                    } else {
-                        col.answer += s
-                    }
+                    if isThinking { col.reasoning += s } else { col.answer += s }
                     col.cb(s, isThinking)
                     return true
                 }
-
-                var opts = pmc_qwen3_gen_opts_t(
-                    max_tokens: maxTokens,
-                    temperature: temperature,
-                    top_p: 0.9,
-                    repeat_penalty: 1.08,
-                    enable_thinking: enableThinking
+                let cForced = forcedPrefix.flatMap { $0.isEmpty ? nil : strdup($0) }
+                let cSchema = jsonSchema.flatMap { $0.isEmpty ? nil : strdup($0) }
+                let cStop = stopSuffix.flatMap { $0.isEmpty ? nil : strdup($0) }
+                defer { [cForced, cSchema, cStop].forEach { if let p = $0 { free(p) } } }
+                var copts = pmc_qwen3_constrained_opts_t(
+                    base: pmc_qwen3_gen_opts_t(max_tokens: maxTokens, temperature: temperature, top_p: 0.9, repeat_penalty: (cSchema != nil) ? 1.0 : 1.08, enable_thinking: enableThinking),
+                    forced_prefix: cForced.map { UnsafePointer($0) },
+                    json_schema: cSchema.map { UnsafePointer($0) },
+                    stop_suffix: cStop.map { UnsafePointer($0) },
+                    forbid_tool_open: forbidToolOpen
                 )
                 var stats = pmc_qwen3_gen_stats_t()
                 var errBuf = [CChar](repeating: 0, count: 256)
-
-                let ok: Bool = chatml.withCString { cPrompt in
-                    pmc_qwen3_generate_chatml(
-                        activeCtx,
-                        cPrompt,
-                        &opts,
-                        cTokCb,
-                        colPtr,
-                        &stats,
-                        &errBuf,
-                        errBuf.count
-                    )
-                }
-
+                let ok = chatml.withCString { pmc_qwen3_generate_constrained(activeCtx, $0, &copts, cTokCb, colPtr, &stats, &errBuf, errBuf.count) }
                 if !ok {
                     let msg = String(cString: errBuf)
-                    cont.resume(returning: .failure(NSError(
-                        domain: "PsionicQwen3",
-                        code: 500,
-                        userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "On-device generation failed" : msg]
-                    )))
+                    cont.resume(returning: .failure(NSError(domain: "PsionicQwen3", code: 500, userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "On-device generation failed" : msg])))
                     return
                 }
-
-                let res = GenerationResult(
+                cont.resume(returning: .success(GenerationResult(
                     text: collector.answer.trimmingCharacters(in: .whitespacesAndNewlines),
                     reasoning: collector.reasoning.trimmingCharacters(in: .whitespacesAndNewlines),
-                    promptTokens: Int(stats.prompt_tokens),
-                    generatedTokens: Int(stats.generated_tokens),
-                    ttftMs: stats.ttft_ms,
-                    totalMs: stats.total_ms,
-                    tokensPerSecond: stats.tokens_per_sec,
-                    modelName: modelInfo.modelName,
-                    deviceName: modelInfo.deviceName,
-                    aborted: stats.aborted
-                )
-                cont.resume(returning: .success(res))
+                    promptTokens: Int(stats.prompt_tokens), generatedTokens: Int(stats.generated_tokens),
+                    ttftMs: stats.ttft_ms, totalMs: stats.total_ms, tokensPerSecond: stats.tokens_per_sec,
+                    modelName: modelInfo.modelName, deviceName: modelInfo.deviceName, aborted: stats.aborted
+                )))
             }
         }
+    }
+
+    /// Streams tokens from a pre-formatted ChatML prompt.
+    func generateChatML(
+        chatml: String, enableThinking: Bool = false, maxTokens: Int32 = 384, temperature: Float = 0.3,
+        onLoadProgress: (@Sendable (String, Int) -> Void)? = nil, onToken: @escaping @Sendable (String, Bool) -> Void
+    ) async -> Result<GenerationResult, Error> {
+        await generateConstrained(chatml: chatml, enableThinking: enableThinking, maxTokens: maxTokens, temperature: temperature, onLoadProgress: onLoadProgress, onToken: onToken)
     }
 }

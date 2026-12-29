@@ -1028,8 +1028,7 @@ final class RepoPackWorkspace: @unchecked Sendable {
     func repoMap(
         pathPrefix: String? = nil,
         query: String? = nil,
-        maxEntries: Int = 55,
-        priorityHints: [String] = []
+        maxEntries: Int = 55
     ) -> String {
         lock.lock()
         let hdr = header
@@ -1043,9 +1042,6 @@ final class RepoPackWorkspace: @unchecked Sendable {
             .components(separatedBy: CharacterSet(charactersIn: " \t\n,;|"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { $0.count >= 2 }
-        let hintTokens = priorityHints
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { $0.count >= 3 }
 
         var out: [String] = [
             "# \(sum.repo) @ \(sum.shortSha) (\(sum.branch))",
@@ -1063,11 +1059,10 @@ final class RepoPackWorkspace: @unchecked Sendable {
             dirCounts[bucket, default: 0] += 1
         }
         if cleanQuery.isEmpty {
-            let dirLimit = hintTokens.isEmpty ? 16 : 8
             let topDirs = dirCounts.sorted { a, b in
                 if a.value != b.value { return a.value > b.value }
                 return a.key < b.key
-            }.prefix(dirLimit)
+            }.prefix(16)
             if !topDirs.isEmpty {
                 out.append("")
                 out.append("## Directories")
@@ -1112,22 +1107,11 @@ final class RepoPackWorkspace: @unchecked Sendable {
                     }
                 }
                 if !anyHit { continue }
-            } else if !hintTokens.isEmpty {
-                for tok in hintTokens {
-                    if baseLower.contains(tok) {
-                        score += 6
-                    } else if pLower.contains(tok) {
-                        score += 2
-                    }
-                    if symsLower.contains(where: { $0.contains(tok) }) {
-                        score += 4
-                    }
-                }
             }
             scoredFiles.append((score, p, lineCount, syms))
         }
 
-        if !queryTokens.isEmpty || !hintTokens.isEmpty {
+        if !queryTokens.isEmpty {
             scoredFiles.sort { a, b in
                 if a.score != b.score { return a.score > b.score }
                 return a.path < b.path

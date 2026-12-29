@@ -395,4 +395,134 @@ final class ZeratulPureGpuTests: XCTestCase {
 
         try? FileManager.default.removeItem(at: tmpDir)
     }
+
+    @MainActor
+    func testMountedOarp1ConstrainedToolSelection20PromptMultiRoundSuiteAndMaxRoundsCeiling() async {
+        // 1. Verify Cloud PQ4A tool schemas have 16/16 strict:true + additionalProperties:false
+        let schemas = ZeratulMobileToolRuntime.openAiToolSchemas
+        XCTAssertEqual(schemas.count, 16, "Expected 16 canonical Zeratul tool schemas")
+        var canonicalNames = Set<String>()
+        let nTools = zll_bridge_tool_count()
+        for tid in Int32(1)..<nTools {
+            var buf = [CChar](repeating: 0, count: 64)
+            _ = zll_bridge_tool_name(tid, &buf, buf.count)
+            canonicalNames.insert(String(cString: buf))
+        }
+        XCTAssertEqual(canonicalNames.count, 16)
+        for item in schemas {
+            let fn = item["function"] as? [String: Any]
+            let name = fn?["name"] as? String ?? ""
+            XCTAssertTrue(canonicalNames.contains(name), "Schema tool '\(name)' must be in #authority ZllToolId enum")
+            XCTAssertEqual(fn?["strict"] as? Bool, true, "Tool '\(name)' must set strict:true")
+            let params = fn?["parameters"] as? [String: Any]
+            XCTAssertEqual(params?["additionalProperties"] as? Bool, false, "Tool '\(name)' must set additionalProperties:false")
+        }
+
+        // 2. Verify unknown tool fallback error message reports legal tools cleanly (no "requires a paired Mac" lie)
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-oarp1-20p-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let wsDir = tmpDir.appendingPathComponent("Workspaces", isDirectory: true)
+        let cacheDir = tmpDir.appendingPathComponent("Caches", isDirectory: true)
+        let repoWs = RepoPackWorkspace(workspacesRoot: wsDir, cachesRoot: cacheDir, autoMountBundledDemo: true)
+        XCTAssertTrue(repoWs.hasMountedPack, "Bundled OARP1 demo pack must mount for 20-prompt suite")
+
+        let tools = ZeratulMobileToolRuntime(
+            workspaceRoot: tmpDir.appendingPathComponent("fallback", isDirectory: true),
+            repoWorkspace: repoWs
+        )
+        let unknownRes = await tools.execute(
+            name: "repo_peek",
+            arguments: [:],
+            pairedHostCount: 0,
+            zealotLoaded: true,
+            activeS2Label: "Zeratul"
+        )
+        XCTAssertFalse(unknownRes.ok)
+        XCTAssertFalse(unknownRes.content.lowercased().contains("paired mac"), "Unknown tool error must never claim it requires a paired Mac")
+        XCTAssertTrue(unknownRes.content.contains("Legal on-device tools:"))
+        XCTAssertTrue(unknownRes.content.contains("repo_map"))
+        XCTAssertTrue(unknownRes.content.contains("web_fetch"))
+
+        // 3. Run real 20-prompt multi-round suite on mounted OARP1 with bundled S1 Zealot + S2 Qwen3-1.7B Metal!
+        XCTAssertTrue(OnDeviceQwen3Host.shared.isBundledModelPresent, "zeratul-edge.gguf must be bundled")
+        let store = ZeratulLocalThreadStore(rootDirectory: tmpDir.appendingPathComponent("threads", isDirectory: true))
+        let host = ZeratulLocalDaemonHost(threadStore: store, toolRuntime: tools)
+
+        let prompts: [(prompt: String, maxRounds: Int)] = [
+            ("Show recent commits", 3),
+            ("Peek at AGENTS.md", 3),
+            ("Inspect repo architecture and key directories", 2),
+            ("What files are in apps/psionic-mobile/ios/Sources?", 3),
+            ("Read README.md and summarize the project", 3),
+            ("Search for ZeratulLocalDaemonHost across the repo", 3),
+            ("Find Swift files in apps/psionic-mobile", 3),
+            ("Check if there are any local CoW edits in the repo", 2),
+            ("Summarize the latest 5 commits on main", 3),
+            ("Look up package.json and describe the workspace", 3),
+            ("Inspect apps/psionic-mobile/ios/project.yml", 2),
+            ("Where is pmc_qwen3_score_choices defined?", 3),
+            ("What tools exist in ZeratulMobileToolRuntime.swift?", 2),
+            ("Show top-level folders in the mounted repository", 3),
+            ("Inspect runtime/local/mobile/zeratul-local-loop.coax", 2),
+            ("Check device status and mounted repo health", 2),
+            ("Find Coax files under runtime/local/mobile", 3),
+            ("Peek at docs/README.md if present", 2),
+            ("Explain how OARP1 repo packs work in this repo", 2),
+            ("Give a one-sentence overview of OpenAgents", 2)
+        ]
+        XCTAssertEqual(prompts.count, 20)
+
+        var totalToolCalls = 0
+        var unknownToolCalls: [String] = []
+        var emptyReplies: [String] = []
+
+        for (idx, item) in prompts.enumerated() {
+            let thread = store.createThread(title: "OARP1 Prompt \(idx + 1)", workspacePath: tools.workspaceRoot.path)
+            let exp = expectation(description: "OARP1 prompt \(idx + 1) completes: \(item.prompt)")
+            var doneText = ""
+            var turnTools: [String] = []
+
+            host.runTurn(
+                threadId: thread.id,
+                prompt: item.prompt,
+                computeTarget: "local",
+                pairedHostCount: 0,
+                zealotLoaded: true,
+                maxRounds: item.maxRounds,
+                scrubPrompt: { $0 },
+                emit: { entry in
+                    if (entry["type"] as? String) == "turn_event",
+                       let ev = entry["event"] as? [String: Any],
+                       let tag = ev["_tag"] as? String
+                    {
+                        if tag == "ToolCallStart", let tname = ev["name"] as? String {
+                            turnTools.append(tname)
+                            totalToolCalls += 1
+                            if !canonicalNames.contains(tname) {
+                                unknownToolCalls.append("[\(idx + 1)] \(tname)")
+                            }
+                        } else if tag == "Done", let txt = ev["text"] as? String {
+                            doneText = txt
+                        }
+                    }
+                    if (entry["type"] as? String) == "turn_complete" {
+                        exp.fulfill()
+                    }
+                }
+            )
+            await fulfillment(of: [exp], timeout: 60.0)
+
+            let trimmed = doneText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == "(No output generated)" {
+                emptyReplies.append("[\(idx + 1)] \(item.prompt)")
+            }
+            XCTAssertFalse(trimmed.contains("<tool_call"), "Stage C forbid_tool_open must never leak <tool_call> (prompt \(idx + 1))")
+            XCTAssertLessThanOrEqual(turnTools.count, max(1, item.maxRounds - 1), "Must respect maxRounds=\(item.maxRounds) ceiling (prompt \(idx + 1))")
+        }
+
+        XCTAssertTrue(unknownToolCalls.isEmpty, "Expected 0 unknown tool names across 20 prompts, saw: \(unknownToolCalls)")
+        XCTAssertTrue(emptyReplies.isEmpty, "Expected 0 empty / '(No output generated)' replies across 20 prompts, saw: \(emptyReplies)")
+        XCTAssertGreaterThan(totalToolCalls, 0, "Expected real constrained on-device tool calls across the 20-prompt OARP1 suite")
+    }
 }

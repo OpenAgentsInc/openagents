@@ -1,0 +1,644 @@
+#authority;
+#run_steps 250000000;
+
+// Zeratul S1-First On-Device Closed-Enum Action & Round Budget FSM (#15164).
+// Single source of truth for iOS, Android, and Desktop local Zeratul loops:
+//   1. Closed canonical tool registry `ZllToolId` (ANSWER=0 + 16 canonical tools),
+//      matching `fenix_tassadar_zeratul_tool_schemas_json()` and `ZeratulMobileToolRuntime`.
+//   2. Deterministic round admission & mode FSM (`zll_plan_round`) enforcing hard
+//      FORCE_ANSWER transitions on final round, low context headroom (<256 tok),
+//      or consecutive tool error ceiling (>=2).
+//   3. Zero-alloc duplicate-call & edit-epoch cycle breaker (`zll_admit_tool_call` /
+//      `zll_record_tool_outcome`) preventing redundant tool loops.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/local/mobile/zeratul-local-loop.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/local/mobile/zeratul-local-loop.coax --changed origin/main --jobs 4
+
+ZLL_TOOL_ANSWER        :: 0;
+ZLL_TOOL_REPO_MAP      :: 1;
+ZLL_TOOL_REPO_LOG      :: 2;
+ZLL_TOOL_LIST_DIR      :: 3;
+ZLL_TOOL_GLOB          :: 4;
+ZLL_TOOL_READ          :: 5;
+ZLL_TOOL_GREP          :: 6;
+ZLL_TOOL_WRITE         :: 7;
+ZLL_TOOL_EDIT          :: 8;
+ZLL_TOOL_DELETE        :: 9;
+ZLL_TOOL_REPO_DIFF     :: 10;
+ZLL_TOOL_REPO_RESET    :: 11;
+ZLL_TOOL_GITHUB_SYNC   :: 12;
+ZLL_TOOL_EXEC_VM       :: 13;
+ZLL_TOOL_JS_EVAL       :: 14;
+ZLL_TOOL_DEVICE_STATUS :: 15;
+ZLL_TOOL_WEB_FETCH     :: 16;
+ZLL_TOOL_COUNT         :: 17;
+
+ZLL_MODE_SELECT_ACTION :: 0;
+ZLL_MODE_FORCED_TOOL   :: 1;
+ZLL_MODE_FORCE_ANSWER  :: 2;
+
+ZLL_ADMIT_INVALID_TOOL         :: -1;
+ZLL_ADMIT_DUPLICATE_FORCE_ANS  :: 0;
+ZLL_ADMIT_OK                   :: 1;
+
+ZLL_MIN_CTX_HEADROOM   :: 256;
+ZLL_MAX_CONSEC_ERRORS  :: 2;
+ZLL_S1_HIGH_CONF_Q15   :: 27852; // ~0.85 in Q15 (0.85 * 32768)
+ZLL_HIST_CAP           :: 16;
+
+// Bits 1..16 = all 16 canonical tools (when an OARP1 repo pack is mounted)
+ZLL_MASK_ALL_REPO      :: 0x1FFFE;
+// Bits 3..9 and 12..16 (excludes repo_map=1, repo_log=2, repo_diff=10, repo_reset=11)
+ZLL_MASK_FALLBACK_WS   :: 0x1F3F8;
+
+ZllRoundPlan :: struct {
+  mode: int;
+  allowed_tool_mask: u32;
+  forced_tool_id: int;
+  max_gen_tokens: int;
+  compact_budget_chars: int;
+}
+
+ZllLoopState :: struct {
+  edit_epoch: int;
+  consec_errors: int;
+  total_ok: int;
+  hist_count: int;
+  hist_tool: [ZLL_HIST_CAP] int;
+  hist_epoch: [ZLL_HIST_CAP] int;
+  hist_hash: [ZLL_HIST_CAP] u64;
+  force_answer_sticky: bool;
+}
+
+zll_tool_count :: () -> int #export_c #pure {
+  return ZLL_TOOL_COUNT;
+}
+
+zll_allowed_tool_mask :: (has_repo_pack: bool) -> u32 #export_c #pure {
+  return ifx has_repo_pack then cast,trunc(u32) ZLL_MASK_ALL_REPO else cast,trunc(u32) ZLL_MASK_FALLBACK_WS;
+}
+
+zll_tool_is_valid :: (tool_id: int) -> bool #export_c #pure {
+  return tool_id >= 0 && tool_id < ZLL_TOOL_COUNT;
+}
+
+zll_tool_is_callable :: (tool_id: int, allowed_mask: u32) -> bool #export_c #effects(traps) {
+  if tool_id < 1 || tool_id >= ZLL_TOOL_COUNT { return false; }
+  bit: u32 = cast,trunc(u32) 1 << cast,trunc(u32) tool_id;
+  return (allowed_mask & bit) != 0;
+}
+
+zll_tool_is_mutating :: (tool_id: int) -> bool #export_c #pure {
+  return tool_id == ZLL_TOOL_WRITE
+    || tool_id == ZLL_TOOL_EDIT
+    || tool_id == ZLL_TOOL_DELETE
+    || tool_id == ZLL_TOOL_REPO_RESET
+    || tool_id == ZLL_TOOL_GITHUB_SYNC;
+}
+
+zll_tool_accepts_repo_path :: (tool_id: int) -> bool #export_c #pure {
+  return tool_id == ZLL_TOOL_READ
+    || tool_id == ZLL_TOOL_EDIT
+    || tool_id == ZLL_TOOL_DELETE
+    || tool_id == ZLL_TOOL_REPO_DIFF
+    || tool_id == ZLL_TOOL_REPO_RESET;
+}
+
+zll_tool_name :: (tool_id: int) -> string #export_c #pure {
+  if tool_id == ZLL_TOOL_ANSWER        { return "ANSWER"; }
+  if tool_id == ZLL_TOOL_REPO_MAP      { return "repo_map"; }
+  if tool_id == ZLL_TOOL_REPO_LOG      { return "repo_log"; }
+  if tool_id == ZLL_TOOL_LIST_DIR      { return "list_dir"; }
+  if tool_id == ZLL_TOOL_GLOB          { return "glob"; }
+  if tool_id == ZLL_TOOL_READ          { return "read"; }
+  if tool_id == ZLL_TOOL_GREP          { return "grep"; }
+  if tool_id == ZLL_TOOL_WRITE         { return "write"; }
+  if tool_id == ZLL_TOOL_EDIT          { return "edit"; }
+  if tool_id == ZLL_TOOL_DELETE        { return "delete"; }
+  if tool_id == ZLL_TOOL_REPO_DIFF     { return "repo_diff"; }
+  if tool_id == ZLL_TOOL_REPO_RESET    { return "repo_reset"; }
+  if tool_id == ZLL_TOOL_GITHUB_SYNC   { return "github_sync"; }
+  if tool_id == ZLL_TOOL_EXEC_VM       { return "exec_vm"; }
+  if tool_id == ZLL_TOOL_JS_EVAL       { return "js_eval"; }
+  if tool_id == ZLL_TOOL_DEVICE_STATUS { return "device_status"; }
+  if tool_id == ZLL_TOOL_WEB_FETCH     { return "web_fetch"; }
+  return "";
+}
+
+zll_tool_id_from_name :: (name: string) -> int #export_c #effects(reads, traps) {
+  for i: 0..<ZLL_TOOL_COUNT {
+    if name == zll_tool_name(i) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+zll_tool_menu_summary :: (tool_id: int) -> string #export_c #pure {
+  if tool_id == ZLL_TOOL_ANSWER        { return "Answer the user directly with grounded facts (no more tools)"; }
+  if tool_id == ZLL_TOOL_REPO_MAP      { return "Directory & symbol overview of the repository (opt path, query)"; }
+  if tool_id == ZLL_TOOL_REPO_LOG      { return "Recent git commits in mounted repo (opt limit, path)"; }
+  if tool_id == ZLL_TOOL_LIST_DIR      { return "List files and folders in a directory (path)"; }
+  if tool_id == ZLL_TOOL_GLOB          { return "Find files by glob or fuzzy name (pattern)"; }
+  if tool_id == ZLL_TOOL_READ          { return "Read a file's contents (path, opt start_line, end_line)"; }
+  if tool_id == ZLL_TOOL_GREP          { return "Search text or regex across files (pattern, opt path)"; }
+  if tool_id == ZLL_TOOL_WRITE         { return "Create or overwrite a file in CoW overlay (path, content)"; }
+  if tool_id == ZLL_TOOL_EDIT          { return "Replace exact old_text with new_text in a file (path, old_text, new_text)"; }
+  if tool_id == ZLL_TOOL_DELETE        { return "Delete a file in CoW overlay (path)"; }
+  if tool_id == ZLL_TOOL_REPO_DIFF     { return "Show unified git diff of CoW edits (opt path)"; }
+  if tool_id == ZLL_TOOL_REPO_RESET    { return "Reset file or overlay to clean HEAD (opt path)"; }
+  if tool_id == ZLL_TOOL_GITHUB_SYNC   { return "Sync a GitHub owner/repo into OARP1 pack (repo, opt ref)"; }
+  if tool_id == ZLL_TOOL_EXEC_VM       { return "Run deterministic Tier-0A exec-vm-v1 or Class-E verifier"; }
+  if tool_id == ZLL_TOOL_JS_EVAL       { return "Run sandboxed JS with read-only repo.* API (code)"; }
+  if tool_id == ZLL_TOOL_DEVICE_STATUS { return "Inspect iOS Jetsam memory, thermal, S1 Zealot, and repo status"; }
+  if tool_id == ZLL_TOOL_WEB_FETCH     { return "Fetch read-only public HTTPS URL text (url)"; }
+  return "";
+}
+
+zll_tool_schema_json :: (tool_id: int) -> string #export_c #pure {
+  if tool_id == ZLL_TOOL_REPO_MAP      { return "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"}},\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_REPO_LOG      { return "{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_LIST_DIR      { return "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_GLOB          { return "{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"}},\"required\":[\"pattern\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_READ          { return "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"start_line\":{\"type\":\"integer\"},\"end_line\":{\"type\":\"integer\"}},\"required\":[\"path\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_GREP          { return "{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}},\"required\":[\"pattern\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_WRITE         { return "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_EDIT          { return "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_text\":{\"type\":\"string\"},\"new_text\":{\"type\":\"string\"}},\"required\":[\"path\",\"old_text\",\"new_text\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_DELETE        { return "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_REPO_DIFF     { return "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_REPO_RESET    { return "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_GITHUB_SYNC   { return "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"},\"ref\":{\"type\":\"string\"}},\"required\":[\"repo\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_EXEC_VM       { return "{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\"},\"task\":{\"type\":\"string\"},\"core_id\":{\"type\":\"string\"},\"bind_path\":{\"type\":\"string\"},\"bind_kind\":{\"type\":\"string\"},\"branch\":{\"type\":\"string\"},\"dump_on_trap\":{\"type\":\"boolean\"}},\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_JS_EVAL       { return "{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"],\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_DEVICE_STATUS { return "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}"; }
+  if tool_id == ZLL_TOOL_WEB_FETCH     { return "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"}},\"required\":[\"url\"],\"additionalProperties\":false}"; }
+  return "";
+}
+
+zll_compact_budget_for_ctx :: (max_ctx: int) -> int #pure {
+  if max_ctx >= 2048 { return 2400; }
+  if max_ctx >= 1024 { return 1200; }
+  return 600;
+}
+
+zll_clamp_gen_tokens :: (desired: int, ctx_room: int) -> int #pure {
+  v := ifx desired > ctx_room then ctx_room else desired; // mutant: equivalent (when desired == ctx_room, both branches equal)
+  if v < 64 { return 64; } // mutant: equivalent (when v == 64, returning 64 equals returning v)
+  return v;
+}
+
+zll_plan_round :: (
+  round_idx: int,
+  max_rounds: int,
+  max_ctx: int,
+  prompt_est_tokens: int,
+  consec_tool_errors: int,
+  has_repo_pack: bool,
+  s1_route_class: int,
+  s1_action_id: int,
+  s1_action_conf_q15: int
+) -> ZllRoundPlan #export_c #effects(traps) {
+  ctx_room := max_ctx - prompt_est_tokens;
+  budget_chars := zll_compact_budget_for_ctx(max_ctx);
+
+  // Hard Stage-0 ceiling invariant: final round, error streak, or low context headroom ALWAYS forces prose synthesis.
+  if round_idx < 0
+    || round_idx + 1 >= max_rounds
+    || consec_tool_errors >= ZLL_MAX_CONSEC_ERRORS
+    || ctx_room < ZLL_MIN_CTX_HEADROOM
+  {
+    ans_tok := zll_clamp_gen_tokens(512, ctx_room);
+    return ZllRoundPlan.{
+      mode = ZLL_MODE_FORCE_ANSWER,
+      allowed_tool_mask = 0,
+      forced_tool_id = ZLL_TOOL_ANSWER,
+      max_gen_tokens = ans_tok,
+      compact_budget_chars = budget_chars
+    };
+  }
+
+  mask := zll_allowed_tool_mask(has_repo_pack);
+
+  // Phase-2 S1 conformal fast-path (when oa.zealot.action.v1 reports high confidence >= 0.85 Q15).
+  if s1_action_conf_q15 >= ZLL_S1_HIGH_CONF_Q15 {
+    if s1_action_id == ZLL_TOOL_ANSWER {
+      ans_tok := zll_clamp_gen_tokens(512, ctx_room);
+      return ZllRoundPlan.{
+        mode = ZLL_MODE_FORCE_ANSWER,
+        allowed_tool_mask = 0,
+        forced_tool_id = ZLL_TOOL_ANSWER,
+        max_gen_tokens = ans_tok,
+        compact_budget_chars = budget_chars
+      };
+    }
+    if zll_tool_is_callable(s1_action_id, mask) {
+      single_bit: u32 = cast,trunc(u32) 1 << cast,trunc(u32) s1_action_id;
+      arg_tok := zll_clamp_gen_tokens(192, ctx_room);
+      return ZllRoundPlan.{
+        mode = ZLL_MODE_FORCED_TOOL,
+        allowed_tool_mask = single_bit,
+        forced_tool_id = s1_action_id,
+        max_gen_tokens = arg_tok,
+        compact_budget_chars = budget_chars
+      };
+    }
+  }
+
+  // Stage A: closed-enum action selection over {ANSWER} U legal tools.
+  desired_tok := ifx s1_route_class >= 2 then 384 else 256;
+  return ZllRoundPlan.{
+    mode = ZLL_MODE_SELECT_ACTION,
+    allowed_tool_mask = mask,
+    forced_tool_id = ZLL_TOOL_ANSWER,
+    max_gen_tokens = zll_clamp_gen_tokens(desired_tok, ctx_room),
+    compact_budget_chars = budget_chars
+  };
+}
+
+zll_plan_round_for_state :: (
+  st: [] ZllLoopState,
+  round_idx: int,
+  max_rounds: int,
+  max_ctx: int,
+  prompt_est_tokens: int,
+  has_repo_pack: bool,
+  s1_route_class: int,
+  s1_action_id: int,
+  s1_action_conf_q15: int
+) -> ZllRoundPlan #export_c #effects(reads, traps) {
+  if st.count < 1 {
+    return zll_plan_round(round_idx, max_rounds, max_ctx, prompt_est_tokens, ZLL_MAX_CONSEC_ERRORS, has_repo_pack, s1_route_class, s1_action_id, s1_action_conf_q15); // mutant: equivalent (any value >= ZLL_MAX_CONSEC_ERRORS triggers identical FORCE_ANSWER)
+  }
+  eff_err := ifx st[0].force_answer_sticky then ZLL_MAX_CONSEC_ERRORS else st[0].consec_errors; // mutant: equivalent (any value >= ZLL_MAX_CONSEC_ERRORS triggers identical FORCE_ANSWER)
+  return zll_plan_round(round_idx, max_rounds, max_ctx, prompt_est_tokens, eff_err, has_repo_pack, s1_route_class, s1_action_id, s1_action_conf_q15);
+}
+
+zll_fnv1a64 :: (s: string) -> u64 #export_c #effects(all) {
+  h: u64 = 14695981039346656037;
+  for c: s {
+    h = mul_wrap(h ^ cast(u64) c, 1099511628211);
+  }
+  return h;
+}
+
+zll_state_init :: (st: [] ZllLoopState) -> int #export_c #effects(all) {
+  if st.count < 1 { return 0; }
+  st[0] = ZllLoopState.{};
+  return 1;
+}
+
+zll_admit_tool_call :: (
+  st: [] ZllLoopState,
+  tool_id: int,
+  args_hash: u64,
+  allowed_mask: u32
+) -> int #export_c #effects(all) {
+  if st.count < 1 { return ZLL_ADMIT_INVALID_TOOL; }
+  if !zll_tool_is_callable(tool_id, allowed_mask) {
+    return ZLL_ADMIT_INVALID_TOOL;
+  }
+  if st[0].force_answer_sticky {
+    return ZLL_ADMIT_DUPLICATE_FORCE_ANS;
+  }
+
+  cur_epoch := st[0].edit_epoch;
+  n := st[0].hist_count;
+  for i: 0..<n {
+    if st[0].hist_tool[i] == tool_id
+      && st[0].hist_epoch[i] == cur_epoch
+      && st[0].hist_hash[i] == args_hash
+    {
+      st[0].force_answer_sticky = true;
+      return ZLL_ADMIT_DUPLICATE_FORCE_ANS;
+    }
+  }
+
+  if n < ZLL_HIST_CAP {
+    st[0].hist_tool[n] = tool_id;
+    st[0].hist_epoch[n] = cur_epoch;
+    st[0].hist_hash[n] = args_hash;
+    st[0].hist_count = n + 1;
+  } else {
+    for i: 0..<(ZLL_HIST_CAP - 1) {
+      st[0].hist_tool[i] = st[0].hist_tool[i + 1];
+      st[0].hist_epoch[i] = st[0].hist_epoch[i + 1];
+      st[0].hist_hash[i] = st[0].hist_hash[i + 1];
+    }
+    st[0].hist_tool[ZLL_HIST_CAP - 1] = tool_id;
+    st[0].hist_epoch[ZLL_HIST_CAP - 1] = cur_epoch;
+    st[0].hist_hash[ZLL_HIST_CAP - 1] = args_hash;
+  }
+  return ZLL_ADMIT_OK;
+}
+
+zll_record_tool_outcome :: (st: [] ZllLoopState, tool_id: int, ok: bool) -> bool #export_c #effects(all) {
+  if st.count < 1 { return true; }
+  if ok {
+    st[0].consec_errors = 0;
+    st[0].total_ok += 1;
+    if zll_tool_is_mutating(tool_id) {
+      st[0].edit_epoch += 1;
+    }
+  } else {
+    st[0].consec_errors += 1;
+    if st[0].consec_errors >= ZLL_MAX_CONSEC_ERRORS {
+      st[0].force_answer_sticky = true;
+    }
+  }
+  return st[0].force_answer_sticky;
+}
+
+// ---------------------------------------------------------------- #test & #forall
+
+#test "zll: closed tool registry bijection, masks, mutating & path flags, menus & strict schemas" {
+  #assert zll_tool_count() == 17;
+  #assert !zll_tool_is_valid(-1);
+  #assert zll_tool_is_valid(0);
+  #assert zll_tool_is_valid(16);
+  #assert !zll_tool_is_valid(17);
+
+  #assert zll_tool_name(-1) == "";
+  #assert zll_tool_name(17) == "";
+  #assert zll_tool_menu_summary(-1) == "";
+  #assert zll_tool_menu_summary(17) == "";
+  #assert zll_tool_schema_json(-1) == "";
+  #assert zll_tool_schema_json(0) == "";
+  #assert zll_tool_schema_json(17) == "";
+  #assert zll_tool_id_from_name("") == -1;
+  #assert zll_tool_id_from_name("repo_peek") == -1;
+  #assert zll_tool_id_from_name("repo_let") == -1;
+
+  expected_names := [17] string.[
+    "ANSWER",
+    "repo_map",
+    "repo_log",
+    "list_dir",
+    "glob",
+    "read",
+    "grep",
+    "write",
+    "edit",
+    "delete",
+    "repo_diff",
+    "repo_reset",
+    "github_sync",
+    "exec_vm",
+    "js_eval",
+    "device_status",
+    "web_fetch"
+  ];
+
+  repo_mask := zll_allowed_tool_mask(true);
+  fb_mask := zll_allowed_tool_mask(false);
+  #assert !zll_tool_is_callable(ZLL_TOOL_ANSWER, 0xFFFFFFFF);
+  #assert !zll_tool_is_callable(-1, 0xFFFFFFFF);
+  #assert !zll_tool_is_callable(17, 0xFFFFFFFF);
+  #assert zll_tool_id_from_name("x") == -1;
+
+  for i: 0..<ZLL_TOOL_COUNT {
+    nm := zll_tool_name(i);
+    #assert nm == expected_names[i];
+    #assert zll_tool_id_from_name(nm) == i;
+    #assert zll_tool_menu_summary(i).count >= 20;
+    if i >= 1 {
+      #assert zll_tool_is_callable(i, repo_mask);
+      sc := zll_tool_schema_json(i);
+      #assert sc.count >= 60;
+      #assert sc[0] == '{';
+      #assert sc[sc.count - 1] == '}';
+      is_repo_only := i == ZLL_TOOL_REPO_MAP || i == ZLL_TOOL_REPO_LOG || i == ZLL_TOOL_REPO_DIFF || i == ZLL_TOOL_REPO_RESET;
+      #assert zll_tool_is_callable(i, fb_mask) == !is_repo_only;
+    }
+  }
+
+  // Exact schema spot-checks so string-literal mutations in zll_tool_schema_json and zll_tool_menu_summary are caught
+  #assert zll_tool_menu_summary(ZLL_TOOL_ANSWER) == "Answer the user directly with grounded facts (no more tools)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_REPO_MAP) == "Directory & symbol overview of the repository (opt path, query)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_REPO_LOG) == "Recent git commits in mounted repo (opt limit, path)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_LIST_DIR) == "List files and folders in a directory (path)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_GLOB) == "Find files by glob or fuzzy name (pattern)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_READ) == "Read a file's contents (path, opt start_line, end_line)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_GREP) == "Search text or regex across files (pattern, opt path)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_WRITE) == "Create or overwrite a file in CoW overlay (path, content)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_EDIT) == "Replace exact old_text with new_text in a file (path, old_text, new_text)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_DELETE) == "Delete a file in CoW overlay (path)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_REPO_DIFF) == "Show unified git diff of CoW edits (opt path)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_REPO_RESET) == "Reset file or overlay to clean HEAD (opt path)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_GITHUB_SYNC) == "Sync a GitHub owner/repo into OARP1 pack (repo, opt ref)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_EXEC_VM) == "Run deterministic Tier-0A exec-vm-v1 or Class-E verifier";
+  #assert zll_tool_menu_summary(ZLL_TOOL_JS_EVAL) == "Run sandboxed JS with read-only repo.* API (code)";
+  #assert zll_tool_menu_summary(ZLL_TOOL_DEVICE_STATUS) == "Inspect iOS Jetsam memory, thermal, S1 Zealot, and repo status";
+  #assert zll_tool_menu_summary(ZLL_TOOL_WEB_FETCH) == "Fetch read-only public HTTPS URL text (url)";
+
+  #assert zll_tool_schema_json(ZLL_TOOL_REPO_MAP) == "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"}},\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_REPO_LOG) == "{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_LIST_DIR) == "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_GLOB) == "{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"}},\"required\":[\"pattern\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_READ) == "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"start_line\":{\"type\":\"integer\"},\"end_line\":{\"type\":\"integer\"}},\"required\":[\"path\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_GREP) == "{\"type\":\"object\",\"properties\":{\"pattern\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}},\"required\":[\"pattern\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_WRITE) == "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_EDIT) == "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_text\":{\"type\":\"string\"},\"new_text\":{\"type\":\"string\"}},\"required\":[\"path\",\"old_text\",\"new_text\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_DELETE) == "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_REPO_DIFF) == "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_REPO_RESET) == "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_GITHUB_SYNC) == "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"},\"ref\":{\"type\":\"string\"}},\"required\":[\"repo\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_EXEC_VM) == "{\"type\":\"object\",\"properties\":{\"program\":{\"type\":\"string\"},\"task\":{\"type\":\"string\"},\"core_id\":{\"type\":\"string\"},\"bind_path\":{\"type\":\"string\"},\"bind_kind\":{\"type\":\"string\"},\"branch\":{\"type\":\"string\"},\"dump_on_trap\":{\"type\":\"boolean\"}},\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_JS_EVAL) == "{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}},\"required\":[\"code\"],\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_DEVICE_STATUS) == "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}";
+  #assert zll_tool_schema_json(ZLL_TOOL_WEB_FETCH) == "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"}},\"required\":[\"url\"],\"additionalProperties\":false}";
+
+  // Mutating & repo-path classification
+  #assert zll_tool_is_mutating(ZLL_TOOL_WRITE);
+  #assert zll_tool_is_mutating(ZLL_TOOL_EDIT);
+  #assert zll_tool_is_mutating(ZLL_TOOL_DELETE);
+  #assert zll_tool_is_mutating(ZLL_TOOL_REPO_RESET);
+  #assert zll_tool_is_mutating(ZLL_TOOL_GITHUB_SYNC);
+  #assert !zll_tool_is_mutating(ZLL_TOOL_READ);
+  #assert !zll_tool_is_mutating(ZLL_TOOL_REPO_MAP);
+  #assert !zll_tool_is_mutating(ZLL_TOOL_ANSWER);
+
+  #assert zll_tool_accepts_repo_path(ZLL_TOOL_READ);
+  #assert zll_tool_accepts_repo_path(ZLL_TOOL_EDIT);
+  #assert zll_tool_accepts_repo_path(ZLL_TOOL_DELETE);
+  #assert zll_tool_accepts_repo_path(ZLL_TOOL_REPO_DIFF);
+  #assert zll_tool_accepts_repo_path(ZLL_TOOL_REPO_RESET);
+  #assert !zll_tool_accepts_repo_path(ZLL_TOOL_REPO_LOG);
+  #assert !zll_tool_accepts_repo_path(ZLL_TOOL_JS_EVAL);
+  #assert !zll_tool_accepts_repo_path(ZLL_TOOL_ANSWER);
+}
+
+#test "zll: round budget FSM ceilings, ctx budgets, S1 conformal fast-path & boundaries" {
+  // Normal round 0 of 4 with 2048 ctx
+  p0 := zll_plan_round(0, 4, 2048, 800, 0, true, 0, 0, 0);
+  #assert p0.mode == ZLL_MODE_SELECT_ACTION;
+  #assert p0.allowed_tool_mask == cast,trunc(u32) ZLL_MASK_ALL_REPO;
+  #assert p0.forced_tool_id == ZLL_TOOL_ANSWER;
+  #assert p0.max_gen_tokens == 256;
+  #assert p0.compact_budget_chars == 2400;
+
+  // Deep route class >= 2 grants 384 gen tokens; class == 1 stays 256
+  p_deep := zll_plan_round(0, 4, 2048, 800, 0, true, 2, 0, 0);
+  #assert p_deep.max_gen_tokens == 384;
+  p_med := zll_plan_round(0, 4, 2048, 800, 0, true, 1, 0, 0);
+  #assert p_med.max_gen_tokens == 256;
+
+  // Context budget thresholds (2048 / 1024 / 512) and token clamping
+  p_1024 := zll_plan_round(0, 4, 1024, 700, 0, false, 2, 0, 0);
+  #assert p_1024.mode == ZLL_MODE_SELECT_ACTION;
+  #assert p_1024.allowed_tool_mask == cast,trunc(u32) ZLL_MASK_FALLBACK_WS;
+  #assert p_1024.compact_budget_chars == 1200;
+  #assert p_1024.max_gen_tokens == 324; // clamped to ctx_room (1024 - 700)
+
+  p_2047 := zll_plan_round(0, 4, 2047, 1000, 0, true, 0, 0, 0);
+  #assert p_2047.compact_budget_chars == 1200;
+  p_1023 := zll_plan_round(0, 4, 1023, 500, 0, true, 0, 0, 0);
+  #assert p_1023.compact_budget_chars == 600;
+
+  // Exact headroom boundary: 256 allows SELECT_ACTION, 255 forces FORCE_ANSWER
+  p_room_ok := zll_plan_round(0, 4, 1024, 768, 0, true, 0, 0, 0);
+  #assert p_room_ok.mode == ZLL_MODE_SELECT_ACTION;
+  #assert p_room_ok.max_gen_tokens == 256;
+  p_room_low := zll_plan_round(0, 4, 1024, 769, 0, true, 0, 0, 0);
+  #assert p_room_low.mode == ZLL_MODE_FORCE_ANSWER;
+  #assert p_room_low.allowed_tool_mask == 0;
+  #assert p_room_low.max_gen_tokens == 255;
+
+  // Tiny/negative ctx_room clamps to floor 64; boundary 65 stays 65
+  p_tiny := zll_plan_round(0, 4, 512, 480, 0, true, 0, 0, 0);
+  #assert p_tiny.mode == ZLL_MODE_FORCE_ANSWER;
+  #assert p_tiny.max_gen_tokens == 64;
+  #assert zll_clamp_gen_tokens(32, 300) == 64;
+  #assert zll_clamp_gen_tokens(64, 64) == 64;
+  #assert zll_clamp_gen_tokens(65, 65) == 65;
+  #assert zll_clamp_gen_tokens(100, 65) == 65;
+  #assert zll_clamp_gen_tokens(65, 100) == 65;
+
+  // Final round boundary: round 2 of 4 -> SELECT_ACTION; round 3 of 4 -> FORCE_ANSWER; round 1 of 2 -> FORCE_ANSWER
+  p_r2 := zll_plan_round(2, 4, 2048, 500, 0, true, 0, 0, 0);
+  #assert p_r2.mode == ZLL_MODE_SELECT_ACTION;
+  p_r3 := zll_plan_round(3, 4, 2048, 500, 0, true, 0, 0, 0);
+  #assert p_r3.mode == ZLL_MODE_FORCE_ANSWER;
+  #assert p_r3.forced_tool_id == ZLL_TOOL_ANSWER;
+  #assert p_r3.max_gen_tokens == 512;
+  p_max2 := zll_plan_round(1, 2, 2048, 500, 0, true, 0, 0, 0);
+  #assert p_max2.mode == ZLL_MODE_FORCE_ANSWER;
+
+  // Invalid negative round or non-positive max_rounds -> FORCE_ANSWER
+  #assert zll_plan_round(-1, 4, 2048, 500, 0, true, 0, 0, 0).mode == ZLL_MODE_FORCE_ANSWER;
+  #assert zll_plan_round(0, 0, 2048, 500, 0, true, 0, 0, 0).mode == ZLL_MODE_FORCE_ANSWER;
+
+  // Consecutive tool error ceiling: 1 still selects, 2 forces FORCE_ANSWER
+  #assert zll_plan_round(0, 4, 2048, 500, 1, true, 0, 0, 0).mode == ZLL_MODE_SELECT_ACTION;
+  #assert zll_plan_round(0, 4, 2048, 500, 2, true, 0, 0, 0).mode == ZLL_MODE_FORCE_ANSWER;
+
+  // S1 conformal fast-path boundary: 27851 abstains -> SELECT_ACTION; 27852 commits
+  p_s1_abstain := zll_plan_round(0, 4, 2048, 500, 0, true, 0, ZLL_TOOL_READ, ZLL_S1_HIGH_CONF_Q15 - 1);
+  #assert p_s1_abstain.mode == ZLL_MODE_SELECT_ACTION;
+
+  p_s1_ans := zll_plan_round(0, 4, 2048, 500, 0, true, 0, ZLL_TOOL_ANSWER, ZLL_S1_HIGH_CONF_Q15);
+  #assert p_s1_ans.mode == ZLL_MODE_FORCE_ANSWER;
+  #assert p_s1_ans.allowed_tool_mask == 0;
+  #assert p_s1_ans.forced_tool_id == ZLL_TOOL_ANSWER;
+  #assert p_s1_ans.max_gen_tokens == 512;
+
+  p_s1_tool := zll_plan_round(0, 4, 2048, 500, 0, true, 0, ZLL_TOOL_READ, ZLL_S1_HIGH_CONF_Q15);
+  #assert p_s1_tool.mode == ZLL_MODE_FORCED_TOOL;
+  #assert p_s1_tool.forced_tool_id == ZLL_TOOL_READ;
+  #assert p_s1_tool.allowed_tool_mask == (cast,trunc(u32) 1 << cast,trunc(u32) ZLL_TOOL_READ);
+  #assert p_s1_tool.max_gen_tokens == 192;
+
+  // S1 recommending a repo-only tool when !has_repo_pack falls back safely to SELECT_ACTION
+  p_s1_illegal := zll_plan_round(0, 4, 2048, 500, 0, false, 0, ZLL_TOOL_REPO_LOG, ZLL_S1_HIGH_CONF_Q15);
+  #assert p_s1_illegal.mode == ZLL_MODE_SELECT_ACTION;
+  #assert p_s1_illegal.allowed_tool_mask == cast,trunc(u32) ZLL_MASK_FALLBACK_WS;
+}
+
+#test "zll: duplicate-call cycle breaker, edit-epoch reset, ring eviction & sticky errors" {
+  empty_st: [] ZllLoopState;
+  #assert zll_state_init(empty_st) == 0;
+  #assert zll_admit_tool_call(empty_st, ZLL_TOOL_READ, 1, cast,trunc(u32) ZLL_MASK_ALL_REPO) == ZLL_ADMIT_INVALID_TOOL;
+  #assert zll_record_tool_outcome(empty_st, ZLL_TOOL_READ, true);
+  #assert zll_plan_round_for_state(empty_st, 0, 4, 2048, 500, true, 0, 0, 0).mode == ZLL_MODE_FORCE_ANSWER;
+
+  st: [1] ZllLoopState;
+  #assert zll_state_init(st[..]) == 1;
+  mask := zll_allowed_tool_mask(true);
+  h1 := zll_fnv1a64("{\"path\":\"AGENTS.md\"}");
+  h2 := zll_fnv1a64("{\"path\":\"README.md\"}");
+  #assert h1 != h2;
+  #assert zll_fnv1a64("") == 14695981039346656037;
+  #assert zll_fnv1a64("a") == 0xAF63DC4C8601EC8C;
+
+  // Immediate duplicate at history index 0 triggers FORCE_ANSWER
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_READ, h1, mask) == ZLL_ADMIT_OK;
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_READ, h1, mask) == ZLL_ADMIT_DUPLICATE_FORCE_ANS;
+  #assert zll_state_init(st[..]) == 1;
+
+  // Invalid / ANSWER tool IDs rejected
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_ANSWER, h1, mask) == ZLL_ADMIT_INVALID_TOOL;
+  #assert zll_admit_tool_call(st[..], 99, h1, mask) == ZLL_ADMIT_INVALID_TOOL;
+
+  // First read admitted, second identical read in same edit epoch triggers duplicate FORCE_ANSWER
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_READ, h1, mask) == ZLL_ADMIT_OK;
+  #assert !zll_record_tool_outcome(st[..], ZLL_TOOL_READ, true);
+  #assert st[0].total_ok == 1;
+  #assert st[0].edit_epoch == 0;
+  #assert zll_plan_round_for_state(st[..], 1, 4, 2048, 500, true, 0, 0, 0).mode == ZLL_MODE_SELECT_ACTION;
+
+  // Different args hash on same tool is admitted
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_READ, h2, mask) == ZLL_ADMIT_OK;
+  #assert !zll_record_tool_outcome(st[..], ZLL_TOOL_READ, true);
+
+  // Mutating tool bumps edit_epoch so re-reading h1 is now admitted!
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_EDIT, h1, mask) == ZLL_ADMIT_OK;
+  #assert !zll_record_tool_outcome(st[..], ZLL_TOOL_EDIT, true);
+  #assert st[0].edit_epoch == 1;
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_READ, h1, mask) == ZLL_ADMIT_OK;
+
+  // Duplicate in same epoch sets force_answer_sticky
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_READ, h1, mask) == ZLL_ADMIT_DUPLICATE_FORCE_ANS;
+  #assert st[0].force_answer_sticky;
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_GREP, h2, mask) == ZLL_ADMIT_DUPLICATE_FORCE_ANS;
+  #assert zll_plan_round_for_state(st[..], 1, 4, 2048, 500, true, 0, 0, 0).mode == ZLL_MODE_FORCE_ANSWER;
+
+  // Consecutive error streak resets on ok, trips sticky on 2nd consecutive error
+  #assert zll_state_init(st[..]) == 1;
+  #assert !zll_record_tool_outcome(st[..], ZLL_TOOL_READ, false);
+  #assert st[0].consec_errors == 1;
+  #assert !zll_record_tool_outcome(st[..], ZLL_TOOL_READ, true);
+  #assert st[0].consec_errors == 0;
+  #assert !zll_record_tool_outcome(st[..], ZLL_TOOL_READ, false);
+  #assert zll_record_tool_outcome(st[..], ZLL_TOOL_READ, false);
+  #assert st[0].force_answer_sticky;
+
+  // Ring buffer eviction at ZLL_HIST_CAP == 16 preserves newest 16 entries (tool, epoch, hash) and evicts oldest
+  #assert zll_state_init(st[..]) == 1;
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_READ, 0, mask) == ZLL_ADMIT_OK;
+  #assert !zll_record_tool_outcome(st[..], ZLL_TOOL_EDIT, true); // bump edit_epoch to 1 for k >= 1
+  for k: 1..<ZLL_HIST_CAP {
+    #assert zll_admit_tool_call(st[..], ZLL_TOOL_GREP, cast(u64) k, mask) == ZLL_ADMIT_OK;
+  }
+  #assert st[0].hist_count == ZLL_HIST_CAP;
+  #assert !zll_record_tool_outcome(st[..], ZLL_TOOL_WRITE, true); // bump edit_epoch to 2 for newest entry
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_GLOB, 100, mask) == ZLL_ADMIT_OK;
+  #assert st[0].hist_count == ZLL_HIST_CAP;
+  #assert st[0].hist_tool[0] == ZLL_TOOL_GREP;
+  #assert st[0].hist_epoch[0] == 1;
+  #assert st[0].hist_hash[0] == 1;
+  #assert st[0].hist_tool[ZLL_HIST_CAP - 1] == ZLL_TOOL_GLOB;
+  #assert st[0].hist_epoch[ZLL_HIST_CAP - 1] == 2;
+  #assert st[0].hist_hash[ZLL_HIST_CAP - 1] == 100;
+  // Evicted entry 0 can be admitted again, while newest entry (GLOB, epoch 2, hash 100) is detected as duplicate
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_READ, 0, mask) == ZLL_ADMIT_OK;
+  #assert zll_admit_tool_call(st[..], ZLL_TOOL_GLOB, 100, mask) == ZLL_ADMIT_DUPLICATE_FORCE_ANS;
+}
+
+#forall (round_idx: 0..<6, max_rounds: 1..<6, max_ctx: 512..<2049, consec_err: 0..<3) {
+  p := zll_plan_round(round_idx, max_rounds, max_ctx, max_ctx - 512, consec_err, true, 0, 0, 0);
+  if round_idx + 1 >= max_rounds || consec_err >= ZLL_MAX_CONSEC_ERRORS {
+    #assert p.mode == ZLL_MODE_FORCE_ANSWER;
+    #assert p.allowed_tool_mask == 0;
+  }
+  #assert p.max_gen_tokens >= 64;
+}

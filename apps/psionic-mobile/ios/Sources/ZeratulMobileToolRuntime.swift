@@ -125,14 +125,13 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         arguments: [String: Any],
         pairedHostCount: Int,
         zealotLoaded: Bool,
-        activeS2Label: String,
-        promptHints: [String] = []
+        activeS2Label: String
     ) async -> ToolResult {
         switch name.lowercased() {
         case "repo_map", "map":
             let rel = (arguments["path"] as? String)
             let query = (arguments["query"] as? String)
-            return executeRepoMap(pathPrefix: rel, query: query, priorityHints: promptHints)
+            return executeRepoMap(pathPrefix: rel, query: query)
         case "repo_log", "git_log", "log", "commits":
             let limit = (arguments["limit"] as? Int) ?? (arguments["count"] as? Int) ?? 15
             let pathFilter = (arguments["path"] as? String) ?? (arguments["filter"] as? String)
@@ -154,13 +153,8 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             let rel = (arguments["path"] as? String) ?? "."
             return executeListDir(relPath: rel)
         case "read", "read_file", "view_file":
-            let rawRel = (arguments["path"] as? String) ?? (arguments["file_path"] as? String) ?? ""
-            let rel = rawRel
+            let rel = ((arguments["path"] as? String) ?? (arguments["file_path"] as? String) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: ". ", with: ".")
-                .replacingOccurrences(of: " .", with: ".")
-                .replacingOccurrences(of: "/ ", with: "/")
-                .replacingOccurrences(of: " /", with: "/")
             let sLine = (arguments["start_line"] as? Int) ?? (arguments["startLine"] as? Int)
             let eLine = (arguments["end_line"] as? Int) ?? (arguments["endLine"] as? Int)
             return executeRead(relPath: rel, startLine: sLine, endLine: eLine)
@@ -197,105 +191,19 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             let rawUrl = (arguments["url"] as? String) ?? ""
             return await executeWebFetch(rawUrl: rawUrl)
         default:
+            var listBuf = [CChar](repeating: 0, count: 512)
+            _ = zll_bridge_canonical_tool_list(&listBuf, listBuf.count)
+            let legalList = String(cString: listBuf)
             return ToolResult(
                 ok: false,
-                preview: "Unknown tool '\(name)' — use read, repo_map, glob, or grep",
-                content: "Unknown tool '\(name)'. Do NOT invent tool names. Valid on-device tools are ONLY: repo_map, repo_log, list_dir, glob, read, grep, write, edit, repo_diff, repo_reset, js_eval. To read a file, call 'read' with {\"path\":\"...\"}.",
+                preview: "Unknown tool '\(name)'",
+                content: "Unknown tool '\(name)'. Legal on-device tools: \(legalList).",
                 filePath: nil
             )
         }
     }
 
-    /// Compact Qwen3 native `<tools>` XML declaration for on-device multi-round `<tool_call>` loops.
-    static var qwen3ToolCatalogPrompt: String {
-        qwen3ToolCatalogPrompt(hasRepoPack: true)
-    }
-
-    var activeQwen3ToolCatalogPrompt: String {
-        Self.qwen3ToolCatalogPrompt(hasRepoPack: repoWorkspace.hasMountedPack)
-    }
-
-    static func qwen3ToolCatalogPrompt(hasRepoPack: Bool) -> String {
-        if !hasRepoPack {
-            return """
-            # Tools
-            You may call one or more functions inside <tools></tools>:
-            <tools>
-            {"type":"function","function":{"name":"list_dir","description":"List workspace files (path '.')","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
-            {"type":"function","function":{"name":"read","description":"Read a workspace file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
-            {"type":"function","function":{"name":"grep","description":"Search text across files","parameters":{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"]}}}
-            {"type":"function","function":{"name":"write","description":"Write a workspace file","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}}
-            {"type":"function","function":{"name":"edit","description":"Replace old_text with new_text","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}}
-            {"type":"function","function":{"name":"js_eval","description":"Run sandboxed JavaScript","parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}
-            {"type":"function","function":{"name":"device_status","description":"Inspect live iOS status","parameters":{"type":"object","properties":{}}}}
-            {"type":"function","function":{"name":"web_fetch","description":"Fetch HTTPS URL","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}}
-            </tools>
-            For each call, emit:
-            <tool_call>
-            {"name": "<function-name>", "arguments": {<args>}}
-            </tool_call>
-            """
-        }
-        return """
-        # Tools
-        You may call one or more functions inside <tools></tools>:
-        <tools>
-        {"type":"function","function":{"name":"repo_map","description":"Repo dirs & symbols (opt path,query)","parameters":{"type":"object","properties":{"path":{"type":"string"},"query":{"type":"string"}}}}}
-        {"type":"function","function":{"name":"repo_log","description":"Recent commits in mounted repo (omit path for all, or subfolder like 'apps/psionic-mobile')","parameters":{"type":"object","properties":{"limit":{"type":"integer"},"path":{"type":"string"}}}}}
-        {"type":"function","function":{"name":"list_dir","description":"List repo dir (path '.')","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
-        {"type":"function","function":{"name":"glob","description":"Find repo files by glob/fuzzy","parameters":{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"]}}}
-        {"type":"function","function":{"name":"read","description":"Read file (opt start_line,end_line)","parameters":{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}},"required":["path"]}}}
-        {"type":"function","function":{"name":"grep","description":"Search across all repo files","parameters":{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"]}}}
-        {"type":"function","function":{"name":"write","description":"Write file in CoW overlay","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}}
-        {"type":"function","function":{"name":"edit","description":"Replace old_text with new_text (CoW)","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}}
-        {"type":"function","function":{"name":"repo_diff","description":"Unified diff of CoW edits","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}
-        {"type":"function","function":{"name":"repo_reset","description":"Reset file/overlay to HEAD","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}
-        {"type":"function","function":{"name":"github_sync","description":"Sync GitHub owner/repo (1 HTTP)","parameters":{"type":"object","properties":{"repo":{"type":"string"},"ref":{"type":"string"}},"required":["repo"]}}}
-        {"type":"function","function":{"name":"exec_vm","description":"Tier-0A /dev/tassadar exec-vm-v1 or Class-E verifier (0 JSC)","parameters":{"type":"object","properties":{"program":{"type":"string"},"core_id":{"type":"string"},"bind_path":{"type":"string"},"bind_kind":{"type":"string"}}}}}
-        {"type":"function","function":{"name":"js_eval","description":"JS with read-only repo.* API","parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}
-        </tools>
-        For each call, emit:
-        <tool_call>
-        {"name": "<function-name>", "arguments": {<args>}}
-        </tool_call>
-        """
-    }
-
-    static func extractPromptSearchHints(_ prompt: String) -> [String] {
-        let stopWords: Set<String> = [
-            "the", "and", "for", "with", "that", "this", "from", "into", "about", "what", "how",
-            "does", "work", "works", "explain", "show", "tell", "find", "check", "look", "use",
-            "using", "please", "file", "files", "code", "repo", "read", "grep", "glob", "list",
-            "repo_map", "repo_log", "list_dir", "repo_diff", "write", "edit", "open", "recent"
-        ]
-        let rawTokens = prompt.components(separatedBy: CharacterSet(charactersIn: " \t\n\r,;:!?()[]{}<>\"'`"))
-        var out: [String] = []
-        var seen = Set<String>()
-        for raw in rawTokens {
-            let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "./-"))
-            let lower = trimmed.lowercased()
-            guard lower.count >= 4, !stopWords.contains(lower) else { continue }
-            // Keep CamelCase, snake_case, paths, filenames, or longer meaningful identifiers
-            let hasUpperInside = trimmed.dropFirst().contains(where: { $0.isUppercase })
-            let hasSep = trimmed.contains("_") || trimmed.contains(".") || trimmed.contains("/") || trimmed.contains("-")
-            if hasUpperInside || hasSep || lower.count >= 6 {
-                if seen.insert(lower).inserted {
-                    out.append(lower)
-                }
-            }
-            // Also extract basename stem from slash-paths like `apps/psionic-mobile`
-            if trimmed.contains("/") {
-                let last = (trimmed as NSString).lastPathComponent.lowercased()
-                if last.count >= 4, !stopWords.contains(last), seen.insert(last).inserted {
-                    out.append(last)
-                }
-            }
-            if out.count >= 12 { break }
-        }
-        return out
-    }
-
-    /// Returns prioritized candidate file paths for S1 Zealot `select` cartridge routing.
+    /// Returns candidate file paths for S1 Zealot `select` cartridge routing & Stage B `JsSchema` path grounding.
     func workspaceFileNames(forPrompt prompt: String = "") -> [String] {
         if repoWorkspace.hasMountedPack {
             let all = repoWorkspace.allActiveFilePaths()
@@ -309,24 +217,15 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
                 }
             }
 
-            // 0. Exact identifier/filename matches from the user's prompt ALWAYS rank first
-            let hints = Self.extractPromptSearchHints(prompt)
-            if !hints.isEmpty {
-                let scored = all.compactMap { p -> (Int, String)? in
-                    let pLow = p.lowercased()
-                    let bLow = (p as NSString).lastPathComponent.lowercased()
-                    var sc = 0
-                    for h in hints {
-                        if bLow.contains(h) { sc += 6 }
-                        else if pLow.contains(h) { sc += 2 }
+            // 0. Exact active repo paths or basenames mentioned verbatim in the prompt
+            let pLow = prompt.lowercased()
+            if !pLow.isEmpty {
+                for p in all {
+                    let base = (p as NSString).lastPathComponent.lowercased()
+                    if (base.contains(".") && pLow.contains(base)) || (p.contains("/") && pLow.contains(p.lowercased())) {
+                        add(p)
+                        if out.count >= 24 { break }
                     }
-                    return sc > 0 ? (sc, p) : nil
-                }.sorted { a, b in
-                    if a.0 != b.0 { return a.0 > b.0 }
-                    return a.1 < b.1
-                }
-                for item in scored.prefix(32) {
-                    add(item.1)
                 }
             }
 
@@ -361,17 +260,50 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         return items.filter { !$0.hasPrefix(".") }.sorted()
     }
 
+    /// Returns verified existing workspace paths (`<= 64` bytes each) for Stage B `JsSchema` `path` enum grounding.
+    func groundedPathsForSchema(prompt: String, observedPaths: [String], s1Selected: [String]) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        let allSet: Set<String>
+        let allList: [String]
+        if repoWorkspace.hasMountedPack {
+            allList = repoWorkspace.allActiveFilePaths()
+            allSet = Set(allList)
+        } else {
+            allList = workspaceFileNames()
+            allSet = Set(allList)
+        }
+        func add(_ p: String) {
+            if p.utf8.count <= 64, allSet.contains(p), seen.insert(p).inserted, out.count < 48 {
+                out.append(p)
+            }
+        }
+        let pLow = prompt.lowercased()
+        for p in allList {
+            let base = (p as NSString).lastPathComponent.lowercased()
+            if (base.contains(".") && pLow.contains(base)) || (p.contains("/") && pLow.contains(p.lowercased())) {
+                add(p)
+            }
+        }
+        for p in observedPaths { add(p) }
+        for p in s1Selected { add(p) }
+        for anchor in ["AGENTS.md", "README.md", "notes.md", "package.json"] { add(anchor) }
+        if !repoWorkspace.hasMountedPack {
+            for p in allList { add(p) }
+        }
+        return out
+    }
+
     // MARK: - Repository Tools (`OARP1` + CoW Overlay)
 
-    private func executeRepoMap(pathPrefix: String?, query: String?, priorityHints: [String] = []) -> ToolResult {
+    private func executeRepoMap(pathPrefix: String?, query: String?) -> ToolResult {
         guard repoWorkspace.hasMountedPack else {
             return executeListDir(relPath: pathPrefix ?? ".")
         }
         let text = repoWorkspace.repoMap(
             pathPrefix: pathPrefix,
             query: query,
-            maxEntries: 55,
-            priorityHints: priorityHints
+            maxEntries: 55
         )
         return ToolResult(ok: true, preview: String(text.prefix(800)), content: text, filePath: nil)
     }

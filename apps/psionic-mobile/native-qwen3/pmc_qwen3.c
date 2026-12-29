@@ -3,6 +3,7 @@
 #endif
 #define _POSIX_C_SOURCE 200809L
 #include "pmc_qwen3.h"
+#include "qwen4_constrained_decode.h"
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -138,6 +139,13 @@ struct pmc_qwen3_ctx {
     atomic_bool abort_flag;
     uint64_t rng_state;
 
+    // Pre-decoded vocab byte table for < 1 us optimistic + fast masked JsSchema decoding
+    uint8_t  *tok_bytes_pool;
+    uint32_t *tok_bytes_off;
+    uint16_t *tok_bytes_len;
+    uint8_t  *tok_is_special;
+    uint8_t  *tok_has_tool_frag;
+
     // KV-cache prefix tracking for fast multi-round & multi-turn reuse
     int32_t *cached_ids;
     int32_t  cached_len;
@@ -189,6 +197,7 @@ static void merge_ht_insert(pmc_qwen3_ctx_t *ctx, int32_t left_id, int32_t right
 }
 
 static int32_t merge_ht_lookup(const pmc_qwen3_ctx_t *ctx, int32_t left_id, int32_t right_id) {
+    if (!ctx->merge_ht) return -1;
     uint64_t pk = ((uint64_t)(uint32_t)left_id << 32) | (uint64_t)(uint32_t)right_id;
     uint64_t h = pk * 11400714819323198485ULL;
     uint32_t idx = (uint32_t)((h >> 32) & ctx->merge_ht_mask);
@@ -430,6 +439,59 @@ pmc_qwen3_ctx_t *pmc_qwen3_load(
     if ((tid = vocab_find(ctx, "<tool_call>", 11)) >= 0) ctx->id_tool_open = tid;
     if ((tid = vocab_find(ctx, "</tool_call>", 12)) >= 0) ctx->id_tool_close = tid;
 
+    // Build pre-decoded UTF-8 byte table & special/tool-open flags once at model load
+    {
+        uint32_t vc = ctx->vocab_count;
+        ctx->tok_bytes_off = (uint32_t *)calloc(vc, sizeof(uint32_t));
+        ctx->tok_bytes_len = (uint16_t *)calloc(vc, sizeof(uint16_t));
+        ctx->tok_is_special = (uint8_t *)calloc(vc, sizeof(uint8_t));
+        ctx->tok_has_tool_frag = (uint8_t *)calloc(vc, sizeof(uint8_t));
+        size_t pool_cap = (size_t)vc * 8u + 4096u;
+        ctx->tok_bytes_pool = (uint8_t *)malloc(pool_cap);
+        size_t pool_used = 0;
+        if (!ctx->tok_bytes_off || !ctx->tok_bytes_len || !ctx->tok_is_special ||
+            !ctx->tok_has_tool_frag || !ctx->tok_bytes_pool) {
+            pmc_qwen3_free(ctx);
+            return NULL;
+        }
+        for (uint32_t j = 0; j < vc; j++) {
+            int32_t id = (int32_t)j;
+            const char *ts = ctx->vocab[j].str;
+            uint32_t tl = ctx->vocab[j].len;
+            bool is_spec = (id == ctx->id_im_start || id == ctx->id_im_end ||
+                            id == ctx->id_endoftext || id == ctx->id_think_open ||
+                            id == ctx->id_think_close || id == ctx->id_tool_open ||
+                            id == ctx->id_tool_close ||
+                            (tl >= 4 && ts[0] == '<' && ts[1] == '|' && ts[tl - 2] == '|' && ts[tl - 1] == '>'));
+            ctx->tok_is_special[j] = is_spec ? 1u : 0u;
+            uint8_t tmp[256];
+            size_t dn = is_spec ? 0u : decode_gpt2_token_to_bytes(ts, tl, tmp, sizeof(tmp));
+            if (pool_used + dn > pool_cap) {
+                size_t new_cap = pool_cap * 2u + dn + 4096u;
+                uint8_t *np = (uint8_t *)realloc(ctx->tok_bytes_pool, new_cap);
+                if (!np) { pmc_qwen3_free(ctx); return NULL; }
+                ctx->tok_bytes_pool = np;
+                pool_cap = new_cap;
+            }
+            ctx->tok_bytes_off[j] = (uint32_t)pool_used;
+            ctx->tok_bytes_len[j] = (uint16_t)(dn > 65535u ? 65535u : dn);
+            if (dn > 0) {
+                memcpy(ctx->tok_bytes_pool + pool_used, tmp, dn);
+                pool_used += dn;
+            }
+            bool has_tf = (id == ctx->id_tool_open || id == ctx->id_tool_close);
+            if (!has_tf && dn >= 10) {
+                for (size_t k = 0; k + 10 <= dn; k++) {
+                    if (memcmp(tmp + k, "<tool_call", 10) == 0) {
+                        has_tf = true;
+                        break;
+                    }
+                }
+            }
+            ctx->tok_has_tool_frag[j] = has_tf ? 1u : 0u;
+        }
+    }
+
     // Index BPE merges into O(1) hash table
     if (merges_count > 0) {
         uint32_t msz = 1;
@@ -536,6 +598,11 @@ void pmc_qwen3_free(pmc_qwen3_ctx_t *ctx) {
     if (!ctx) return;
     if (ctx->metal) pmc_q3_metal_free(ctx->metal);
     free(ctx->cached_ids);
+    free(ctx->tok_bytes_pool);
+    free(ctx->tok_bytes_off);
+    free(ctx->tok_bytes_len);
+    free(ctx->tok_is_special);
+    free(ctx->tok_has_tool_frag);
     free(ctx->vocab);
     free(ctx->tok_ht);
     free(ctx->merge_ht);
@@ -857,10 +924,409 @@ static size_t utf8_complete_prefix_len(const uint8_t *buf, size_t len) {
     return i;
 }
 
-bool pmc_qwen3_generate_chatml(
+static float compute_logsumexp(const float *logits, int32_t n) {
+    if (!logits || n <= 0) return 0.0f;
+    float mx = logits[0];
+    for (int32_t i = 1; i < n; i++) {
+        if (logits[i] > mx) mx = logits[i];
+    }
+    double sum = 0.0;
+    for (int32_t i = 0; i < n; i++) {
+        double d = (double)logits[i] - (double)mx;
+        if (d > -80.0) sum += exp(d);
+    }
+    return (float)((double)mx + log(sum > 0.0 ? sum : 1e-30));
+}
+
+static bool prefill_prompt_with_kv_reuse(
+    pmc_qwen3_ctx_t *ctx,
+    const int32_t *prompt_ids,
+    int32_t n_prompt,
+    const float **out_logits,
+    bool *out_aborted,
+    char *err_buf,
+    size_t err_cap
+) {
+    *out_logits = NULL;
+    *out_aborted = false;
+    int32_t prefix = 0;
+    if (ctx->cached_ids && ctx->cached_len > 0) {
+        int32_t lim = ctx->cached_len < (n_prompt - 1) ? ctx->cached_len : (n_prompt - 1);
+        while (prefix < lim && ctx->cached_ids[prefix] == prompt_ids[prefix]) {
+            prefix++;
+        }
+    }
+    if (prefix == 0) {
+        pmc_q3_metal_reset_kv(ctx->metal);
+    }
+
+    const float *logits = NULL;
+    int32_t pos = prefix;
+    while (pos < n_prompt) {
+        if (atomic_load(&ctx->abort_flag)) {
+            ctx->cached_len = pos;
+            *out_aborted = true;
+            return true;
+        }
+        int32_t chunk = n_prompt - pos;
+        if (chunk > 8) chunk = 8;
+        bool is_final = (pos + chunk == n_prompt);
+        logits = pmc_q3_metal_prefill_chunk(ctx->metal, prompt_ids + pos, chunk, pos, is_final);
+        if (!logits && is_final) {
+            ctx->cached_len = 0;
+            if (atomic_load(&ctx->abort_flag)) {
+                *out_aborted = true;
+                return true;
+            }
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "Metal prefill aborted");
+            return false;
+        }
+        if (ctx->cached_ids) {
+            memcpy(ctx->cached_ids + pos, prompt_ids + pos, (size_t)chunk * sizeof(int32_t));
+        }
+        pos += chunk;
+        ctx->cached_len = pos;
+    }
+    *out_logits = logits;
+    return true;
+}
+
+static bool bytes_contain_tool_open_crossing(
+    const uint8_t *tail,
+    size_t tail_len,
+    const uint8_t *piece,
+    size_t piece_len
+) {
+    if (piece_len == 0) return false;
+    uint8_t comb[288];
+    size_t keep_tail = tail_len > 10 ? 10 : tail_len;
+    size_t keep_piece = piece_len > 256 ? 256 : piece_len;
+    if (keep_tail > 0) memcpy(comb, tail + (tail_len - keep_tail), keep_tail);
+    memcpy(comb + keep_tail, piece, keep_piece);
+    size_t total = keep_tail + keep_piece;
+    if (total < 10) return false;
+    for (size_t i = 0; i + 10 <= total; i++) {
+        if (memcmp(comb + i, "<tool_call", 10) == 0) return true;
+    }
+    return false;
+}
+
+static bool constrained_token_allowed(
+    const pmc_qwen3_ctx_t *ctx,
+    coax_t_JsSchema *js_sc,
+    const coax_t_JsState *js_st,
+    bool js_can_fin,
+    const bool first_byte_ok[256],
+    bool forbid_tool_open,
+    const uint8_t *tail_buf,
+    size_t tail_len,
+    bool emitted_visible,
+    int32_t tok_id
+) {
+    if (tok_id < 0 || (uint32_t)tok_id >= ctx->vocab_count) return false;
+    if (js_sc != NULL) {
+        if (tok_id == ctx->id_im_end || tok_id == ctx->id_endoftext) {
+            return js_can_fin;
+        }
+        if (ctx->tok_is_special[tok_id]) return false;
+        uint16_t blen = ctx->tok_bytes_len[tok_id];
+        if (blen == 0) return false;
+        const uint8_t *bptr = ctx->tok_bytes_pool + ctx->tok_bytes_off[tok_id];
+        if (first_byte_ok && !first_byte_ok[bptr[0]]) return false;
+        coax_t_JsState trial = *js_st;
+        coax_v_t_JsSchema scv = { js_sc, 1 };
+        coax_v_t_JsState stv = { &trial, 1 };
+        coax_string piece = { (const char *)bptr, (int64_t)blen };
+        return ink_js_step(scv, stv, piece) == 1;
+    }
+    if (forbid_tool_open) {
+        if (tok_id == ctx->id_tool_open || tok_id == ctx->id_tool_close) return false;
+        if (ctx->tok_has_tool_frag[tok_id]) return false;
+        if (!emitted_visible &&
+            (tok_id == ctx->id_im_end || tok_id == ctx->id_endoftext ||
+             tok_id == ctx->id_think_open || tok_id == ctx->id_think_close)) {
+            return false;
+        }
+        if (!ctx->tok_is_special[tok_id]) {
+            uint16_t blen = ctx->tok_bytes_len[tok_id];
+            const uint8_t *bptr = ctx->tok_bytes_pool + ctx->tok_bytes_off[tok_id];
+            if (bytes_contain_tool_open_crossing(tail_buf, tail_len, bptr, blen)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static int32_t sample_logits_constrained(
+    const pmc_qwen3_ctx_t *ctx,
+    const float *logits,
+    float temperature,
+    float top_p,
+    float repeat_penalty,
+    const int32_t *recent,
+    int32_t n_recent,
+    uint64_t *rng_state,
+    coax_t_JsSchema *js_sc,
+    const coax_t_JsState *js_st,
+    bool forbid_tool_open,
+    const uint8_t *tail_buf,
+    size_t tail_len,
+    bool emitted_visible
+) {
+    int32_t vocab_size = ctx->cfg.vocab_size;
+    float eff_rep = (js_sc != NULL) ? 1.0f : repeat_penalty;
+
+    bool js_can_fin = false;
+    if (js_sc != NULL) {
+        coax_v_t_JsSchema scv = { js_sc, 1 };
+        coax_t_JsState st_copy = *js_st;
+        coax_v_t_JsState stv = { &st_copy, 1 };
+        js_can_fin = (ink_js_can_finish(scv, stv) == 1);
+    }
+
+    // Optimistic fast path (< 1 us): test unconstrained sample first
+    int32_t cand = sample_logits(logits, vocab_size, temperature, top_p, eff_rep, recent, n_recent, rng_state);
+    if (constrained_token_allowed(ctx, js_sc, js_st, js_can_fin, NULL, forbid_tool_open, tail_buf, tail_len, emitted_visible, cand)) {
+        return cand;
+    }
+
+    // Precompute O(1) first-byte filter for JsSchema fallback scan
+    bool fb_ok[256];
+    const bool *fb_ptr = NULL;
+    if (js_sc != NULL) {
+        coax_v_t_JsSchema scv = { js_sc, 1 };
+        for (int b = 0; b < 256; b++) {
+            char ch = (char)b;
+            coax_t_JsState trial = *js_st;
+            coax_v_t_JsState stv = { &trial, 1 };
+            coax_string piece = { &ch, 1 };
+            fb_ok[b] = (ink_js_step(scv, stv, piece) == 1);
+        }
+        fb_ptr = fb_ok;
+    }
+
+    if (temperature <= 0.05f) {
+        int32_t best_id = -1;
+        float best_v = -1e30f;
+        for (int32_t i = 0; i < vocab_size; i++) {
+            float v = logits[i];
+            if (eff_rep > 1.0f) {
+                for (int32_t r = 0; r < n_recent; r++) {
+                    if (recent[r] == i) {
+                        v = (v > 0.0f) ? (v / eff_rep) : (v * eff_rep);
+                        break;
+                    }
+                }
+            }
+            if (best_id >= 0 && v <= best_v) continue;
+            if (!constrained_token_allowed(ctx, js_sc, js_st, js_can_fin, fb_ptr, forbid_tool_open, tail_buf, tail_len, emitted_visible, i)) {
+                continue;
+            }
+            best_v = v;
+            best_id = i;
+        }
+        coax_t_Q4CdEosResolve res = q4_cd_resolve_argmax_or_eos(
+            (int64_t)best_id, best_v, (int64_t)vocab_size, (uint32_t)ctx->id_im_end);
+        return (int32_t)res.token_id;
+    }
+
+    enum { TOP_K = 40 };
+    cand_t top[TOP_K];
+    int32_t count = 0;
+    float min_top = -1e30f;
+    int32_t min_idx = 0;
+
+    for (int32_t i = 0; i < vocab_size; i++) {
+        float v = logits[i];
+        if (eff_rep > 1.0f) {
+            for (int32_t r = 0; r < n_recent; r++) {
+                if (recent[r] == i) {
+                    v = (v > 0.0f) ? (v / eff_rep) : (v * eff_rep);
+                    break;
+                }
+            }
+        }
+        if (count == TOP_K && v <= min_top) continue;
+        if (!constrained_token_allowed(ctx, js_sc, js_st, js_can_fin, fb_ptr, forbid_tool_open, tail_buf, tail_len, emitted_visible, i)) {
+            continue;
+        }
+        if (count < TOP_K) {
+            top[count++] = (cand_t){ i, v };
+            if (count == TOP_K) {
+                min_idx = 0; min_top = top[0].val;
+                for (int32_t k = 1; k < TOP_K; k++) {
+                    if (top[k].val < min_top) { min_top = top[k].val; min_idx = k; }
+                }
+            }
+        } else {
+            top[min_idx] = (cand_t){ i, v };
+            min_idx = 0; min_top = top[0].val;
+            for (int32_t k = 1; k < TOP_K; k++) {
+                if (top[k].val < min_top) { min_top = top[k].val; min_idx = k; }
+            }
+        }
+    }
+    if (count <= 0) return ctx->id_im_end;
+
+    qsort(top, (size_t)count, sizeof(cand_t), cmp_cand_desc);
+    float max_v = top[0].val;
+    float probs[TOP_K];
+    float sum = 0.0f;
+    for (int32_t i = 0; i < count; i++) {
+        probs[i] = expf((top[i].val - max_v) / temperature);
+        sum += probs[i];
+    }
+    float cum = 0.0f;
+    int32_t cut = count;
+    for (int32_t i = 0; i < count; i++) {
+        probs[i] /= sum;
+        cum += probs[i];
+        if (cum >= top_p) { cut = i + 1; break; }
+    }
+    float r = rand_uniform(rng_state) * cum;
+    float acc = 0.0f;
+    for (int32_t i = 0; i < cut; i++) {
+        acc += probs[i];
+        if (r <= acc) return top[i].id;
+    }
+    return top[0].id;
+}
+
+int32_t pmc_qwen3_score_choices(
     pmc_qwen3_ctx_t *ctx,
     const char *prompt_chatml,
-    const pmc_qwen3_gen_opts_t *opts,
+    const char *const *choices,
+    int32_t n_choices,
+    float *out_logprobs,
+    char *err_buf,
+    size_t err_cap
+) {
+    if (!ctx || !ctx->metal || !prompt_chatml || !choices || n_choices <= 0) {
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "Invalid score_choices arguments");
+        return -1;
+    }
+    atomic_store(&ctx->abort_flag, false);
+    pmc_q3_metal_set_abort(ctx->metal, false);
+
+    int32_t reserve = 32;
+    int32_t max_prompt = ctx->cfg.max_ctx - reserve;
+    if (max_prompt < 64) max_prompt = 64;
+    int32_t *prompt_ids = (int32_t *)malloc((size_t)(max_prompt + 32) * sizeof(int32_t));
+    if (!prompt_ids) return -1;
+
+    int32_t n_prompt = encode_chatml_prompt(ctx, prompt_chatml, prompt_ids, max_prompt);
+    if (n_prompt >= max_prompt) {
+        const char *tail_str = "\n<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        int32_t tail_ids[16];
+        int32_t n_tail = encode_chatml_prompt(ctx, tail_str, tail_ids, 16);
+        if (n_tail > 0 && max_prompt > n_tail + 16) {
+            memcpy(prompt_ids + (max_prompt - n_tail), tail_ids, (size_t)n_tail * sizeof(int32_t));
+            n_prompt = max_prompt;
+        }
+    }
+    if (n_prompt <= 0) {
+        free(prompt_ids);
+        if (err_buf && err_cap) snprintf(err_buf, err_cap, "Empty tokenized prompt");
+        return -1;
+    }
+
+    const float *logits0 = NULL;
+    bool aborted = false;
+    bool ok = prefill_prompt_with_kv_reuse(ctx, prompt_ids, n_prompt, &logits0, &aborted, err_buf, err_cap);
+    free(prompt_ids);
+    if (!ok || aborted || !logits0) return -1;
+
+    int32_t vocab_size = ctx->cfg.vocab_size;
+    float lse0 = compute_logsumexp(logits0, vocab_size);
+
+    enum { MAX_CHOICE_TOKS = 32 };
+    int32_t *c_ids = (int32_t *)calloc((size_t)n_choices * MAX_CHOICE_TOKS, sizeof(int32_t));
+    int32_t *c_lens = (int32_t *)calloc((size_t)n_choices, sizeof(int32_t));
+    if (!c_ids || !c_lens) {
+        free(c_ids);
+        free(c_lens);
+        return -1;
+    }
+
+    bool has_multi = false;
+    for (int32_t k = 0; k < n_choices; k++) {
+        if (!choices[k] || !choices[k][0]) {
+            c_lens[k] = 0;
+            continue;
+        }
+        int32_t n = encode_chatml_prompt(ctx, choices[k], c_ids + (size_t)k * MAX_CHOICE_TOKS, MAX_CHOICE_TOKS);
+        c_lens[k] = n;
+        if (n > 1) has_multi = true;
+    }
+
+    float *saved_logits = NULL;
+    if (has_multi) {
+        saved_logits = (float *)malloc((size_t)vocab_size * sizeof(float));
+        if (!saved_logits) {
+            free(c_ids);
+            free(c_lens);
+            return -1;
+        }
+        memcpy(saved_logits, logits0, (size_t)vocab_size * sizeof(float));
+    }
+    const float *base_lg = saved_logits ? saved_logits : logits0;
+
+    int32_t best_k = -1;
+    float best_lp = -1e30f;
+
+    for (int32_t k = 0; k < n_choices; k++) {
+        if (atomic_load(&ctx->abort_flag)) {
+            best_k = -1;
+            break;
+        }
+        int32_t len = c_lens[k];
+        if (len <= 0) {
+            if (out_logprobs) out_logprobs[k] = -1e30f;
+            continue;
+        }
+        const int32_t *toks = c_ids + (size_t)k * MAX_CHOICE_TOKS;
+        int32_t t0 = toks[0];
+        if (t0 < 0 || t0 >= vocab_size) {
+            if (out_logprobs) out_logprobs[k] = -1e30f;
+            continue;
+        }
+        float lp = base_lg[t0] - lse0;
+        for (int32_t j = 1; j < len; j++) {
+            int32_t pos = n_prompt + j - 1;
+            if (pos >= ctx->cfg.max_ctx) break;
+            const float *step_lg = pmc_q3_metal_forward_token(ctx->metal, toks[j - 1], pos, true);
+            if (!step_lg) {
+                best_k = -1;
+                goto done;
+            }
+            int32_t tj = toks[j];
+            if (tj < 0 || tj >= vocab_size) {
+                lp = -1e30f;
+                break;
+            }
+            lp += step_lg[tj] - compute_logsumexp(step_lg, vocab_size);
+        }
+        if (out_logprobs) out_logprobs[k] = lp;
+        if (best_k < 0 || lp > best_lp) {
+            best_lp = lp;
+            best_k = k;
+        }
+    }
+
+done:
+    // Preserve exact KV-cache prefix [0..n_prompt-1] (scratch multi-token continuations only touched pos >= n_prompt)
+    ctx->cached_len = n_prompt;
+    free(saved_logits);
+    free(c_ids);
+    free(c_lens);
+    return best_k;
+}
+
+bool pmc_qwen3_generate_constrained(
+    pmc_qwen3_ctx_t *ctx,
+    const char *prompt_chatml,
+    const pmc_qwen3_constrained_opts_t *opts,
     pmc_qwen3_token_cb token_cb,
     void *token_ud,
     pmc_qwen3_gen_stats_t *out_stats,
@@ -875,22 +1341,54 @@ bool pmc_qwen3_generate_chatml(
     pmc_q3_metal_set_abort(ctx->metal, false);
     double t0 = now_ms();
 
-    int32_t max_tokens = (opts && opts->max_tokens > 0) ? opts->max_tokens : 384;
-    float temp = (opts && opts->temperature >= 0.0f) ? opts->temperature : 0.6f;
-    float top_p = (opts && opts->top_p > 0.0f) ? opts->top_p : 0.9f;
-    float rep_pen = (opts && opts->repeat_penalty >= 1.0f) ? opts->repeat_penalty : 1.08f;
+    const pmc_qwen3_gen_opts_t *base = opts ? &opts->base : NULL;
+    int32_t max_tokens = (base && base->max_tokens > 0) ? base->max_tokens : 384;
+    float temp = (base && base->temperature >= 0.0f) ? base->temperature : 0.6f;
+    float top_p = (base && base->top_p > 0.0f) ? base->top_p : 0.9f;
+    float rep_pen = (base && base->repeat_penalty >= 1.0f) ? base->repeat_penalty : 1.08f;
 
-    // Ensure enough context room for 512-token replies AND never truncate the trailing `<|im_start|>assistant...` suffix!
+    const char *forced_prefix = (opts && opts->forced_prefix && opts->forced_prefix[0]) ? opts->forced_prefix : NULL;
+    const char *json_schema = (opts && opts->json_schema && opts->json_schema[0]) ? opts->json_schema : NULL;
+    const char *stop_suffix = (opts && opts->stop_suffix && opts->stop_suffix[0]) ? opts->stop_suffix : NULL;
+    bool forbid_tool_open = opts ? opts->forbid_tool_open : false;
+
+    coax_t_JsSchema *js_sc = NULL;
+    coax_t_JsState *js_st = NULL;
+    if (json_schema) {
+        js_sc = (coax_t_JsSchema *)calloc(1, sizeof(coax_t_JsSchema));
+        js_st = (coax_t_JsState *)calloc(1, sizeof(coax_t_JsState));
+        if (!js_sc || !js_st) {
+            free(js_sc);
+            free(js_st);
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "OOM allocating JsSchema");
+            return false;
+        }
+        coax_v_t_JsSchema scv = { js_sc, 1 };
+        coax_v_t_JsState stv = { js_st, 1 };
+        coax_string sstr = { json_schema, (int64_t)strlen(json_schema) };
+        if (ink_js_compile_schema(scv, sstr) != 1 || ink_js_reset(scv, stv) != 1) {
+            free(js_sc);
+            free(js_st);
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "Invalid JsSchema JSON");
+            return false;
+        }
+        // Disable repeat_penalty inside JSON schema spans (Defect 1)
+        rep_pen = 1.0f;
+    }
+
     int32_t reserve = (ctx->cfg.max_ctx >= 1536) ? 384 : 192;
     int32_t max_prompt = ctx->cfg.max_ctx - reserve;
     if (max_prompt < 128) max_prompt = ctx->cfg.max_ctx - 32;
     if (max_prompt < 64) max_prompt = 64;
-    int32_t *prompt_ids = (int32_t *)malloc((size_t)(max_prompt + 32) * sizeof(int32_t));
-    if (!prompt_ids) return false;
+    int32_t *prompt_ids = (int32_t *)malloc((size_t)(ctx->cfg.max_ctx + 32) * sizeof(int32_t));
+    if (!prompt_ids) {
+        free(js_sc);
+        free(js_st);
+        return false;
+    }
+
     int32_t n_prompt = encode_chatml_prompt(ctx, prompt_chatml, prompt_ids, max_prompt);
     if (n_prompt >= max_prompt) {
-        // Prompt hit context ceiling: close cleanly with `<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n`
-        // so the model always generates an assistant answer instead of continuing truncated tool JSON!
         const char *tail_str = "\n<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         int32_t tail_ids[16];
         int32_t n_tail = encode_chatml_prompt(ctx, tail_str, tail_ids, 16);
@@ -899,32 +1397,55 @@ bool pmc_qwen3_generate_chatml(
             n_prompt = max_prompt;
         }
     }
+    if (forced_prefix) {
+        int32_t fp_cap = ctx->cfg.max_ctx - n_prompt - 16;
+        if (fp_cap > 0) {
+            int32_t n_fp = encode_chatml_prompt(ctx, forced_prefix, prompt_ids + n_prompt, fp_cap);
+            n_prompt += n_fp;
+        }
+        if (js_sc) {
+            size_t fp_len = strlen(forced_prefix);
+            if (fp_len > 0 && forced_prefix[fp_len - 1] == '{') {
+                char ob = '{';
+                coax_v_t_JsSchema scv = { js_sc, 1 };
+                coax_v_t_JsState stv = { js_st, 1 };
+                coax_string piece = { &ob, 1 };
+                (void)ink_js_step(scv, stv, piece);
+            }
+        }
+    }
     if (n_prompt <= 0) {
         free(prompt_ids);
+        free(js_sc);
+        free(js_st);
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Empty tokenized prompt");
         return false;
     }
 
-    // Reuse KV cache for matching token prefix across multi-round tool calls & follow-up turns!
-    // Always keep at least 1 token to prefill so fresh logits are computed at pos = n_prompt - 1.
-    int32_t prefix = 0;
-    if (ctx->cached_ids && ctx->cached_len > 0) {
-        int32_t lim = ctx->cached_len < (n_prompt - 1) ? ctx->cached_len : (n_prompt - 1);
-        while (prefix < lim && ctx->cached_ids[prefix] == prompt_ids[prefix]) {
-            prefix++;
-        }
+    const float *logits = NULL;
+    bool aborted = false;
+    bool prefill_ok = prefill_prompt_with_kv_reuse(ctx, prompt_ids, n_prompt, &logits, &aborted, err_buf, err_cap);
+    free(prompt_ids);
+    if (!prefill_ok) {
+        free(js_sc);
+        free(js_st);
+        return false;
     }
-    if (prefix == 0) {
-        pmc_q3_metal_reset_kv(ctx->metal);
+    if (aborted) {
+        free(js_sc);
+        free(js_st);
+        if (out_stats) {
+            memset(out_stats, 0, sizeof(*out_stats));
+            out_stats->prompt_tokens = n_prompt;
+            out_stats->aborted = true;
+        }
+        return true;
     }
 
-    // Batched prefill in tiles of 8 tokens per GEMM pass (6x-8x faster on iPhone LPDDR5X!)
-    const float *logits = NULL;
-    int32_t pos = prefix;
-    while (pos < n_prompt) {
-        if (atomic_load(&ctx->abort_flag)) {
-            ctx->cached_len = pos;
-            free(prompt_ids);
+    if (forced_prefix && token_cb) {
+        if (!token_cb(forced_prefix, false, token_ud)) {
+            free(js_sc);
+            free(js_st);
             if (out_stats) {
                 memset(out_stats, 0, sizeof(*out_stats));
                 out_stats->prompt_tokens = n_prompt;
@@ -932,31 +1453,7 @@ bool pmc_qwen3_generate_chatml(
             }
             return true;
         }
-        int32_t chunk = n_prompt - pos;
-        if (chunk > 8) chunk = 8;
-        bool is_final = (pos + chunk == n_prompt);
-        logits = pmc_q3_metal_prefill_chunk(ctx->metal, prompt_ids + pos, chunk, pos, is_final);
-        if (!logits && is_final) {
-            ctx->cached_len = 0;
-            free(prompt_ids);
-            if (atomic_load(&ctx->abort_flag)) {
-                if (out_stats) {
-                    memset(out_stats, 0, sizeof(*out_stats));
-                    out_stats->prompt_tokens = n_prompt;
-                    out_stats->aborted = true;
-                }
-                return true;
-            }
-            if (err_buf && err_cap) snprintf(err_buf, err_cap, "Metal prefill aborted");
-            return false;
-        }
-        if (ctx->cached_ids) {
-            memcpy(ctx->cached_ids + pos, prompt_ids + pos, (size_t)chunk * sizeof(int32_t));
-        }
-        pos += chunk;
-        ctx->cached_len = pos;
     }
-    free(prompt_ids);
 
     double ttft_ms = 0.0;
     int32_t generated = 0;
@@ -965,8 +1462,11 @@ bool pmc_qwen3_generate_chatml(
     bool in_thinking = false;
     uint8_t utf8_pending[64];
     size_t utf8_pending_len = 0;
-    bool aborted = false;
+    uint8_t tail_buf[16];
+    size_t tail_len = 0;
+    bool emitted_visible = false;
 
+    int32_t pos = n_prompt;
     int32_t room = ctx->cfg.max_ctx - pos;
     if (max_tokens > room) max_tokens = room;
 
@@ -975,21 +1475,102 @@ bool pmc_qwen3_generate_chatml(
             aborted = true;
             break;
         }
-        int32_t next_id = sample_logits(
-            logits,
-            ctx->cfg.vocab_size,
-            temp,
-            top_p,
-            rep_pen,
-            recent,
-            n_recent,
-            &ctx->rng_state
-        );
+
+        // Zero-entropy JsSchema jump-forward (prefills deterministic punctuation/keys in 0 decode steps!)
+        if (js_sc) {
+            coax_v_t_JsSchema scv = { js_sc, 1 };
+            coax_v_t_JsState stv = { js_st, 1 };
+            if (ink_js_is_done(stv) == 1) {
+                break;
+            }
+            uint8_t jbuf[128];
+            coax_t_JsState jtrial = *js_st;
+            coax_v_t_JsState jtv = { &jtrial, 1 };
+            coax_v_u8 jbv = { jbuf, (int64_t)sizeof(jbuf) };
+            int64_t jb = q4_js_jump_forward(scv, jtv, jbv, (int64_t)sizeof(jbuf));
+            if (jb > 0) {
+                int32_t jids[128];
+                int32_t nj = encode_plain_segment(ctx, (const char *)jbuf, (size_t)jb, jids, 128);
+                if (nj > 0 && pos + nj <= ctx->cfg.max_ctx) {
+                    // Verify tokenized jump-forward round-trips cleanly through JsState
+                    coax_t_JsState verify_st = *js_st;
+                    coax_v_t_JsState vst = { &verify_st, 1 };
+                    bool rt_ok = true;
+                    for (int32_t ji = 0; ji < nj; ji++) {
+                        int32_t jtid = jids[ji];
+                        if (jtid < 0 || (uint32_t)jtid >= ctx->vocab_count || ctx->tok_is_special[jtid]) {
+                            rt_ok = false;
+                            break;
+                        }
+                        coax_string jp = { (const char *)(ctx->tok_bytes_pool + ctx->tok_bytes_off[jtid]), (int64_t)ctx->tok_bytes_len[jtid] };
+                        if (ink_js_step(scv, vst, jp) != 1) {
+                            rt_ok = false;
+                            break;
+                        }
+                    }
+                    if (rt_ok) {
+                        if (generated == 0) ttft_ms = now_ms() - t0;
+                        *js_st = verify_st;
+                        generated += nj;
+                        if (token_cb) {
+                            char jstr[132];
+                            size_t cp = (size_t)jb < sizeof(jstr) - 1 ? (size_t)jb : sizeof(jstr) - 1;
+                            memcpy(jstr, jbuf, cp);
+                            jstr[cp] = '\0';
+                            if (!token_cb(jstr, false, token_ud)) {
+                                aborted = true;
+                                break;
+                            }
+                        }
+                        if (ink_js_is_done(stv) == 1) {
+                            break;
+                        }
+                        // Batch-prefill jumped tokens in chunks of <= 8
+                        int32_t joff = 0;
+                        while (joff < nj) {
+                            int32_t jc = nj - joff;
+                            if (jc > 8) jc = 8;
+                            bool jfin = (joff + jc == nj);
+                            logits = pmc_q3_metal_prefill_chunk(ctx->metal, jids + joff, jc, pos, jfin);
+                            if (!logits && jfin) {
+                                aborted = true;
+                                break;
+                            }
+                            if (ctx->cached_ids && pos + jc <= ctx->cfg.max_ctx) {
+                                memcpy(ctx->cached_ids + pos, jids + joff, (size_t)jc * sizeof(int32_t));
+                                ctx->cached_len = pos + jc;
+                            }
+                            pos += jc;
+                            joff += jc;
+                        }
+                        if (aborted || pos >= ctx->cfg.max_ctx) break;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        int32_t next_id = (js_sc || forbid_tool_open)
+            ? sample_logits_constrained(
+                  ctx, logits, temp, top_p, rep_pen, recent, n_recent, &ctx->rng_state,
+                  js_sc, js_st, forbid_tool_open, tail_buf, tail_len, emitted_visible)
+            : sample_logits(
+                  logits, ctx->cfg.vocab_size, temp, top_p, rep_pen, recent, n_recent, &ctx->rng_state);
+
         if (generated == 0) {
             ttft_ms = now_ms() - t0;
         }
         if (next_id == ctx->id_im_end || next_id == ctx->id_endoftext) {
             break;
+        }
+
+        if (js_sc) {
+            coax_v_t_JsSchema scv = { js_sc, 1 };
+            coax_v_t_JsState stv = { js_st, 1 };
+            coax_string piece = { (const char *)(ctx->tok_bytes_pool + ctx->tok_bytes_off[next_id]), (int64_t)ctx->tok_bytes_len[next_id] };
+            if (ink_js_step(scv, stv, piece) != 1) {
+                break;
+            }
         }
 
         if (n_recent < 64) {
@@ -1007,13 +1588,24 @@ bool pmc_qwen3_generate_chatml(
             in_thinking = false;
             utf8_pending_len = 0;
         } else if (next_id >= 0 && (uint32_t)next_id < ctx->vocab_count) {
-            uint8_t decoded[256];
-            size_t dn = decode_gpt2_token_to_bytes(
-                ctx->vocab[next_id].str,
-                ctx->vocab[next_id].len,
-                decoded,
-                sizeof(decoded)
-            );
+            const uint8_t *decoded = ctx->tok_bytes_pool + ctx->tok_bytes_off[next_id];
+            size_t dn = ctx->tok_bytes_len[next_id];
+            if (forbid_tool_open && dn > 0) {
+                for (size_t bi = 0; bi < dn; bi++) {
+                    if (decoded[bi] > 0x20) emitted_visible = true;
+                }
+                if (dn >= 12) {
+                    memcpy(tail_buf, decoded + (dn - 12), 12);
+                    tail_len = 12;
+                } else {
+                    size_t keep = (tail_len + dn > 12) ? (12 - dn) : tail_len;
+                    if (keep > 0 && tail_len > keep) {
+                        memmove(tail_buf, tail_buf + (tail_len - keep), keep);
+                    }
+                    memcpy(tail_buf + keep, decoded, dn);
+                    tail_len = keep + dn;
+                }
+            }
             if (utf8_pending_len + dn < sizeof(utf8_pending)) {
                 memcpy(utf8_pending + utf8_pending_len, decoded, dn);
                 utf8_pending_len += dn;
@@ -1042,7 +1634,14 @@ bool pmc_qwen3_generate_chatml(
             }
         }
 
-        if (step + 1 < max_tokens) {
+        if (js_sc) {
+            coax_v_t_JsState stv = { js_st, 1 };
+            if (ink_js_is_done(stv) == 1) {
+                break;
+            }
+        }
+
+        if (step + 1 < max_tokens && pos < ctx->cfg.max_ctx) {
             logits = pmc_q3_metal_forward_token(ctx->metal, next_id, pos, true);
             if (!logits) {
                 aborted = true;
@@ -1056,6 +1655,15 @@ bool pmc_qwen3_generate_chatml(
         }
     }
 
+    if (!aborted && stop_suffix && token_cb) {
+        if (!token_cb(stop_suffix, false, token_ud)) {
+            aborted = true;
+        }
+    }
+
+    free(js_sc);
+    free(js_st);
+
     double total_ms = now_ms() - t0;
     double gen_sec = (total_ms - ttft_ms) / 1000.0;
     if (gen_sec < 0.001) gen_sec = total_ms / 1000.0;
@@ -1068,4 +1676,28 @@ bool pmc_qwen3_generate_chatml(
         out_stats->aborted = aborted;
     }
     return true;
+}
+
+bool pmc_qwen3_generate_chatml(
+    pmc_qwen3_ctx_t *ctx,
+    const char *prompt_chatml,
+    const pmc_qwen3_gen_opts_t *opts,
+    pmc_qwen3_token_cb token_cb,
+    void *token_ud,
+    pmc_qwen3_gen_stats_t *out_stats,
+    char *err_buf,
+    size_t err_cap
+) {
+    pmc_qwen3_constrained_opts_t copts;
+    memset(&copts, 0, sizeof(copts));
+    if (opts) {
+        copts.base = *opts;
+    } else {
+        copts.base.max_tokens = 384;
+        copts.base.temperature = 0.6f;
+        copts.base.top_p = 0.9f;
+        copts.base.repeat_penalty = 1.08f;
+        copts.base.enable_thinking = false;
+    }
+    return pmc_qwen3_generate_constrained(ctx, prompt_chatml, &copts, token_cb, token_ud, out_stats, err_buf, err_cap);
 }

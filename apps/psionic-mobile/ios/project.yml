@@ -86,8 +86,14 @@ targets:
         compilerFlags: "-fobjc-arc -IGenerated -I../../../vendor/psionic/psionic/platform"
       - path: ../native-voice/pmc_voice.c
         compilerFlags: "-DPSIONIC_PARAKEET_METAL -DPSIONIC_INCREMENTAL_METAL -IGenerated -I../native-voice -I../../../vendor/psionic/psionic/platform"
+      - path: Generated/zeratul_local_loop.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: Generated/qwen4_constrained_decode.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -DS_hash=q4cd_S_hash -DS_hex=q4cd_S_hex -Dcb_ct_equal=q4cd_cb_ct_equal -Dcb_ct_select32=q4cd_cb_ct_select32 -Dcb_ct_select64=q4cd_cb_ct_select64 -Dcb_load_be32=q4cd_cb_load_be32 -Dcb_load_be64=q4cd_cb_load_be64 -Dcb_load_le32=q4cd_cb_load_le32 -Dcb_load_le64=q4cd_cb_load_le64 -Dcb_mask=q4cd_cb_mask -Dcb_span=q4cd_cb_span -Dcb_store_be32=q4cd_cb_store_be32 -Dcb_store_be64=q4cd_cb_store_be64 -Dcb_store_le32=q4cd_cb_store_le32 -Dcb_store_le64=q4cd_cb_store_le64 -Dchacha12_xor_checked=q4cd_chacha12_xor_checked -Dchacha20_block_checked=q4cd_chacha20_block_checked -Dchacha20_poly1305_open=q4cd_chacha20_poly1305_open -Dchacha20_poly1305_seal=q4cd_chacha20_poly1305_seal -Dchacha20_xor_checked=q4cd_chacha20_xor_checked -Dchacha8_xor_checked=q4cd_chacha8_xor_checked -Dhchacha20_checked=q4cd_hchacha20_checked -Dhmac_sha256_info=q4cd_hmac_sha256_info -Dhmac_sha256_state_size=q4cd_hmac_sha256_state_size -Dpoly1305_checked=q4cd_poly1305_checked -Dpoly1305_final=q4cd_poly1305_final -Dpoly1305_init=q4cd_poly1305_init -Dpoly1305_update=q4cd_poly1305_update -Dsha224=q4cd_sha224 -Dsha256_info=q4cd_sha256_info -Dsha256_init=q4cd_sha256_init -Dsha256_state_size=q4cd_sha256_state_size -Dsha256_update_limit=q4cd_sha256_update_limit -Dxchacha20_xor_checked=q4cd_xchacha20_xor_checked -Dxcp_open=q4cd_xcp_open -Dxcp_seal=q4cd_xcp_seal"
+      - path: zeratul-local-loop-bridge.c
+        compilerFlags: "-IGenerated"
       - path: ../native-qwen3/pmc_qwen3.c
-        compilerFlags: "-I../native-qwen3"
+        compilerFlags: "-IGenerated -I../native-qwen3"
       - path: ../native-qwen3/pmc_qwen3_metal.m
         compilerFlags: "-fobjc-arc -I../native-qwen3"
       - path: Generated/Models/zeratul-edge.gguf

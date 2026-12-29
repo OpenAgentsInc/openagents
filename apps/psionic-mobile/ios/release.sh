@@ -44,6 +44,7 @@ echo "==> [1/6] Testing & generating #authority Coax C11 core + Zealot Gym bundl
 "$coax_bin" test "$repo_dir/runtime/local/mobile/dragoon-dq8.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/coalesce-ui3d-demo.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/voice-whisper-bundle.coax" --library
+"$coax_bin" test "$repo_dir/runtime/local/mobile/zeratul-local-loop.coax" --library
 mkdir -p "$ios_dir/Generated"
 "$coax_bin" c "$repo_dir/runtime/local/mobile/psionic-mobile-core.coax" \
   --release --library \
@@ -81,6 +82,10 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/voice_call_policy.h" \
   > "$ios_dir/Generated/voice_call_policy.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/zeratul-local-loop.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/zeratul_local_loop.h" \
+  > "$ios_dir/Generated/zeratul_local_loop.c"
 "$coax_bin" c "$repo_dir/runtime/local/fenix/fenix-ns-policy.coax" \
   --release --library \
   --header "$ios_dir/Generated/fenix_ns_policy.h" \
@@ -110,6 +115,11 @@ mkdir -p "$ios_dir/Generated"
   "$coax_bin" metal-compute psionic/lib/incremental/kernels.coax \
     --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
     --release > "$ios_dir/Generated/incremental.metal"
+  "$coax_bin" c psionic/lib/qwen4/constrained-decode.coax \
+    --pkg "coax=$repo_dir/vendor/coax/coax/lib" \
+    --release --library \
+    --header "$ios_dir/Generated/qwen4_constrained_decode.h" \
+    > "$ios_dir/Generated/qwen4_constrained_decode.c"
 )
 node -e '
 const fs = require("node:fs");

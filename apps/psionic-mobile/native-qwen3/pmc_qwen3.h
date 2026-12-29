@@ -72,12 +72,45 @@ void pmc_qwen3_request_abort(pmc_qwen3_ctx_t *ctx);
 void pmc_qwen3_suspend_gpu(pmc_qwen3_ctx_t *ctx);
 void pmc_qwen3_resume_gpu(pmc_qwen3_ctx_t *ctx);
 
+typedef struct {
+    pmc_qwen3_gen_opts_t base;
+    const char *forced_prefix;     // Optional forced prefix prefilled in 0 decode steps (e.g. "<tool_call>\n{\"name\":\"read\",\"arguments\":")
+    const char *json_schema;       // Optional #authority JsSchema JSON for Stage B arguments (NULL in prose mode)
+    const char *stop_suffix;       // Optional suffix emitted once schema completes (e.g. "}\n</tool_call>")
+    bool        forbid_tool_open;  // true in Stage C (FORCE_ANSWER): masks out <tool_call> token & literal "<tool_call"
+} pmc_qwen3_constrained_opts_t;
+
 // Runs full ChatML prompt tokenization + autoregressive generation with live streaming callback.
 // `prompt_chatml` should already be formatted with <|im_start|>...<|im_end|> markers.
 bool pmc_qwen3_generate_chatml(
     pmc_qwen3_ctx_t *ctx,
     const char *prompt_chatml,
     const pmc_qwen3_gen_opts_t *opts,
+    pmc_qwen3_token_cb token_cb,
+    void *token_ud,
+    pmc_qwen3_gen_stats_t *out_stats,
+    char *err_buf,
+    size_t err_cap
+);
+
+// Stage A closed-enum logit scorer: evaluates exact log-probability of each candidate string
+// in `choices[0..n_choices-1]` immediately after `prompt_chatml`, reusing KV-cache prefix `cached_ids`.
+// Returns winning index in [0, n_choices - 1], or -1 on error/abort.
+int32_t pmc_qwen3_score_choices(
+    pmc_qwen3_ctx_t *ctx,
+    const char *prompt_chatml,
+    const char *const *choices,
+    int32_t n_choices,
+    float *out_logprobs,
+    char *err_buf,
+    size_t err_cap
+);
+
+// Stage B (JsSchema + jump-forward + repeat_penalty=1.0) & Stage C (forbid_tool_open) constrained generator.
+bool pmc_qwen3_generate_constrained(
+    pmc_qwen3_ctx_t *ctx,
+    const char *prompt_chatml,
+    const pmc_qwen3_constrained_opts_t *opts,
     pmc_qwen3_token_cb token_cb,
     void *token_ud,
     pmc_qwen3_gen_stats_t *out_stats,
