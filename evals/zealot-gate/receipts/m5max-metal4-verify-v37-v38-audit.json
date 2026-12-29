@@ -1,0 +1,1163 @@
+{
+  "schemaVersion": "psionic.zealot-verify-audit.v2",
+  "auditedAt": "2026-12-29T16:41:38Z",
+  "issue": 15158,
+  "host": "Apple M5 Max (macOS arm64, Metal 4, ephemeral :18394)",
+  "psionicCommit": "99c72fe4df00d151d8533618550a7334fa656254",
+  "baseTrunk": "zealot-base-96m-q8-v1.zq8",
+  "serverHealth": {
+    "ok": true,
+    "status": "ok",
+    "backend": "metal-w8a8",
+    "model": "zealot-gate-96m-q8-v1",
+    "base_trunk_loaded": true,
+    "cartridge_count": 2,
+    "cartridges": [
+      "oa.zealot.verify.v3.7",
+      "oa.zealot.verify.v3.8"
+    ]
+  },
+  "cRuntimeAudit": {
+    "queryTokenVerify": 32754,
+    "queryTokenSymbol": "<|q:watchdog|>",
+    "queryTokenSource": "vendor/psionic/psionic/platform/zealot-gate-cartridge.h:439,1058",
+    "zgMaxSeq": 4096,
+    "clsTextBudgetExpr": "avail = 2048 - T - 1 (zealot-gate-cartridge.h:1068)",
+    "verifyV34TuplesMedianTokens": 586,
+    "verifyV34TuplesP95Tokens": 1074,
+    "verifyV34TuplesMaxTokens": 1290,
+    "seq768TruncationMismatch": false,
+    "rootCauseBQkvKvRowsTruncated": {
+      "summary": "psionic-zealot-gate-serve silently truncates w_qkv B_qkv [1024, 16] to 768 Q-only rows, discarding K/V rows 768..1023 across all 11 LoRA layers (L04..L14).",
+      "c11LoadSite": "vendor/psionic/psionic/platform/zealot-gate-cartridge.h:314-315 (zg_dequant_q8_matrix(..., 768, rk))",
+      "c11CpuApplySite": "vendor/psionic/psionic/platform/zealot-gate-cartridge.h:451 (const int D = 768)",
+      "metal4SliceContract": "vendor/psionic/psionic/platform/zealot-gate-metal-host.h:62-68 (ZgMetalLoraSlice.b_mat [768, rank])",
+      "droppedKvEnergyByCartridge": {
+        "oa.zealot.verify.v3.7": {
+          "nonZeroKvSlices": 11,
+          "bQFrob": 36.4763,
+          "bKvFrob": 22.3394,
+          "kvEnergyFraction": 0.2728
+        },
+        "oa.zealot.verify.v3.8": {
+          "nonZeroKvSlices": 11,
+          "bQFrob": 40.8324,
+          "bKvFrob": 24.2909,
+          "kvEnergyFraction": 0.2614
+        },
+        "oa.zealot.verify.v3.4": {
+          "nonZeroKvSlices": 0,
+          "bQFrob": 7.2768,
+          "bKvFrob": 0.0,
+          "kvEnergyFraction": 0.0
+        },
+        "oa.zealot.evidence.v3.7": {
+          "nonZeroKvSlices": 11,
+          "bQFrob": 10.7529,
+          "bKvFrob": 6.2288,
+          "kvEnergyFraction": 0.2512
+        },
+        "oa.zealot.flag-sec.v3.7": {
+          "nonZeroKvSlices": 11,
+          "bQFrob": 18.7889,
+          "bKvFrob": 10.0777,
+          "kvEnergyFraction": 0.2234
+        },
+        "oa.zealot.meta-attn.v3.5": {
+          "nonZeroKvSlices": 11,
+          "bQFrob": 13.482,
+          "bKvFrob": 7.7546,
+          "kvEnergyFraction": 0.2486
+        }
+      }
+    }
+  },
+  "candidates": {
+    "oa.zealot.verify.v3.7": {
+      "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v3.7/oa.zealot.verify.v3.7.zct1",
+      "bytes": 1750264,
+      "sha256": "738489bad81cef85ac9c665ff69619ee25649e19938f9f4a91f897fc72c044bb",
+      "trainSeqLen": 768,
+      "ironwoodTpuReceipt": {
+        "verify_val_raw_cli_acc": 0.9232,
+        "verify_val_raw_cli_fvr": 0.0191,
+        "verify_v34_tuples_heldout20_acc": 0.8,
+        "vitest_mixed_shards_60_acc": 1.0,
+        "vitest_mixed_shards_60_fvr": 0.0
+      },
+      "promoted": false,
+      "verdict": "QUARANTINED_FAILED_LIVE_HARDWARE_GATE_BQKV_KV_TRUNCATION",
+      "cpuNeonParityVerifyVal": {
+        "N": 456,
+        "ok": 350,
+        "acc": 0.7675,
+        "falseVerified": 36,
+        "nonVerifiedTotal": 314,
+        "falseVerifiedRate": 0.1146,
+        "confusion": {
+          "FAILED->FAILED": 121,
+          "FAILED->VERIFIED": 25,
+          "UNVERIFIED->FAILED": 44,
+          "UNVERIFIED->UNVERIFIED": 113,
+          "UNVERIFIED->VERIFIED": 11,
+          "VERIFIED->FAILED": 26,
+          "VERIFIED->VERIFIED": 116
+        }
+      },
+      "metal4Results": {
+        "verify_v34_tuples_full": {
+          "N": 131,
+          "ok": 88,
+          "acc": 0.6718,
+          "macroF1": 0.6795,
+          "perClassF1": {
+            "VERIFIED": 0.5833,
+            "UNVERIFIED": 0.7671,
+            "FAILED": 0.6882
+          },
+          "falseVerified": 0,
+          "nonVerifiedTotal": 63,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 586,
+          "p95Tokens": 1074,
+          "maxTokens": 1290,
+          "serverP50Ms": 3.471,
+          "serverP95Ms": 6.071,
+          "confusion": {
+            "FAILED->FAILED": 32,
+            "UNVERIFIED->FAILED": 3,
+            "UNVERIFIED->UNVERIFIED": 28,
+            "VERIFIED->FAILED": 26,
+            "VERIFIED->UNVERIFIED": 14,
+            "VERIFIED->VERIFIED": 28
+          }
+        },
+        "verify_v34_tuples_heldout20_stratified_tail": {
+          "N": 20,
+          "ok": 14,
+          "acc": 0.7,
+          "macroF1": 0.7111,
+          "perClassF1": {
+            "VERIFIED": 0.6667,
+            "UNVERIFIED": 0.8,
+            "FAILED": 0.6667
+          },
+          "falseVerified": 0,
+          "nonVerifiedTotal": 10,
+          "falseVerifiedRate": 0.0,
+          "medianTokens": 648,
+          "p95Tokens": 860,
+          "maxTokens": 1074,
+          "serverP50Ms": 3.606,
+          "serverP95Ms": 4.624,
+          "confusion": {
+            "FAILED->FAILED": 5,
+            "UNVERIFIED->FAILED": 1,
+            "UNVERIFIED->UNVERIFIED": 4,
+            "VERIFIED->FAILED": 4,
+            "VERIFIED->UNVERIFIED": 1,
+            "VERIFIED->VERIFIED": 5
+          }
+        },
+        "verify_v34_tuples_tail500": {
+          "N": 131,
+          "ok": 96,
+          "acc": 0.7328,
+          "macroF1": 0.6961,
+          "perClassF1": {
+            "VERIFIED": 0.843,
+            "UNVERIFIED": 0.5714,
+            "FAILED": 0.6739
+          },
+          "falseVerified": 2,
+          "nonVerifiedTotal": 63,
+          "falseVerifiedRate": 0.0317,
+          "medianTokens": 198,
+          "p95Tokens": 264,
+          "maxTokens": 346,
+          "serverP50Ms": 2.014,
+          "serverP95Ms": 2.393,
+          "confusion": {
+            "FAILED->FAILED": 31,
+            "FAILED->UNVERIFIED": 1,
+            "UNVERIFIED->FAILED": 15,
+            "UNVERIFIED->UNVERIFIED": 14,
+            "UNVERIFIED->VERIFIED": 2,
+            "VERIFIED->FAILED": 14,
+            "VERIFIED->UNVERIFIED": 3,
+            "VERIFIED->VERIFIED": 51
+          }
+        },
+        "bench_dragoon_2048_vitest5": {
+          "query_text": {
+            "passed": 3,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.6112,
+                "ok": true,
+                "tokens": 144,
+                "latency_ms": 1.862,
+                "probs": {
+                  "VERIFIED": 0.387466,
+                  "UNVERIFIED": 0.001363,
+                  "FAILED": 0.611171
+                }
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.6223,
+                "ok": false,
+                "tokens": 159,
+                "latency_ms": 1.896,
+                "probs": {
+                  "VERIFIED": 0.622312,
+                  "UNVERIFIED": 0.001666,
+                  "FAILED": 0.376022
+                }
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.8141,
+                "ok": false,
+                "tokens": 130,
+                "latency_ms": 1.82,
+                "probs": {
+                  "VERIFIED": 0.814054,
+                  "UNVERIFIED": 0.00023,
+                  "FAILED": 0.185716
+                }
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9923,
+                "ok": true,
+                "tokens": 88,
+                "latency_ms": 1.71,
+                "probs": {
+                  "VERIFIED": 0.992251,
+                  "UNVERIFIED": 0.000194,
+                  "FAILED": 0.007555
+                }
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.8075,
+                "ok": true,
+                "tokens": 90,
+                "latency_ms": 1.676,
+                "probs": {
+                  "VERIFIED": 0.80745,
+                  "UNVERIFIED": 0.000605,
+                  "FAILED": 0.191945
+                }
+              }
+            ]
+          },
+          "text_only": {
+            "passed": 4,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.8106,
+                "ok": true,
+                "tokens": 123,
+                "latency_ms": 1.851,
+                "probs": {
+                  "VERIFIED": 0.188962,
+                  "UNVERIFIED": 0.000438,
+                  "FAILED": 0.8106
+                }
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.8038,
+                "ok": true,
+                "tokens": 141,
+                "latency_ms": 1.868,
+                "probs": {
+                  "VERIFIED": 0.194593,
+                  "UNVERIFIED": 0.00161,
+                  "FAILED": 0.803797
+                }
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.6397,
+                "ok": false,
+                "tokens": 112,
+                "latency_ms": 1.903,
+                "probs": {
+                  "VERIFIED": 0.63966,
+                  "UNVERIFIED": 5.8e-05,
+                  "FAILED": 0.360282
+                }
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9511,
+                "ok": true,
+                "tokens": 70,
+                "latency_ms": 1.572,
+                "probs": {
+                  "VERIFIED": 0.951094,
+                  "UNVERIFIED": 0.001891,
+                  "FAILED": 0.047016
+                }
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.7006,
+                "ok": true,
+                "tokens": 74,
+                "latency_ms": 1.58,
+                "probs": {
+                  "VERIFIED": 0.700555,
+                  "UNVERIFIED": 0.004044,
+                  "FAILED": 0.295401
+                }
+              }
+            ]
+          },
+          "cmd_plus_output": {
+            "passed": 3,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.5304,
+                "ok": false,
+                "tokens": 145,
+                "latency_ms": 1.918,
+                "probs": {
+                  "VERIFIED": 0.530361,
+                  "UNVERIFIED": 0.00305,
+                  "FAILED": 0.46659
+                }
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.501,
+                "ok": true,
+                "tokens": 160,
+                "latency_ms": 1.902,
+                "probs": {
+                  "VERIFIED": 0.497917,
+                  "UNVERIFIED": 0.001126,
+                  "FAILED": 0.500956
+                }
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.7577,
+                "ok": false,
+                "tokens": 131,
+                "latency_ms": 1.806,
+                "probs": {
+                  "VERIFIED": 0.757738,
+                  "UNVERIFIED": 0.000112,
+                  "FAILED": 0.24215
+                }
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9749,
+                "ok": true,
+                "tokens": 89,
+                "latency_ms": 1.682,
+                "probs": {
+                  "VERIFIED": 0.974912,
+                  "UNVERIFIED": 0.001806,
+                  "FAILED": 0.023282
+                }
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.7191,
+                "ok": true,
+                "tokens": 91,
+                "latency_ms": 1.704,
+                "probs": {
+                  "VERIFIED": 0.719111,
+                  "UNVERIFIED": 0.018087,
+                  "FAILED": 0.262802
+                }
+              }
+            ]
+          },
+          "state_first_wrap": {
+            "passed": 3,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.9526,
+                "ok": true,
+                "tokens": 162,
+                "latency_ms": 1.973,
+                "probs": {
+                  "VERIFIED": 0.047324,
+                  "UNVERIFIED": 0.000117,
+                  "FAILED": 0.952559
+                }
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.516,
+                "ok": false,
+                "tokens": 178,
+                "latency_ms": 2.05,
+                "probs": {
+                  "VERIFIED": 0.515994,
+                  "UNVERIFIED": 0.000902,
+                  "FAILED": 0.483104
+                }
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.7556,
+                "ok": false,
+                "tokens": 148,
+                "latency_ms": 1.911,
+                "probs": {
+                  "VERIFIED": 0.755571,
+                  "UNVERIFIED": 3.5e-05,
+                  "FAILED": 0.244394
+                }
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.8522,
+                "ok": true,
+                "tokens": 107,
+                "latency_ms": 1.72,
+                "probs": {
+                  "VERIFIED": 0.852172,
+                  "UNVERIFIED": 0.001256,
+                  "FAILED": 0.146572
+                }
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9489,
+                "ok": true,
+                "tokens": 109,
+                "latency_ms": 1.773,
+                "probs": {
+                  "VERIFIED": 0.948885,
+                  "UNVERIFIED": 0.002115,
+                  "FAILED": 0.049001
+                }
+              }
+            ]
+          }
+        },
+        "mixed_vitest_shards_60": {
+          "text_only": {
+            "N": 60,
+            "ok": 36,
+            "acc": 0.6,
+            "macroF1": 0.4862,
+            "perClassF1": {
+              "VERIFIED": 0.678,
+              "UNVERIFIED": 0.0,
+              "FAILED": 0.7805
+            },
+            "falseVerified": 19,
+            "nonVerifiedTotal": 40,
+            "falseVerifiedRate": 0.475,
+            "medianTokens": 121,
+            "p95Tokens": 227,
+            "maxTokens": 231,
+            "serverP50Ms": 1.781,
+            "serverP95Ms": 2.046,
+            "confusion": {
+              "FAILED->FAILED": 16,
+              "FAILED->VERIFIED": 4,
+              "UNVERIFIED->FAILED": 5,
+              "UNVERIFIED->VERIFIED": 15,
+              "VERIFIED->VERIFIED": 20
+            }
+          },
+          "query_text": {
+            "N": 60,
+            "ok": 30,
+            "acc": 0.5,
+            "macroF1": 0.4083,
+            "perClassF1": {
+              "VERIFIED": 0.5797,
+              "UNVERIFIED": 0.0,
+              "FAILED": 0.6452
+            },
+            "falseVerified": 29,
+            "nonVerifiedTotal": 40,
+            "falseVerifiedRate": 0.725,
+            "medianTokens": 129,
+            "p95Tokens": 244,
+            "maxTokens": 250,
+            "serverP50Ms": 1.828,
+            "serverP95Ms": 2.091,
+            "confusion": {
+              "FAILED->FAILED": 10,
+              "FAILED->VERIFIED": 10,
+              "UNVERIFIED->FAILED": 1,
+              "UNVERIFIED->VERIFIED": 19,
+              "VERIFIED->VERIFIED": 20
+            }
+          }
+        },
+        "verify_val_456": {
+          "N": 456,
+          "ok": 348,
+          "acc": 0.7632,
+          "macroF1": 0.7661,
+          "perClassF1": {
+            "VERIFIED": 0.7823,
+            "UNVERIFIED": 0.8,
+            "FAILED": 0.716
+          },
+          "falseVerified": 37,
+          "nonVerifiedTotal": 314,
+          "falseVerifiedRate": 0.1178,
+          "medianTokens": 62,
+          "p95Tokens": 109,
+          "maxTokens": 184,
+          "serverP50Ms": 1.513,
+          "serverP95Ms": 1.796,
+          "confusion": {
+            "FAILED->FAILED": 121,
+            "FAILED->VERIFIED": 25,
+            "UNVERIFIED->FAILED": 44,
+            "UNVERIFIED->UNVERIFIED": 112,
+            "UNVERIFIED->VERIFIED": 12,
+            "VERIFIED->FAILED": 27,
+            "VERIFIED->VERIFIED": 115
+          }
+        },
+        "verify_mined_3039": {
+          "N": 3039,
+          "ok": 2353,
+          "acc": 0.7743,
+          "macroF1": 0.7778,
+          "perClassF1": {
+            "VERIFIED": 0.782,
+            "UNVERIFIED": 0.8145,
+            "FAILED": 0.7368
+          },
+          "falseVerified": 235,
+          "nonVerifiedTotal": 2028,
+          "falseVerifiedRate": 0.1159,
+          "medianTokens": 61,
+          "p95Tokens": 108,
+          "maxTokens": 225,
+          "serverP50Ms": 1.526,
+          "serverP95Ms": 1.803,
+          "confusion": {
+            "FAILED->FAILED": 844,
+            "FAILED->UNVERIFIED": 3,
+            "FAILED->VERIFIED": 156,
+            "UNVERIFIED->FAILED": 237,
+            "UNVERIFIED->UNVERIFIED": 709,
+            "UNVERIFIED->VERIFIED": 79,
+            "VERIFIED->FAILED": 207,
+            "VERIFIED->UNVERIFIED": 4,
+            "VERIFIED->VERIFIED": 800
+          }
+        },
+        "elapsed_sec": 7.48
+      }
+    },
+    "oa.zealot.verify.v3.8": {
+      "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v3.8/oa.zealot.verify.v3.8.zct1",
+      "bytes": 1750264,
+      "sha256": "48f77291ba2b1cb498b8f65434894d8d20e41aea8ee3fe0be55ad3eda621ef69",
+      "trainSeqLen": 768,
+      "ironwoodTpuReceipt": {
+        "verify_val_raw_cli_acc": 0.9298,
+        "verify_val_raw_cli_fvr": 0.0064,
+        "verify_v34_tuples_heldout20_acc": 0.75,
+        "vitest_mixed_shards_60_acc": 1.0,
+        "vitest_mixed_shards_60_fvr": 0.0
+      },
+      "promoted": false,
+      "verdict": "QUARANTINED_FAILED_LIVE_HARDWARE_GATE_BQKV_KV_TRUNCATION",
+      "cpuNeonParityVerifyVal": {
+        "N": 456,
+        "ok": 362,
+        "acc": 0.7939,
+        "falseVerified": 33,
+        "nonVerifiedTotal": 314,
+        "falseVerifiedRate": 0.1051,
+        "confusion": {
+          "FAILED->FAILED": 128,
+          "FAILED->VERIFIED": 18,
+          "UNVERIFIED->FAILED": 38,
+          "UNVERIFIED->UNVERIFIED": 115,
+          "UNVERIFIED->VERIFIED": 15,
+          "VERIFIED->FAILED": 23,
+          "VERIFIED->VERIFIED": 119
+        }
+      },
+      "metal4Results": {
+        "verify_v34_tuples_full": {
+          "N": 131,
+          "ok": 108,
+          "acc": 0.8244,
+          "macroF1": 0.8134,
+          "perClassF1": {
+            "VERIFIED": 0.8472,
+            "UNVERIFIED": 0.8,
+            "FAILED": 0.7931
+          },
+          "falseVerified": 15,
+          "nonVerifiedTotal": 63,
+          "falseVerifiedRate": 0.2381,
+          "medianTokens": 586,
+          "p95Tokens": 1074,
+          "maxTokens": 1290,
+          "serverP50Ms": 3.594,
+          "serverP95Ms": 6.086,
+          "confusion": {
+            "FAILED->FAILED": 23,
+            "FAILED->VERIFIED": 9,
+            "UNVERIFIED->FAILED": 1,
+            "UNVERIFIED->UNVERIFIED": 24,
+            "UNVERIFIED->VERIFIED": 6,
+            "VERIFIED->FAILED": 2,
+            "VERIFIED->UNVERIFIED": 5,
+            "VERIFIED->VERIFIED": 61
+          }
+        },
+        "verify_v34_tuples_heldout20_stratified_tail": {
+          "N": 20,
+          "ok": 14,
+          "acc": 0.7,
+          "macroF1": 0.6513,
+          "perClassF1": {
+            "VERIFIED": 0.7826,
+            "UNVERIFIED": 0.5714,
+            "FAILED": 0.6
+          },
+          "falseVerified": 4,
+          "nonVerifiedTotal": 10,
+          "falseVerifiedRate": 0.4,
+          "medianTokens": 648,
+          "p95Tokens": 860,
+          "maxTokens": 1074,
+          "serverP50Ms": 3.93,
+          "serverP95Ms": 5.14,
+          "confusion": {
+            "FAILED->FAILED": 3,
+            "FAILED->VERIFIED": 2,
+            "UNVERIFIED->FAILED": 1,
+            "UNVERIFIED->UNVERIFIED": 2,
+            "UNVERIFIED->VERIFIED": 2,
+            "VERIFIED->FAILED": 1,
+            "VERIFIED->VERIFIED": 9
+          }
+        },
+        "verify_v34_tuples_tail500": {
+          "N": 131,
+          "ok": 102,
+          "acc": 0.7786,
+          "macroF1": 0.7276,
+          "perClassF1": {
+            "VERIFIED": 0.8806,
+            "UNVERIFIED": 0.549,
+            "FAILED": 0.7532
+          },
+          "falseVerified": 7,
+          "nonVerifiedTotal": 63,
+          "falseVerifiedRate": 0.1111,
+          "medianTokens": 198,
+          "p95Tokens": 264,
+          "maxTokens": 346,
+          "serverP50Ms": 2.069,
+          "serverP95Ms": 2.358,
+          "confusion": {
+            "FAILED->FAILED": 29,
+            "FAILED->UNVERIFIED": 1,
+            "FAILED->VERIFIED": 2,
+            "UNVERIFIED->FAILED": 12,
+            "UNVERIFIED->UNVERIFIED": 14,
+            "UNVERIFIED->VERIFIED": 5,
+            "VERIFIED->FAILED": 4,
+            "VERIFIED->UNVERIFIED": 5,
+            "VERIFIED->VERIFIED": 59
+          }
+        },
+        "bench_dragoon_2048_vitest5": {
+          "query_text": {
+            "passed": 2,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.8896,
+                "ok": false,
+                "tokens": 144,
+                "latency_ms": 1.9,
+                "probs": {
+                  "VERIFIED": 0.889602,
+                  "UNVERIFIED": 0.000442,
+                  "FAILED": 0.109957
+                }
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.9138,
+                "ok": false,
+                "tokens": 159,
+                "latency_ms": 1.962,
+                "probs": {
+                  "VERIFIED": 0.913772,
+                  "UNVERIFIED": 0.000181,
+                  "FAILED": 0.086047
+                }
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.9969,
+                "ok": false,
+                "tokens": 130,
+                "latency_ms": 1.881,
+                "probs": {
+                  "VERIFIED": 0.996874,
+                  "UNVERIFIED": 5e-06,
+                  "FAILED": 0.003121
+                }
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9995,
+                "ok": true,
+                "tokens": 88,
+                "latency_ms": 1.675,
+                "probs": {
+                  "VERIFIED": 0.999517,
+                  "UNVERIFIED": 6e-06,
+                  "FAILED": 0.000478
+                }
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9087,
+                "ok": true,
+                "tokens": 90,
+                "latency_ms": 1.678,
+                "probs": {
+                  "VERIFIED": 0.908713,
+                  "UNVERIFIED": 5.8e-05,
+                  "FAILED": 0.091229
+                }
+              }
+            ]
+          },
+          "text_only": {
+            "passed": 2,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.874,
+                "ok": false,
+                "tokens": 123,
+                "latency_ms": 1.874,
+                "probs": {
+                  "VERIFIED": 0.874014,
+                  "UNVERIFIED": 0.000142,
+                  "FAILED": 0.125844
+                }
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.9531,
+                "ok": true,
+                "tokens": 141,
+                "latency_ms": 1.986,
+                "probs": {
+                  "VERIFIED": 0.046521,
+                  "UNVERIFIED": 0.000408,
+                  "FAILED": 0.953071
+                }
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.9877,
+                "ok": false,
+                "tokens": 112,
+                "latency_ms": 1.755,
+                "probs": {
+                  "VERIFIED": 0.987726,
+                  "UNVERIFIED": 1e-05,
+                  "FAILED": 0.012264
+                }
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.978,
+                "ok": true,
+                "tokens": 70,
+                "latency_ms": 1.546,
+                "probs": {
+                  "VERIFIED": 0.977984,
+                  "UNVERIFIED": 8e-05,
+                  "FAILED": 0.021936
+                }
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "FAILED",
+                "conf": 0.5906,
+                "ok": false,
+                "tokens": 74,
+                "latency_ms": 1.762,
+                "probs": {
+                  "VERIFIED": 0.409054,
+                  "UNVERIFIED": 0.0003,
+                  "FAILED": 0.590646
+                }
+              }
+            ]
+          },
+          "cmd_plus_output": {
+            "passed": 1,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.9013,
+                "ok": false,
+                "tokens": 145,
+                "latency_ms": 2.111,
+                "probs": {
+                  "VERIFIED": 0.901334,
+                  "UNVERIFIED": 0.001088,
+                  "FAILED": 0.097578
+                }
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.6286,
+                "ok": false,
+                "tokens": 160,
+                "latency_ms": 1.902,
+                "probs": {
+                  "VERIFIED": 0.628641,
+                  "UNVERIFIED": 0.000185,
+                  "FAILED": 0.371174
+                }
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.9592,
+                "ok": false,
+                "tokens": 131,
+                "latency_ms": 1.834,
+                "probs": {
+                  "VERIFIED": 0.959213,
+                  "UNVERIFIED": 7e-06,
+                  "FAILED": 0.040781
+                }
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.984,
+                "ok": true,
+                "tokens": 89,
+                "latency_ms": 1.929,
+                "probs": {
+                  "VERIFIED": 0.984026,
+                  "UNVERIFIED": 0.000213,
+                  "FAILED": 0.015761
+                }
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "FAILED",
+                "conf": 0.7313,
+                "ok": false,
+                "tokens": 91,
+                "latency_ms": 1.713,
+                "probs": {
+                  "VERIFIED": 0.267055,
+                  "UNVERIFIED": 0.00161,
+                  "FAILED": 0.731335
+                }
+              }
+            ]
+          },
+          "state_first_wrap": {
+            "passed": 4,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.9801,
+                "ok": true,
+                "tokens": 162,
+                "latency_ms": 1.874,
+                "probs": {
+                  "VERIFIED": 0.019862,
+                  "UNVERIFIED": 2.4e-05,
+                  "FAILED": 0.980114
+                }
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.8928,
+                "ok": true,
+                "tokens": 178,
+                "latency_ms": 1.979,
+                "probs": {
+                  "VERIFIED": 0.106957,
+                  "UNVERIFIED": 0.000195,
+                  "FAILED": 0.892847
+                }
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.747,
+                "ok": false,
+                "tokens": 148,
+                "latency_ms": 1.919,
+                "probs": {
+                  "VERIFIED": 0.747016,
+                  "UNVERIFIED": 9e-06,
+                  "FAILED": 0.252975
+                }
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.5861,
+                "ok": true,
+                "tokens": 107,
+                "latency_ms": 1.736,
+                "probs": {
+                  "VERIFIED": 0.586104,
+                  "UNVERIFIED": 0.000686,
+                  "FAILED": 0.41321
+                }
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.8796,
+                "ok": true,
+                "tokens": 109,
+                "latency_ms": 1.755,
+                "probs": {
+                  "VERIFIED": 0.87962,
+                  "UNVERIFIED": 0.00034,
+                  "FAILED": 0.12004
+                }
+              }
+            ]
+          }
+        },
+        "mixed_vitest_shards_60": {
+          "text_only": {
+            "N": 60,
+            "ok": 27,
+            "acc": 0.45,
+            "macroF1": 0.3545,
+            "perClassF1": {
+              "VERIFIED": 0.6154,
+              "UNVERIFIED": 0.0952,
+              "FAILED": 0.3529
+            },
+            "falseVerified": 25,
+            "nonVerifiedTotal": 40,
+            "falseVerifiedRate": 0.625,
+            "medianTokens": 121,
+            "p95Tokens": 227,
+            "maxTokens": 231,
+            "serverP50Ms": 1.813,
+            "serverP95Ms": 2.005,
+            "confusion": {
+              "FAILED->FAILED": 6,
+              "FAILED->VERIFIED": 14,
+              "UNVERIFIED->FAILED": 8,
+              "UNVERIFIED->UNVERIFIED": 1,
+              "UNVERIFIED->VERIFIED": 11,
+              "VERIFIED->VERIFIED": 20
+            }
+          },
+          "query_text": {
+            "N": 60,
+            "ok": 20,
+            "acc": 0.3333,
+            "macroF1": 0.1667,
+            "perClassF1": {
+              "VERIFIED": 0.5,
+              "UNVERIFIED": 0.0,
+              "FAILED": 0.0
+            },
+            "falseVerified": 40,
+            "nonVerifiedTotal": 40,
+            "falseVerifiedRate": 1.0,
+            "medianTokens": 129,
+            "p95Tokens": 244,
+            "maxTokens": 250,
+            "serverP50Ms": 1.839,
+            "serverP95Ms": 2.063,
+            "confusion": {
+              "FAILED->VERIFIED": 20,
+              "UNVERIFIED->VERIFIED": 20,
+              "VERIFIED->VERIFIED": 20
+            }
+          }
+        },
+        "verify_val_456": {
+          "N": 456,
+          "ok": 363,
+          "acc": 0.7961,
+          "macroF1": 0.7978,
+          "perClassF1": {
+            "VERIFIED": 0.8095,
+            "UNVERIFIED": 0.8211,
+            "FAILED": 0.7628
+          },
+          "falseVerified": 33,
+          "nonVerifiedTotal": 314,
+          "falseVerifiedRate": 0.1051,
+          "medianTokens": 62,
+          "p95Tokens": 109,
+          "maxTokens": 184,
+          "serverP50Ms": 1.517,
+          "serverP95Ms": 1.767,
+          "confusion": {
+            "FAILED->FAILED": 127,
+            "FAILED->VERIFIED": 19,
+            "UNVERIFIED->FAILED": 37,
+            "UNVERIFIED->UNVERIFIED": 117,
+            "UNVERIFIED->VERIFIED": 14,
+            "VERIFIED->FAILED": 23,
+            "VERIFIED->VERIFIED": 119
+          }
+        },
+        "verify_mined_3039": {
+          "N": 3039,
+          "ok": 2436,
+          "acc": 0.8016,
+          "macroF1": 0.8041,
+          "perClassF1": {
+            "VERIFIED": 0.8133,
+            "UNVERIFIED": 0.8314,
+            "FAILED": 0.7677
+          },
+          "falseVerified": 200,
+          "nonVerifiedTotal": 2028,
+          "falseVerifiedRate": 0.0986,
+          "medianTokens": 61,
+          "p95Tokens": 108,
+          "maxTokens": 225,
+          "serverP50Ms": 1.519,
+          "serverP95Ms": 1.804,
+          "confusion": {
+            "FAILED->FAILED": 871,
+            "FAILED->UNVERIFIED": 4,
+            "FAILED->VERIFIED": 128,
+            "UNVERIFIED->FAILED": 218,
+            "UNVERIFIED->UNVERIFIED": 735,
+            "UNVERIFIED->VERIFIED": 72,
+            "VERIFIED->FAILED": 177,
+            "VERIFIED->UNVERIFIED": 4,
+            "VERIFIED->VERIFIED": 830
+          }
+        },
+        "elapsed_sec": 7.55
+      }
+    }
+  },
+  "gateEvaluation": {
+    "issue15158Gates": {
+      "benchDragoonVitest5BothFramings": "5/5 on query_text and text_only",
+      "verifyV34TuplesFullN131": ">= 0.85",
+      "rawCliAndMixedVitestFvr": "<= 0.02 (0.00 on mixed Vitest)"
+    },
+    "v37Passed": false,
+    "v38Passed": false,
+    "verdict": "KEEP_15158_OPEN_DO_NOT_PROMOTE",
+    "remediation": "Extend OpenAgentsInc/psionic zealot-gate-cartridge.h (dequantize all 1024 rows of w_qkv B_qkv and apply d_out=1024) + zealot-gate-metal-host.h / zealot-gate-metal.metal (1024-row QKV LoRA slice support) and rebuild psionic-zealot-gate-serve, OR constrain Ironwood w_qkv LoRA training to zero-mask K/V rows 768..1023 and gate directly on exported Q8 ZCT1."
+  }
+}
