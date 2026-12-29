@@ -198,6 +198,81 @@ export const ZEALOT_PRM_350M_V42_TRUE2048_SPEC: PsionicDecisionModelSpec = {
   sourceURL: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-prm-v42-true2048/",
 };
 
+export const DRAGOON_COMPACT_300M_V64_SERVEALIGNED_2048CTX_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-compact-300m-v6.4-servealigned-2048ctx",
+  name: "Psionic Dragoon-Compact 300M v6.4-ServeAligned-2048ctx (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-compact-300m-v6.4-servealigned-2048ctx",
+  revision: "v6.4-servealigned-2048ctx-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M 2048ctx MatFormer {1408, 2816} Q8_0 (serve-aligned compaction, 725 tok/s Metal 4 W8A8 MPP)",
+  license: "Apache-2.0",
+  totalBytes: 305_299_700,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.compact-300m.v6.4-servealigned-2048ctx.q8.dq8",
+      bytes: 305_299_700,
+      sha256: "2926d056f10566347ad9b4a80c20b4f7536bc33f7ba7b59536cc75c7385713f6",
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL:
+    "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-compact-300m-v6.4-servealigned-2048ctx/",
+};
+
+export const DRAGOON_APPLY_300M_V47_CLEANSHORT_2048CTX_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-apply-300m-v4.7-cleanshort-2048ctx",
+  name: "Psionic Dragoon-Apply 300M v4.7-CleanShort-2048ctx (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-apply-300m-v4.7-cleanshort-2048ctx",
+  revision: "v4.7-cleanshort-2048ctx-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M 2048ctx MatFormer {1408, 2816} Q8_0 (clean-short surgical diff apply, 727 tok/s Metal 4 W8A8 MPP)",
+  license: "Apache-2.0",
+  totalBytes: 305_292_940,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.apply-300m.v4.7-cleanshort-2048ctx.q8.dq8",
+      bytes: 305_292_940,
+      sha256: "71d05225f75226aad987064f431cb92e5338bf7eb2e8f05399dd5a46d12e1c92",
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL:
+    "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-apply-300m-v4.7-cleanshort-2048ctx/",
+};
+
+export const DRAGOON_TASSADAR_300M_V68_FULL40_SPEC: PsionicDecisionModelSpec = {
+  id: "dragoon-tassadar-300m-v6.8-full40",
+  name: "Psionic Dragoon-Tassadar 300M v6.8-Full40 (DQ8V0001 MatFormer 1408/2816)",
+  modelId: "OpenAgents/dragoon-tassadar-300m-v6.8-full40",
+  revision: "v6.8-full40-q8-dq8",
+  precision: "DQ8V0001",
+  architecture:
+    "Psionic Dragoon 300M MatFormer {1408, 2816} Q8_0 (1,639/1,640 = 99.94% combined & 820/820 = 100.0% half_1408 across 40 unseen C11-VM domains, 746 tok/s Metal 4 W8A8 MPP)",
+  license: "Apache-2.0",
+  totalBytes: 305_292_880,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8095,
+  shards: [
+    {
+      name: "oa.dragoon.tassadar-300m.v6.8-full40.q8.dq8",
+      bytes: 305_292_880,
+      sha256: "48f31875e1017f2a3c3ab906c9496aed5e2fbc910ecb9aabd1648bcce39355fe",
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL:
+    "gs://openagentsgemini-psionic-ergo-us/zealot-v1/dragoon-tassadar-300m-v6.8-full40/",
+};
+
 export {
   DRAGOON_APPLY_300M_V43_2048CTX_SPEC,
   DRAGOON_COMPACT_300M_V62_2048CTX_SPEC,

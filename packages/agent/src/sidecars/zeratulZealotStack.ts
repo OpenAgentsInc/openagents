@@ -262,6 +262,8 @@ export function resolveExistingZealotCartridgePath(
   const baseDir = path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME);
   const expectedSha = "sha256" in companion && companion.sha256 ? companion.sha256 : null;
   const candidates = [
+    path.join(baseDir, "cartridges-v3.8-active9", companion.fileName),
+    path.join(baseDir, "cartridges-v3.8", companion.fileName),
     path.join(baseDir, "cartridges-daytoday", companion.fileName),
     path.join(baseDir, "cartridges-agy-v2", companion.fileName),
     path.join(baseDir, companion.fileName),
@@ -532,12 +534,16 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     ["zealot-prm-350m-q8-v2.1", path.join(modelsRootDir, "zealot-prm-350m-q8-v2.1", "zealot-prm-350m-v21-q8.zq8")],
     ["zealot-embed-350m-q8-v3", path.join(modelsRootDir, "zealot-embed-350m-q8-v3")],
     ["zealot-embed-350m-q8-v2", path.join(modelsRootDir, "zealot-embed-350m-q8-v2")],
+    ["dragoon-compact-300m-v6.4-servealigned-2048ctx", path.join(modelsRootDir, "dragoon-compact-300m-v6.4-servealigned-2048ctx", "oa.dragoon.compact-300m.v6.4-servealigned-2048ctx.q8.dq8")],
     ["dragoon-compact-300m-v6.2-2048ctx", path.join(modelsRootDir, "dragoon-compact-300m-v6.2-2048ctx", "oa.dragoon.compact-300m.v6.2-2048ctx.q8.dq8")],
     ["dragoon-compact-300m-v5.1-clean", path.join(modelsRootDir, "dragoon-compact-300m-v5.1-clean", "oa.dragoon.compact-300m.v5.1-clean.q8.dq8")],
     ["dragoon-compact-300m-q8-v4", path.join(modelsRootDir, "dragoon-compact-300m-q8-v4", "oa.dragoon.compact-300m.v4.q8.dq8")],
+    ["dragoon-apply-300m-v4.8-r22-2048ctx", path.join(modelsRootDir, "dragoon-apply-300m-v4.8-r22-2048ctx", "oa.dragoon.apply-300m.v4.8-r22-2048ctx.q8.dq8")],
+    ["dragoon-apply-300m-v4.7-cleanshort-2048ctx", path.join(modelsRootDir, "dragoon-apply-300m-v4.7-cleanshort-2048ctx", "oa.dragoon.apply-300m.v4.7-cleanshort-2048ctx.q8.dq8")],
     ["dragoon-apply-300m-v4.3-2048ctx", path.join(modelsRootDir, "dragoon-apply-300m-v4.3-2048ctx", "oa.dragoon.apply-300m.v4.3-2048ctx.q8.dq8")],
     ["dragoon-apply-300m-v4-2048ctx", path.join(modelsRootDir, "dragoon-apply-300m-v4-2048ctx", "oa.dragoon.apply-300m.v4-2048ctx.q8.dq8")],
     ["dragoon-eval-300m-v2-2048ctx", path.join(modelsRootDir, "dragoon-eval-300m-v2-2048ctx", "oa.dragoon.eval-300m.v2-2048ctx.q8.dq8")],
+    ["dragoon-tassadar-300m-v6.8-full40", path.join(modelsRootDir, "dragoon-tassadar-300m-v6.8-full40", "oa.dragoon.tassadar-300m.v6.8-full40.q8.dq8")],
     ["dragoon-tassadar-300m-v5.1-perfect", path.join(modelsRootDir, "dragoon-tassadar-300m-v5.1-perfect", "oa.dragoon.tassadar-300m.v5.1-perfect.q8.dq8")],
     ["dragoon-tassadar-300m-q8-v3", path.join(modelsRootDir, "dragoon-tassadar-300m-q8-v3", "oa.dragoon.tassadar-300m.v3.q8.dq8")],
     ["dragoon-ui-nav-300m-q8-v1", path.join(modelsRootDir, "dragoon-ui-nav-300m-q8-v1", "oa.dragoon.ui-jarvis-300m.v1.q8.dq8")],

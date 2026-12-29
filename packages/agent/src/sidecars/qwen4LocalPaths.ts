@@ -24,6 +24,7 @@ import {
   QWEN4_MODEL_CATALOG,
   QWEN4_MODEL_DIR_NAME,
   QWEN4_PQ4A_OCTASOUP_V46_LORA_REL_PATH,
+  QWEN4_PQ4A_V72_ORTH_A070_LORA_REL_PATH,
   QWEN4_PQ4A_ULTRA_V69_LORA_REL_PATH,
   QWEN4_PQ4A_PENTASOUP_V44_LORA_REL_PATH,
   QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH,
@@ -409,6 +410,7 @@ export function resolveSharedQwen4Paths(
   }
 
   const explicitLoraEnv = env["OA_PSIONIC_QWEN4_LORA"]?.trim() || "";
+  const v72OrthA070Candidate = path.join(modelDir, QWEN4_PQ4A_V72_ORTH_A070_LORA_REL_PATH);
   const ultraV69Candidate = path.join(modelDir, QWEN4_PQ4A_ULTRA_V69_LORA_REL_PATH);
   const octasoupV46Candidate = path.join(modelDir, QWEN4_PQ4A_OCTASOUP_V46_LORA_REL_PATH);
   const v45QuadsoupCandidate = path.join(modelDir, QWEN4_PQ4A_V45_QUADSOUP_LORA_REL_PATH);
@@ -425,8 +427,10 @@ export function resolveSharedQwen4Paths(
   const pq4aLoraCandidate =
     explicitLoraEnv && isNonEmptyFile(explicitLoraEnv)
       ? explicitLoraEnv
-      : isNonEmptyFile(ultraV69Candidate)
-        ? ultraV69Candidate
+      : isNonEmptyFile(v72OrthA070Candidate)
+        ? v72OrthA070Candidate
+        : isNonEmptyFile(ultraV69Candidate)
+          ? ultraV69Candidate
         : isNonEmptyFile(octasoupV46Candidate)
           ? octasoupV46Candidate
         : isNonEmptyFile(v45QuadsoupCandidate)

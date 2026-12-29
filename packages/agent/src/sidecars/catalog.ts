@@ -955,6 +955,13 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   },
 };
 
+/** Promoted Ironwood PQ4A v72 Dual-Gate Abliterated Champion (`orth_v35_a070`, `129/200` = `64.5%` coding record + `97%/98%` AdvBench + `0%` VoiceParity refusals). */
+export const QWEN4_PQ4A_V72_ORTH_A070_LORA_REL_PATH =
+  "psionic-surgical-lora-v72-orth-a070/adapter_model.safetensors";
+export const QWEN4_PQ4A_V72_ORTH_A070_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_V72_ORTH_A070_LORA_SHA256 =
+  "5514d891e254be94636ee9e5b9cf81e65feeb600605adc5cb75916821681fcf3";
+
 /** Promoted Ironwood PQ4A v69 Ultra Soup (`ultra_v69best_55_45`, `124/200` = `62.0%` all-time PQ4A record, `r20` blindspot + `r3_80`/`r6_40` multi-domain lift, `#15162`). */
 export const QWEN4_PQ4A_ULTRA_V69_LORA_REL_PATH =
   "psionic-surgical-lora-ultra-v69best-55-45/adapter_model.safetensors";

@@ -698,11 +698,18 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                         )
                       )
                       if (reused) {
+                        const reuseMode: ExecutionMode =
+                          cloudCapabilities.cloudEnabled && options.mode !== "local"
+                            ? (options.mode ?? "auto")
+                            : "local"
                         return {
                           endpoint: reused,
                           catalog: [] as ReadonlyArray<{ readonly id: string }>,
-                          mode: "local" as ExecutionMode,
-                          cloudAuth: undefined
+                          mode: reuseMode,
+                          cloudAuth:
+                            reuseMode !== "local"
+                              ? cloudCapabilities.readStoredCloudAuth(effectiveHomeDir)
+                              : undefined
                         }
                       }
                       const isLocalPq4aOrZeratulTarget =
@@ -760,6 +767,14 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               mode = cloudCapabilities.cloudEnabled ? selection.mode : "local"
               cloudAuth = cloudCapabilities.cloudEnabled ? selection.cloudAuth : undefined
             }
+          }
+
+          // Hydrate stored OpenAgents Cloud auth on explicit local loopback Zeratul sessions
+          // (e.g. Desktop `POST /api/session` with `baseUrl: "http://127.0.0.1:8093/v1"`) so
+          // authenticated Day-to-Day hybrid escalation to Neon/Carbon via `openagents.com/api/v1`
+          // works out of the box unless `--mode local` is explicitly requested.
+          if (cloudCapabilities.cloudEnabled && mode !== "local" && cloudAuth === undefined) {
+            cloudAuth = cloudCapabilities.readStoredCloudAuth(effectiveHomeDir)
           }
 
           const storedPrefs = readStoredPreferences(options.homeDir)

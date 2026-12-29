@@ -12,6 +12,7 @@ import {
 import { makeEventFeedLayer, EventFeed } from "@openagentsinc/agent/server/eventFeed.ts"
 import {
   QWEN4_PQ4A_OCTASOUP_V46_LORA_REL_PATH,
+  QWEN4_PQ4A_V72_ORTH_A070_LORA_REL_PATH,
   QWEN4_PQ4A_ULTRA_V69_LORA_REL_PATH,
   QWEN4_PQ4A_ULTRA_V69_LORA_SHA256
 } from "@openagentsinc/agent/sidecars/catalog.ts"
@@ -188,5 +189,12 @@ describe("#15162 Single Wire Truth, Desktop Balanced Pill SSE Binding & PQ4A v69
     const resolved = resolveSharedQwen4Paths({ homeDir })
     expect(resolved.pq4aLoraPresent).toBe(true)
     expect(resolved.pq4aLoraPath).toBe(v69Path)
+
+    const v72Path = path.join(modelDir, QWEN4_PQ4A_V72_ORTH_A070_LORA_REL_PATH)
+    fs.mkdirSync(path.dirname(v72Path), { recursive: true })
+    fs.writeFileSync(v72Path, "v72-orth-a070-stub")
+    const resolvedV72 = resolveSharedQwen4Paths({ homeDir })
+    expect(resolvedV72.pq4aLoraPresent).toBe(true)
+    expect(resolvedV72.pq4aLoraPath).toBe(v72Path)
   })
 })

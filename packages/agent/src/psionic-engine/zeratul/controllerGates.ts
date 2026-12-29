@@ -23,6 +23,7 @@ import {
   normalizeReadOnlyBashForProbe,
   normalizeSlashes,
   splitLines,
+  stripBacktickSpans,
   splitShellClauses,
   stripLeadingDotSlash,
   stripTrailingSlashes
@@ -889,4 +890,41 @@ export function recoverRawXmlToolCallSpill(input: {
     cleanedText,
     hasResidualSpill
   }
+}
+
+const IMPERATIVE_EDIT_VERBS = new Set([
+  "fix",
+  "edit",
+  "patch",
+  "modify",
+  "refactor",
+  "implement",
+  "resolve",
+  "ship",
+  "create"
+])
+
+/**
+ * Returns true when `text` contains an imperative workspace-edit verb outside backticks
+ * that is NOT immediately negated (e.g. "Do not edit files", "without modifying").
+ */
+export function hasUnnegatedImperativeEditVerb(text: string): boolean {
+  const words = extractAsciiWordsLower(stripBacktickSpans(text))
+  return words.some((w, idx) => {
+    if (!IMPERATIVE_EDIT_VERBS.has(w)) return false
+    const prev1 = idx > 0 ? words[idx - 1] : ""
+    const prev2 = idx > 1 ? words[idx - 2] : ""
+    if (
+      prev1 === "not" ||
+      prev1 === "no" ||
+      prev1 === "never" ||
+      prev1 === "without" ||
+      prev1 === "dont" ||
+      (prev2 === "do" && prev1 === "not") ||
+      (prev2 === "don" && prev1 === "t")
+    ) {
+      return false
+    }
+    return true
+  })
 }

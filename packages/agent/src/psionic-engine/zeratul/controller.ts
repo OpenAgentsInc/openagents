@@ -40,7 +40,6 @@ import {
 } from "./contextCompiler.ts"
 import {
   collapseWhitespace,
-  extractAsciiWordsLower,
   extractBashWrittenTargetsForFlagSec as extractBashWrittenTargetsForFlagSecImpl,
   extractFilePathsFromText,
   extractXmlTagInner,
@@ -101,7 +100,8 @@ function derivePriorTurnSummaryFromAppendMessages(
 import {
   NO_TOOL_INTENT_MAX_NUDGES_PER_TURN,
   NO_TOOL_INTENT_NUDGE_DIRECTIVE,
-  detectIncompleteActionAnnouncement
+  detectIncompleteActionAnnouncement,
+  hasUnnegatedImperativeEditVerb
 } from "./controllerGates.ts"
 import { ZeratulPromptGate } from "./promptGate.ts"
 import {
@@ -357,9 +357,6 @@ const WORKSPACE_ROOT_PREFIXES: ReadonlyArray<string> = [
   "vendor/"
 ]
 
-const CONTROLLER_IMPERATIVE_EDIT_VERBS = new Set([
-  "fix", "edit", "patch", "modify", "refactor", "implement", "resolve", "ship", "create"
-])
 
 function countStructuredListLines(text: string): number {
   let count = 0
@@ -1391,9 +1388,7 @@ export class ZeratulTurnController {
         goalPrompt: goal.objective,
         targetFiles: goal.targetFiles
       })
-      const goalHasImperativeEditVerb = extractAsciiWordsLower(
-        stripBacktickSpans(goal.objective)
-      ).some((w) => CONTROLLER_IMPERATIVE_EDIT_VERBS.has(w))
+      const goalHasImperativeEditVerb = hasUnnegatedImperativeEditVerb(goal.objective)
       const rawDayToDayClass: DayToDayEscalationClass = input.dayToDayHybridMode
         ? classifyDayToDayEscalationTarget(goal.objective)
         : "local_fast"
