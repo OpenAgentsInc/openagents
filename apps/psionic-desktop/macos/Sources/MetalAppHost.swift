@@ -227,10 +227,6 @@ final class CoaxMetalRenderer {
     var findActiveIdx: UInt32 = 0
     var lastSelectionHighlightCount: Int = 0
     var lastFindHighlightCount: Int = 0
-    // W4 (#15160): Live embedded POSIX PTY terminal rendered onto hud_stroke + hud_tri + hud_glyph
-    let terminal = PtyTerminalEngine(cols: 88, rows: 10)
-    var terminalFocused: Bool = false
-    var lastTerminalRect: CGRect = .zero
     private let maxStrokes = 1024
     private let maxTris = 1024
     // W7/W8/W9 (#15160): Sidecar IOSurface pool, Rewind motion ring, & Frame Profiler
@@ -964,75 +960,6 @@ final class CoaxMetalRenderer {
         let triPtr = triBuffer.contents().bindMemory(to: TriInstanceGpu.self, capacity: maxTris)
         var triCount = 0
 
-        // W4 (#15160): Emit device-pixel-snapped terminal vector cell-art (box drawing, blocks, Braille, Powerline, underlines)
-        // directly onto live `hud_stroke` + `hud_tri` passes when the embedded PTY terminal pane is open!
-        let perfTerm = cui3d_app_get_perf_stats(state)
-        if snap.screen == CUI3D_APP_SCREEN_MINIMAL_CHAT && perfTerm.terminal_open != 0 {
-            let sbW: Float = (snap.sidebar_open_mode == 0) ? 256.0 : (snap.sidebar_open_mode == 1 ? 48.0 : 0.0)
-            let availW = max(320.0, vw - sbW)
-            let colW = min(740.0, max(280.0, availW - 48.0))
-            let colX = sbW + floor((availW - colW) * 0.5)
-            let footerY = vh - 12.0 - 24.0
-            let pillY = footerY - 8.0 - 44.0
-            let streamTop: Float = 48.0
-            let termH = min(228.0, max(140.0, (pillY - streamTop) * 0.38))
-            let termY = pillY - 10.0 - termH
-            lastTerminalRect = CGRect(x: CGFloat(colX), y: CGFloat(termY), width: CGFloat(colW), height: CGFloat(termH))
-
-            let gridSnap = terminal.snapshotCells()
-            let cellW: Float = 7.6
-            let cellH: Float = 16.0
-            let gridX0 = colX + 12.0
-            let gridY0 = termY + 34.0
-            let maxDrawCols = min(gridSnap.cols, max(1, Int((colW - 24.0) / cellW)))
-            let maxDrawRows = min(gridSnap.rows, max(1, Int((termH - 42.0) / cellH)))
-            var sCntU32 = UInt32(strokeCount)
-            var tCntU32 = UInt32(triCount)
-            let rawStrokePtr = UnsafeMutableRawPointer(strokePtr).bindMemory(to: cui3d_stroke_instance_t.self, capacity: maxStrokes)
-            let rawTriPtr = UnsafeMutableRawPointer(triPtr).bindMemory(to: cui3d_tri_instance_t.self, capacity: maxTris)
-
-            for r in 0..<maxDrawRows {
-                let cy = gridY0 + Float(r) * cellH
-                let rowBase = r * gridSnap.cols
-                for c in 0..<maxDrawCols {
-                    let cell = gridSnap.cells[rowBase + c]
-                    let cx = gridX0 + Float(c) * cellW
-                    let inkV4 = cui3d_core_v4_t(x: cell.fg.x, y: cell.fg.y, z: cell.fg.z, w: cell.fg.w)
-                    if cell.underlineStyle != 0 {
-                        _ = cui3d_app_term_emit_underline(
-                            cell.underlineStyle, cx, cy + cellH - 2.0, cellW,
-                            inkV4, dprF, rawStrokePtr, maxStrokes, &sCntU32
-                        )
-                    }
-                    if cell.scalar <= 32 { continue }
-                    let cellRect = cui3d_core_v4_t(x: cx, y: cy, z: cellW, w: cellH)
-                    let handled = cui3d_app_term_emit_cell_art(
-                        cell.scalar, cellRect, inkV4, dprF,
-                        rawStrokePtr, maxStrokes, &sCntU32,
-                        rawTriPtr, maxTris, &tCntU32
-                    )
-                    if handled == 0, let sc = Unicode.Scalar(cell.scalar), gCount < maxGlyphs {
-                        let bin = Cui3dGlyphAtlas.subpixelBin(forXPt: cx, dpr: dpr)
-                        let e = atlas.entry(for: sc, style: .monoCode, subpixelBin: bin)
-                        if e.sizePt.x > 0.1 && e.sizePt.y > 0.1 {
-                            let gx = floor(cx * dprF) / dprF + e.bearingPt.x
-                            let gy = (cy + 12.5) - e.bearingPt.y
-                            glyphPtr[gCount] = GlyphQuadGpu(
-                                dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
-                                uvRect: e.uvRect,
-                                color: e.isColor ? SIMD4<Float>(1, 1, 1, 1) : cell.fg,
-                                clipRect: SIMD4<Float>(colX + 4.0, termY + 28.0, colX + colW - 4.0, termY + termH - 4.0)
-                            )
-                            gCount += 1
-                        }
-                    }
-                }
-            }
-            strokeCount = Int(sCntU32)
-            triCount = Int(tCntU32)
-        } else {
-            lastTerminalRect = .zero
-        }
         if snap.screen == CUI3D_APP_SCREEN_WORKBENCH {
             // Subtle accent caret marking active theme pill on Workbench
             let pillX = vw - 270.0 + Float(min(snap.theme_code, 2)) * 82.0 + 37.0
@@ -1360,36 +1287,6 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
 
     override var acceptsFirstResponder: Bool { true }
 
-    override func keyDown(with event: NSEvent) {
-        if renderer.terminalFocused && cui3d_app_get_perf_stats(renderer.state).terminal_open != 0 {
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if flags.contains(.command), let ch = event.charactersIgnoringModifiers?.lowercased(), ch == "j" {
-                renderer.terminalFocused = false
-                effects.onPushKey?(CUI3D_KEY_CMD_J, CUI3D_MOD_CMD)
-                effects.focusAirlock()
-                return
-            }
-            if flags.contains(.control), let first = event.charactersIgnoringModifiers?.lowercased().unicodeScalars.first, first.value >= 97 && first.value <= 122 {
-                let ctrlChar = String(UnicodeScalar(first.value - 96)!)
-                renderer.terminal.writeInput(ctrlChar)
-                return
-            }
-            if event.keyCode == 36 || event.keyCode == 76 {
-                renderer.terminal.writeInput("\r")
-                return
-            }
-            if event.keyCode == 51 {
-                renderer.terminal.writeInput("\u{7F}")
-                return
-            }
-            if let chars = event.characters, !chars.isEmpty {
-                renderer.terminal.writeInput(chars)
-                return
-            }
-        }
-        super.keyDown(with: event)
-    }
-
     override func rightMouseDown(with event: NSEvent) {
         let hasSel = renderer.selectionState.active != 0
         let menu = DesktopPlatformServices.buildContextMenu(
@@ -1441,16 +1338,6 @@ final class CoaxMetalView: MTKView, MTKViewDelegate {
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let yTop = Float(bounds.height - p.y)
-        if !renderer.lastTerminalRect.isEmpty && renderer.lastTerminalRect.contains(CGPoint(x: p.x, y: CGFloat(yTop))) {
-            renderer.terminalFocused = true
-            if !renderer.terminal.isRunning {
-                renderer.terminal.start(cwd: effects.workspaceCwd)
-            }
-            window?.makeFirstResponder(self)
-            wake()
-            return
-        }
-        renderer.terminalFocused = false
         let hitButton = renderer.hitRects.prefix(Int(renderer.cursors.hit_count)).contains(where: { hr in
             Float(p.x) >= hr.rect.x && Float(p.x) <= hr.rect.x + hr.rect.z &&
             yTop >= hr.rect.y && yTop <= hr.rect.y + hr.rect.w
@@ -1627,16 +1514,6 @@ final class ThinDesktopAppDelegate: NSObject, NSApplicationDelegate {
             )
             let n = renderer.pushInput(evt)
             effects.executeEffects(renderer.effectsBuf, count: n, state: renderer.state)
-            if key == CUI3D_KEY_CMD_J && cui3d_app_get_perf_stats(renderer.state).terminal_open != 0 {
-                renderer.terminal.onOutput = { [weak mv] in
-                    DispatchQueue.main.async { mv?.wake() }
-                }
-                if !renderer.terminal.isRunning {
-                    renderer.terminal.start(cwd: effects.workspaceCwd)
-                }
-                renderer.terminalFocused = true
-                mv?.window?.makeFirstResponder(mv)
-            }
             mv?.wake()
         }
         effects.onPushDaemonBytes = { [weak renderer, weak effects, weak mv] kind, data in
@@ -1930,19 +1807,6 @@ private func runSelfTest(args: [String]) -> Int32 {
         virtTimelineOk = vSnap.msg_count > 64 && ps.msg_evicted_total >= 128 && ps.paint_keep_hits >= 500 && DropOffUiQueue.shared.droppedCount >= 1
     }
 
-    // W4 (#15160): Verify embedded PTY terminal + #authority terminal_cell_art.coax rendering on live hud_stroke + hud_tri passes
-    cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
-    _ = r.pushInput(cui3d_input_event_t(event_kind: 4, x_pt: 0, y_pt: 0, delta_y_pt: 0, viewport_w_pt: 1280, viewport_h_pt: 840, key_code: CUI3D_KEY_CMD_J, modifiers: CUI3D_MOD_CMD))
-    r.terminal.feedText("╭─── Psionic PTY ───╮\r\n│ █▀▄ ⣿ \u{E0B0} zsh ready │\r\n╰───────────────────╯\r\n")
-    r.terminal.setCellUnderlineForTest(row: 1, col: 2, style: 3) // curly underline
-    _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
-    let termStrokes = r.lastStrokeCount
-    let termTris = r.lastTriCount
-    let termAudit = r.auditCurrentFrame(viewportPt: vp)
-    let termGens = r.terminal.snapshotCells().cacheGenerations
-    _ = r.pushInput(cui3d_input_event_t(event_kind: 4, x_pt: 0, y_pt: 0, delta_y_pt: 0, viewport_w_pt: 1280, viewport_h_pt: 840, key_code: CUI3D_KEY_CMD_J, modifiers: CUI3D_MOD_CMD))
-    let terminalCellArtOk = termStrokes >= 10 && termTris >= 4 && termGens > 0 && termAudit.hit_clipped_out_count == 0 && termAudit.hit_overlap_count == 0
-
     // W5 (#15160): Verify #authority needs-gpu.coax classification + durability-ordered gpu_probe crash-rollback lifecycle
     let tmpProbeUrl = FileManager.default.temporaryDirectory.appendingPathComponent("psionic-gpu-probe-\(ProcessInfo.processInfo.processIdentifier)")
     defer { try? FileManager.default.removeItem(at: tmpProbeUrl) }
@@ -1967,12 +1831,12 @@ private func runSelfTest(args: [String]) -> Int32 {
     cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_MINIMAL_CHAT, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
     let sessionsJson = #"{"sessions":[{"sessionId":"sess-alpha","title":"Refactor Metal Passes","turns":4,"status":"working"},{"sessionId":"sess-beta","title":"Fix Clipboard Airlock","turns":2,"status":"idle"}]}"#
     r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_SESSIONS_JSON, data: Data(sessionsJson.utf8))
-    let filesTxt = "runtime/local/ui/ui3d/selection.coax\nruntime/local/ui/ui3d/terminal_cell_art.coax\napps/psionic-desktop/macos/Sources/MetalAppHost.swift\n"
+    let filesTxt = "runtime/local/ui/ui3d/selection.coax\nruntime/local/ui/ui3d/frame_orchestrator.coax\napps/psionic-desktop/macos/Sources/MetalAppHost.swift\n"
     r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_FILES_TEXT, data: Data(filesTxt.utf8))
     let diffTxt = "diff --git a/MetalAppHost.swift b/MetalAppHost.swift\n@@ -10,3 +10,4 @@\n context line\n+added live diff line\n-removed placeholder line\n"
     r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_DIFF_TEXT, data: Data(diffTxt.utf8))
     // Test @file mention trigger + popover emission
-    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_DRAFT_UTF8, data: Data("check @term".utf8))
+    r.pushDaemonBytes(kind: CUI3D_DAEMON_KIND_DRAFT_UTF8, data: Data("check @sel".utf8))
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
     let mentionHit = r.hitRects.prefix(Int(r.cursors.hit_count)).first(where: { $0.target_kind == 66 })
     var mentionAutocompleted = false
@@ -2055,13 +1919,12 @@ private func runSelfTest(args: [String]) -> Int32 {
     cui3d_app_set_view(r.state, CUI3D_APP_SCREEN_WORKBENCH, 2, CUI3D_MODAL_NONE, 0, 0, 0, 0, 0, 0)
     _ = r.renderOffscreen(viewportPt: vp, dpr: 2.0, frames: 1)
 
-    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk && clipboardSelectionOk && selectionAndFindOk && virtTimelineOk && terminalCellArtOk && gpuProbeOk && liveWorkspaceOk && sidecarIoSurfaceOk && pluginShaderAndPlatformOk && rewindDriveFoldOk
+    let ok = initSnap.theme_code == 2 && initSnap.permission_mode == 0 && approvalLocked && diffOk && voiceOk && sseBurstOk && fenixOk && promptCardsCount == 3 && slabV2PlanesOk && frostShaderOk && drawBandsOk && liveFrostOk && roundedClipsOk && subpixelEmojiOk && v2PlanesLiveOk && auditGateOk && clipboardSelectionOk && selectionAndFindOk && virtTimelineOk && gpuProbeOk && liveWorkspaceOk && sidecarIoSurfaceOk && pluginShaderAndPlatformOk && rewindDriveFoldOk
     let receipt: [String: Any] = [
         "ok": ok,
         "clipboardAndSelectionVerified": clipboardSelectionOk,
         "selectionAndFindVerified": selectionAndFindOk,
         "virtualizedTimelineVerified": virtTimelineOk,
-        "terminalCellArtVerified": terminalCellArtOk,
         "gpuProbeCrashRecoveryVerified": gpuProbeOk,
         "liveWorkspaceParityVerified": liveWorkspaceOk,
         "sidecarIoSurfaceVerified": sidecarIoSurfaceOk,

@@ -1360,19 +1360,6 @@ fo_emit_minimal_chat :: (
     rx = rx - 6.0;
   }
 
-  // Top-right Terminal toggle pill (`Cmd+J`, W4 #15160)
-  tm_w := fo_measure_str(st, UI3D_STYLE_SANS_SMALL, "Term") + 18.0;
-  rx = rx - tm_w;
-  tm_bg := ifx st[0].terminal_open != 0 then pal.selected_wash else pal.surface_base;
-  _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-    rect = v4(rx, 7.0, tm_w, 24.0), clip_rect = full_clip,
-    fill_color = fo_btn_fill(st, UI3D_HIT_APP_TERMINAL_TOGGLE, 0, tm_bg, pal.text_primary),
-    accent_color = ifx st[0].terminal_open != 0 then pal.accent_bright else pal.border,
-    params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.72, 0.0)
-  });
-  fo_emit_str(cur, runs, utf8_buf, rx + 9.0, 22.5, full_clip, pal.text_primary, UI3D_STYLE_SANS_SMALL, "Term");
-  fo_emit_hit_str(cur, hits, a11y, hdr, utf8_buf, v4(rx, 7.0, tm_w, 24.0), UI3D_HIT_APP_TERMINAL_TOGGLE, 0, 104, UI3D_CURSOR_POINTER, GPU_A11Y_ROLE_BUTTON, "Toggle terminal");
-
   // Left sidebar
   fo_emit_sidebar(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, full_clip);
 
@@ -1412,9 +1399,7 @@ fo_emit_minimal_chat :: (
   pop_kind_c: u32 = ifx st[0].active_popover == UI3D_APP_POPOVER_DAYTODAY then UI3D_COMPOSER_POPOVER_DAYTODAY else st[0].active_popover;
   pop_count_c: u32 = ifx st[0].active_popover == UI3D_APP_POPOVER_ADD then add_item_count else st[0].tbench_count;
   pop_top := cui3d_compute_active_popover_top_y(vh, drag_h, pill_h, pop_kind_c, pop_count_c, st[0].fenix_dirty);
-  term_h: f32 = ifx st[0].terminal_open != 0 then min_f32(228.0, max_f32(140.0, (pill_y - stream_top) * 0.38)) else 0.0;
-  term_y := pill_y - 10.0 - term_h;
-  stream_avail_bot := ifx st[0].terminal_open != 0 then (term_y - 8.0) else (pill_y - 12.0);
+  stream_avail_bot := pill_y - 12.0;
   stream_bot := cui3d_composer_stream_clip_bottom(stream_top, stream_avail_bot, pop_top);
   stream_clip := v4(col.col_x - 8.0, stream_top, col.col_x + col.col_w + 8.0, stream_bot);
 
@@ -1855,27 +1840,6 @@ fo_emit_minimal_chat :: (
     if st[0].is_following_tail != 0 {
       st[0].scroll_y = st[0].max_scroll_y;
     }
-  }
-
-  // W4 (#15160): Embedded PTY Terminal Switchglass Pane Chrome (Band 0, below transcript & above composer)
-  if st[0].terminal_open != 0 && term_h >= 100.0 {
-    term_clip := v4(col.col_x, term_y, col.col_x + col.col_w, term_y + term_h);
-    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(col.col_x, term_y, col.col_w, term_h), clip_rect = full_clip,
-      fill_color = pal.well_sunken, accent_color = pal.accent,
-      params = v4(8.0, 0.0, 0.0, 12.0), extra = v4(1.0, 0.0, 0.90, 0.0)
-    });
-    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(col.col_x + 1.0, term_y + 1.0, col.col_w - 2.0, 26.0), clip_rect = term_clip,
-      fill_color = pal.surface_base, accent_color = v4(0.0, 0.0, 0.0, 0.0),
-      params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
-    });
-    _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
-      rect = v4(col.col_x + 1.0, term_y + 27.0, col.col_w - 2.0, 1.0), clip_rect = term_clip,
-      fill_color = pal.border_subtle, accent_color = pal.border_subtle,
-      params = v4(0.0, 0.0, 0.0, 6.0), extra = v4(0.0, 0.0, 0.0, 0.0)
-    });
-    fo_emit_str(cur, runs, utf8_buf, col.col_x + 12.0, term_y + 18.0, term_clip, pal.text_secondary, UI3D_STYLE_MONO_STAT, "Terminal · zsh PTY (Cmd+J)");
   }
 
   // ---- Unified Floating Composer (`composer_chrome.coax`, Band-1 Frosted Overlay) ----

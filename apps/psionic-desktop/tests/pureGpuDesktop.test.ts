@@ -47,7 +47,6 @@ interface SelfTestReceipt {
   readonly clipboardAndSelectionVerified?: boolean
   readonly selectionAndFindVerified?: boolean
   readonly virtualizedTimelineVerified?: boolean
-  readonly terminalCellArtVerified?: boolean
   readonly gpuProbeCrashRecoveryVerified?: boolean
   readonly liveWorkspaceParityVerified?: boolean
   readonly sidecarIoSurfaceVerified?: boolean
@@ -605,7 +604,6 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.clipboardAndSelectionVerified).toBe(true)
         expect(receipt.selectionAndFindVerified).toBe(true)
         expect(receipt.virtualizedTimelineVerified).toBe(true)
-        expect(receipt.terminalCellArtVerified).toBe(true)
         expect(receipt.gpuProbeCrashRecoveryVerified).toBe(true)
         expect(receipt.liveWorkspaceParityVerified).toBe(true)
         expect(receipt.sidecarIoSurfaceVerified).toBe(true)

@@ -157,7 +157,6 @@ UI3D_HIT_APP_ACTIVITY_GROUP_TOGGLE    :: 61;
 UI3D_HIT_APP_FIND_PREV                :: 62;
 UI3D_HIT_APP_FIND_NEXT                :: 63;
 UI3D_HIT_APP_FIND_CLOSE               :: 64;
-UI3D_HIT_APP_TERMINAL_TOGGLE          :: 65;
 UI3D_HIT_APP_MENTION_ROW              :: 66;
 UI3D_HIT_APP_DIFF_MODE_TOGGLE         :: 67;
 UI3D_HIT_SETUP_OPEN                   :: 70;
@@ -191,7 +190,6 @@ UI3D_KEY_TAB       :: 9;
 UI3D_KEY_UP        :: 38;
 UI3D_KEY_DOWN      :: 40;
 UI3D_KEY_CMD_F     :: 102;
-UI3D_KEY_CMD_J     :: 106;
 UI3D_KEY_CMD_K     :: 107;
 UI3D_KEY_CMD_N     :: 110;
 UI3D_KEY_CMD_D     :: 100;
@@ -335,7 +333,7 @@ Ui3dAppSnapshot :: struct {
   fenwick_total_h: f32;
 }
 
-// 32 B exact telemetry for W2 Find bar + W3 PaintKeep & Ring Eviction + W4 Terminal (#15160)
+// 32 B exact telemetry for W2 Find bar + W3 PaintKeep & Ring Eviction (#15160)
 Ui3dAppPerfStats :: struct {
   paint_keep_hits: u32;
   paint_keep_misses: u32;
@@ -344,7 +342,7 @@ Ui3dAppPerfStats :: struct {
   find_match_count: u32;
   find_active_idx: u32;
   find_query_len: u32;
-  terminal_open: u32;
+  reserved0: u32;
 }
 
 // 64 B exact M1c (#15122) ProviderSetupSheet & QuickstartRail telemetry snapshot (16 x u32, zero bool fields)
@@ -520,7 +518,6 @@ Ui3dAppState :: struct {
   find_query_len: u32;
   find_match_count: u32;
   find_active_idx: u32;
-  terminal_open: u32;
   find_query: [64] u8;
   plugins: [48] Ui3dAppPlugin;
   cmds: [32] Ui3dAppCommand;
@@ -805,7 +802,6 @@ cui3d_app_init :: (
   st[0].find_query_len = 0;
   st[0].find_match_count = 0;
   st[0].find_active_idx = 0;
-  st[0].terminal_open = 0;
   st[0].active_session_idx = 0;
   st[0].ws_file_count = 0;
   st[0].diff_line_count = 0;
@@ -933,7 +929,7 @@ cui3d_app_perf_stats :: (st: [] const Ui3dAppState) -> Ui3dAppPerfStats #effects
     find_match_count = s.find_match_count,
     find_active_idx = s.find_active_idx,
     find_query_len = s.find_query_len,
-    terminal_open = s.terminal_open
+    reserved0 = 0
   };
 }
 
@@ -1432,10 +1428,6 @@ cui3d_app_push_input :: (
       st[0].find_open = ifx st[0].find_open != 0 then 0 else 1;
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
-    if has_cmd && !has_shift && evt.key_code == UI3D_KEY_CMD_J {
-      st[0].terminal_open = ifx st[0].terminal_open != 0 then 0 else 1;
-      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
-    }
     if has_cmd && has_shift && evt.key_code == UI3D_KEY_CMD_P {
       st[0].active_modal = ifx st[0].active_modal == UI3D_MODAL_PLUGINS then UI3D_MODAL_NONE else UI3D_MODAL_PLUGINS;
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
@@ -1704,8 +1696,6 @@ cui3d_app_push_input :: (
       }
     } else if h_kind == UI3D_HIT_APP_FIND_CLOSE {
       st[0].find_open = 0;
-    } else if h_kind == UI3D_HIT_APP_TERMINAL_TOGGLE {
-      st[0].terminal_open = ifx st[0].terminal_open != 0 then 0 else 1;
     } else if h_kind == UI3D_HIT_APP_DIFF_MODE_TOGGLE {
       st[0].diff_mode = ifx st[0].diff_mode != 0 then 0 else 1;
     } else if h_kind == UI3D_HIT_SIDEBAR_SESSION_ROW && h_index >= 0 && cast(u32)h_index < st[0].session_count {

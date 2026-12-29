@@ -104,7 +104,6 @@ extern "C" {
 #define CUI3D_KEY_UP        38u
 #define CUI3D_KEY_DOWN      40u
 #define CUI3D_KEY_CMD_F     102u
-#define CUI3D_KEY_CMD_J     106u
 #define CUI3D_KEY_CMD_K     107u
 #define CUI3D_KEY_CMD_N     110u
 #define CUI3D_KEY_CMD_D     100u
@@ -216,7 +215,7 @@ typedef struct {
     uint32_t find_match_count;
     uint32_t find_active_idx;
     uint32_t find_query_len;
-    uint32_t terminal_open;
+    uint32_t reserved0;
 } cui3d_app_perf_stats_t;
 
 // 80 B exact (ABI-identical to StrokeInstance in slab_v2.coax)
@@ -237,13 +236,6 @@ typedef struct {
     cui3d_core_v4_t c2;
     cui3d_core_v4_t meta;
 } cui3d_tri_instance_t;
-
-// 16 B exact (ABI-identical to TermRowHash in terminal_cell_art.coax, #15160 W4)
-typedef struct {
-    uint64_t row_hash;
-    uint32_t dirty;
-    uint32_t generation;
-} cui3d_term_row_hash_t;
 
 // 16 B exact (ABI-identical to NeedsGpuVerdict in needs-gpu.coax, #15160 W5)
 typedef struct {
@@ -421,37 +413,6 @@ uint32_t cui3d_app_find_ascii_ci(
     size_t match_cap
 );
 uint32_t cui3d_app_find_step_index(uint32_t cur, uint32_t total, int32_t delta);
-
-// W4 (#15160): #authority terminal_cell_art.coax C11 bridge
-uint32_t cui3d_app_term_emit_cell_art(
-    uint32_t codepoint,
-    cui3d_core_v4_t cell_rect,
-    cui3d_core_v4_t ink,
-    float dpr,
-    cui3d_stroke_instance_t *strokes,
-    size_t stroke_cap,
-    uint32_t *io_stroke_count,
-    cui3d_tri_instance_t *tris,
-    size_t tri_cap,
-    uint32_t *io_tri_count
-);
-uint32_t cui3d_app_term_emit_underline(
-    uint32_t style,
-    float x0,
-    float y_pt,
-    float width_pt,
-    cui3d_core_v4_t ink,
-    float dpr,
-    cui3d_stroke_instance_t *strokes,
-    size_t stroke_cap,
-    uint32_t *io_stroke_count
-);
-uint32_t cui3d_app_term_row_cache_update(
-    cui3d_term_row_hash_t *cache,
-    size_t cache_len,
-    uint32_t row,
-    uint64_t new_hash
-);
 
 // W5 (#15160): #authority needs-gpu.coax C11 bridge
 cui3d_needs_gpu_verdict_t cui3d_app_classify_needs_gpu(uint32_t feature_mask);
