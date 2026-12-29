@@ -14,7 +14,7 @@ export interface FillerResult {
   readonly error?: string | undefined
 }
 
-const SYS_ANSWER = "You are Zeratul (z1), a local-first OpenAgents coding agent (Zealot S1 + Dragoon + PQ4A). Reply directly, naturally, and concisely from Working Memory."
+const SYS_ANSWER = "You are Zeratul (z1), a local-first OpenAgents coding agent. FINAL ANSWER MODE: no tools are available. NEVER emit <tool_call>, <function=...>, or JSON tool calls. Answer directly and concisely from Working Memory."
 const SYS_TOOL = "You are Zeratul (z1), a local-first OpenAgents coding agent. If you need workspace facts or actions, call a tool immediately (never say 'I will look/check' without calling a tool). If no tool is needed, answer directly and concisely."
 
 export const probeFillerHealth = (baseUrl: string = DEFAULT_FILLER_URL, fetchImpl: typeof fetch = fetch): Effect.Effect<FillerHealth> =>
@@ -46,7 +46,7 @@ export const streamFillerCompletion = (input: {
       max_tokens: 768,
       tools: isAnswer ? [] : toOpenAiTools(input.decision.tools),
       tool_choice: input.decision.toolChoice,
-      ...(isAnswer ? {} : { parallel_tool_calls: false }),
+      ...(isAnswer ? { stop: ["<tool_call>", "<function="] } : { parallel_tool_calls: false }),
       chat_template_kwargs: { enable_thinking: false },
       messages: [
         { role: "system", content: isAnswer ? SYS_ANSWER : SYS_TOOL },

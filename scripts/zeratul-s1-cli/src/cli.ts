@@ -188,7 +188,7 @@ export const runAgentTurn = (input: {
       if (!nudgedIntent && round < input.flags.maxRounds && (hasRawToolSpill(fill.content) || (wm.evidenceRing.length === 0 && isDeferredIntentWithoutTool(fill.content)))) {
         nudgedIntent = true
         renderer.warning("Unparsed tool spill or deferred intent — unlocking tools next round")
-        wm = { ...wm, verifyDirective: "Previous reply spilled raw tool JSON or promised an action without calling a tool. Emit a real tool call now to gather workspace facts, then answer." }
+        wm = { ...wm, consecToolErrors: 0, verifyDirective: "Previous reply spilled raw tool JSON or promised an action without calling a tool. Emit a real tool call now to gather workspace facts, then answer." }
         continue
       }
 
@@ -198,7 +198,7 @@ export const runAgentTurn = (input: {
       const allowStop = ver.allowStop || round >= input.flags.maxRounds
       renderer.s1Verify({ round, latencyMs: ver.latencyMs, label: ver.label, allowStop, totalSec: (performance.now() - tStart) / 1000, s1TotalMs, dragoonTotalMs, tokPerSec: lastTps })
       if (allowStop) break
-      wm = { ...wm, verifyDirective: ver.directive }
+      wm = { ...wm, consecToolErrors: 0, verifyDirective: ver.directive }
     }
 
     const totalMs = performance.now() - tStart

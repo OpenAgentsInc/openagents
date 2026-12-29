@@ -95,13 +95,17 @@ export const executeTool = (input: {
       if (tool === "grep") {
         const pat = String(args.pattern ?? "")
         const rel = typeof args.path === "string" && args.path.trim() ? args.path.trim() : "."
+        confinePath(cwd, rel)
         try {
-          const { stdout } = await execFileAsync("rg", ["-n", "--no-heading", "--max-count", "40", pat, confinePath(cwd, rel)], { cwd, timeout: 10_000, maxBuffer: 512 * 1024 })
-          return { ok: true, tool, detail: `${pat} in ${rel}`, output: stdout.trim() || "(no matches)", latencyMs: performance.now() - t0 }
+          const { stdout } = await execFileAsync("rg", ["-n", "--no-heading", "-m", "3", "--glob", "!*.lock", "--glob", "!*.jsonl", pat, rel], { cwd, timeout: 10_000, maxBuffer: 2 * 1024 * 1024 })
+          const lines = stdout.trim().split("\n").slice(0, 40)
+          return { ok: true, tool, detail: `${pat} in ${rel}`, output: lines.join("\n") || "(no matches)", latencyMs: performance.now() - t0, exitCode: 0 }
         } catch (err: unknown) {
           const e = err as { code?: number; stdout?: string; stderr?: string }
-          if (e.code === 1) return { ok: true, tool, detail: `${pat} in ${rel}`, output: "(no matches)", latencyMs: performance.now() - t0 }
-          return { ok: false, tool, detail: pat, output: String(e.stderr || e.stdout || err), latencyMs: performance.now() - t0 }
+          if (e.code === 1) return { ok: true, tool, detail: `${pat} in ${rel}`, output: "(no matches)", latencyMs: performance.now() - t0, exitCode: 0 }
+          const partial = (e.stdout ?? "").trim().split("\n").slice(0, 40).join("\n")
+          if (partial) return { ok: true, tool, detail: `${pat} in ${rel} (truncated)`, output: partial, latencyMs: performance.now() - t0, exitCode: 0 }
+          return { ok: false, tool, detail: pat, output: String(e.stderr || err), latencyMs: performance.now() - t0, exitCode: 1 }
         }
       }
       if (tool === "read") {
