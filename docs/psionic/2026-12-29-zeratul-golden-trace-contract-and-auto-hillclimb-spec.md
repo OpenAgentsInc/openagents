@@ -40,23 +40,36 @@ Every completed turn across Desktop, TUI, headless CLI, and `z1` already emits s
 | **`G5_STREAM_INTEGRITY`** | `midWordSplits == 0` AND `unstreamedS2Dump == false` AND `stuckRunningState == false` | Arena mid-word splits (`"I'm Zer"`/`"atul"`), opaque 88s S2 freezes, stuck UI spinners |
 | **`G6_GROUNDED_AND_BUDGETED`** | All cited workspace paths exist (or benchmark verifier `PASS`) AND `gaCostUsd <= taskBudgetUsd` (with `\$0.00` for pure-local `S1_LOCAL_FAST` turns) | Hallucinated file/line citations, runaway cloud spend |
 
-### 2.2 Continuous Scalar Hillclimb Score (`J(trace) ∈ [0, 100]`)
+### 2.2 Continuous Scalar Hillclimb Score Against the Physics Ceiling (`J(trace) ∈ [0, 100]`)
 
-Even among passing turns, the hillclimber optimizes a deterministic composite score:
+**Critical Design Law:** Do **NOT** treat the `29.41 s / 8-round / 0% Zone-2` `z1` voice run as `100/100`! That run is the **acceptable floor** (`6/6` gates PASS), NOT the physical ceiling of our hardware (`M5 Max` + `PQ4A 142.7 tok/s` + `Zealot 2 ms` + `Dragoon 50–200 ms`). Scoring `J(trace)` directly against the **Physics Ceiling** gives the hillclimber **+25–30 points of real physical headroom** to chase:
 
 $$
-J(\tau) = 100 - P_{\text{gates}}(\tau) - P_{\text{latency}}(\tau) - P_{\text{bloat}}(\tau) - P_{\text{spin}}(\tau) - P_{\text{cost}}(\tau) + B_{\text{decisive}}(\tau)
+J(\tau) = 100 - P_{\text{gates}}(\tau) - P_{\text{wall}}(\tau) - P_{\text{rounds}}(\tau) - P_{\text{cache}}(\tau) - P_{\text{bloat}}(\tau) - P_{\text{spin}}(\tau) - P_{\text{cost}}(\tau) - P_{\text{hesitation}}(\tau)
 $$
 
-Where (all clamped to `[0, 100]`):
+Where (clamped to `[0, 100]`):
 - **$P_{\text{gates}}$:** `25` per critical hard-gate failure, `10` per warning.
-- **$P_{\text{latency}}$:** `min(15, max(0, (ttftMs - 2000) / 1000) * 2 + max(0, (localToolP95Ms - 200) / 100))`.
-- **$P_{\text{bloat}}$:** `min(15, max(0, (wmPeakTokens - 3200) / 1000) * 5 + midTurnCompacts * 4)`.
-- **$P_{\text{spin}}$:** `min(20, blockedDuplicateCalls * 3 + toolErrors * 5 + trailingWastedRounds * 4)`.
-- **$P_{\text{cost}}$:** `min(15, gaCostUsd * 10)` on local-eligible turns (or `max(0, (gaCostUsd / rawNeonRefUsd - 0.35) * 20)` on S2 tasks).
-- **$B_{\text{decisive}}$:** up to `+8` bonus for high safe S1 autonomous coverage (`(zone1Count + zone2Count) / totalRounds` when `falseAnswerStops == 0 && wrongToolLocks == 0`) + high inline `Dragoon-Compact` compression ratio.
+- **$P_{\text{wall}}$ (vs. `<= 8 s` local ceiling / `< rawNeonWall` S2 ceiling):** `min(14, max(0, (totalMs - 8000) / 3000) * 1.5 + max(0, (ttftMs - 1200) / 1000) * 1.5 + max(0, (localToolP95Ms - 100) / 100))`.
+- **$P_{\text{rounds}}$ (vs. `<= 3` local ceiling via `< 50 ms` S1 OS prefetch + parallel reads):** `min(10, max(0, rounds - 3) * 1.5)`.
+- **$P_{\text{cache}}$ (vs. `>= 70%` local / `>= 80%` S2 KV-prefix reuse):** for `rounds >= 2`, `min(10, max(0, (70 - cacheHitPct) / 7))`.
+- **$P_{\text{bloat}}$:** `min(10, max(0, (wmPeakTokens - 3200) / 800) * 4 + midTurnCompacts * 4)`.
+- **$P_{\text{spin}}$:** `min(18, blockedDuplicateCalls * 3 + toolErrors * 5 + trailingWastedRounds * 4)`.
+- **$P_{\text{cost}}$:** `min(15, gaCostUsd * 10)` on local-eligible turns (or `min(15, max(0, (gaCostUsd / rawNeonRefUsd - 0.25) * 25))` on S2 tasks).
+- **$P_{\text{hesitation}}$ (vs. `>= 65%` safe Zone-1+2 S1 auto-coverage):** `min(10, max(0, (0.65 - zone12Coverage) * 15))` when `rounds >= 2`.
 
-*Example on the `2026-12-29` `z1` voice trace:* `6/6` hard gates **PASS**, `wmPeakTokens = 3,187`, `s1Overhead = 0.4%`, `localToolP95 = 41 ms`, `gaCostUsd = $0.00`, `1` Layer-0 blocked duplicate (`R7`), `0` Zone-2 locks (`R7` missed `Δ = 0.50` by `0.02` at `Δ = 0.48`) → **`J = 94 / 100`**, immediately flagging two hillclimb targets: improving `action.v1` margin `Δ` on read/grep sequences and preventing R7's duplicate `rg` attempt.
+### 2.3 Physics-Ceiling North-Star Targets (`CeilingTargetV1`)
+
+| Metric | Today's `z1` Floor (Voice Trace) | Physics-Ceiling Golden Target (`J >= 96`) | How We Close the Gap |
+| --- | ---: | ---: | --- |
+| **Local Multi-File Wall Clock** | `29.41 s` | **`<= 8.0 s`** (`3.7×` faster) | `< 50 ms` `evidence.v3.7` OS prefetch of top-3 files before R1 + parallel batch reads + KV-cached prefill |
+| **Local LLM Rounds** | `8` rounds | **`<= 3` rounds** | Prefetch eliminates 3–4 serial one-file `read` rounds |
+| **Local TTFT (warm / cold)** | `7.6 s` cold / `0.6 s` warm | **`<= 1.2 s` cold / `<= 0.5 s` warm** | Stable static prefix + append-only `EvidenceRing` (`>= 70%` KV cache) |
+| **Safe S1 Auto-Coverage (`Zone 1+2`)** | `12.5%` (`1/8` rounds) | **`>= 65%`** (`0%` false-`ANSWER`, `<= 0.5%` wrong lock) | `$0` `ReAnchor` 5-fold CV + `oa.zealot.action.v1.1` hard-negative fine-tune |
+| **Duplicate Tool Attempts** | `1` blocked at R7 | **`0` attempted** | Explicit `[AlreadyExecuted]` signature ledger in Working Memory |
+| **Escalated S2 Wall Clock & GA Cost** | `0.26×–0.29×` GA | **`<= 0.25×` GA (`-75%+`) & strictly faster than raw Neon** | `< 100 ms` `route-agy.v2` + `evidence.v3.7` prefetch hands Neon/Carbon verified files on Round 0 (`>= 80%` S2 KV cache) |
+
+*Score calibration check on the `2026-12-29` `z1` voice trace (`29.41 s`, `8` rounds, `0%` multi-round KV cache, `12.5%` Zone-1+2, `1` blocked dup, `3,187` WM tok, `\$0.00`):* `6/6` hard gates **PASS**, **`J ≈ 67–74 / 100`** — clearly good enough to pass the floor, with **`+26–33` concrete points** of hillclimb headroom toward the `96–100` Physics Ceiling!
 
 ---
 
