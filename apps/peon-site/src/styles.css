@@ -355,6 +355,15 @@ body,
   line-height: 22px;
 }
 
+.peon-assistant-body {
+  padding: 6px 2px 4px;
+  color: var(--oa-ink-primary);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .peon-tool-card {
   border: 1px solid var(--oa-hairline);
   border-radius: 12px;
@@ -568,4 +577,38 @@ body,
     width: 100%;
     z-index: 20;
   }
+}
+
+.peon-mode-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--oa-surface);
+}
+
+.peon-mode-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--oa-ink-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+
+.peon-mode-btn:hover {
+  color: var(--oa-ink-primary);
+}
+
+.peon-mode-btn.is-active {
+  background: rgba(107, 195, 216, 0.14);
+  color: var(--oa-accent);
+}
+
+.peon-btn.is-active {
+  border-color: var(--oa-accent);
+  color: var(--oa-accent);
 }

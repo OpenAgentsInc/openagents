@@ -364,6 +364,21 @@ int32_t peon_rec_check_runaway_wasm(int32_t stream_bytes, uint64_t chunk_hash, i
   return (int32_t)peon_rec_check_runaway(st, (int64_t)stream_bytes, chunk_hash, is_repeat != 0);
 }
 
+__attribute__((export_name("peon_rec_deadline_check")))
+int32_t peon_rec_deadline_check_wasm(
+    int32_t phase, int64_t now_ms, int64_t ref_ms,
+    int64_t connect_ms, int64_t first_resp_ms, int64_t stall_ms) {
+  return (int32_t)peon_rec_deadline_check(
+      (int64_t)phase, now_ms, ref_ms, connect_ms, first_resp_ms, stall_ms);
+}
+
+__attribute__((export_name("peon_rec_detect_period")))
+int32_t peon_rec_detect_period_wasm(const uint8_t *buf, int32_t len, int32_t min_p, int32_t max_p) {
+  if (!buf || len < 0) return 0;
+  coax_string s = { (const char *)buf, (int64_t)len };
+  return (int32_t)peon_rec_detect_period(s, (int64_t)min_p, (int64_t)max_p);
+}
+
 __attribute__((export_name("peon_is_nullish_str")))
 int32_t peon_is_nullish_str_wasm(const uint8_t *src, int32_t len) {
   if (!src || len < 0) return 0;
@@ -385,6 +400,29 @@ int32_t peon_escape_control_tags_wasm(const uint8_t *src, int32_t len, uint8_t *
   coax_string s = { (const char *)src, (int64_t)len };
   coax_v_u8 ov = { out, (int64_t)out_cap };
   return (int32_t)peon_escape_control_tags(s, ov);
+}
+
+__attribute__((export_name("peon_escape_s8")))
+int32_t peon_escape_s8_wasm(const uint8_t *src, int32_t len, uint8_t *out, int32_t out_cap) {
+  if (!src || len < 0 || !out || out_cap < 0) return -1;
+  coax_string s = { (const char *)src, (int64_t)len };
+  coax_v_u8 ov = { out, (int64_t)out_cap };
+  return (int32_t)peon_escape_s8(s, ov);
+}
+
+__attribute__((export_name("peon_redact_url")))
+int32_t peon_redact_url_wasm(const uint8_t *src, int32_t len, uint8_t *out, int32_t out_cap) {
+  if (!src || len < 0 || !out || out_cap < 0) return -1;
+  coax_string s = { (const char *)src, (int64_t)len };
+  coax_v_u8 ov = { out, (int64_t)out_cap };
+  return (int32_t)peon_redact_url(s, ov);
+}
+
+__attribute__((export_name("peon_lint_synthesis")))
+int32_t peon_lint_synthesis_wasm(const uint8_t *src, int32_t len, int32_t failed_tool_count) {
+  if (!src || len < 0) return 2;
+  coax_string s = { (const char *)src, (int64_t)len };
+  return (int32_t)peon_lint_synthesis(s, (int64_t)failed_tool_count);
 }
 
 /* ============================================================================

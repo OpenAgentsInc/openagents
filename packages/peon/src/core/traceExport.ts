@@ -35,7 +35,10 @@ export function maskSecretsAndPieces(
       }
     }
   }
-  return out
+  // Unified strict RFC 3986 / WHATWG intersection URL redaction (FX-A8)
+  out = out.replace(/https?:\/\/[^\s"'<>]+/gi, (m) => core.redactUrl(m))
+  // RULES S8 control-char sanitization
+  return core.escapeS8(out)
 }
 
 function collectSecretValues(text: string, out: Set<string>): void {

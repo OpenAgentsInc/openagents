@@ -28,6 +28,10 @@
             "id": { "type": "string" },
             "expectedBytes": { "type": "integer", "minimum": 0 },
             "zq8Sha256": { "type": "string" },
+            "zq8Url": { "type": "string" },
+            "zbpeUrl": { "type": "string" },
+            "zbpeBytes": { "type": "integer", "minimum": 0 },
+            "zbpeSha256": { "type": "string" },
             "status": { "type": "string" }
           }
         },
@@ -37,6 +41,16 @@
           "properties": {
             "id": { "type": "string" },
             "expectedBytes": { "type": "integer", "minimum": 0 },
+            "ggufUrl": { "type": "string" },
+            "ggufSha256": { "type": "string" },
+            "status": { "type": "string" }
+          }
+        },
+        "hybrid": {
+          "type": "object",
+          "properties": {
+            "model": { "type": "string" },
+            "endpoint": { "type": "string" },
             "status": { "type": "string" }
           }
         }

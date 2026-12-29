@@ -22,6 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 export const SITE_ROOT = path.resolve(HERE, "..")
 
 const MAX_TARBALL_BYTES = 25 * 1024 * 1024
+const MAX_CHAT_BODY_BYTES = 32 * 1024
 const REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
 const REF_PATTERN = /^[A-Za-z0-9._/-]{1,128}$/
 
@@ -140,6 +141,87 @@ function handleGitHubTarballProxy(ctx: RequestContext): Effect.Effect<EffuseResp
   })
 }
 
+function createPeonChatHandler(env: Readonly<Record<string, string | undefined>>) {
+  const cloudBase = (env["OPENAGENTS_API_BASE"] ?? OPENAGENTS_CLOUD_API_V1_BASE).replace(/\/$/, "")
+  return (ctx: RequestContext): Effect.Effect<EffuseResponse> =>
+    Effect.promise(async (): Promise<EffuseResponse> => {
+      const rawText = typeof ctx.body === "string" ? ctx.body : JSON.stringify(ctx.body ?? {})
+      if (new TextEncoder().encode(rawText).byteLength > MAX_CHAT_BODY_BYTES) {
+        return EffuseResponse.json({ error: "Chat payload exceeds 32 KiB limit" }, { status: 413 })
+      }
+      let parsed: Record<string, unknown>
+      try {
+        parsed = typeof ctx.body === "object" && ctx.body !== null ? (ctx.body as Record<string, unknown>) : (JSON.parse(rawText) as Record<string, unknown>)
+      } catch {
+        return EffuseResponse.json({ error: "Invalid JSON body" }, { status: 400 })
+      }
+
+      const bearer = env["OPENAGENTS_API_KEY"]?.trim() || ""
+      if (!bearer) {
+        return EffuseResponse.json(
+          { error: "OpenAgents Cloud auth required for Peon Hybrid (set OPENAGENTS_API_KEY or log in)" },
+          { status: 401 }
+        )
+      }
+
+      const maxTokens = Math.min(1024, Math.max(32, Number(parsed["max_tokens"] ?? 512) || 512))
+      const upstreamPayload = {
+        model: typeof parsed["model"] === "string" && parsed["model"] ? parsed["model"] : "openagents/pq4a",
+        messages: Array.isArray(parsed["messages"]) ? parsed["messages"] : [],
+        tools: Array.isArray(parsed["tools"]) ? parsed["tools"] : undefined,
+        max_tokens: maxTokens,
+        temperature: typeof parsed["temperature"] === "number" ? parsed["temperature"] : 0.2
+      }
+
+      let upstream: Response
+      try {
+        upstream = await fetch(`${cloudBase}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${bearer}`
+          },
+          body: JSON.stringify(upstreamPayload),
+          signal: AbortSignal.timeout(30_000)
+        })
+      } catch (err) {
+        return EffuseResponse.json(
+          { error: `OpenAgents Cloud unreachable: ${err instanceof Error ? err.message : String(err)}` },
+          { status: 502 }
+        )
+      }
+      const data = await upstream.json().catch(() => ({ error: `Upstream HTTP ${upstream.status}` }))
+      return EffuseResponse.json(data, { status: upstream.status })
+    })
+}
+
+function createLocalModelsHandler(localModelsDir: string) {
+  const allowed: Record<string, string> = {
+    "zealot-gate-96m-q8-v1.zq8": path.join(localModelsDir, "zealot-gate-96m-q8-v1", "zealot-gate-96m-q8-v1.zq8"),
+    "zealot-bpe-32k.zbpe": path.join(localModelsDir, "zealot-gate-96m-q8-v1", "zealot-bpe-32k.zbpe"),
+    "Qwen3-0.6B-Q8_0.gguf": path.join(localModelsDir, "Qwen3-0.6B-Q8_0.gguf")
+  }
+  return (ctx: RequestContext): Effect.Effect<EffuseResponse> =>
+    Effect.promise(async (): Promise<EffuseResponse> => {
+      const name = new URL(ctx.request.url).pathname.split("/").pop() ?? ""
+      const filePath = allowed[name]
+      if (!filePath || !fs.existsSync(filePath)) {
+        return EffuseResponse.json({ error: "Model artifact not found" }, { status: 404 })
+      }
+      const bytes = fs.readFileSync(filePath)
+      return new EffuseResponse({
+        statusCode: 200,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(bytes.byteLength),
+          "Cache-Control": "public, max-age=3600",
+          "Access-Control-Allow-Origin": "*"
+        },
+        bodyPayload: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      })
+    })
+}
+
 export function createPeonSiteApp(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): DefinedCoalesceApp {
@@ -182,9 +264,34 @@ export function createPeonSiteApp(
         name: "api.peon.github-tarball",
         middleware: ["api"]
       })
+      router.post("/api/peon/chat", createPeonChatHandler(env), {
+        name: "api.peon.chat",
+        middleware: ["api"]
+      })
+      const localModelsDir = env["PEON_LOCAL_MODELS_DIR"]?.trim()
+      if (localModelsDir && fs.existsSync(localModelsDir)) {
+        const localHandler = createLocalModelsHandler(localModelsDir)
+        router.get("/api/peon/local-models/zealot-gate-96m-q8-v1.zq8", localHandler, {
+          name: "api.peon.local-models.zq8"
+        })
+        router.get("/api/peon/local-models/zealot-bpe-32k.zbpe", localHandler, {
+          name: "api.peon.local-models.zbpe"
+        })
+        router.get("/api/peon/local-models/Qwen3-0.6B-Q8_0.gguf", localHandler, {
+          name: "api.peon.local-models.qwen3"
+        })
+      }
       router.get(
         "/api/peon/models/manifest.json",
-        (ctx: RequestContext) => ctx.json(buildPeonModelsManifest(), { status: 200 }),
+        (ctx: RequestContext) =>
+          ctx.json(
+            buildPeonModelsManifest(
+              localModelsDir && fs.existsSync(localModelsDir)
+                ? { localModelsBaseUrl: "/api/peon/local-models" }
+                : undefined
+            ),
+            { status: 200 }
+          ),
         { name: "api.peon.models.manifest", middleware: ["api"] }
       )
     },

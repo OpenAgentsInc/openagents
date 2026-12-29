@@ -1,4 +1,4 @@
-// Canonical manifest builder for Peon's browser model tiers.
+// Canonical manifest builder for Peon's browser model tiers (M1–M4).
 // Schema ID is imported from `protocols/proto/peon/models-manifest-v1.json` (single source of truth).
 
 import manifestSchema from "../../../../protocols/proto/peon/models-manifest-v1.json" with { type: "json" }
@@ -25,15 +25,20 @@ export interface PeonModelsManifestV1 {
     }
     readonly tier1: {
       readonly id: string
+      readonly zq8Url: string
+      readonly zbpeUrl: string
       readonly expectedBytes: number
+      readonly zbpeBytes: number
       readonly zq8Sha256: string
+      readonly zbpeSha256: string
       readonly cartridges: ReadonlyArray<PeonPinnedCartridgeV1>
       readonly status: "scheduled_m2" | "active"
     }
     readonly tier2: {
       readonly id: string
+      readonly ggufUrl: string
       readonly expectedBytes: number
-      readonly status: "scheduled_m3" | "active"
+      readonly status: "active"
     }
   }
 }
@@ -90,10 +95,13 @@ export const PEON_VERIFIED_ZCT1_CARTRIDGES: ReadonlyArray<PeonPinnedCartridgeV1>
   }
 ])
 
-export function buildPeonModelsManifest(): PeonModelsManifestV1 {
+export function buildPeonModelsManifest(options?: {
+  readonly localModelsBaseUrl?: string
+}): PeonModelsManifestV1 {
+  const local = options?.localModelsBaseUrl?.replace(/\/$/, "")
   return {
     schema: PEON_MODELS_MANIFEST_SCHEMA_ID,
-    milestone: "M1",
+    milestone: "M4-MVP",
     tiers: {
       tier0: {
         id: "peon-core-wasm",
@@ -103,15 +111,26 @@ export function buildPeonModelsManifest(): PeonModelsManifestV1 {
       },
       tier1: {
         id: "zealot-gate-96m-q8-v1",
+        zq8Url: local
+          ? `${local}/zealot-gate-96m-q8-v1.zq8`
+          : "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/zealot-gate-96m-q8-v1.zq8",
+        zbpeUrl: local
+          ? `${local}/zealot-bpe-32k.zbpe`
+          : "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/zealot-bpe-32k.zbpe",
         expectedBytes: 95_171_520,
+        zbpeBytes: 129_962,
         zq8Sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+        zbpeSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
         cartridges: PEON_VERIFIED_ZCT1_CARTRIDGES,
-        status: "scheduled_m2"
+        status: "active"
       },
       tier2: {
-        id: "qwen3-0.6b-q4_0",
-        expectedBytes: 382_000_000,
-        status: "scheduled_m3"
+        id: "Qwen3-0.6B-Q8_0",
+        ggufUrl: local
+          ? `${local}/Qwen3-0.6B-Q8_0.gguf`
+          : "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf",
+        expectedBytes: 639_446_688,
+        status: "active"
       }
     }
   }

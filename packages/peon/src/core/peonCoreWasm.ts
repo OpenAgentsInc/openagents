@@ -129,9 +129,21 @@ interface PeonCoreExports extends WebAssembly.Exports {
   peon_rec_record_crash(): number
   peon_rec_record_clean_stop(): number
   peon_rec_check_runaway(streamBytes: number, chunkHash: bigint, isRepeat: number): number
+  peon_rec_deadline_check(
+    phase: number,
+    nowMs: bigint,
+    refMs: bigint,
+    connectMs: bigint,
+    firstRespMs: bigint,
+    stallMs: bigint
+  ): number
+  peon_rec_detect_period(bufPtr: number, len: number, minPeriod: number, maxPeriod: number): number
   peon_is_nullish_str(srcPtr: number, srcLen: number): number
   peon_unwrap_autolink(srcPtr: number, srcLen: number, outPtr: number, outCap: number): number
   peon_escape_control_tags(srcPtr: number, srcLen: number, outPtr: number, outCap: number): number
+  peon_escape_s8(srcPtr: number, srcLen: number, outPtr: number, outCap: number): number
+  peon_redact_url(srcPtr: number, srcLen: number, outPtr: number, outCap: number): number
+  peon_lint_synthesis(srcPtr: number, srcLen: number, failedToolCount: number): number
   peon_secret_scrub_scan(bufPtr: number, bufLen: number, outPtr: number, outLen: number): number
   peon_fuzzy_rank_flat(
     qPtr: number,
@@ -481,6 +493,71 @@ export class PeonCoreWasm {
       const outPtr = this.ex.peon_alloc(s.len)
       const n = this.ex.peon_escape_control_tags(s.ptr, s.len, outPtr, s.len)
       return n > 0 ? utf8Dec.decode(checkedU8(this.ex.memory, outPtr, n).slice()) : ""
+    })
+  }
+
+  escapeS8(text: string): string {
+    return this.withArena(() => {
+      const s = this.writeStr(text)
+      if (s.len === 0) return ""
+      const outPtr = this.ex.peon_alloc(s.len)
+      const n = this.ex.peon_escape_s8(s.ptr, s.len, outPtr, s.len)
+      return n > 0 ? utf8Dec.decode(checkedU8(this.ex.memory, outPtr, n).slice()) : ""
+    })
+  }
+
+  redactUrl(url: string): string {
+    return this.withArena(() => {
+      const s = this.writeStr(url)
+      const cap = Math.max(32, s.len + 32)
+      const outPtr = this.ex.peon_alloc(cap)
+      const n = this.ex.peon_redact_url(s.ptr, s.len, outPtr, cap)
+      return n > 0 ? utf8Dec.decode(checkedU8(this.ex.memory, outPtr, n).slice()) : "[redacted URL]"
+    })
+  }
+
+  lintSynthesis(answer: string, failedToolCount: number): {
+    readonly flags: number
+    readonly emptyBody: boolean
+    readonly falseSuccessClaim: boolean
+  } {
+    return this.withArena(() => {
+      const s = this.writeStr(answer)
+      const flags = this.ex.peon_lint_synthesis(s.ptr, s.len, Math.max(0, failedToolCount))
+      return {
+        flags,
+        falseSuccessClaim: (flags & 1) !== 0,
+        emptyBody: (flags & 2) !== 0
+      }
+    })
+  }
+
+  checkRequestDeadline(
+    phase: 0 | 1 | 2,
+    nowMs: number,
+    refMs: number,
+    connectMs = 10_000,
+    firstRespMs = 30_000,
+    stallMs = 45_000
+  ): boolean {
+    return (
+      this.ex.peon_rec_deadline_check(
+        phase,
+        BigInt(Math.floor(nowMs)),
+        BigInt(Math.floor(refMs)),
+        BigInt(connectMs),
+        BigInt(firstRespMs),
+        BigInt(stallMs)
+      ) !== 0
+    )
+  }
+
+  detectRepetitionPeriod(text: string, minPeriod = 8, maxPeriod = 2048): number {
+    return this.withArena(() => {
+      const tail = text.length > maxPeriod * 2 + 64 ? text.slice(-(maxPeriod * 2 + 64)) : text
+      const s = this.writeStr(tail)
+      if (s.len < minPeriod * 2) return 0
+      return this.ex.peon_rec_detect_period(s.ptr, s.len, minPeriod, maxPeriod)
     })
   }
 

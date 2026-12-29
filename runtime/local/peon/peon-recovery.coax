@@ -30,6 +30,13 @@ PEON_REC_ACTION_RETRY       :: 1;
 PEON_REC_ACTION_NEED_USER   :: 2;
 PEON_REC_ACTION_CRASH_LOOP  :: 3;
 
+PEON_DEADLINE_CONNECTING    :: 0;
+PEON_DEADLINE_AWAITING_HEAD :: 1;
+PEON_DEADLINE_STREAMING     :: 2;
+
+PEON_DEADLINE_OK            :: 0;
+PEON_DEADLINE_EXPIRED       :: 1;
+
 PeonRecoveryState :: struct {
   attempt: int;
   crash_count: int;
@@ -44,7 +51,7 @@ peon_rec_init :: (st: [] PeonRecoveryState) -> int #export_c #effects(all) {
   return 1;
 }
 
-peon_rec_base_backoff_ms :: (attempt: int) -> int #export_c #pure {
+peon_rec_base_backoff_ms :: (attempt: int) -> int #export_c #effects(traps) {
   if attempt <= 0 { return 1000; }
   if attempt == 1 { return 2000; }
   if attempt == 2 { return 4000; }
@@ -121,6 +128,48 @@ peon_rec_check_runaway :: (
     return PEON_REC_RUNAWAY_SOFT_CUT;
   }
   return PEON_REC_RUNAWAY_HARD_ABORT;
+}
+
+// Monotonic 3-stage request_deadlines (FX-A6): safe against backward clock steps (elapsed < 0 -> OK).
+peon_rec_deadline_check :: (
+  phase: int,
+  now_ms: s64,
+  ref_ms: s64,
+  connect_ms: s64,
+  first_resp_ms: s64,
+  stall_ms: s64
+) -> int #export_c #effects(traps) {
+  if now_ms < ref_ms { return PEON_DEADLINE_OK; } // mutant: equivalent (when now_ms == ref_ms, elapsed == 0 < any positive limit -> PEON_DEADLINE_OK)
+  elapsed := now_ms - ref_ms;
+  limit := stall_ms;
+  if phase == PEON_DEADLINE_CONNECTING {
+    limit = connect_ms;
+  } else if phase == PEON_DEADLINE_AWAITING_HEAD {
+    limit = first_resp_ms;
+  }
+  if limit <= 0 { return PEON_DEADLINE_OK; }
+  return ifx elapsed >= limit then PEON_DEADLINE_EXPIRED else PEON_DEADLINE_OK;
+}
+
+// Pure linear-time periodic repetition tail detector (FX-A6):
+// Checks if the trailing `window` bytes repeat a period `p` in `min_period..max_period`
+// across at least `2 * p` consecutive bytes. Returns detected period (> 0) or 0 if clean.
+peon_rec_detect_period :: (buf: string, min_period: int, max_period: int) -> int #export_c #effects(reads, traps) {
+  n := buf.count;
+  if min_period < 1 { return 0; }
+  cap := max_period;
+  if 2 * cap > n { cap = n / 2; } // mutant: equivalent (2 * cap == n yields identical cap = n / 2)
+  for p: min_period..<(cap + 1) {
+    matched := true;
+    for i: 0..<p {
+      if buf[n - 1 - i] != buf[n - 1 - p - i] {
+        matched = false;
+        break;
+      }
+    }
+    if matched { return p; }
+  }
+  return 0;
 }
 
 // ---------------------------------------------------------------- #test & #forall
@@ -217,4 +266,35 @@ peon_rec_check_runaway :: (
 #forall "peon_rec_next_delay_ms always stays in [80%, 100%] of base backoff when retry_after==0" seed: 0..<64 {
   d := peon_rec_next_delay_ms(3, 0, cast(u64) seed);
   #assert d >= 6400 && d <= 8000;
+}
+
+#test "peon-recovery: 3-stage request_deadlines and periodic repetition detector" {
+  // Backward clock step is always safe (OK)
+  #assert peon_rec_deadline_check(PEON_DEADLINE_CONNECTING, 50, 100, 10, 20, 30) == PEON_DEADLINE_OK;
+  // Exact boundary == limit expires, limit - 1 is OK across all 3 phases (including limit == 1)
+  #assert peon_rec_deadline_check(PEON_DEADLINE_CONNECTING, 100, 100, 1, 20, 30) == PEON_DEADLINE_OK;
+  #assert peon_rec_deadline_check(PEON_DEADLINE_CONNECTING, 101, 100, 1, 20, 30) == PEON_DEADLINE_EXPIRED;
+  #assert peon_rec_deadline_check(PEON_DEADLINE_CONNECTING, 109, 100, 10, 20, 30) == PEON_DEADLINE_OK;
+  #assert peon_rec_deadline_check(PEON_DEADLINE_CONNECTING, 110, 100, 10, 20, 30) == PEON_DEADLINE_EXPIRED;
+  #assert peon_rec_deadline_check(PEON_DEADLINE_AWAITING_HEAD, 119, 100, 10, 20, 30) == PEON_DEADLINE_OK;
+  #assert peon_rec_deadline_check(PEON_DEADLINE_AWAITING_HEAD, 120, 100, 10, 20, 30) == PEON_DEADLINE_EXPIRED;
+  #assert peon_rec_deadline_check(PEON_DEADLINE_STREAMING, 129, 100, 10, 20, 30) == PEON_DEADLINE_OK;
+  #assert peon_rec_deadline_check(PEON_DEADLINE_STREAMING, 130, 100, 10, 20, 30) == PEON_DEADLINE_EXPIRED;
+  // Zero or negative limit disables timeout
+  #assert peon_rec_deadline_check(PEON_DEADLINE_STREAMING, 500, 100, 10, 20, 0) == PEON_DEADLINE_OK;
+  #assert peon_rec_deadline_check(PEON_DEADLINE_STREAMING, 500, 100, 10, 20, -5) == PEON_DEADLINE_OK;
+
+  // Periodic repetition detector boundaries (including cap > n / 2 clamping on non-matching input!)
+  #assert peon_rec_detect_period("aaaa", 0, 4) == 0;
+  #assert peon_rec_detect_period("aaaa", 3, 2) == 0;
+  #assert peon_rec_detect_period("abab", 2, 1) == 0;
+  #assert peon_rec_detect_period("abab", 1, 1) == 0;
+  #assert peon_rec_detect_period("abc", 2, 4) == 0;
+  #assert peon_rec_detect_period("abcdefg", 2, 10) == 0;
+  #assert peon_rec_detect_period("abab", 2, 4) == 2;
+  #assert peon_rec_detect_period("xyzabcabc", 2, 4) == 3;
+  #assert peon_rec_detect_period("xyzabcabd", 2, 4) == 0;
+  #assert peon_rec_detect_period("abcdabcd", 4, 8) == 4;
+  #assert peon_rec_detect_period("xx", 1, 1) == 1;
+  #assert peon_rec_detect_period("abcb", 1, 1) == 0;
 }

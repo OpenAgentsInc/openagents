@@ -6,6 +6,8 @@ import {
   PeonRuntime,
   createDefaultStorageAdapter,
   type PeonEvent,
+  type PeonExecutionMode,
+  type PeonModelsManifestV1,
   type PeonToolExecutionResult
 } from "@openagentsinc/peon"
 import { PeonPagePropsSchema, type PeonPageProps } from "./shared/pageSchema.ts"
@@ -21,8 +23,12 @@ declare global {
     __PEON__?: {
       readonly ready: () => boolean
       readonly runPrompt: (prompt: string) => Promise<void>
+      readonly setMode: (mode: PeonExecutionMode) => Promise<void>
+      readonly loadZealot: () => Promise<{ readonly backend: string; readonly cachedHit: boolean }>
+      readonly loadQwen3: () => Promise<{ readonly modelName: string; readonly cachedHit: boolean; readonly maxBufferBytes: number }>
       readonly getState: () => {
         readonly ready: boolean
+        readonly mode: PeonExecutionMode
         readonly wasmBytes: number
         readonly repo: string
         readonly fileCount: number
@@ -30,6 +36,12 @@ declare global {
         readonly addedCount: number
         readonly deletedCount: number
         readonly messageCount: number
+        readonly zealotReady: boolean
+        readonly zealotBackend: string | null
+        readonly lastZealotMs: number
+        readonly qwen3Ready: boolean
+        readonly qwen3MaxBufferBytes: number
+        readonly lastTokensPerSec: number
         readonly lastEngine: string
         readonly lastDiff: string
       }
@@ -41,6 +53,7 @@ interface ThreadMessage {
   readonly id: string
   readonly role: "user" | "assistant"
   readonly text: string
+  readonly showBody?: boolean
   readonly engine?: string
   readonly elapsedMs?: number
   readonly redactedCount?: number
@@ -248,10 +261,16 @@ const AttachPeonWorkbench = Mount.makeStream(
               if (typeof m.compiledContextBytes === "number") metaParts.push(`ctx ${m.compiledContextBytes} B`)
               if (m.redactedCount && m.redactedCount > 0) metaParts.push(`redacted ${m.redactedCount}`)
 
+              const bodyHtml = m.showBody
+                ? `<div class="peon-assistant-body">${escapeHtml(m.text)}</div>`
+                : toolsHtml
+                  ? ""
+                  : `<pre class="peon-tool-pre">${escapeHtml(m.text)}</pre>`
+
               return `
                 <article class="peon-msg is-assistant">
                   ${toolsHtml}
-                  ${toolsHtml ? "" : `<pre class="peon-tool-pre">${escapeHtml(m.text)}</pre>`}
+                  ${bodyHtml}
                   <div class="peon-msg-meta">${escapeHtml(metaParts.join(" · "))}</div>
                 </article>
               `
@@ -291,13 +310,25 @@ const AttachPeonWorkbench = Mount.makeStream(
                   selectedFile = ev.result.filePath
                   showDiffModal = false
                 }
+              } else if (ev._tag === "FastTalkerReply") {
+                messages.push({
+                  id: `ft_${Date.now()}`,
+                  role: "assistant",
+                  text: ev.decision.reply,
+                  engine: `Peon Fast Talker (${ev.decision.intent})`,
+                  elapsedMs: ev.decision.elapsedMs
+                })
+                renderThread()
               } else if (ev._tag === "Done") {
                 lastEngine = ev.engine
+                lastTokensPerSec = ev.tokensPerSec ?? lastTokensPerSec
+                if (ev.zealotGate) lastZealotMs = ev.zealotGate.elapsedMs
                 messages.push({
                   id: ev.turnId,
                   role: "assistant",
                   text: ev.text,
-                  engine: ev.engine,
+                  showBody: Boolean(ev.tokensPerSec) || runtime?.mode !== "sandbox" || collectedTools.length === 0,
+                  engine: ev.tokensPerSec ? `${ev.engine} · ${ev.tokensPerSec.toFixed(1)} tok/s` : ev.engine,
                   elapsedMs: ev.elapsedMs,
                   redactedCount: ev.redactedCount,
                   compiledContextBytes: ev.compiledContextBytes,
@@ -341,6 +372,18 @@ const AttachPeonWorkbench = Mount.makeStream(
           if (quickBtn) {
             const p = quickBtn.dataset["quickPrompt"] ?? ""
             if (p) void executePrompt(p)
+            return
+          }
+
+          const modeBtn = target.closest<HTMLElement>("[data-peon-mode]")
+          if (modeBtn) {
+            const nextMode = modeBtn.dataset["peonMode"] as PeonExecutionMode | undefined
+            if (nextMode) void switchMode(nextMode)
+            return
+          }
+
+          if (target.closest("[data-peon-zealot-btn]")) {
+            void ensureZealotLoaded()
             return
           }
 
@@ -513,15 +556,93 @@ const AttachPeonWorkbench = Mount.makeStream(
           }
         })()
 
+        let cachedManifest: PeonModelsManifestV1 | null = null
+        let lastTokensPerSec = 0
+        let lastZealotMs = 0
+
+        const fetchManifest = async (): Promise<PeonModelsManifestV1> => {
+          if (cachedManifest) return cachedManifest
+          const resp = await fetch("/api/peon/models/manifest.json")
+          if (!resp.ok) throw new Error(`Manifest HTTP ${resp.status}`)
+          cachedManifest = (await resp.json()) as PeonModelsManifestV1
+          return cachedManifest
+        }
+
+        const updateModeButtons = () => {
+          const active = runtime?.mode ?? "sandbox"
+          for (const btn of container.querySelectorAll<HTMLElement>("[data-peon-mode]")) {
+            btn.classList.toggle("is-active", btn.dataset["peonMode"] === active)
+          }
+          const zBtn = container.querySelector<HTMLButtonElement>("[data-peon-zealot-btn]")
+          if (zBtn) {
+            zBtn.textContent = runtime?.zealot
+              ? `S1 ${runtime.zealot.backend === "webgpu" ? "WebGPU" : "CPU"}`
+              : "Load S1"
+            zBtn.classList.toggle("is-active", Boolean(runtime?.zealot))
+          }
+        }
+
+        const ensureZealotLoaded = async () => {
+          if (!runtime) throw new Error("Runtime not ready")
+          const man = await fetchManifest()
+          setStatus("Loading S1 Zealot-96M", "working")
+          const res = await runtime.loadZealotS1(man, (stage, pct) => {
+            setStatus(`${stage} (${pct}%)`, "working")
+          })
+          lastEngine = runtime.currentEngineLabel()
+          setStatus(lastEngine, "ready")
+          updateModeButtons()
+          return { backend: res.backend, cachedHit: res.cachedHit }
+        }
+
+        const ensureQwen3Loaded = async () => {
+          if (!runtime) throw new Error("Runtime not ready")
+          const man = await fetchManifest()
+          setStatus("Loading S2 Qwen3-0.6B", "working")
+          const res = await runtime.loadQwen3S2(man, (stage, pct) => {
+            setStatus(`${stage} (${pct}%)`, "working")
+          })
+          lastEngine = runtime.currentEngineLabel()
+          setStatus(lastEngine, "ready")
+          updateModeButtons()
+          return {
+            modelName: res.modelName,
+            cachedHit: res.cachedHit,
+            maxBufferBytes: res.maxBufferBytes
+          }
+        }
+
+        const switchMode = async (next: PeonExecutionMode) => {
+          if (!runtime) return
+          runtime.setMode(next)
+          updateModeButtons()
+          try {
+            if (next === "offline" && !runtime.qwen3) {
+              await ensureQwen3Loaded()
+            } else {
+              lastEngine = runtime.currentEngineLabel()
+              setStatus(lastEngine, "ready")
+            }
+          } catch (err) {
+            setStatus(err instanceof Error ? err.message : "Model load failed", "error")
+          }
+        }
+
         window.__PEON__ = {
           ready: () => ready,
           runPrompt: async (p: string) => {
             await executePrompt(p)
           },
+          setMode: async (m: PeonExecutionMode) => {
+            await switchMode(m)
+          },
+          loadZealot: async () => ensureZealotLoaded(),
+          loadQwen3: async () => ensureQwen3Loaded(),
           getState: () => {
             const s = runtime?.workspace.currentSummary()
             return {
               ready,
+              mode: runtime?.mode ?? "sandbox",
               wasmBytes: runtime?.core.wasmBytes ?? 0,
               repo: s?.repo ?? "unmounted",
               fileCount: s?.fileCount ?? 0,
@@ -529,6 +650,12 @@ const AttachPeonWorkbench = Mount.makeStream(
               addedCount: s?.addedCount ?? 0,
               deletedCount: s?.deletedCount ?? 0,
               messageCount: messages.length,
+              zealotReady: Boolean(runtime?.zealot),
+              zealotBackend: runtime?.zealot?.backend ?? null,
+              lastZealotMs,
+              qwen3Ready: Boolean(runtime?.qwen3),
+              qwen3MaxBufferBytes: runtime?.qwen3?.maxBufferBytes ?? 0,
+              lastTokensPerSec,
               lastEngine,
               lastDiff: runtime?.workspace.repoDiff() ?? ""
             }
@@ -573,6 +700,14 @@ export function renderPeonSiteView(h: Html.H<PeonMsg>, model: PeonModel) {
           h
             .div([
               h.span("Booting").class("peon-engine-pill").attrs({ "data-peon-engine": "true" }),
+              h
+                .div([
+                  h.button("Sandbox").class("peon-mode-btn is-active").attrs({ type: "button", "data-peon-mode": "sandbox" }),
+                  h.button("Hybrid").class("peon-mode-btn").attrs({ type: "button", "data-peon-mode": "hybrid" }),
+                  h.button("Offline").class("peon-mode-btn").attrs({ type: "button", "data-peon-mode": "offline" })
+                ])
+                .class("peon-mode-group"),
+              h.button("Load S1").class("peon-btn").attrs({ type: "button", "data-peon-zealot-btn": "true" }),
               h.button("Load GitHub").class("peon-btn").attrs({ type: "button", "data-peon-github-toggle": "true" }),
               h.button("Diff").class("peon-btn").attrs({ type: "button", "data-peon-diff-btn": "true" }),
               h.button("Download patch").class("peon-btn").attrs({ type: "button", "data-peon-patch-btn": "true", disabled: "true" }),

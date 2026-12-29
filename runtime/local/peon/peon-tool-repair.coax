@@ -92,6 +92,148 @@ peon_escape_control_tags :: (src: string, out: [] u8) -> int #export_c #effects(
   return limit;
 }
 
+// RULES S8 control-char escaper (FX-A8): replaces C0 (< 0x20 except '\n'=10 and '\t'=9)
+// and DEL (0x7f) with '?' so raw terminal/control bytes never corrupt logs or UI.
+peon_escape_s8 :: (src: string, out: [] u8) -> int #export_c #effects(all) {
+  limit := ifx src.count < out.count then src.count else out.count; // mutant: equivalent (equal cap)
+  for i: 0..<limit {
+    c := src[i];
+    if (c < 32 && c != 9 && c != 10) || c == 127 {
+      c = '?';
+    }
+    out[i] = c;
+  }
+  return limit;
+}
+
+peon_copy_lit :: (lit: string, out: [] u8) -> int #effects(all) {
+  if lit.count > out.count { return -1; }
+  for i: 0..<lit.count { out[i] = lit[i]; }
+  return lit.count;
+}
+
+// Unified strict RFC 3986 / WHATWG intersection URL redactor (FX-A8):
+// - Unparseable / non-http(s) / control-char URLs -> "[redacted URL]"
+// - Strips userinfo (`user:pass@`), query (`?...`), and fragment (`#...`)
+// - Scrubs credential-like path segments (`sk-`, `oa_`, `AIza`, `1//0`, `ghp_`, `ya29.`)
+peon_redact_url :: (url: string, out: [] u8) -> int #export_c #effects(all) {
+  n := url.count;
+  scheme_len := 8;
+  if !peon_eq_ci(url, 0, "https://") {
+    if peon_eq_ci(url, 0, "http://") {
+      scheme_len = 7;
+    } else {
+      return peon_copy_lit("[redacted URL]", out);
+    }
+  }
+  for i: scheme_len..<n {
+    c := url[i];
+    if c <= 32 || c >= 127 {
+      return peon_copy_lit("[redacted URL]", out);
+    }
+  }
+  // Find end of authority (`/` or `?` or `#` or end)
+  auth_end := n;
+  for i: scheme_len..<n {
+    c := url[i];
+    if c == '/' || c == '?' || c == '#' {
+      auth_end = i;
+      break;
+    }
+  }
+  if auth_end == scheme_len {
+    return peon_copy_lit("[redacted URL]", out);
+  }
+  // Find last `@` in authority (userinfo)
+  host_start := scheme_len;
+  for i: scheme_len..<auth_end {
+    if url[i] == '@' {
+      host_start = i + 1;
+    }
+  }
+  if host_start >= auth_end {
+    return peon_copy_lit("[redacted URL]", out);
+  }
+  // Find path end (before `?` or `#`)
+  path_end := n;
+  for i: auth_end..<n {
+    if url[i] == '?' || url[i] == '#' {
+      path_end = i;
+      break;
+    }
+  }
+  // Check if path contains secret-like prefixes -> replace path with "/[REDACTED]"
+  path_secret := false;
+  for i: auth_end..<path_end {
+    if peon_eq_ci(url, i, "sk-")
+      || peon_eq_ci(url, i, "oa_")
+      || peon_eq_ci(url, i, "aiza")
+      || peon_eq_ci(url, i, "1//0")
+      || peon_eq_ci(url, i, "ghp_")
+      || peon_eq_ci(url, i, "ya29.")
+    {
+      path_secret = true;
+      break;
+    }
+  }
+  host_len := auth_end - host_start;
+  path_len := path_end - auth_end;
+  has_qf := path_end < n;
+  need := scheme_len + host_len + (ifx path_secret then 11 else path_len) + (ifx has_qf then 11 else 0);
+  if need > out.count { return -1; }
+  w := 0;
+  for i: 0..<scheme_len { out[w] = peon_ascii_lower(url[i]); w += 1; }
+  for i: host_start..<auth_end { out[w] = url[i]; w += 1; }
+  if path_secret {
+    rep := "/[REDACTED]";
+    for i: 0..<rep.count { out[w] = rep[i]; w += 1; }
+  } else {
+    for i: auth_end..<path_end { out[w] = url[i]; w += 1; }
+  }
+  if has_qf {
+    qf := "?[REDACTED]";
+    for i: 0..<qf.count { out[w] = qf[i]; w += 1; }
+  }
+  return w;
+}
+
+// Zero-LLM post-synthesis citation & failed-tool truth linter (FX-A1):
+// Bit 0 (1): answer claims success/fixed/passed while `failed_tool_count > 0` without noting failure.
+// Bit 1 (2): answer contains an empty/blank body.
+peon_lint_synthesis :: (answer: string, failed_tool_count: int) -> int #export_c #effects(reads, traps) {
+  flags := 0;
+  has_non_ws := false;
+  for i: 0..<answer.count {
+    c := answer[i];
+    if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+      has_non_ws = true;
+      break;
+    }
+  }
+  if !has_non_ws {
+    return 2;
+  }
+  if failed_tool_count > 0 {
+    claims_ok := false;
+    mentions_fail := false;
+    for i: 0..<answer.count {
+      if peon_eq_ci(answer, i, "all tests pass")
+        || peon_eq_ci(answer, i, "successfully completed")
+        || peon_eq_ci(answer, i, "succeeded without error")
+      {
+        claims_ok = true;
+      }
+      if peon_eq_ci(answer, i, "fail") || peon_eq_ci(answer, i, "error") {
+        mentions_fail = true;
+      }
+    }
+    if claims_ok && !mentions_fail {
+      flags = flags | 1;
+    }
+  }
+  return flags;
+}
+
 // ---------------------------------------------------------------- #test
 
 #test "peon-tool-repair: nullish optional string detection" {
@@ -194,4 +336,61 @@ peon_escape_control_tags :: (src: string, out: [] u8) -> int #export_c #effects(
   ns2 := peon_escape_control_tags("ab<|", short_out[..]);
   #assert ns2 == 4;
   #assert cast(string) short_out[0..<ns2] == "ab[|";
+}
+
+#test "peon-tool-repair: RULES S8 escaping, strict URL redactor, and zero-LLM synthesis linter" {
+  out: [128] u8;
+  // S8 escaping keeps '\t' (9), '\n' (10), printable 32..126; escapes C0 & DEL (127)
+  raw_s8: [6] u8;
+  raw_s8[0] = 0; raw_s8[1] = 9; raw_s8[2] = 10; raw_s8[3] = 31; raw_s8[4] = 32; raw_s8[5] = 127;
+  ns8 := peon_escape_s8(cast(string) raw_s8[..], out[..]);
+  #assert ns8 == 6;
+  #assert out[0] == '?' && out[1] == 9 && out[2] == 10 && out[3] == '?' && out[4] == 32 && out[5] == '?';
+  #assert peon_escape_s8(cast(string) raw_s8[..], out[0..<3]) == 3;
+
+  // URL redactor: invalid scheme / control chars / empty host / trailing '@' -> "[redacted URL]"
+  u_bad1 := peon_redact_url("ftp://example.com/a", out[0..<14]);
+  #assert u_bad1 == 14 && cast(string) out[0..<u_bad1] == "[redacted URL]";
+  #assert peon_redact_url("ftp://x", out[0..<13]) == -1;
+  #assert peon_redact_url("https://exa mple.com", out[..]) == 14;
+  #assert peon_redact_url("https://", out[..]) == 14;
+  #assert peon_redact_url("https://user@", out[..]) == 14;
+  bad_del: [10] u8;
+  bad_del[0] = 'h'; bad_del[1] = 't'; bad_del[2] = 't'; bad_del[3] = 'p';
+  bad_del[4] = ':'; bad_del[5] = '/'; bad_del[6] = '/'; bad_del[7] = 'a';
+  bad_del[8] = '.'; bad_del[9] = 127;
+  #assert peon_redact_url(cast(string) bad_del[..], out[..]) == 14;
+
+  // Exact ASCII 33 ('!') allowed; http:// exact 7-byte scheme; exact-fit output lengths
+  u0 := peon_redact_url("http://a/!", out[0..<10]);
+  #assert u0 == 10 && cast(string) out[0..<u0] == "http://a/!";
+  u1 := peon_redact_url("HTTPS://alice:sec@api.example.com/v1/items?token=abc#frag", out[..]);
+  #assert cast(string) out[0..<u1] == "https://api.example.com/v1/items?[REDACTED]";
+  u2 := peon_redact_url("http://host/key/sk-123456/run", out[0..<22]);
+  #assert u2 == 22 && cast(string) out[0..<u2] == "http://host/[REDACTED]";
+  #assert peon_redact_url("http://host/key/sk-123456/run", out[0..<21]) == -1;
+  u3 := peon_redact_url("https://host/oa_live_999", out[..]);
+  #assert cast(string) out[0..<u3] == "https://host/[REDACTED]";
+  u4 := peon_redact_url("https://host/AIzaSyTest", out[..]);
+  #assert cast(string) out[0..<u4] == "https://host/[REDACTED]";
+  u5 := peon_redact_url("https://host/1//0token", out[..]);
+  #assert cast(string) out[0..<u5] == "https://host/[REDACTED]";
+  u6 := peon_redact_url("https://host/ghp_abc", out[..]);
+  #assert cast(string) out[0..<u6] == "https://host/[REDACTED]";
+  u7 := peon_redact_url("https://host/ya29.abc", out[..]);
+  #assert cast(string) out[0..<u7] == "https://host/[REDACTED]";
+  u8 := peon_redact_url("https://example.com#sec", out[0..<30]);
+  #assert u8 == 30 && cast(string) out[0..<u8] == "https://example.com?[REDACTED]";
+  #assert peon_redact_url("https://example.com#sec", out[0..<29]) == -1;
+  #assert peon_redact_url("https://example.com/ok", out[0..<22]) == 22;
+
+  // Zero-LLM synthesis linter (including single-char non-ws at index 0)
+  #assert peon_lint_synthesis(" \t\n\r ", 0) == 2;
+  #assert peon_lint_synthesis("x", 0) == 0;
+  #assert peon_lint_synthesis("All tests pass!", 0) == 0;
+  #assert peon_lint_synthesis("All tests pass!", 1) == 1;
+  #assert peon_lint_synthesis("Successfully completed.", 2) == 1;
+  #assert peon_lint_synthesis("Succeeded without error.", 1) == 0; // mentions "error"
+  #assert peon_lint_synthesis("All tests pass except 1 failed tool.", 1) == 0;
+  #assert peon_lint_synthesis("Checked README.md.", 1) == 0;
 }

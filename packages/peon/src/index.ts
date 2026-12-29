@@ -1,4 +1,7 @@
 export * from "./core/index.ts"
 export * from "./repo/index.ts"
 export * from "./tools/index.ts"
+export * from "./storage/index.ts"
+export * from "./zealot/index.ts"
+export * from "./qwen3/index.ts"
 export * from "./worker/index.ts"

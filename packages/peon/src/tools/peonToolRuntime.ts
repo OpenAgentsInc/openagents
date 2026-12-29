@@ -49,6 +49,23 @@ export function isToolIdempotent(name: string): boolean {
   return PEON_IDEMPOTENT_TOOLS.has(name.trim().toLowerCase())
 }
 
+async function computeEditRangeAnchor(
+  relPath: string,
+  content: string,
+  startLine: number,
+  lineCount: number
+): Promise<string> {
+  const payload = new TextEncoder().encode(
+    `peon-edit-range-v1\0${relPath}\0${startLine}:${lineCount}\0${content}`
+  )
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", payload))
+  let hex = ""
+  for (let i = 0; i < digest.length; i++) {
+    hex += digest[i]!.toString(16).padStart(2, "0")
+  }
+  return `v1:${startLine}:${lineCount}:${hex}`
+}
+
 function truncateUtf8Safe(text: string, maxChars = MAX_TOOL_OUTPUT_BYTES): { readonly text: string; readonly truncated: boolean } {
   if (text.length <= maxChars) return { text, truncated: false }
   const half = Math.floor(maxChars * 0.65)
@@ -228,9 +245,18 @@ export class PeonToolRuntime {
             endLine < lines.length
               ? `\n... (${lines.length - endLine} more lines; call read with start_line=${endLine + 1})`
               : ""
-          return finish(true, `read(${p} L${startLine}-${endLine}/${lines.length})`, `${numbered}${footer}`, {
-            filePath: p
-          })
+          const forEdit = args["for_edit"] === true
+          let anchorLine = ""
+          if (forEdit) {
+            const anchor = await computeEditRangeAnchor(p, content, startLine, endLine - startLine + 1)
+            anchorLine = `\n[edit_range: ${anchor}]`
+          }
+          return finish(
+            true,
+            `read(${p} L${startLine}-${endLine}/${lines.length})`,
+            `${numbered}${footer}${anchorLine}`,
+            { filePath: p }
+          )
         }
         case "grep": {
           const pattern = typeof args["pattern"] === "string" ? args["pattern"] : ""
@@ -257,7 +283,39 @@ export class PeonToolRuntime {
           const p = typeof args["path"] === "string" ? args["path"] : ""
           const oldText = typeof args["old_text"] === "string" ? args["old_text"] : ""
           const newText = typeof args["new_text"] === "string" ? args["new_text"] : ""
-          const res = await this.workspace.editFile(p, oldText, newText)
+          const editRange = typeof args["edit_range"] === "string" ? args["edit_range"].trim() : ""
+          if (editRange) {
+            const cur = this.workspace.readFile(p)
+            if (cur === null) {
+              return finish(false, `edit(${p}) not found`, `Error: File '${p}' not found.`)
+            }
+            const m = /^v1:(\d+):(\d+):([0-9a-f]{64})$/.exec(editRange)
+            if (!m) {
+              return finish(false, `edit(${p}) bad edit_range`, `Error: Malformed edit_range anchor '${editRange}'.`)
+            }
+            const expected = await computeEditRangeAnchor(p, cur, Number(m[1]), Number(m[2]))
+            if (expected !== editRange) {
+              return finish(
+                false,
+                `edit(${p}) stale edit_range`,
+                `Error: Stale edit_range anchor for '${p}'; re-read with for_edit=true before editing.`
+              )
+            }
+          }
+          let res: { readonly path: string; readonly diff: string }
+          try {
+            res = await this.workspace.editFile(p, oldText, newText)
+          } catch (firstErr) {
+            if (oldText.includes("&lt;")) {
+              res = await this.workspace.editFile(
+                p,
+                oldText.replaceAll("&lt;", "<"),
+                newText.replaceAll("&lt;", "<")
+              )
+            } else {
+              throw firstErr
+            }
+          }
           return finish(true, `edit(${res.path})`, res.diff || `Updated ${res.path}`, {
             filePath: res.path,
             diff: res.diff

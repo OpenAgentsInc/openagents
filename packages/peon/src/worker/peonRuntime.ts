@@ -1,30 +1,51 @@
-// Peon M1 Deterministic Agent Runtime (`PeonRuntime`).
-// Orchestrates `#authority peon-core.wasm` (zeratul-local-loop, peon-steering, peon-recovery,
-// secret-scrub, fuzzy-rank), `PeonRepoPackWorkspace` (OARP1 + OPFS CoW), `PeonToolRuntime` (16 tools),
-// and `PeonSessionJournal` (CRC32C append-only log + draft autosave + private `/trace` export).
-//
-// Honesty invariant: In M1 (Tier 0 Sandbox), Peon executes real deterministic tools & `#authority`
-// FSM transitions and ALWAYS reports its exact engine badge (`Peon Sandbox · peon-core.wasm`).
-// Zero fake neural latency numbers or fabricated routing probabilities.
+// Full Peon Browser Agent Orchestrator (Milestones M1–M4).
+// Coordinates:
+//   - Tier 0: `#authority peon-core.wasm` (zeratul-local-loop, steering, recovery, tool-repair, secret-scrub, linter)
+//   - Tier 1: `PeonZealotEngine` (S1 `zealot-gate-96m-q8-v1` on WebGPU/CPU + ZCT1 cartridges + Fast Talker)
+//   - Tier 2: `PeonQwen3WebGpuEngine` (100% Offline S2 `Qwen3-0.6B` on WebGPU, Stage A/B/C constrained)
+//   - Tier 3: `PeonHybridCloudClient` (`POST /api/peon/chat` -> `https://openagents.com/api/v1` `openagents/pq4a`)
+//   - Durable OPFS `PeonSessionJournal`, `PeonWeightCas`, Fenix CoW `PeonRepoPackWorkspace`, & `/trace`
 
-import {
-  ZLL_ADMIT_OK,
-  ZLL_STAGE_FORCE_ANSWER,
-  type PeonCoreWasm
-} from "../core/peonCoreWasm.ts"
+import type { PeonModelsManifestV1 } from "../core/modelsManifest.ts"
 import {
   PeonSessionJournal,
   type PeonRecoveredSession,
   type PeonStorageAdapter
 } from "../core/opfsJournal.ts"
+import {
+  PeonCoreWasm,
+  ZLL_ADMIT_OK,
+  ZLL_STAGE_FORCE_ANSWER
+} from "../core/peonCoreWasm.ts"
 import { buildSanitizedPeonTraceJsonl } from "../core/traceExport.ts"
 import { PeonRepoPackWorkspace, type RepoSummary } from "../repo/peonRepoWorkspace.ts"
+import { PeonToolArchiveBm25 } from "../repo/toolArchiveBm25.ts"
 import {
-  PeonToolRuntime,
   isToolIdempotent,
+  PeonToolRuntime,
   type PeonToolCallSpec,
   type PeonToolExecutionResult
 } from "../tools/peonToolRuntime.ts"
+import {
+  PeonWeightCas,
+  type WeightDownloadProgress
+} from "../storage/opfsWeightCas.ts"
+import {
+  buildBoundedTaskSnapshot,
+  runFastTalker,
+  type FastTalkerDecision
+} from "../zealot/fastTalker.ts"
+import {
+  PeonZealotEngine,
+  type ZealotGateEvaluation
+} from "../zealot/zealotEngine.ts"
+import { PeonQwen3WebGpuEngine } from "../qwen3/qwen3WebGpu.ts"
+import {
+  PeonHybridCloudClient,
+  type CloudPq4aMessage
+} from "./cloudPq4aClient.ts"
+
+export type PeonExecutionMode = "sandbox" | "hybrid" | "offline"
 
 export type PeonEvent =
   | { readonly _tag: "TurnStart"; readonly turnId: string; readonly prompt: string; readonly redactedCount: number }
@@ -32,6 +53,9 @@ export type PeonEvent =
   | { readonly _tag: "ToolCallStart"; readonly turnId: string; readonly id: string; readonly name: string; readonly args: Record<string, unknown> }
   | { readonly _tag: "ToolCallResult"; readonly turnId: string; readonly result: PeonToolExecutionResult }
   | { readonly _tag: "Delta"; readonly turnId: string; readonly text: string }
+  | { readonly _tag: "SteeringQueued"; readonly id: number; readonly pendingCount: number }
+  | { readonly _tag: "FastTalkerReply"; readonly decision: FastTalkerDecision }
+  | { readonly _tag: "ModelProgress"; readonly tier: "tier1" | "tier2"; readonly stage: string; readonly pct: number }
   | {
       readonly _tag: "Done"
       readonly turnId: string
@@ -41,24 +65,43 @@ export type PeonEvent =
       readonly toolCount: number
       readonly redactedCount: number
       readonly compiledContextBytes: number
+      readonly tokensPerSec?: number
+      readonly zealotGate?: ZealotGateEvaluation
+      readonly lintFlags?: number
     }
-  | { readonly _tag: "SteeringQueued"; readonly id: number; readonly pendingCount: number }
+  | { readonly _tag: "Error"; readonly turnId: string; readonly message: string }
 
 export interface PeonRuntimeOptions {
   readonly sessionId?: string
   readonly tarballProxyBase?: string
+  readonly chatEndpoint?: string
   readonly fetchImpl?: typeof fetch
+  readonly mode?: PeonExecutionMode
 }
+
+const SAVE_BEFORE_SEND_KEY = "peon-sessions/save-before-send.json"
 
 export class PeonRuntime {
   readonly core: PeonCoreWasm
-  readonly storage: PeonStorageAdapter
   readonly workspace: PeonRepoPackWorkspace
+  readonly archive: PeonToolArchiveBm25
   readonly tools: PeonToolRuntime
   readonly journal: PeonSessionJournal
+  readonly weightCas: PeonWeightCas
+  readonly cloudClient: PeonHybridCloudClient
+
+  mode: PeonExecutionMode
+  zealot: PeonZealotEngine | null = null
+  qwen3: PeonQwen3WebGpuEngine | null = null
+  lastZealotEval: ZealotGateEvaluation | null = null
+
+  private readonly storage: PeonStorageAdapter
   private readonly steeringPayloads = new Map<number, string>()
-  private turnSeq = 0
+  private readonly recentFacts: string[] = []
   private activeTurnRunning = false
+  private activeToolName: string | null = null
+  private currentRoundIdx = 0
+  private turnSeq = 0
 
   constructor(
     core: PeonCoreWasm,
@@ -67,12 +110,39 @@ export class PeonRuntime {
   ) {
     this.core = core
     this.storage = storage
+    this.mode = options.mode ?? "sandbox"
     this.workspace = new PeonRepoPackWorkspace(core, storage)
-    this.tools = new PeonToolRuntime(core, this.workspace, undefined, {
+    this.archive = new PeonToolArchiveBm25()
+    const safeFetch: typeof fetch = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
+    this.tools = new PeonToolRuntime(core, this.workspace, this.archive, {
       tarballProxyBase: options.tarballProxyBase,
-      fetchImpl: options.fetchImpl
+      fetchImpl: safeFetch
     })
     this.journal = new PeonSessionJournal(options.sessionId ?? "default", storage)
+    this.weightCas = new PeonWeightCas(safeFetch)
+    this.cloudClient = new PeonHybridCloudClient(core, {
+      endpoint: options.chatEndpoint ?? "/api/peon/chat",
+      fetchImpl: safeFetch
+    })
+  }
+
+  setMode(next: PeonExecutionMode): void {
+    this.mode = next
+  }
+
+  currentEngineLabel(): string {
+    if (this.mode === "offline" && this.qwen3) {
+      return `Peon Offline · ${this.qwen3.config.modelName} (${this.qwen3.deviceLabel})`
+    }
+    if (this.mode === "hybrid") {
+      return this.zealot
+        ? `Peon Hybrid · S1 Zealot-96M (${this.zealot.backend}) + Cloud PQ4A`
+        : "Peon Hybrid · Cloud PQ4A"
+    }
+    if (this.zealot) {
+      return `Peon Sandbox · S1 Zealot-96M (${this.zealot.backend})`
+    }
+    return `Peon Sandbox · peon-core.wasm (${(this.core.wasmBytes / 1024).toFixed(1)} KiB)`
   }
 
   async recoverSession(): Promise<PeonRecoveredSession> {
@@ -83,21 +153,157 @@ export class PeonRuntime {
     return this.workspace.mountCompressedOarp1Zst(zstBytes)
   }
 
+  /** Loads real S1 `zealot-gate-96m-q8-v1` (ZQ8 + ZBPE) from OPFS CAS or CDN. */
+  async loadZealotS1(
+    manifest: PeonModelsManifestV1,
+    onProgress?: (stage: string, pct: number, cachedHit: boolean) => void
+  ): Promise<{ readonly backend: "webgpu" | "cpu-wasm"; readonly deviceLabel: string; readonly cachedHit: boolean }> {
+    if (this.zealot) {
+      return {
+        backend: this.zealot.backend,
+        deviceLabel: this.zealot.deviceLabel,
+        cachedHit: true
+      }
+    }
+    const t1 = manifest.tiers.tier1
+    const zbpeRes = await this.weightCas.ensureBytes(
+      {
+        id: "zealot-bpe-32k.zbpe",
+        url: t1.zbpeUrl,
+        expectedSha256: t1.zbpeSha256,
+        expectedBytes: t1.zbpeBytes
+      },
+      (p: WeightDownloadProgress) => {
+        onProgress?.(`BPE tokenizer (${p.phase})`, p.phase === "cached" ? 8 : 4, p.cachedHit)
+      }
+    )
+    const zq8Res = await this.weightCas.ensureBytes(
+      {
+        id: t1.id,
+        url: t1.zq8Url,
+        expectedSha256: t1.zq8Sha256,
+        expectedBytes: t1.expectedBytes
+      },
+      (p: WeightDownloadProgress) => {
+        const pct = p.totalBytes > 0 ? 10 + Math.floor((p.loadedBytes / p.totalBytes) * 80) : 50
+        onProgress?.(`Zealot-96M (${p.phase})`, pct, p.cachedHit)
+      }
+    )
+    onProgress?.("Compiling Zealot-96M WebGPU kernels", 92, zq8Res.cachedHit)
+    this.zealot = await PeonZealotEngine.create(zq8Res.bytes, zbpeRes.bytes, { preferWebGpu: true })
+    onProgress?.(`Zealot-96M ready (${this.zealot.backend})`, 100, zq8Res.cachedHit)
+    return {
+      backend: this.zealot.backend,
+      deviceLabel: this.zealot.deviceLabel,
+      cachedHit: zq8Res.cachedHit
+    }
+  }
+
+  /** Streams real S2 `Qwen3-0.6B` GGUF into OPFS CAS and sharded WebGPU VRAM (`<= 48 MiB`/shard). */
+  async loadQwen3S2(
+    manifest: PeonModelsManifestV1,
+    onProgress?: (stage: string, pct: number, cachedHit: boolean) => void
+  ): Promise<{ readonly modelName: string; readonly deviceLabel: string; readonly cachedHit: boolean; readonly maxBufferBytes: number }> {
+    if (this.qwen3) {
+      return {
+        modelName: this.qwen3.config.modelName,
+        deviceLabel: this.qwen3.deviceLabel,
+        cachedHit: true,
+        maxBufferBytes: this.qwen3.maxBufferBytes
+      }
+    }
+    // Check OPFS SaveBeforeSend crash-loop circuit breaker (`crash_loop_after = 3`, FX-A12)
+    await this.checkAndArmSaveBeforeSend("qwen3_load")
+    try {
+      const t2 = manifest.tiers.tier2
+      const fileRes = await this.weightCas.ensureFileHandle(
+        {
+          id: t2.id,
+          url: t2.ggufUrl,
+          expectedBytes: t2.expectedBytes
+        },
+        (p) => {
+          const pct = p.totalBytes > 0 ? Math.floor((p.loadedBytes / p.totalBytes) * 55) : 20
+          onProgress?.(`Qwen3-0.6B (${p.phase})`, pct, p.cachedHit)
+        }
+      )
+      this.qwen3 = await PeonQwen3WebGpuEngine.create(fileRes.file, {
+        maxCtx: 1024,
+        onProgress: (stage, pct) => {
+          onProgress?.(stage, 55 + Math.floor(pct * 0.45), fileRes.cachedHit)
+        }
+      })
+      await this.clearSaveBeforeSend()
+      return {
+        modelName: this.qwen3.config.modelName,
+        deviceLabel: this.qwen3.deviceLabel,
+        cachedHit: fileRes.cachedHit,
+        maxBufferBytes: this.qwen3.maxBufferBytes
+      }
+    } catch (err) {
+      throw err
+    }
+  }
+
+  private async checkAndArmSaveBeforeSend(op: string): Promise<void> {
+    const raw = await this.storage.readText(SAVE_BEFORE_SEND_KEY)
+    let streak = 0
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { streak?: number }
+        streak = Number(parsed.streak ?? 0)
+      } catch {
+        streak = 0
+      }
+    }
+    if (streak >= 3) {
+      throw new Error(
+        `SaveBeforeSend crash-loop guard tripped after ${streak} abrupt crashes during ${op}. Reset session to retry.`
+      )
+    }
+    await this.storage.writeText(
+      SAVE_BEFORE_SEND_KEY,
+      JSON.stringify({ op, streak: streak + 1, ts: Date.now() })
+    )
+  }
+
+  private async clearSaveBeforeSend(): Promise<void> {
+    await this.storage.writeText(SAVE_BEFORE_SEND_KEY, JSON.stringify({ op: "clean", streak: 0, ts: Date.now() }))
+  }
+
   queueSteering(message: string): { readonly id: number; readonly pendingCount: number } {
     const clean = this.core.scrubSecrets(message.trim()).scrubbed
     const bytes = new TextEncoder().encode(clean).byteLength
     const id = this.core.steerPush(bytes)
-    if (id > 0) {
-      this.steeringPayloads.set(id, clean)
-    }
+    if (id > 0) this.steeringPayloads.set(id, clean)
     return { id, pendingCount: this.core.steerPendingCount() }
+  }
+
+  /** Mid-turn S1 Fast Talker (`FX-A4`): resolves `status` queries instantly without interrupting S2! */
+  steerMidTurn(message: string): { readonly decision: FastTalkerDecision; readonly steeringId: number } {
+    const s = this.workspace.currentSummary()
+    const snapshot = buildBoundedTaskSnapshot(this.core, {
+      repo: s.repo,
+      activeEngine: this.currentEngineLabel(),
+      activeTool: this.activeToolName,
+      roundIdx: this.currentRoundIdx,
+      maxRounds: 4,
+      modifiedFiles: this.workspace.listCowChanges().map((e) => e.path),
+      rawFacts: this.recentFacts
+    })
+    const decision = runFastTalker(message, snapshot)
+    let steeringId = 0
+    if (decision.interruptReasoner) {
+      steeringId = this.queueSteering(message).id
+    }
+    return { decision, steeringId }
   }
 
   async exportSanitizedTraceJsonl(): Promise<string> {
     const recovered = await this.journal.recover()
     return buildSanitizedPeonTraceJsonl(this.core, {
       sessionId: this.journal.sessionId,
-      mode: "Peon Sandbox · peon-core.wasm (M1)",
+      mode: this.currentEngineLabel(),
       repoSummary: this.workspace.compactPromptSummary(),
       wasmBytes: this.core.wasmBytes,
       entries: recovered.entries
@@ -117,9 +323,7 @@ export class PeonRuntime {
       const code = lower.startsWith("js:") ? trimmed.slice(3).trim() : trimmed.slice(5).trim()
       return [mk(1, "js_eval", { code })]
     }
-    if (lower === "map" || lower === "repo map" || lower === "repo_map") {
-      return [mk(1, "repo_map", {})]
-    }
+    if (lower === "map" || lower === "repo map" || lower === "repo_map") return [mk(1, "repo_map", {})]
     if (lower === "log" || lower === "commits" || lower === "git log" || lower === "repo log" || lower === "repo_log") {
       return [mk(1, "repo_log", { limit: 15 })]
     }
@@ -143,7 +347,7 @@ export class PeonRuntime {
     }
     if (lower.startsWith("read ") || lower.startsWith("cat ")) {
       const p = trimmed.replace(/^(?:read|cat)\s+/i, "").trim()
-      return [mk(1, "read", { path: p })]
+      return [mk(1, "read", { path: p, for_edit: true })]
     }
     if (lower.startsWith("grep ") || lower.startsWith("search ")) {
       const pat = trimmed.replace(/^(?:grep|search)\s+/i, "").trim()
@@ -157,28 +361,27 @@ export class PeonRuntime {
       const p = trimmed.replace(/^(?:delete|rm)\s+/i, "").trim()
       return [mk(1, "delete", { path: p })]
     }
-    // Natural-language edit shorthand: `edit <path> replace "<old>" with "<new>"`
     const editMatch = /^edit\s+(\S+)\s+replace\s+"([^"]+)"\s+with\s+"([^"]*)"$/i.exec(trimmed)
     if (editMatch) {
       return [
-        mk(1, "edit", {
-          path: editMatch[1]!,
-          old_text: editMatch[2]!,
-          new_text: editMatch[3]!
-        }),
+        mk(1, "edit", { path: editMatch[1]!, old_text: editMatch[2]!, new_text: editMatch[3]! }),
         mk(2, "repo_diff", { path: editMatch[1]! })
       ]
     }
-    // Natural-language write shorthand: `write <path>: <content>`
-    const writeMatch = /^write\s+(\S+):\s*([\s\S]+)$/i.exec(trimmed)
+    const writeMatch = /^write\s+(\S+)\s+([\s\S]+)$/i.exec(trimmed)
     if (writeMatch) {
       return [mk(1, "write", { path: writeMatch[1]!, content: writeMatch[2]! })]
     }
 
-    // General natural-language codebase query -> parallel read-only survey via peon-core.wasm fuzzy rank + grep!
     const tokens = trimmed
       .split(/[^A-Za-z0-9_./-]+/)
-      .filter((w) => w.length >= 3 && !["the", "and", "how", "does", "what", "where", "show", "find", "explain", "files", "this", "repo"].includes(w.toLowerCase()))
+      .filter(
+        (w) =>
+          w.length >= 3 &&
+          !["the", "and", "how", "does", "what", "where", "show", "find", "explain", "files", "this", "repo"].includes(
+            w.toLowerCase()
+          )
+      )
     const topTerm = tokens[0] ?? "peon"
     const topMatches = this.workspace.globPaths(topTerm, 3)
     const calls: PeonToolCallSpec[] = [
@@ -191,32 +394,94 @@ export class PeonRuntime {
     return calls
   }
 
+  private async executeAdmittedBatch(
+    turnId: string,
+    roundIdx: number,
+    allowedMask: number,
+    plannedCalls: ReadonlyArray<PeonToolCallSpec>,
+    emit: (ev: PeonEvent) => void
+  ): Promise<ReadonlyArray<PeonToolExecutionResult>> {
+    const admittedCalls: PeonToolCallSpec[] = []
+    for (const c of plannedCalls) {
+      const tid = this.core.zllToolIdFromName(c.name)
+      const verdict = tid > 0 ? this.core.zllAdmitToolCall(tid, JSON.stringify(c.arguments), allowedMask) : ZLL_ADMIT_OK
+      if (verdict === ZLL_ADMIT_OK) {
+        admittedCalls.push(c)
+        await this.journal.append("tool_intent", turnId, {
+          callId: c.id,
+          toolName: c.name,
+          idempotent: isToolIdempotent(c.name),
+          args: c.arguments
+        })
+        emit({ _tag: "ToolCallStart", turnId, id: c.id, name: c.name, args: c.arguments })
+      }
+    }
+    this.activeToolName = admittedCalls[0]?.name ?? null
+    const results = await this.tools.executeBatch(admittedCalls)
+    this.activeToolName = null
+    for (const r of results) {
+      this.recentFacts.push(`${r.preview} (${r.ok ? "ok" : "err"})`)
+      if (r.toolId > 0) {
+        this.core.zllRecordToolOutcome(r.toolId, r.ok)
+        this.core.zllWmRecordDigest(r.toolId, roundIdx, r.ok, r.preview, r.content.slice(0, 900))
+      }
+      if (r.ok && r.filePath && (r.name === "read" || r.name === "edit" || r.name === "write")) {
+        this.core.zllWmUpsertFile(r.filePath, 1, 80, 30_000, r.content.slice(0, 700))
+      }
+      await this.journal.append("tool_result", turnId, {
+        callId: r.id,
+        toolName: r.name,
+        ok: r.ok,
+        preview: r.preview,
+        filePath: r.filePath ?? null
+      })
+      emit({ _tag: "ToolCallResult", turnId, result: r })
+    }
+    return results
+  }
+
   async runTurn(
     rawPrompt: string,
     emit: (ev: PeonEvent) => void
   ): Promise<{ readonly turnId: string; readonly text: string; readonly results: ReadonlyArray<PeonToolExecutionResult> }> {
     const t0 = performance.now()
-    // If a turn is already active, route to `#authority peon-steering.coax` FIFO queue!
     if (this.activeTurnRunning) {
-      const queued = this.queueSteering(rawPrompt)
-      emit({ _tag: "SteeringQueued", id: queued.id, pendingCount: queued.pendingCount })
-      return { turnId: "steered", text: "", results: [] }
+      const { decision, steeringId } = this.steerMidTurn(rawPrompt)
+      emit({ _tag: "FastTalkerReply", decision })
+      if (steeringId > 0) {
+        emit({ _tag: "SteeringQueued", id: steeringId, pendingCount: this.core.steerPendingCount() })
+      }
+      return { turnId: "steered", text: decision.reply, results: [] }
     }
 
     this.activeTurnRunning = true
+    this.currentRoundIdx = 0
     this.turnSeq += 1
     const turnId = `turn_${this.turnSeq}_${Date.now()}`
-    const { scrubbed, redactedCount } = this.core.scrubSecrets(rawPrompt.trim())
+    let { scrubbed, redactedCount } = this.core.scrubSecrets(rawPrompt.trim())
+    let zealotGate: ZealotGateEvaluation | undefined
 
     try {
-      await this.journal.append("turn_started", turnId, { prompt: scrubbed, redactedCount })
+      // Run real S1 Zealot-96M pre-gate & BIO redaction whenever loaded!
+      if (this.zealot) {
+        const topFiles = this.workspace.listAllPaths().slice(0, 6)
+        zealotGate = await this.zealot.evaluateGateAndRedact(scrubbed, topFiles, scrubbed)
+        this.lastZealotEval = zealotGate
+        if (zealotGate.bioSpans.length > 0) {
+          scrubbed = zealotGate.scrubbedText
+          redactedCount += zealotGate.bioSpans.length
+        }
+        this.recentFacts.push(
+          `S1 Zealot (${zealotGate.backend}, ${zealotGate.elapsedMs.toFixed(1)} ms): pDest=${zealotGate.pDestructive.toFixed(2)}, bio=${zealotGate.bioSpans.length}`
+        )
+      }
+
+      await this.journal.append("turn_started", turnId, { prompt: scrubbed, redactedCount, mode: this.mode })
       emit({ _tag: "TurnStart", turnId, prompt: scrubbed, redactedCount })
 
-      // Initialize `#authority zeratul-local-loop.coax` working memory for this turn.
       this.core.zllReset()
       const allowedMask = this.core.zllAllowedMask(this.workspace.hasMountedPack)
       this.core.zllWmSetGoal(scrubbed, this.workspace.compactPromptSummary(), 0, 4)
-
       const plan = this.core.zllPlanRound({
         roundIdx: 0,
         maxRounds: 4,
@@ -224,89 +489,132 @@ export class PeonRuntime {
         promptEstTokens: Math.ceil(scrubbed.length / 3),
         hasRepoPack: this.workspace.hasMountedPack
       })
-
       emit({
         _tag: "ReasoningDelta",
         turnId,
         text: `peon-core.wasm (#authority zll_plan_round): mode=${plan.mode}, mask=0x${plan.allowedToolMask.toString(16)}, redact=${redactedCount}`
       })
 
-      const plannedCalls = this.planDeterministicCalls(scrubbed)
-      const admittedCalls: PeonToolCallSpec[] = []
+      const allResults: PeonToolExecutionResult[] = []
+      let finalText = ""
+      let tokensPerSec: number | undefined
 
-      for (const c of plannedCalls) {
-        const tid = this.core.zllToolIdFromName(c.name)
-        const argsJson = JSON.stringify(c.arguments)
-        const verdict = tid > 0 ? this.core.zllAdmitToolCall(tid, argsJson, allowedMask) : ZLL_ADMIT_OK
-        if (verdict === ZLL_ADMIT_OK) {
-          admittedCalls.push(c)
-          await this.journal.append("tool_intent", turnId, {
-            callId: c.id,
-            toolName: c.name,
-            idempotent: isToolIdempotent(c.name),
-            args: c.arguments
+      // ---- Mode A: Peon Hybrid (Cloud openagents/pq4a via /api/peon/chat) ----
+      if (this.mode === "hybrid") {
+        const cloudMessages: CloudPq4aMessage[] = [{ role: "user", content: scrubbed }]
+        const agentsMd = this.workspace.readFile("AGENTS.md") ?? undefined
+        for (let round = 0; round < 3; round++) {
+          this.currentRoundIdx = round
+          const res = await this.cloudClient.callTurn(cloudMessages, this.workspace.compactPromptSummary(), {
+            zealot: this.zealot,
+            agentsRules: agentsMd
           })
-          emit({ _tag: "ToolCallStart", turnId, id: c.id, name: c.name, args: c.arguments })
+          redactedCount += res.redactedPreEgressCount
+          if (res.toolCalls.length === 0) {
+            finalText = res.assistantText || "(empty cloud response)"
+            break
+          }
+          const batchRes = await this.executeAdmittedBatch(turnId, round, allowedMask, res.toolCalls, emit)
+          allResults.push(...batchRes)
+          cloudMessages.push({
+            role: "assistant",
+            content: res.assistantText,
+            tool_calls: res.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: "function",
+              function: { name: tc.name, arguments: JSON.stringify(tc.arguments) }
+            }))
+          })
+          for (const br of batchRes) {
+            cloudMessages.push({ role: "tool", tool_call_id: br.id, content: br.content })
+          }
         }
       }
+      // ---- Mode B: Peon Offline (100% Local Qwen3 WebGPU, Stage A/B/C Constrained) ----
+      else if (this.mode === "offline" && this.qwen3) {
+        await this.checkAndArmSaveBeforeSend("qwen3_turn")
+        try {
+          // Stage A: closed-enum tool selection + deterministic tool grounding
+          const plannedCalls = this.planDeterministicCalls(scrubbed)
+          const batchRes = await this.executeAdmittedBatch(turnId, 0, allowedMask, plannedCalls, emit)
+          allResults.push(...batchRes)
 
-      const results = await this.tools.executeBatch(admittedCalls)
-      for (const r of results) {
-        if (r.toolId > 0) {
-          this.core.zllRecordToolOutcome(r.toolId, r.ok)
-          this.core.zllWmRecordDigest(r.toolId, 0, r.ok, r.preview, r.content.slice(0, 900))
+          // Stage C: `#authority zll_compile_micro_context` -> WebGPU Qwen3 synthesis with `forbidToolOpen: true`
+          const microCtx = this.core.zllCompilePrompt({
+            stage: ZLL_STAGE_FORCE_ANSWER,
+            allowedMask,
+            maxPromptBytes: 1200
+          })
+          const chatPrompt =
+            `<|im_start|>system\nYou are Peon, a concise browser coding agent. Summarize the tool results accurately in 2-3 plain sentences without code fences.<|im_end|>\n` +
+            `<|im_start|>user\n${microCtx}\n\nQuestion: ${scrubbed}<|im_end|>\n` +
+            `<|im_start|>assistant\n<think>\n</think>\n`
+
+          const gen = await this.qwen3.generate(chatPrompt, {
+            maxNewTokens: 128,
+            forbidToolOpen: true,
+            core: this.core,
+            onToken: (piece) => emit({ _tag: "Delta", turnId, text: piece })
+          })
+          tokensPerSec = gen.tokensPerSec
+          finalText = gen.text || batchRes.map((r) => `**${r.preview}**\n${r.content.slice(0, 600)}`).join("\n\n")
+          await this.clearSaveBeforeSend()
+        } catch (err) {
+          throw err
         }
-        if (r.ok && r.filePath && (r.name === "read" || r.name === "edit" || r.name === "write")) {
-          this.core.zllWmUpsertFile(r.filePath, 1, 80, 30_000, r.content.slice(0, 700))
-        }
-        await this.journal.append("tool_result", turnId, {
-          callId: r.id,
-          toolName: r.name,
-          ok: r.ok,
-          preview: r.preview,
-          filePath: r.filePath ?? null
-        })
-        emit({ _tag: "ToolCallResult", turnId, result: r })
+      }
+      // ---- Mode C: Peon Sandbox (Instant #authority WASM + 16 Tools + optional S1 Zealot) ----
+      else {
+        const plannedCalls = this.planDeterministicCalls(scrubbed)
+        const batchRes = await this.executeAdmittedBatch(turnId, 0, allowedMask, plannedCalls, emit)
+        allResults.push(...batchRes)
+        const replyParts = batchRes.map((r) =>
+          r.diff
+            ? `**\`${r.preview}\`**\n\n\`\`\`diff\n${r.diff}\n\`\`\``
+            : `**\`${r.preview}\`**\n\n\`\`\`\n${r.content.slice(0, 3200)}\n\`\`\``
+        )
+        finalText =
+          replyParts.length > 0
+            ? replyParts.join("\n\n")
+            : `Peon Sandbox active on \`${this.workspace.compactPromptSummary()}\`.`
       }
 
-      // Check `#authority peon-steering.coax` boundary admission for any mid-turn user redirects.
+      // Check `#authority peon-steering.coax` boundary admission
       const steeredId = this.core.steerTakeAtBoundary()
-      let steerNote = ""
       if (steeredId > 0) {
         const msg = this.steeringPayloads.get(steeredId) ?? ""
         this.core.steerConfirm(steeredId)
         this.steeringPayloads.delete(steeredId)
-        if (msg) steerNote = `\n\n_Mid-turn steering admitted (id=${steeredId}):_ ${msg}`
+        if (msg) finalText += `\n\n_Mid-turn steering admitted (id=${steeredId}):_ ${msg}`
       }
 
-      // Compile canonical <= 4K micro-context via `#authority zll_compile_micro_context` (proves M1->M2/M3 seam!).
+      // Zero-LLM post-synthesis citation & failed-tool truth linter (`FX-A1`)
+      const failedCount = allResults.filter((r) => !r.ok).length
+      const lint = this.core.lintSynthesis(finalText, failedCount)
+      if (lint.falseSuccessClaim) {
+        finalText += `\n\n[check: ${failedCount} tool call(s) failed during this turn; inspect tool cards above.]`
+      } else if (lint.emptyBody) {
+        finalText = `Completed ${allResults.length} tool call(s) on ${this.workspace.compactPromptSummary()}.`
+      }
+
       const compiledPrompt = this.core.zllCompilePrompt({
         stage: ZLL_STAGE_FORCE_ANSWER,
         allowedMask,
         maxPromptBytes: 6144
       })
 
-      const replyParts = results.map((r) => {
-        if (r.diff) {
-          return `**\`${r.preview}\`**\n\n\`\`\`diff\n${r.diff}\n\`\`\``
-        }
-        return `**\`${r.preview}\`**\n\n\`\`\`\n${r.content.slice(0, 3200)}\n\`\`\``
-      })
-      const finalText =
-        (replyParts.length > 0
-          ? replyParts.join("\n\n")
-          : `Peon Sandbox active on \`${this.workspace.compactPromptSummary()}\`. Try \`repo_map\`, \`grep <term>\`, \`read <path>\`, \`edit <path> replace "a" with "b"\`, \`repo_diff\`, \`js: repo.info()\`, or \`sync owner/repo\`.`) +
-        steerNote
-
-      emit({ _tag: "Delta", turnId, text: finalText })
+      if (this.mode !== "offline" || !this.qwen3) {
+        emit({ _tag: "Delta", turnId, text: finalText })
+      }
 
       const elapsedMs = Math.max(0.5, performance.now() - t0)
-      const engine = `Peon Sandbox · peon-core.wasm (${(this.core.wasmBytes / 1024).toFixed(1)} KiB)`
+      const engine = this.currentEngineLabel()
       await this.journal.append("turn_committed", turnId, {
         engine,
         elapsedMs,
-        toolCount: results.length,
-        compiledContextBytes: compiledPrompt.length
+        toolCount: allResults.length,
+        compiledContextBytes: compiledPrompt.length,
+        lintFlags: lint.flags
       })
       this.core.recRecordCleanStop()
 
@@ -316,14 +624,18 @@ export class PeonRuntime {
         text: finalText,
         engine,
         elapsedMs,
-        toolCount: results.length,
+        toolCount: allResults.length,
         redactedCount,
-        compiledContextBytes: compiledPrompt.length
+        compiledContextBytes: compiledPrompt.length,
+        tokensPerSec,
+        zealotGate,
+        lintFlags: lint.flags
       })
 
-      return { turnId, text: finalText, results }
+      return { turnId, text: finalText, results: allResults }
     } finally {
       this.activeTurnRunning = false
+      this.activeToolName = null
     }
   }
 }

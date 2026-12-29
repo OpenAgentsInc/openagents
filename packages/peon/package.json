@@ -3,12 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Peon — the tiny coding agent in the browser (#authority Coax WASM reactor, OARP1 + Fenix CoW repo sandbox, 16-tool engine, OPFS journal, and progressive WebGPU runtime).",
+  "description": "Peon — the tiny coding agent in the browser (#authority Coax WASM reactor, OARP1 + Fenix CoW repo sandbox, 16-tool engine, OPFS journal, Zealot-96M S1 WebGPU, Qwen3-0.6B S2 WebGPU, and Hybrid PQ4A client).",
   "exports": {
     ".": "./src/index.ts",
     "./core": "./src/core/index.ts",
     "./repo": "./src/repo/index.ts",
     "./tools": "./src/tools/index.ts",
+    "./storage": "./src/storage/index.ts",
+    "./zealot": "./src/zealot/index.ts",
+    "./qwen3": "./src/qwen3/index.ts",
     "./worker": "./src/worker/index.ts"
   },
   "scripts": {

@@ -92,6 +92,45 @@ fs.writeFileSync(
 `
 )
 
+// Edge Function 3: POST /api/peon/chat -> https://openagents.com/api/v1/chat/completions
+const chatFuncDir = path.join(OUT_DIR, "functions", "api", "peon", "chat.func")
+fs.mkdirSync(chatFuncDir, { recursive: true })
+fs.writeFileSync(
+  path.join(chatFuncDir, ".vc-config.json"),
+  JSON.stringify({ runtime: "edge", entrypoint: "index.js" }, null, 2) + "\n"
+)
+fs.writeFileSync(
+  path.join(chatFuncDir, "index.js"),
+  `const MAX_BODY = 32768;
+export default async function handler(req) {
+  if (req.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405 });
+  const raw = await req.text();
+  if (new TextEncoder().encode(raw).byteLength > MAX_BODY) {
+    return Response.json({ error: "Payload exceeds 32 KiB limit" }, { status: 413 });
+  }
+  const key = (typeof process !== "undefined" && process.env && process.env.OPENAGENTS_API_KEY) || "";
+  if (!key) {
+    return Response.json({ error: "OpenAgents Cloud auth required for Peon Hybrid" }, { status: 401 });
+  }
+  let body;
+  try { body = JSON.parse(raw); } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
+  const upstream = await fetch("https://openagents.com/api/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+    body: JSON.stringify({
+      model: typeof body.model === "string" && body.model ? body.model : "openagents/pq4a",
+      messages: Array.isArray(body.messages) ? body.messages : [],
+      tools: Array.isArray(body.tools) ? body.tools : undefined,
+      max_tokens: Math.min(1024, Math.max(32, Number(body.max_tokens) || 512)),
+      temperature: typeof body.temperature === "number" ? body.temperature : 0.2
+    })
+  });
+  const data = await upstream.json().catch(() => ({ error: "Upstream HTTP " + upstream.status }));
+  return Response.json(data, { status: upstream.status });
+}
+`
+)
+
 fs.writeFileSync(
   path.join(OUT_DIR, "config.json"),
   JSON.stringify(
