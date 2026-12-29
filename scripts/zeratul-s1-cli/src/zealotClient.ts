@@ -88,15 +88,15 @@ export const selectFilesWithS1 = (
   baseUrl: string, query: string, files: ReadonlyArray<string>, fetchImpl: typeof fetch = fetch
 ): Effect.Effect<S1SelectResult> => {
   const capped = files.slice(0, 48)
-  if (capped.length === 0) return Effect.succeed({ ok: true, cartridge: "oa.zealot.select.v3", ranked: [], latencyMs: 0 })
-  return postCartridge(baseUrl, { cartridge: "oa.zealot.select.v3", query: query.slice(0, 512), candidates: capped }, 1500, fetchImpl).pipe(
+  if (capped.length === 0) return Effect.succeed({ ok: true, cartridge: "oa.zealot.evidence.v3.7", ranked: [], latencyMs: 0 })
+  return postCartridge(baseUrl, { cartridge: "oa.zealot.evidence.v3.7", query: query.slice(0, 512), candidates: capped }, 1500, fetchImpl).pipe(
     Effect.match({
-      onFailure: (err) => ({ ok: false, cartridge: "oa.zealot.select.v3", ranked: [], latencyMs: 0, error: err.message }),
+      onFailure: (err) => ({ ok: false, cartridge: "oa.zealot.evidence.v3.7", ranked: [], latencyMs: 0, error: err.message }),
       onSuccess: ({ data, wallMs }) => {
         const byIdx = new Map((data.scores ?? []).map((s) => [s.index, s.score]))
         const order = data.ranked_indices?.length ? data.ranked_indices : (data.scores ?? []).map((s) => s.index)
         const ranked = order.map((i) => ({ file: capped[i] ?? "", score: byIdx.get(i) ?? 0 })).filter((r) => r.file.length > 0)
-        return { ok: true, cartridge: data.cartridge ?? "oa.zealot.select.v3", ranked, latencyMs: data.latency_ms ?? wallMs }
+        return { ok: true, cartridge: data.cartridge ?? "oa.zealot.evidence.v3.7", ranked, latencyMs: data.latency_ms ?? wallMs }
       }
     })
   )

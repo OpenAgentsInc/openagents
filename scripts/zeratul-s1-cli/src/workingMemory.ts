@@ -112,13 +112,14 @@ export function compileMicroContext(wm: WorkingMemory): { readonly text: string;
 }
 
 export function summarizeForActionGate(wm: WorkingMemory): string {
-  const files = wm.fileSlots.map((s) => s.path).join(",") || "none"
+  const files = wm.fileSlots.map((s) => s.path).join(",")
   const lastEv = wm.evidenceRing
     .slice(-2)
     .map((e) => `${e.tool}:${e.ok ? "ok" : "err"}:${e.summary.replace(/\s+/g, " ").slice(0, 80)}`)
     .join(" | ")
-  const state = `round=${Math.max(0, wm.round - 1)} route=FAST_LOCAL editEpoch=${wm.editEpoch} consecReadOnly=${wm.consecReadOnly} failedVerify=${wm.verifyDirective ? 1 : 0}`
-  return `Goal: ${wm.goal.replace(/\s+/g, " ").slice(0, 260)}\nRoundState: ${state}\nWorkingMemory: files=[${files}] edited=${wm.editedFiles.length} last=[${lastEv || "empty"}]`.slice(0, 768)
+  const mem = files || lastEv ? `files=[${files || "none"}] edited=${wm.editedFiles.length} last=[${lastEv || "none"}]` : "none"
+  const state = `round=${Math.max(0, wm.round - 1)} editEpoch=${wm.editEpoch} consecReadOnly=${wm.consecReadOnly} failedVerify=${wm.verifyDirective ? 1 : 0}`
+  return `[GoalSpec] ${wm.goal.replace(/\s+/g, " ").slice(0, 260)}\n[RoundState] ${state}\n[WorkingMemory] ${mem}`.slice(0, 768)
 }
 
 export function formatVerifyEnvelope(wm: WorkingMemory, assistantText: string): string {

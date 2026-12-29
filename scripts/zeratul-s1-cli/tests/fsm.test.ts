@@ -19,6 +19,7 @@ import {
   compileMicroContext,
   createWorkingMemory,
   pushEvidence,
+  summarizeForActionGate,
   upsertFileSlot
 } from "../src/workingMemory.ts"
 
@@ -153,6 +154,14 @@ describe("z1 Isolation, Ch. 226 VM & --s1-only NDJSON Pipeline", () => {
     expect(isDeferredIntentWithoutTool("The workspace name is openagents-monorepo and node is >=24.0.0.")).toBe(false)
   })
 
+  it("formats [GoalSpec]/[RoundState]/[WorkingMemory] envelope for oa.zealot.action.v1", () => {
+    const wm = { ...createWorkingMemory("Read package.json", "/tmp/repo"), round: 1 }
+    const env = summarizeForActionGate(wm)
+    expect(env).toContain("[GoalSpec] Read package.json")
+    expect(env).toContain("[RoundState] round=0 editEpoch=0 consecReadOnly=0 failedVerify=0")
+    expect(env).toContain("[WorkingMemory] none")
+  })
+
   it("evaluates Ch. 226 stack-VM bytecode deterministically", () => {
     const out = evalCh226Asm("push 137; push 29; mul; push 42; add; out; ret")
     expect(out.ok).toBe(true)
@@ -171,15 +180,15 @@ describe("z1 Isolation, Ch. 226 VM & --s1-only NDJSON Pipeline", () => {
         return new Response("should not be called", { status: 500 })
       }
       if (url.endsWith(":8094/health")) {
-        return new Response(JSON.stringify({ ok: true, model: "zealot", backend: "metal", cartridge_count: 10, cartridges: ["oa.zealot.action.v1", "oa.zealot.select.v3", "oa.zealot.verify.v3.8"] }))
+        return new Response(JSON.stringify({ ok: true, model: "zealot", backend: "metal", cartridge_count: 10, cartridges: ["oa.zealot.action.v1", "oa.zealot.evidence.v3.7", "oa.zealot.verify.v3.8"] }))
       }
       if (url.endsWith(":8095/health")) {
         return new Response(JSON.stringify({ ok: true, backend: "metal4", models: { compact: { loaded: true }, apply: { loaded: true }, tassadar: { loaded: true } } }))
       }
       if (url.endsWith("/v1/zealot/cartridge")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as { cartridge: string }
-        if (body.cartridge === "oa.zealot.select.v3") {
-          return new Response(JSON.stringify({ ok: true, cartridge: "oa.zealot.select.v3", latency_ms: 1.7, scores: [{ index: 0, score: 0.91, logit: 2.3 }], ranked_indices: [0] }))
+        if (body.cartridge === "oa.zealot.evidence.v3.7") {
+          return new Response(JSON.stringify({ ok: true, cartridge: "oa.zealot.evidence.v3.7", latency_ms: 1.7, scores: [{ index: 0, score: 0.91, logit: 2.3 }], ranked_indices: [0] }))
         }
         if (body.cartridge === "oa.zealot.action.v1") {
           return new Response(JSON.stringify({ ok: true, cartridge: "oa.zealot.action.v1", latency_ms: 2.1, scores: [{ index: 0, score: 0.1, logit: -2 }, { index: 4, score: 0.92, logit: 2.4 }], ranked_indices: [4, 0] }))

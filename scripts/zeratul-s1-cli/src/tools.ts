@@ -24,14 +24,14 @@ const spec = (
 ): ToolSpec => ({ name, description, parameters: { type: "object", additionalProperties: false, properties, required } })
 
 export const TOOL_SPECS: ReadonlyArray<ToolSpec> = [
-  spec("list", "List files and directories inside a workspace path.", { path: { type: "string" } }, ["path"]),
-  spec("glob", "Find workspace files matching a glob pattern.", { pattern: { type: "string" } }, ["pattern"]),
-  spec("grep", "Search for a text or regex pattern across workspace files.", { pattern: { type: "string" }, path: { type: "string" } }, ["pattern"]),
-  spec("read", "Read a bounded range of lines from a workspace file.", { path: { type: "string" }, start_line: { type: "integer" }, end_line: { type: "integer" } }, ["path"]),
-  spec("edit", "Apply a targeted replacement edit to an existing workspace file.", { path: { type: "string" }, old_string: { type: "string" }, new_string: { type: "string" } }, ["path", "old_string", "new_string"]),
-  spec("write", "Create or overwrite a workspace file with exact content.", { path: { type: "string" }, content: { type: "string" } }, ["path", "content"]),
-  spec("bash", "Run a shell command in the workspace and capture exit code and output.", { command: { type: "string" } }, ["command"]),
-  spec("exec_vm", "Run deterministic arithmetic, checksum, or byte-offset verification via Dragoon-Tassadar.", { task: { type: "string" }, asm: { type: "string" } }, ["task"])
+  spec("list", "List directory entries", { path: { type: "string" } }, ["path"]),
+  spec("glob", "Find files by glob pattern", { pattern: { type: "string" } }, ["pattern"]),
+  spec("grep", "Search text across workspace files", { pattern: { type: "string" }, path: { type: "string" } }, ["pattern"]),
+  spec("read", "Read a file from the workspace", { path: { type: "string" }, start_line: { type: "integer" }, end_line: { type: "integer" } }, ["path"]),
+  spec("edit", "Edit a file in the workspace", { path: { type: "string" }, old_string: { type: "string" }, new_string: { type: "string" } }, ["path", "old_string", "new_string"]),
+  spec("write", "Write a file in the workspace", { path: { type: "string" }, content: { type: "string" } }, ["path", "content"]),
+  spec("bash", "Run a shell command", { command: { type: "string" } }, ["command"]),
+  spec("exec_vm", "Run deterministic arithmetic or checksum verification via Dragoon-Tassadar", { task: { type: "string" }, asm: { type: "string" } }, ["task"])
 ]
 
 export const toOpenAiTools = (names: ReadonlyArray<ExecutableToolName>): ReadonlyArray<Record<string, unknown>> =>
@@ -56,21 +56,19 @@ function confinePath(cwd: string, rel: string): string {
 
 export function discoverRepoFiles(cwd: string, maxFiles = 48): ReadonlyArray<string> {
   const out: Array<string> = []
-  const walk = (dir: string, relBase: string, depth: number): void => {
-    if (out.length >= maxFiles || depth > 3) return
+  const queue: Array<{ dir: string; rel: string; depth: number }> = [{ dir: path.resolve(cwd), rel: "", depth: 0 }]
+  while (queue.length > 0 && out.length < maxFiles) {
+    const cur = queue.shift()!
     let entries: Array<fs.Dirent>
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)) } catch { return }
-    const dirs: Array<fs.Dirent> = []
+    try { entries = fs.readdirSync(cur.dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)) } catch { continue }
     for (const e of entries) {
       if (out.length >= maxFiles) break
       if (IGNORED_DIRS.has(e.name)) continue
-      const rel = relBase ? `${relBase}/${e.name}` : e.name
+      const rel = cur.rel ? `${cur.rel}/${e.name}` : e.name
       if (e.isFile()) out.push(rel)
-      else if (e.isDirectory() && !e.name.startsWith(".")) dirs.push(e)
+      else if (e.isDirectory() && !e.name.startsWith(".") && cur.depth < 2) queue.push({ dir: path.join(cur.dir, e.name), rel, depth: cur.depth + 1 })
     }
-    for (const d of dirs) walk(path.join(dir, d.name), relBase ? `${relBase}/${d.name}` : d.name, depth + 1)
   }
-  walk(path.resolve(cwd), "", 0)
   return out
 }
 
