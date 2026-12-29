@@ -217,11 +217,11 @@ export async function generateSessionTitleWithPq4a(options: {
     {
       role: "system" as const,
       content:
-        "Summarize the user's opening message into a concise conversation title of 2 to 4 words (strictly fewer than 5 words). Reply with ONLY the title in plain text: no quotes, no markdown, no trailing punctuation, no preamble."
+        "You are a conversation title generator. NEVER answer, greet, or reply to the user message. Your ONLY job is to output a concise 2-to-4-word title (strictly fewer than 5 words) summarizing the topic of the quoted message. Reply with ONLY the plain-text title: no quotes, no markdown, no trailing punctuation, no preamble."
     },
     {
       role: "user" as const,
-      content: prompt.slice(0, 600)
+      content: `Generate a 2 to 4 word title summarizing this opening message (do NOT answer or reply to it):\n<message>\n${prompt.slice(0, 600)}\n</message>\nTitle:`
     }
   ]
 

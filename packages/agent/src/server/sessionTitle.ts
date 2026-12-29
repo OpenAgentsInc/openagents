@@ -50,9 +50,13 @@ function clampToMaxWordsAndChars(text: string): string {
   return out.join(" ")
 }
 
+const ASSISTANT_REPLY_PREFIX_PATTERN =
+  /^(?:i\s+am\b|i'm\b|i\s+can(?:'t|not)?\b|happy\s+to\b|glad\s+to\b|sure\b|of\s+course\b|certainly\b|absolutely\b|as\s+an\s+ai\b|here(?:'s|\s+is)\b|hello\b|hi\s+there\b|how\s+can\s+i\b)/i
+
 /**
  * Sanitizes an LLM-generated conversation title into strictly fewer than 5 words (`1..4` words),
- * stripping `<think>` blocks, quotes, markdown, prefixes, and trailing punctuation.
+ * stripping `<think>` blocks, quotes, markdown, prefixes, and trailing punctuation,
+ * and rejecting accidental assistant-reply text.
  */
 export function sanitizeGeneratedSessionTitle(raw: string): string | null {
   const withoutThink = raw
@@ -73,6 +77,7 @@ export function sanitizeGeneratedSessionTitle(raw: string): string | null {
     .replace(/[.!?:;,\-–—]+$/g, "")
     .trim()
   if (stripped.length === 0) return null
+  if (ASSISTANT_REPLY_PREFIX_PATTERN.test(stripped)) return null
   const clamped = clampToMaxWordsAndChars(stripped)
   if (clamped.length === 0 || isPlaceholderSessionTitle(clamped)) return null
   return clamped

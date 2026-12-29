@@ -45,6 +45,8 @@ describe("sessionTitle helpers (<5-word conversation titles)", () => {
     expect(clamped).toBe("Refactor the entire authentication")
     expect(wordCount(clamped!)).toBeLessThan(5)
     expect(sanitizeGeneratedSessionTitle("Psionic Code Desktop")).toBeNull()
+    expect(sanitizeGeneratedSessionTitle("I am Qwen, a helpful assistant.")).toBeNull()
+    expect(sanitizeGeneratedSessionTitle("Happy to help! Could you share more?")).toBeNull()
     expect(sanitizeGeneratedSessionTitle("   ")).toBeNull()
   })
 
