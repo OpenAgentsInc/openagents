@@ -3,7 +3,7 @@ import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   mountZeronWebGpuSurface,
-  type ZeronThemeId
+  ZK_THEME_PSIONIC_UNN
 } from "@openagentsinc/coalesce-zeron-gpu"
 import {
   createInitialZeratulState,
@@ -30,11 +30,11 @@ const ZeratulGpuMountArgs = {
 declare global {
   interface Window {
     __ZERATUL_GPU__?: {
-      setTheme: (t: ZeronThemeId) => void
-      setFrosted: (f: boolean) => void
       scrollTo: (y: number) => void
       selectRuntime: (rt: ZeratulLandingState["runtime"]) => void
       setEffort: (level: number) => void
+      setDesktopTab: (tab: ZeratulLandingState["desktopTab"]) => void
+      setMobileTab: (tab: ZeratulLandingState["mobileTab"]) => void
       runRoutePreview: () => Promise<void>
       getState: () => ZeratulLandingState
     }
@@ -52,29 +52,7 @@ const AttachZeratulWebGpuSurface = Mount.makeStream(
         }
 
         const params = new URLSearchParams(window.location.search)
-        const qTheme = params.get("theme")
-        const resolvedTheme = (
-          qTheme === "light" || qTheme === "1"
-            ? 1
-            : qTheme === "psionic" || qTheme === "2"
-              ? 2
-              : qTheme === "unn" || qTheme === "3"
-                ? 3
-                : qTheme === "dark" || qTheme === "0"
-                  ? 0
-                  : initialArgs.initialTheme
-        ) as ZeronThemeId
-        const qFrosted = params.get("frosted")
-        const resolvedFrosted =
-          qFrosted === "0" || qFrosted === "false"
-            ? false
-            : qFrosted === "1" || qFrosted === "true"
-              ? true
-              : initialArgs.initialFrosted
-
         const state = createInitialZeratulState({
-          initialTheme: resolvedTheme,
-          initialFrosted: resolvedFrosted,
           initialRuntime: initialArgs.initialRuntime
         })
 
@@ -98,7 +76,7 @@ const AttachZeratulWebGpuSurface = Mount.makeStream(
               state.routeSource = "effuse-api"
             }
           } catch {
-            // Keep local preview receipt on offline static mode
+            // Keep local preview receipt
           } finally {
             state.routeBusy = false
           }
@@ -106,15 +84,12 @@ const AttachZeratulWebGpuSurface = Mount.makeStream(
 
         const qScroll = Number(params.get("scroll") ?? "0")
         const surface = mountZeronWebGpuSurface(container, {
-          initialThemeId: state.themeId,
-          initialFrosted: state.frosted,
+          initialThemeId: ZK_THEME_PSIONIC_UNN,
+          initialFrosted: true,
           initialScrollY: Number.isFinite(qScroll) && qScroll > 0 ? qScroll : 0,
+          lockTheme: true,
           renderFrame: (ctx) =>
             renderZeratulLandingFrame(ctx, state, {
-              setTheme: (t) => {
-                state.themeId = t
-                surface.setTheme(t)
-              },
               setFrosted: (f) => {
                 state.frosted = f
                 surface.setFrosted(f)
@@ -122,10 +97,15 @@ const AttachZeratulWebGpuSurface = Mount.makeStream(
               scrollTo: (y) => surface.scrollTo(y),
               runServerRoutePreview: () => {
                 void runServerRoutePreview()
+              },
+              copyInstallCmd: () => {
+                state.installCopiedUntil = performance.now() + 2400
+                if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText("npm i -g psionic-code && psionic --agent zeratul").catch(() => {})
+                }
               }
             }),
-          onThemeChange: (t, f) => {
-            state.themeId = t
+          onThemeChange: (_t, f) => {
             state.frosted = f
           },
           onTelemetry: (tel) => {
@@ -137,20 +117,18 @@ const AttachZeratulWebGpuSurface = Mount.makeStream(
         })
 
         window.__ZERATUL_GPU__ = {
-          setTheme: (t) => {
-            state.themeId = t
-            surface.setTheme(t)
-          },
-          setFrosted: (f) => {
-            state.frosted = f
-            surface.setFrosted(f)
-          },
           scrollTo: (y) => surface.scrollTo(y),
           selectRuntime: (rt) => {
             state.runtime = rt
           },
           setEffort: (level) => {
             state.effortLevel = Math.max(0, Math.min(6, level))
+          },
+          setDesktopTab: (tab) => {
+            state.desktopTab = tab
+          },
+          setMobileTab: (tab) => {
+            state.mobileTab = tab
           },
           runRoutePreview: runServerRoutePreview,
           getState: () => state
@@ -183,9 +161,9 @@ export function renderZeratulSiteView(
     .main([
       h
         .div([
-          h.h1("Zeratul — System-One Coding Agent"),
+          h.h1("Meet Zeratul. The reflex-speed coding agent."),
           h.p(
-            "Code at reflex speed. Rendered with Coalesce, Effuse, and single-source Coax Zeron v0.3.39 WebGPU shaders."
+            "Coalesce + Effuse UNN Pure-GPU teaser powered by single-source Coax zeron_ui.wgsl and zeron_glyph.wgsl."
           )
         ])
         .class("zeratul-ssr-fallback"),
@@ -197,8 +175,8 @@ export function renderZeratulSiteView(
         })
         .onMount(
           AttachZeratulWebGpuSurface({
-            initialTheme: model.initialTheme,
-            initialFrosted: model.initialFrosted,
+            initialTheme: ZK_THEME_PSIONIC_UNN,
+            initialFrosted: true,
             initialRuntime: model.initialRuntime
           })
         )

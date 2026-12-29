@@ -18,8 +18,8 @@ function readInitialProps(): ZeratulPageProps {
     }
   }
   return {
-    releaseTag: "zeratul-teaser-v1",
-    initialTheme: 0,
+    releaseTag: "zeratul-unn-v2",
+    initialTheme: 3,
     initialFrosted: true,
     initialRuntime: "openagents-cloud"
   }

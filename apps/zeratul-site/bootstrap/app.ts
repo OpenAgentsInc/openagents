@@ -39,8 +39,8 @@ export const ZeratulSitePage = CoalescePage.define<
 const sitePagesHandler = {
   index: (ctx: RequestContext) =>
     ctx.page(ZeratulSitePage, {
-      releaseTag: "zeratul-teaser-v1",
-      initialTheme: 0,
+      releaseTag: "zeratul-unn-v2",
+      initialTheme: 3,
       initialFrosted: true,
       initialRuntime: "openagents-cloud"
     })

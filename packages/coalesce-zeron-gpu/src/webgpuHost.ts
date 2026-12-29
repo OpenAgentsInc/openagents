@@ -968,6 +968,7 @@ export interface MountZeronWebGpuOptions {
   readonly initialThemeId?: ZeronThemeId
   readonly initialFrosted?: boolean
   readonly initialScrollY?: number
+  readonly lockTheme?: boolean
   readonly renderFrame: (ctx: ZeronFrameBuilder) => number // returns total content height
   readonly onTelemetry?: (telemetry: ZeronWebGpuTelemetry) => void
   readonly onThemeChange?: (themeId: ZeronThemeId, frosted: boolean) => void
@@ -1817,7 +1818,7 @@ export function mountZeronWebGpuSurface(
   const onKeyDown = (ev: KeyboardEvent) => {
     const tag = (ev.target as HTMLElement | null)?.tagName
     if (tag === "INPUT" || tag === "TEXTAREA") return
-    if (ev.key === "t" || ev.key === "T") {
+    if ((ev.key === "t" || ev.key === "T") && !options.lockTheme) {
       themeId = ((themeId + 1) % 4) as ZeronThemeId
       options.onThemeChange?.(themeId, frosted)
     } else if (ev.key === "f" || ev.key === "F") {
