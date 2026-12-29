@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Thin macOS HTTP / SSE Raw Byte Pipe (Wave TD-2 #15151)
@@ -49,6 +50,10 @@ final class HttpBytePipe: @unchecked Sendable {
     private var eventSseSession: URLSession?
     private var eventSseTask: URLSessionDataTask?
     private var lastSeq: Int = 0
+    private let lock = NSLock()
+    private var daemonStartTask: Task<DaemonServiceReg?, Never>?
+
+    static let globalEventPath = "/api/event?types=server.connected,setup.updated,daytoday.updated,auth.attempt,local_models.job,session.created,session.updated,session.stopped,session.removed"
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
@@ -74,14 +79,72 @@ final class HttpBytePipe: @unchecked Sendable {
                   let url = obj["url"] as? String, !url.isEmpty,
                   let token = obj["token"] as? String, !token.isEmpty
             else { continue }
-            let reg = DaemonServiceReg(url: url.hasSuffix("/") ? String(url.dropLast()) : url, token: token, pid: (obj["pid"] as? Int) ?? 0, version: (obj["version"] as? String) ?? "")
+            let pid = (obj["pid"] as? Int) ?? 0
+            if pid > 0 && Darwin.kill(pid_t(pid), 0) != 0 && errno == ESRCH { continue }
+            let reg = DaemonServiceReg(url: url.hasSuffix("/") ? String(url.dropLast()) : url, token: token, pid: pid, version: (obj["version"] as? String) ?? "")
             cachedReg = reg; return reg
         }
         return nil
     }
 
     func currentReg() -> DaemonServiceReg? {
-        cachedReg ?? readRegistrationFromDisk()
+        if let reg = cachedReg {
+            if reg.pid <= 0 || Darwin.kill(pid_t(reg.pid), 0) == 0 || errno != ESRCH { return reg }
+            cachedReg = nil
+        }
+        return readRegistrationFromDisk()
+    }
+
+    func ensureDaemonRunning() async -> DaemonServiceReg? {
+        if let reg = currentReg() { return reg }
+        let task: Task<DaemonServiceReg?, Never> = lock.withLock {
+            if let existing = daemonStartTask { return existing }
+            let created = Task.detached(priority: .userInitiated) { [weak self] () -> DaemonServiceReg? in
+                Self.spawnPsionicDaemonStart()
+                for _ in 0..<25 {
+                    if let reg = self?.readRegistrationFromDisk() { return reg }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                return self?.readRegistrationFromDisk()
+            }
+            daemonStartTask = created
+            return created
+        }
+        let reg = await task.value
+        lock.withLock { daemonStartTask = nil }
+        return reg
+    }
+
+    private static func spawnPsionicDaemonStart() {
+        let fm = FileManager.default
+        let env = ProcessInfo.processInfo.environment
+        let home = env["HOME"] ?? NSHomeDirectory()
+        let proc = Process()
+        var args: [String] = []
+        let repoCli = Bundle.main.bundleURL
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("apps/psionic-code/src/cli.ts").path
+        let bunBins = ["\(home)/.bun/bin/bun", "/opt/homebrew/bin/bun", "/usr/local/bin/bun"]
+        let cliBins = [env["PSIONIC_CODE_BIN"], "\(home)/.openagents/bin/psionic-code", "/opt/homebrew/bin/psionic-code", "/usr/local/bin/psionic-code"].compactMap { $0 }
+        if fm.fileExists(atPath: repoCli), let bun = bunBins.first(where: { fm.isExecutableFile(atPath: $0) }) {
+            proc.executableURL = URL(fileURLWithPath: bun)
+            args = [repoCli, "daemon", "start"]
+        } else if let bin = cliBins.first(where: { fm.isExecutableFile(atPath: $0) }) {
+            proc.executableURL = URL(fileURLWithPath: bin)
+            args = ["daemon", "start"]
+        } else {
+            proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            args = ["-lc", "psionic-code daemon start"]
+        }
+        proc.arguments = args
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        if (try? proc.run()) != nil { proc.waitUntilExit() }
+    }
+
+    private static func makeTurnErrorBytes(daemonConnected: Bool, message: String) -> Data {
+        let obj: [String: Any] = ["type": "turn_error", "daemonConnected": daemonConnected, "error": message]
+        return (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{\"type\":\"turn_error\",\"daemonConnected\":false,\"error\":\"Daemon request failed\"}".utf8)
     }
 
     func getRawBytes(path: String, timeoutSec: TimeInterval = 4.0) async -> Data? {
@@ -91,9 +154,9 @@ final class HttpBytePipe: @unchecked Sendable {
         req.timeoutInterval = timeoutSec
         req.setValue("Bearer \(reg.token)", forHTTPHeaderField: "Authorization")
         guard let (data, resp) = try? await session.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode)
-        else { return nil }
+              let http = resp as? HTTPURLResponse
+        else { cachedReg = nil; return nil }
+        guard (200..<300).contains(http.statusCode) else { return nil }
         return data
     }
 
@@ -108,8 +171,9 @@ final class HttpBytePipe: @unchecked Sendable {
             req.httpBody = body
         }
         guard let (data, resp) = try? await session.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode)
+              let http = resp as? HTTPURLResponse
+        else { cachedReg = nil; return nil }
+        guard (200..<300).contains(http.statusCode)
                 || (http.statusCode < 500 && data.first == 0x7B && (path.hasPrefix("/api/auth/") || path.hasPrefix("/api/setup/")))
         else { return nil }
         return data
@@ -125,6 +189,7 @@ final class HttpBytePipe: @unchecked Sendable {
         permissionMode: String,
         onSseBytes: @escaping @Sendable (Data) -> Void
     ) async -> String? {
+        guard let _ = await ensureDaemonRunning() else { return nil }
         if let sid = activeSessionId { return sid }
         let body: [String: Any] = [
             "cwd": cwd,
@@ -134,7 +199,7 @@ final class HttpBytePipe: @unchecked Sendable {
         ]
         guard let data = await postRawBytes(path: "/api/session", jsonBody: body, timeoutSec: 12.0),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let sid = (obj["sessionId"] as? String) ?? (obj["id"] as? String),
+              let sid = (obj["sessionID"] as? String) ?? (obj["sessionId"] as? String) ?? (obj["id"] as? String),
               !sid.isEmpty
         else { return nil }
         activeSessionId = sid
@@ -165,9 +230,19 @@ final class HttpBytePipe: @unchecked Sendable {
         permissionMode: String,
         onSseBytes: @escaping @Sendable (Data) -> Void
     ) async {
-        guard let sid = await ensureSessionAndStream(cwd: cwd, permissionMode: permissionMode, onSseBytes: onSseBytes) else { return }
+        guard let _ = await ensureDaemonRunning() else {
+            onSseBytes(Self.makeTurnErrorBytes(daemonConnected: false, message: "Psionic Code daemon is not running and failed to start. Run `psionic-code daemon start`."))
+            return
+        }
+        guard let sid = await ensureSessionAndStream(cwd: cwd, permissionMode: permissionMode, onSseBytes: onSseBytes) else {
+            onSseBytes(Self.makeTurnErrorBytes(daemonConnected: currentReg() != nil, message: "Failed to create Psionic Code session on daemon."))
+            return
+        }
         let safe = sid.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sid
-        _ = await postRawBody(path: "/api/session/\(safe)/prompt", body: promptJson, timeoutSec: 15.0)
+        if await postRawBody(path: "/api/session/\(safe)/prompt", body: promptJson, timeoutSec: 15.0) == nil {
+            resetSession()
+            onSseBytes(Self.makeTurnErrorBytes(daemonConnected: currentReg() != nil, message: "Failed to send prompt to Psionic Code daemon."))
+        }
     }
 
     func abortTurn() async {
@@ -184,7 +259,7 @@ final class HttpBytePipe: @unchecked Sendable {
 
     func openGlobalEventStream(onDataLine: @escaping @Sendable (Data) -> Void) {
         if eventSseTask != nil { return }
-        if let (ss, task) = startSseTask(path: "/api/event", onDataLine: onDataLine) {
+        if let (ss, task) = startSseTask(path: Self.globalEventPath, onDataLine: onDataLine) {
             eventSseSession = ss; eventSseTask = task
         }
     }

@@ -213,7 +213,8 @@ void curl_pipe_send_prompt(void *raw, const char *promptJson, const char *permMo
             std::string createBody = std::string("{\"title\":\"Psionic Code Desktop\",\"permissionMode\":\"") + pm + "\",\"executionStrategy\":\"zeratul-crafted\"}";
             if (p->performSync("POST", "/api/session", createBody, resp)) {
                 std::string s(resp.begin(), resp.end());
-                sid = extractJsonStrField(s, "sessionId");
+                sid = extractJsonStrField(s, "sessionID");
+                if (sid.empty()) sid = extractJsonStrField(s, "sessionId");
                 if (sid.empty()) sid = extractJsonStrField(s, "id");
                 if (!sid.empty()) {
                     p->activeSessionId = sid;
@@ -222,7 +223,14 @@ void curl_pipe_send_prompt(void *raw, const char *promptJson, const char *permMo
             }
         }
         if (!sid.empty()) {
-            p->requestAsync("POST", "/api/session/" + sid + "/prompt", body, CUI3D_DAEMON_KIND_SSE_EVENT);
+            std::vector<uint8_t> presp;
+            if (!p->performSync("POST", "/api/session/" + sid + "/prompt", body, presp)) {
+                const char *err = "{\"type\":\"turn_error\",\"daemonConnected\":false,\"error\":\"Failed to send prompt to Psionic Code daemon.\"}";
+                p->enqueue(CUI3D_DAEMON_KIND_SSE_EVENT, reinterpret_cast<const uint8_t *>(err), std::strlen(err));
+            }
+        } else {
+            const char *err = "{\"type\":\"turn_error\",\"daemonConnected\":false,\"error\":\"Psionic Code daemon unreachable. Run `psionic-code daemon start`.\"}";
+            p->enqueue(CUI3D_DAEMON_KIND_SSE_EVENT, reinterpret_cast<const uint8_t *>(err), std::strlen(err));
         }
     }).detach();
 }

@@ -1194,6 +1194,7 @@ app_submit_draft :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u3
   }
   st[0].draft_len = 0;
   st[0].cursor_utf8 = 0;
+  st[0].turn_running = 1;
   st[0].is_following_tail = 1;
   st[0].needs_redraw = 1;
   c := app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
@@ -1890,6 +1891,7 @@ cui3d_app_push_input :: (
       if h_index == 0 {
         st[0].msg_count = 0;
         st[0].draft_len = 0;
+        st[0].turn_running = 0;
         st[0].composer_focused = 1;
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       } else if h_index == 4 {

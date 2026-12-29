@@ -420,7 +420,7 @@ cui3d_desktop_app_resolve_http :: (
     plen = sid_n;
   } else if code == UI3D_HTTP_SESSIONS_LIST {
     meth = UI3D_HTTP_METHOD_GET; dkind = UI3D_DAEMON_KIND_SESSIONS_JSON;
-    plen = capp_put_str(out_path, 0, "/api/sessions");
+    plen = capp_put_str(out_path, 0, "/api/session");
   } else if code == UI3D_HTTP_SETUP_STATUS {
     meth = UI3D_HTTP_METHOD_GET; dkind = UI3D_DAEMON_KIND_SETUP_JSON;
     plen = capp_put_str(out_path, 0, "/api/setup/status");

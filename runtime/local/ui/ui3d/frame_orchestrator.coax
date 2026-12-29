@@ -1233,8 +1233,14 @@ fo_emit_sidebar :: (
     } else {
       s_t := [12]u8.['P','s','i','o','n','i','c',' ','C','o','d','e'];
       s_sub := [10]u8.['L','o','c','a','l',' ','P','Q','4','A'];
-      s_bdg := [4]u8.['L','i','v','e'];
-      ry = cui3d_sidebar_emit_session_row(cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom, ry, 0, 1001, UI3D_URGENCY_WORKING, 1, 0, 1.0, 24.0, s_t[..], s_sub[..], s_bdg[..]);
+      s_live := [4]u8.['L','i','v','e'];
+      s_off := [7]u8.['O','f','f','l','i','n','e'];
+      is_on := st[0].daemon_connected != 0;
+      ry = cui3d_sidebar_emit_session_row(
+        cur, hdr, slabs, runs, hits, a11y, utf8_buf, m, pal, list_clip, m.list_bottom, ry, 0, 1001,
+        ifx is_on then UI3D_URGENCY_WORKING else UI3D_URGENCY_IDLE, 1, 0, 1.0, 24.0,
+        s_t[..], s_sub[..], ifx is_on then s_live[..] else s_off[..]
+      );
     }
     if st[0].row_menu_open != 0 {
       rm_s0 := cur[0].slab_count;
@@ -1797,6 +1803,18 @@ fo_emit_minimal_chat :: (
       cur_y = cur_y + prose_h + 14.0;
       total_h = total_h + prose_h + 14.0;
       mi = mi + 1;
+    }
+    if st[0].turn_running != 0 && st[0].msg_count > 0 && st[0].msgs[cast(int)st[0].msg_count - 1].kind == UI3D_MSG_USER {
+      if cur_y + 24.0 >= stream_top - 40.0 && cur_y <= stream_bot + 40.0 {
+        _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+          rect = v4(col.col_x, cur_y + 3.0, 14.0, 14.0), clip_rect = stream_clip,
+          fill_color = pal.card_bg, accent_color = pal.accent_bright,
+          params = v4(7.0, 0.0, 0.0, 2.0), extra = v4(1.0, 0.0, 0.0, 0.0)
+        });
+        fo_emit_str(cur, runs, utf8_buf, col.col_x + 22.0, cur_y + 2.0, stream_clip, pal.text_secondary, UI3D_STYLE_SANS_SMALL, "Thinking...");
+      }
+      cur_y = cur_y + 28.0;
+      total_h = total_h + 28.0;
     }
     st[0].fenwick_total_h = max_f32(320.0, total_h);
     st[0].max_scroll_y = max_f32(0.0, total_h - max_f32(120.0, stream_bot - stream_top));

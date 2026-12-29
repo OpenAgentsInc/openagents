@@ -477,7 +477,11 @@ dw_append_streaming_delta :: (st: [] Ui3dAppState, msg_kind: u32, delta: [] cons
 
 dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   n := bytes.count;
-  st[0].daemon_connected = 1;
+  if dw_find_json_bool(bytes, 0, n, "daemonConnected", 1) == 0 {
+    st[0].daemon_connected = 0;
+  } else {
+    st[0].daemon_connected = 1;
+  }
   st[0].needs_redraw = 1;
 
   // Budget telemetry fields can ride on any event
@@ -496,6 +500,10 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
   e_off := cast(int)ev.off;
   e_len := cast(int)ev.len;
 
+  if dw_bytes_eq_str(bytes, e_off, e_len, "server.connected") {
+    st[0].daemon_connected = 1;
+    return;
+  }
   if dw_bytes_eq_str(bytes, e_off, e_len, "turn_start") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnStarted") {
     st[0].turn_running = 1;
     return;
@@ -576,7 +584,7 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
       return;
     }
   }
-  if dw_bytes_eq_str(bytes, e_off, e_len, "approval_request") || dw_bytes_eq_str(bytes, e_off, e_len, "ApprovalRequested") {
+  if dw_bytes_eq_str(bytes, e_off, e_len, "approval_request") || dw_bytes_eq_str(bytes, e_off, e_len, "approval_required") || dw_bytes_eq_str(bytes, e_off, e_len, "ApprovalRequested") {
     st[0].approval_pending = 1;
     st[0].approval_settled = 0;
     st[0].approval_winner = 0;
@@ -890,14 +898,19 @@ dw_reduce_daytoday_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
   st[0].needs_redraw = 1;
 }
 
-// W6 (#15160): Parses `/api/sessions` JSON into `st[0].sessions[0..<16]`
+// W6 (#15160): Parses `/api/session` JSON into `st[0].sessions[0..<16]`
 dw_reduce_sessions_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
   n := bytes.count;
+  st[0].daemon_connected = 1;
   st[0].session_count = 0;
   pos := 0;
+  arr_start := dw_find_key_val_start(bytes, 0, n, "sessions");
+  if arr_start >= 0 && arr_start < n {
+    pos = arr_start;
+  }
   for item_guard: 0..<UI3D_APP_MAX_SESSIONS {
     if pos >= n { break; }
-    // Scan to next `{` containing `"id"` or `"sessionId"`
+    // Scan to next `{` containing `"sessionID"`, `"sessionId"`, or `"id"`
     obj_s := -1;
     for s1: 0..<n {
       if pos >= n { break; }
@@ -913,7 +926,8 @@ dw_reduce_sessions_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(re
       else if bytes[obj_e] == '}' { depth = depth - 1; }
       obj_e = obj_e + 1;
     }
-    id_sp := dw_find_json_str(bytes, obj_s, obj_e, "sessionId");
+    id_sp := dw_find_json_str(bytes, obj_s, obj_e, "sessionID");
+    if id_sp.found == 0 { id_sp = dw_find_json_str(bytes, obj_s, obj_e, "sessionId"); }
     if id_sp.found == 0 { id_sp = dw_find_json_str(bytes, obj_s, obj_e, "id"); }
     title_sp := dw_find_json_str(bytes, obj_s, obj_e, "title");
     if id_sp.found != 0 && id_sp.len > 0 && cast(int)st[0].session_count < UI3D_APP_MAX_SESSIONS {
@@ -1590,4 +1604,18 @@ cui3d_app_push_daemon_bytes :: (
   for i: 0..<a_err.count { ba_err[i] = a_err[i]; }
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SETUP_JSON, ba_err[0..<a_err.count]);
   #assert st[0].setup_has_diag_error == 1 && cast(string)st[0].setup_diag_msg[0..<cast(int)st[0].setup_diag_msg_len] == "Verification code expired";
+
+  // 10. Multi-session `/api/session` JSON parses wrapper object + `id` / `sessionID` + offline `turn_error`
+  sess_j := "{\"sessions\":[{\"id\":\"ses_1\",\"title\":\"Alpha\",\"status\":\"idle\"},{\"sessionID\":\"ses_2\",\"title\":\"Beta\",\"status\":\"running\"}]}";
+  bsess: [192]u8;
+  for i: 0..<sess_j.count { bsess[i] = sess_j[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SESSIONS_JSON, bsess[0..<sess_j.count]);
+  #assert st[0].session_count == 2 && st[0].sessions[1].urgency == UI3D_URGENCY_WORKING && st[0].daemon_connected == 1;
+
+  err_j := "{\"type\":\"turn_error\",\"daemonConnected\":false,\"error\":\"Psionic daemon offline\"}";
+  berr: [128]u8;
+  for i: 0..<err_j.count { berr[i] = err_j[i]; }
+  prev_em := st[0].msg_count;
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, berr[0..<err_j.count]);
+  #assert st[0].daemon_connected == 0 && st[0].turn_running == 0 && st[0].msg_count == prev_em + 1 && st[0].msgs[cast(int)prev_em].kind == UI3D_MSG_ERROR;
 }

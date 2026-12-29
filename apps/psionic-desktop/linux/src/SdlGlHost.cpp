@@ -761,11 +761,11 @@ static int runInteractive(const std::string &resDir) {
 
     const char *envUrl = std::getenv("PSIONIC_DAEMON_URL");
     void *pipe = curl_pipe_create(envUrl ? envUrl : "http://127.0.0.1:8099", host.state);
-    curl_pipe_start_sse(pipe, "/api/event");
+    curl_pipe_start_sse(pipe, "/api/event?types=server.connected,setup.updated,daytoday.updated,auth.attempt,local_models.job,session.created,session.updated,session.stopped,session.removed");
     curl_pipe_get(pipe, "/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON);
     curl_pipe_get(pipe, "/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON);
     curl_pipe_get(pipe, "/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON);
-    curl_pipe_get(pipe, "/api/sessions", CUI3D_DAEMON_KIND_SESSIONS_JSON);
+    curl_pipe_get(pipe, "/api/session", CUI3D_DAEMON_KIND_SESSIONS_JSON);
     curl_pipe_get(pipe, "/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON);
     curl_pipe_get(pipe, "/api/setup/status", CUI3D_DAEMON_KIND_SETUP_JSON);
     curl_pipe_post(pipe, "/api/setup/runtime-check", "{}", CUI3D_DAEMON_KIND_SETUP_JSON);

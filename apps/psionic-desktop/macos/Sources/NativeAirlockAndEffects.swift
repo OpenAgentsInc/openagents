@@ -433,15 +433,16 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
     func hydrateDaemonInitialState() {
         let pipe = httpPipe
         let cwd = workspaceCwd
-        pipe.openGlobalEventStream { [weak self] sse in
-            Task { @MainActor in self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SSE_EVENT, sse) }
-        }
         Task { [weak self] in
+            _ = await pipe.ensureDaemonRunning()
+            pipe.openGlobalEventStream { [weak self] sse in
+                Task { @MainActor in self?.onPushDaemonBytes?(CUI3D_DAEMON_KIND_SSE_EVENT, sse) }
+            }
             let gets: [(String, UInt32)] = [
                 ("/api/plugins", CUI3D_DAEMON_KIND_PLUGINS_JSON),
                 ("/api/plugins/daytoday", CUI3D_DAEMON_KIND_DAYTODAY_JSON),
                 ("/api/commands", CUI3D_DAEMON_KIND_COMMANDS_JSON),
-                ("/api/sessions", CUI3D_DAEMON_KIND_SESSIONS_JSON),
+                ("/api/session", CUI3D_DAEMON_KIND_SESSIONS_JSON),
                 ("/api/fenix/status", CUI3D_DAEMON_KIND_FENIX_JSON),
                 ("/api/setup/status", CUI3D_DAEMON_KIND_SETUP_JSON),
                 ("/api/local-models/jobs", CUI3D_DAEMON_KIND_SETUP_JSON),
@@ -563,7 +564,7 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
     private func dispatchHttpEffect(_ effect: cui3d_host_effect_t, state: OpaquePointer) {
         var meta = cui3d_http_meta_t()
         var pBuf = [UInt8](repeating: 0, count: 128)
-        var bBuf = [UInt8](repeating: 0, count: 1536)
+        var bBuf = [UInt8](repeating: 0, count: 8192)
         guard cui3d_app_resolve_http_effect(state, effect, &meta, &pBuf, pBuf.count, &bBuf, bBuf.count) != 0,
               let path = String(bytes: pBuf.prefix(Int(meta.path_len)), encoding: .utf8)
         else { return }
