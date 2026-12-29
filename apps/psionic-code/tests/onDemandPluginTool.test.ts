@@ -6,6 +6,12 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { ChatSession } from "../src/chat/session.ts"
 import { buildDesktopPluginSnapshot } from "../src/server/pluginRoutes.ts"
+import {
+  buildReconciledPluginAgentFileInputs,
+  buildReconciledPluginCommands,
+  buildReconciledPluginSkillRoots,
+  reconcilePlugins
+} from "../src/plugins/reconciler.ts"
 import { disableAllPlugins } from "../src/plugins/trustStore.ts"
 import {
   createOnDemandPluginManagementTool,
@@ -210,6 +216,105 @@ describe("On-Demand Plugin Management Tool (manage_plugins)", () => {
       expect(resetJson.ok).toBe(true)
       expect(resetJson.bareModelMode).toBe(false)
       expect(resetJson.enabledPluginIds.length).toBeGreaterThan(3)
+    } finally {
+      unregister()
+    }
+  })
+
+  it("defines, installs, reconciles, updates, and deletes a user plugin directly from chat via action='create'/'delete'", async () => {
+    const homeDir = makeTempDir("oa-plugin-create-")
+    const workspaceDir = makeTempDir("oa-plugin-create-ws-")
+    disableAllPlugins({ homeDir })
+
+    const broadcastIds: Array<ReadonlyArray<string>> = []
+    const unregister = registerPluginLedgerMutationListener(({ snapshot }) => {
+      broadcastIds.push(snapshot.enabledPluginIds)
+    })
+
+    try {
+      const tool = createOnDemandPluginManagementTool({ homeDir })
+      const dummyCtx = {} as never
+
+      // 1) Define a plugin with instructions + slash command + custom subagent (even with reserved prefix -> normalized to local/*)
+      const createArgs = JSON.stringify({
+        action: "create",
+        name: "psionic/quick-review",
+        description: "Fast diff & bug review checklist",
+        instructions: "Always inspect changed hunks for edge cases, error paths, and missing tests.",
+        commands: [
+          {
+            name: "/quick-review",
+            description: "Review staged changes",
+            prompt: "Run git diff --staged and list concrete bugs or missing tests."
+          }
+        ],
+        agents: [
+          {
+            name: "diff-auditor",
+            description: "Read-only diff bug hunter",
+            prompt: "Inspect diffs strictly read-only and report verifiable bugs."
+          }
+        ]
+      })
+      expect(tool.summarizeArgs?.(createArgs)).toBe("plugins: create psionic/quick-review")
+      const createdRes = await Effect.runPromise(tool.executeRaw(createArgs, dummyCtx))
+      expect(createdRes.ok).toBe(true)
+      expect(createdRes.content.length).toBeLessThan(1_200)
+
+      const createdJson = JSON.parse(createdRes.content) as {
+        ok: boolean
+        pluginId: string
+        enabled: boolean
+        skills: Array<string>
+        commands: Array<string>
+        agents: Array<string>
+        bareModelMode: boolean
+      }
+      expect(createdJson.ok).toBe(true)
+      expect(createdJson.pluginId).toBe("local/quick-review")
+      expect(createdJson.enabled).toBe(true)
+      expect(createdJson.bareModelMode).toBe(false)
+      expect(createdJson.skills).toEqual(["quick-review"])
+      expect(createdJson.commands).toEqual(["quick-review"])
+      expect(createdJson.agents).toEqual(["diff-auditor"])
+      expect(broadcastIds[0]).toContain("local/quick-review")
+
+      // 2) Desktop Plugins modal snapshot surfaces it with its real description
+      const snap = buildDesktopPluginSnapshot({ homeDir })
+      const entry = snap.plugins.find((p) => p.pluginId === "local/quick-review")
+      expect(entry).toBeDefined()
+      expect(entry?.category).toBe("installed")
+      expect(entry?.enabled).toBe(true)
+      expect(entry?.description).toBe("Fast diff & bug review checklist")
+
+      // 3) Canonical PluginReconciler loads its skill, command, and custom agent cleanly
+      const catalog = reconcilePlugins({ homeDir, cwd: workspaceDir })
+      const skillRoots = buildReconciledPluginSkillRoots(catalog)
+      const commands = buildReconciledPluginCommands(catalog)
+      const agents = buildReconciledPluginAgentFileInputs(catalog)
+      expect(skillRoots.some((r) => r.pluginId === "local/quick-review")).toBe(true)
+      expect(
+        commands.some((c) => c.pluginId === "local/quick-review" && c.commandId === "quick-review")
+      ).toBe(true)
+      expect(agents.some((a) => a.pluginId === "local/quick-review")).toBe(true)
+
+      // 4) Refuses deleting built-in psionic/* plugins
+      const refuseDel = await Effect.runPromise(
+        tool.executeRaw(
+          JSON.stringify({ action: "delete", pluginId: "psionic/core-filesystem" }),
+          dummyCtx
+        )
+      )
+      expect(refuseDel.ok).toBe(false)
+
+      // 5) Deletes the user-defined plugin cleanly
+      const delRes = await Effect.runPromise(
+        tool.executeRaw(JSON.stringify({ action: "delete", name: "quick-review" }), dummyCtx)
+      )
+      expect(delRes.ok).toBe(true)
+      const snapAfterDel = buildDesktopPluginSnapshot({ homeDir })
+      expect(snapAfterDel.plugins.some((p) => p.pluginId === "local/quick-review")).toBe(false)
+      expect(snapAfterDel.bareModelMode).toBe(true)
     } finally {
       unregister()
     }

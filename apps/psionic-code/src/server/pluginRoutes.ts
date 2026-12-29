@@ -8,6 +8,8 @@
  *   POST /api/plugins/disable-all
  *   POST /api/plugins/reset-defaults
  */
+import fs from "node:fs"
+import path from "node:path"
 import {
   BUNDLED_CORE_PLUGIN_MANIFEST_SPECS,
   DESKTOP_PLUGINS_SCHEMA,
@@ -119,16 +121,42 @@ export function buildDesktopPluginSnapshot(
   for (const [pluginId, entry] of Object.entries(ledger.installed)) {
     if (seen.has(pluginId) || entry.revoked === true) continue
     seen.add(pluginId)
+    let installedDescription = `Installed ${entry.trustTier} plugin (${entry.version}).`
+    let installedStartupTokens = 0
+    if (typeof entry.blobDir === "string" && entry.blobDir.length > 0) {
+      try {
+        const rawManifest = fs.readFileSync(
+          path.join(entry.blobDir, "openagents-plugin.json"),
+          "utf8"
+        )
+        const parsed = JSON.parse(rawManifest) as {
+          description?: unknown
+          startupEstimatedTokens?: unknown
+        }
+        if (typeof parsed.description === "string" && parsed.description.trim().length > 0) {
+          installedDescription = parsed.description.trim()
+        }
+        if (
+          typeof parsed.startupEstimatedTokens === "number" &&
+          Number.isFinite(parsed.startupEstimatedTokens) &&
+          parsed.startupEstimatedTokens >= 0
+        ) {
+          installedStartupTokens = Math.floor(parsed.startupEstimatedTokens)
+        }
+      } catch {
+        // fallback to ledger summary
+      }
+    }
     plugins.push({
       pluginId,
       name: pluginId.split("/").pop() ?? pluginId,
       title: pluginId,
       category: "installed",
-      description: `Installed ${entry.trustTier} plugin (${entry.version}).`,
+      description: installedDescription,
       trustTier: entry.trustTier,
       defaultEnabled: false,
       enabled: isEnabledInLedger(pluginId, false, ledger),
-      startupEstimatedTokens: 0
+      startupEstimatedTokens: installedStartupTokens
     })
   }
 

@@ -41,8 +41,8 @@ export const ZERATUL_BARE_SYSTEM_DIRECTIVE = [
 
 export const ZERATUL_BARE_PLUGIN_DISCOVERY_DIRECTIVE = [
   "You are Zeratul running in Bare (weights-only) mode with workspace plugins currently disabled, except the on-demand `manage_plugins` tool is available for this turn.",
-  "Use `manage_plugins` to inspect real available/enabled plugins (`action: \"list\"`) or programmatically enable, disable, or reset plugins (`action: \"enable\"`, `\"disable\"`, `\"reset_defaults\"`, `\"disable_all\"`) whenever the user asks about plugins.",
-  "Always call `manage_plugins` instead of guessing plugin IDs or claiming you cannot inspect or enable plugins. Be concise, direct, and factual."
+  "Use `manage_plugins` to inspect plugins (`action: \"list\"`), define/install a new local plugin directly from chat (`action: \"create\"` with `name`, `description`, `instructions`, `skills`, `commands`, or `agents`), uninstall a user-defined plugin (`action: \"delete\"`), or enable/disable/reset plugins (`action: \"enable\"`, `\"disable\"`, `\"reset_defaults\"`, `\"disable_all\"`).",
+  "Always call `manage_plugins` instead of guessing plugin IDs or claiming you cannot inspect, define, or enable plugins. Be concise, direct, and factual."
 ].join("\n")
 
 export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = ZERATUL_LOCAL_SYSTEM_DIRECTIVE

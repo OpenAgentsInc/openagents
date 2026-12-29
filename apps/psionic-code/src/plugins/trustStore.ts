@@ -742,6 +742,7 @@ export function removePluginFromHostLedger(
   const next: HostTrustLedgerData = {
     formatVersion: 1,
     updatedAtMs: options.nowMs ?? Date.now(),
+    ...(current.disableAllDefaults === true ? { disableAllDefaults: true } : {}),
     installed: nextInstalled,
     scopedRules: {
       admin: {
