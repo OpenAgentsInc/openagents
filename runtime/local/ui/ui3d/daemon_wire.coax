@@ -21,6 +21,7 @@ UI3D_DAEMON_KIND_DRAFT_UTF8   :: 7;
 UI3D_DAEMON_KIND_DAYTODAY_JSON :: 8;
 UI3D_DAEMON_KIND_FILES_TEXT    :: 9;
 UI3D_DAEMON_KIND_DIFF_TEXT     :: 10;
+UI3D_DAEMON_KIND_SUGGEST_JSON  :: 11;
 
 // 16 B exact span inside input bytes (zero bool fields)
 Ui3dByteSpan :: struct {
@@ -506,6 +507,8 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "turn_start") || dw_bytes_eq_str(bytes, e_off, e_len, "TurnStarted") {
     st[0].turn_running = 1;
+    st[0].composer_suggestion_len = 0;
+    st[0].pending_suggest_effect = 0;
     return;
   }
   if dw_bytes_eq_str(bytes, e_off, e_len, "local_models.job") {
@@ -529,6 +532,25 @@ dw_reduce_sse_event :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads,
     st[0].turn_running = 0;
     for mi: 0..<cast(int)st[0].msg_count {
       st[0].msgs[mi].flags = st[0].msgs[mi].flags & 0xFFFFFFFE;
+    }
+    is_aborted := dw_bytes_eq_str(bytes, e_off, e_len, "turn_aborted");
+    if !is_aborted && st[0].draft_len == 0 && st[0].msg_count > 0 && st[0].last_suggest_msg_count != st[0].msg_count {
+      has_asst := false;
+      ri := cast(int)st[0].msg_count - 1;
+      for back: 0..<32 {
+        if ri < 0 { break; }
+        mk := st[0].msgs[ri].kind;
+        if mk == UI3D_MSG_ASSISTANT && st[0].msgs[ri].text_len > 0 {
+          has_asst = true;
+          break;
+        }
+        if mk == UI3D_MSG_USER { break; }
+        ri = ri - 1;
+      }
+      if has_asst {
+        st[0].pending_suggest_effect = 1;
+        st[0].last_suggest_msg_count = st[0].msg_count;
+      }
     }
     return;
   }
@@ -1371,6 +1393,9 @@ dw_reduce_draft_utf8 :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads
   }
   st[0].draft_len = cast(u32)n;
   st[0].cursor_utf8 = cast(u32)n;
+  if n > 0 {
+    st[0].composer_suggestion_len = 0;
+  }
 
   // W6 (#15160): Detect `@file` mention token at end of draft
   at_pos := -1;
@@ -1401,6 +1426,47 @@ dw_reduce_draft_utf8 :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads
   } else if st[0].active_popover == UI3D_APP_POPOVER_SLASH || st[0].active_popover == UI3D_APP_POPOVER_TBENCH || st[0].active_popover == UI3D_APP_POPOVER_MENTION {
     st[0].active_popover = UI3D_APP_POPOVER_NONE;
   }
+  st[0].needs_redraw = 1;
+}
+
+dw_reduce_suggest_json :: (st: [] Ui3dAppState, bytes: [] const u8) #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  if st[0].draft_len != 0 || st[0].turn_running != 0 {
+    st[0].composer_suggestion_len = 0;
+    return;
+  }
+  sp := dw_find_json_str(bytes, 0, bytes.count, "suggestion");
+  if sp.found == 0 || sp.len == 0 {
+    st[0].composer_suggestion_len = 0;
+    st[0].needs_redraw = 1;
+    return;
+  }
+  src_off := cast(int)sp.off;
+  src_end := src_off + cast(int)sp.len;
+  if src_end > bytes.count { src_end = bytes.count; }
+  w := 0;
+  i := src_off;
+  for step: 0..<256 {
+    if i >= src_end || w >= 159 { break; }
+    ch := bytes[i];
+    if ch == '\\' && i + 1 < src_end {
+      nx := bytes[i + 1];
+      if nx == 'n' || nx == 'r' || nx == 't' {
+        st[0].composer_suggestion[w] = ' ';
+        w = w + 1;
+        i = i + 2;
+        continue;
+      } else if nx == '"' || nx == '\\' || nx == '/' {
+        st[0].composer_suggestion[w] = nx;
+        w = w + 1;
+        i = i + 2;
+        continue;
+      }
+    }
+    st[0].composer_suggestion[w] = ch;
+    w = w + 1;
+    i = i + 1;
+  }
+  st[0].composer_suggestion_len = cast(u32)w;
   st[0].needs_redraw = 1;
 }
 
@@ -1436,6 +1502,8 @@ cui3d_app_push_daemon_bytes :: (
     dw_reduce_files_text(st, bytes);
   } else if kind == UI3D_DAEMON_KIND_DIFF_TEXT {
     dw_reduce_diff_text(st, bytes);
+  } else if kind == UI3D_DAEMON_KIND_SUGGEST_JSON {
+    dw_reduce_suggest_json(st, bytes);
   }
 }
 
@@ -1618,4 +1686,29 @@ cui3d_app_push_daemon_bytes :: (
   prev_em := st[0].msg_count;
   cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, berr[0..<err_j.count]);
   #assert st[0].daemon_connected == 0 && st[0].turn_running == 0 && st[0].msg_count == prev_em + 1 && st[0].msgs[cast(int)prev_em].kind == UI3D_MSG_ERROR;
+
+  // 11. PQ4A next-prompt suggestion: turn_complete queues suggestion fetch, SUGGEST_JSON populates ghost text, typing clears it
+  cui3d_app_init(st[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
+  s_a := "{\"type\":\"assistant_delta\",\"delta\":\"Hi! How can I help?\"}";
+  bsa: [128]u8;
+  for i: 0..<s_a.count { bsa[i] = s_a[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bsa[0..<s_a.count]);
+  s_tc := "{\"type\":\"turn_complete\"}";
+  bstc: [64]u8;
+  for i: 0..<s_tc.count { bstc[i] = s_tc[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bstc[0..<s_tc.count]);
+  #assert st[0].pending_suggest_effect == 1;
+  st[0].pending_suggest_effect = 0;
+  // Duplicate completion on same msg_count does not double-fire
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SSE_EVENT, bstc[0..<s_tc.count]);
+  #assert st[0].pending_suggest_effect == 0;
+  s_sg := "{\"ok\":true,\"suggestion\":\"Inspect git status and run tests\"}";
+  bssg: [128]u8;
+  for i: 0..<s_sg.count { bssg[i] = s_sg[i]; }
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_SUGGEST_JSON, bssg[0..<s_sg.count]);
+  #assert st[0].composer_suggestion_len == 32 && cast(string)st[0].composer_suggestion[0..<32] == "Inspect git status and run tests";
+  // Typing clears ghost suggestion
+  dt_a := [1]u8.['x'];
+  cui3d_app_push_daemon_bytes(st[..], UI3D_DAEMON_KIND_DRAFT_UTF8, dt_a[..]);
+  #assert st[0].composer_suggestion_len == 0;
 }

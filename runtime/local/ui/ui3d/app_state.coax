@@ -119,6 +119,7 @@ UI3D_HTTP_LOCAL_JOB_PAUSE    :: 31;
 UI3D_HTTP_LOCAL_JOB_RESUME   :: 32;
 UI3D_HTTP_LOCAL_JOB_CANCEL   :: 33;
 UI3D_HTTP_LOCAL_SIDELOAD     :: 34;
+UI3D_HTTP_SUGGEST_NEXT_PROMPT :: 35;
 
 // ---- App Hit Target Kinds (above CUI3D_HIT_ERGO_SETTINGS_CLOSE = 24) ----
 UI3D_HIT_APP_PERM_CYCLE          :: 30;
@@ -551,6 +552,10 @@ Ui3dAppState :: struct {
   setup_attempt_id: [64] u8;
   setup_job_id: [64] u8;
   setup_sideload_path: [512] u8;
+  composer_suggestion: [160] u8;
+  composer_suggestion_len: u32;
+  pending_suggest_effect: u32;
+  last_suggest_msg_count: u32;
   draft: [1024] u8;
   arena: [524288] u8;
 }
@@ -748,6 +753,9 @@ cui3d_app_init :: (
   st[0].composer_h_pt = UI3D_COMPOSER_COMPACT_H_PT;
   st[0].draft_len = 0;
   st[0].cursor_utf8 = 0;
+  st[0].composer_suggestion_len = 0;
+  st[0].pending_suggest_effect = 0;
+  st[0].last_suggest_msg_count = 0;
   st[0].slash_selected = 0;
   st[0].tbench_selected = 0;
   st[0].cmd_palette_selected = 0;
@@ -1194,6 +1202,8 @@ app_submit_draft :: (st: [] Ui3dAppState, out_effects: [] Ui3dHostEffect, ec: u3
   }
   st[0].draft_len = 0;
   st[0].cursor_utf8 = 0;
+  st[0].composer_suggestion_len = 0;
+  st[0].pending_suggest_effect = 0;
   st[0].turn_running = 1;
   st[0].is_following_tail = 1;
   st[0].needs_redraw = 1;
@@ -1415,6 +1425,7 @@ cui3d_app_push_input :: (
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
       st[0].row_menu_open = 0;
       st[0].find_open = 0;
+      st[0].composer_suggestion_len = 0;
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if has_cmd && !has_shift && evt.key_code == UI3D_KEY_CMD_F {
@@ -1446,6 +1457,10 @@ cui3d_app_push_input :: (
     if has_cmd && evt.key_code == UI3D_KEY_CMD_N {
       st[0].msg_count = 0;
       st[0].draft_len = 0;
+      st[0].turn_running = 0;
+      st[0].composer_suggestion_len = 0;
+      st[0].pending_suggest_effect = 0;
+      st[0].last_suggest_msg_count = 0;
       st[0].composer_focused = 1;
       st[0].active_modal = UI3D_MODAL_NONE;
       st[0].active_popover = UI3D_APP_POPOVER_NONE;
@@ -1461,6 +1476,19 @@ cui3d_app_push_input :: (
     if has_shift && evt.key_code == UI3D_KEY_TAB && cui3d_app_plugin_enabled(st, UI3D_PLUG_DAYTODAY) != 0 {
       st[0].profile_code = cui3d_daytoday_cycle_profile(st[0].profile_code);
       ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_DAYTODAY_SET, st[0].profile_code, v4(0.0, 0.0, 0.0, 0.0), 0);
+      return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+    }
+    if !has_shift && !has_cmd && evt.key_code == UI3D_KEY_TAB && st[0].active_modal == UI3D_MODAL_NONE && st[0].active_popover == UI3D_APP_POPOVER_NONE && st[0].draft_len == 0 && st[0].composer_suggestion_len > 0 {
+      slen := cast(int)st[0].composer_suggestion_len;
+      if slen > 160 { slen = 160; }
+      for i: 0..<slen { st[0].draft[i] = st[0].composer_suggestion[i]; }
+      st[0].draft_len = cast(u32)slen;
+      st[0].cursor_utf8 = cast(u32)slen;
+      st[0].composer_suggestion_len = 0;
+      st[0].composer_focused = 1;
+      s_off := app_arena_push(st, st[0].draft[0..<slen]);
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_SYNC_AIRLOCK_TEXT, s_off, cast(u32)slen, app_airlock_v4(st[0].last_airlock), 0);
+      ec = app_push_effect(out_effects, ec, UI3D_EFFECT_FOCUS_AIRLOCK, 0, 0, app_airlock_v4(st[0].last_airlock), 0);
       return app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
     }
     if evt.key_code == UI3D_KEY_DOWN && st[0].active_popover == UI3D_APP_POPOVER_SLASH && st[0].cmd_count > 0 {
@@ -1892,6 +1920,9 @@ cui3d_app_push_input :: (
         st[0].msg_count = 0;
         st[0].draft_len = 0;
         st[0].turn_running = 0;
+        st[0].composer_suggestion_len = 0;
+        st[0].pending_suggest_effect = 0;
+        st[0].last_suggest_msg_count = 0;
         st[0].composer_focused = 1;
         ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_NEW_SESSION, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
       } else if h_index == 4 {

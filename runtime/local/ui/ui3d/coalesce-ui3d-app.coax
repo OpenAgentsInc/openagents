@@ -276,6 +276,10 @@ cui3d_desktop_app_drain_daemon_effects :: (
       ec = app_push_effect_ex(out_effects, ec, UI3D_EFFECT_OPEN_URL, u_off, cast(u32)u_len, 0, v4(cast(f32)u_len, 0.0, 0.0, 0.0), 0);
     }
   }
+  if st[0].pending_suggest_effect != 0 {
+    st[0].pending_suggest_effect = 0;
+    ec = app_push_effect(out_effects, ec, UI3D_EFFECT_HTTP_POST, UI3D_HTTP_SUGGEST_NEXT_PROMPT, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
+  }
   if ec > 0 {
     ec = app_push_effect(out_effects, ec, UI3D_EFFECT_REQUEST_FRAME, 0, 0, v4(0.0, 0.0, 0.0, 0.0), 0);
   }
@@ -545,6 +549,41 @@ cui3d_desktop_app_resolve_http :: (
     } else {
       return 0;
     }
+  } else if code == UI3D_HTTP_SUGGEST_NEXT_PROMPT {
+    asst_idx := -1;
+    user_idx := -1;
+    mi := cast(int)st[0].msg_count - 1;
+    for back: 0..<64 {
+      if mi < 0 { break; }
+      mk := st[0].msgs[mi].kind;
+      if asst_idx < 0 && mk == UI3D_MSG_ASSISTANT && st[0].msgs[mi].text_len > 0 {
+        asst_idx = mi;
+      } else if user_idx < 0 && mk == UI3D_MSG_USER && st[0].msgs[mi].text_len > 0 {
+        user_idx = mi;
+      }
+      if asst_idx >= 0 && user_idx >= 0 { break; }
+      mi = mi - 1;
+    }
+    if asst_idx < 0 { return 0; }
+    meth = UI3D_HTTP_METHOD_POST; dkind = UI3D_DAEMON_KIND_SUGGEST_JSON;
+    plen = capp_put_str(out_path, 0, "/api/suggest/next-prompt");
+    blen = capp_put_str(out_body, 0, "{\"lastUserPrompt\":\"");
+    if user_idx >= 0 {
+      uo := cast(int)st[0].msgs[user_idx].text_off;
+      ul := cast(int)st[0].msgs[user_idx].text_len;
+      if ul > 400 { ul = 400; }
+      if uo >= 0 && uo + ul <= UI3D_APP_ARENA_CAP {
+        blen = capp_put_json_escaped(out_body, blen, st[0].arena[uo..<uo + ul]);
+      }
+    }
+    blen = capp_put_str(out_body, blen, "\",\"lastAssistantResponse\":\"");
+    ao := cast(int)st[0].msgs[asst_idx].text_off;
+    al := cast(int)st[0].msgs[asst_idx].text_len;
+    if al > 800 { al = 800; }
+    if ao >= 0 && ao + al <= UI3D_APP_ARENA_CAP {
+      blen = capp_put_json_escaped(out_body, blen, st[0].arena[ao..<ao + al]);
+    }
+    blen = capp_put_str(out_body, blen, "\"}");
   } else {
     return 0;
   }
@@ -622,4 +661,30 @@ cui3d_desktop_app_resolve_http :: (
   #assert dn == 2 && aeff[0].kind == UI3D_EFFECT_OPEN_URL;
   ulen := cui3d_desktop_app_resolve_open_url(ast[..], aeff[0], ubuf[..]);
   #assert ulen == 36 && cast(string)ubuf[0..<cast(int)ulen] == "https://openagents.com/auth/pkce?x=1";
+
+  // PQ4A next-prompt suggestion: turn_complete drains HTTP_POST /api/suggest/next-prompt -> Tab accepts into draft
+  cui3d_desktop_app_init(ast[..], 1280.0, 840.0, 2.0, UI3D_THEME_PSIONIC);
+  u_t := [3]u8.['Y','o','u'];
+  u_b := [2]u8.['h','i'];
+  _ := cui3d_app_append_msg(ast[..], UI3D_MSG_USER, u_t[..], u_b[..], 0, 0, 0);
+  a_ev := "{\"type\":\"assistant_delta\",\"delta\":\"Hello!\"}";
+  a_evb: [64]u8;
+  for i: 0..<a_ev.count { a_evb[i] = a_ev[i]; }
+  cui3d_desktop_app_push_daemon_bytes(ast[..], UI3D_DAEMON_KIND_SSE_EVENT, a_evb[0..<a_ev.count]);
+  tc_ev := "{\"type\":\"turn_complete\"}";
+  tc_evb: [64]u8;
+  for i: 0..<tc_ev.count { tc_evb[i] = tc_ev[i]; }
+  cui3d_desktop_app_push_daemon_bytes(ast[..], UI3D_DAEMON_KIND_SSE_EVENT, tc_evb[0..<tc_ev.count]);
+  dn_s := cui3d_desktop_app_drain_daemon_effects(ast[..], aeff[..]);
+  #assert dn_s == 2 && aeff[0].kind == UI3D_EFFECT_HTTP_POST && aeff[0].arg0 == UI3D_HTTP_SUGGEST_NEXT_PROMPT;
+  #assert cui3d_desktop_app_resolve_http(ast[..], aeff[0], meta[..], pbuf[..], bbuf[..]) == 1;
+  #assert meta[0] == UI3D_HTTP_METHOD_POST && meta[3] == UI3D_DAEMON_KIND_SUGGEST_JSON && cast(string)pbuf[0..<cast(int)meta[1]] == "/api/suggest/next-prompt";
+  sg_resp := "{\"ok\":true,\"suggestion\":\"Summarize the repo layout\"}";
+  sg_rb: [96]u8;
+  for i: 0..<sg_resp.count { sg_rb[i] = sg_resp[i]; }
+  cui3d_desktop_app_push_daemon_bytes(ast[..], UI3D_DAEMON_KIND_SUGGEST_JSON, sg_rb[0..<sg_resp.count]);
+  #assert ast[0].composer_suggestion_len == 25;
+  tab_evt := Ui3dInputEvent.{ event_kind = UI3D_EVT_KEY_DOWN, key_code = UI3D_KEY_TAB, modifiers = 0 };
+  ntab := cui3d_desktop_app_push_input(ast[..], tab_evt, aeff[..]);
+  #assert ntab >= 2 && aeff[0].kind == UI3D_EFFECT_SYNC_AIRLOCK_TEXT && ast[0].draft_len == 25 && ast[0].composer_suggestion_len == 0;
 }

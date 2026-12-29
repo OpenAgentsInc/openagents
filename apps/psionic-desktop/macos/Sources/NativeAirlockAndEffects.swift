@@ -524,7 +524,9 @@ final class NativeAirlockAndEffects: NSObject, NSTextViewDelegate {
                 } else {
                     var buf = [UInt8](repeating: 0, count: Int(e.arg1))
                     let n = cui3d_app_copy_arena(state, e.arg0, e.arg1, &buf, buf.count)
-                    airlockTextView.string = String(bytes: buf.prefix(n), encoding: .utf8) ?? ""
+                    let s = String(bytes: buf.prefix(n), encoding: .utf8) ?? ""
+                    airlockTextView.string = s
+                    airlockTextView.setSelectedRange(NSRange(location: (s as NSString).length, length: 0))
                 }
             case CUI3D_EFFECT_COPY_CLIPBOARD:
                 var buf = [UInt8](repeating: 0, count: max(1, Int(e.arg1)))

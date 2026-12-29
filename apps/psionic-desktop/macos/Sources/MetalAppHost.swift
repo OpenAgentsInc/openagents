@@ -1699,6 +1699,7 @@ final class ThinDesktopAppDelegate: NSObject, NSApplicationDelegate {
                     try? await Task.sleep(nanoseconds: 200_000_000)
                     if step >= 5 && cui3d_app_get_snapshot(renderer.state).turn_running == 0 { break }
                 }
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
                 if let out = self.autoCapturePng, let shot = renderer.renderOffscreen(frames: 2) {
                     writeBGRA8Png(shot.rawBGRA, w: shot.wPx, h: shot.hPx, path: out)
                 }

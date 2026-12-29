@@ -1884,6 +1884,22 @@ fo_emit_minimal_chat :: (
   air_r0 := cur[0].text_run_count;
   if st[0].draft_len > 0 {
     _ := cui3d_emit_text_run(cur, runs, utf8_buf, air.x_pt, air.y_pt + 16.0, air_clip, pal.text_primary, UI3D_STYLE_SANS_BODY, 0, st[0].draft[0..<cast(int)st[0].draft_len]);
+  } else if st[0].composer_suggestion_len > 0 && st[0].turn_running == 0 {
+    slen := cast(int)st[0].composer_suggestion_len;
+    if slen > 160 { slen = 160; }
+    badge_w: f32 = 38.0;
+    badge_x := air.x_pt + air.w_pt - badge_w - 4.0;
+    badge_y := air.y_pt + 1.0;
+    ghost_clip := v4(air.x_pt, air.y_pt - 4.0, max_f32(air.x_pt + 24.0, badge_x - 8.0), air.y_pt + air.h_pt + 4.0);
+    _ := cui3d_emit_text_run(cur, runs, utf8_buf, air.x_pt, air.y_pt + 16.0, ghost_clip, pal.text_tertiary, UI3D_STYLE_SANS_BODY, 0, st[0].composer_suggestion[0..<slen]);
+    if badge_x > air.x_pt + 40.0 {
+      _ := cui3d_emit_slab(cur, hdr, slabs, Ui3dInstance.{
+        rect = v4(badge_x, badge_y, badge_w, 20.0), clip_rect = full_clip,
+        fill_color = pal.surface_base, accent_color = pal.border,
+        params = v4(6.0, 0.0, 0.0, 12.0), extra = v4(0.0, 0.0, 0.65, 0.0)
+      });
+      fo_emit_str(cur, runs, utf8_buf, badge_x + 9.0, badge_y + 13.5, full_clip, pal.text_tertiary, UI3D_STYLE_MONO_STAT, "Tab");
+    }
   } else {
     fo_emit_str(cur, runs, utf8_buf, air.x_pt, air.y_pt + 16.0, air_clip, pal.text_tertiary, UI3D_STYLE_SANS_BODY, "Ask anything...");
   }
