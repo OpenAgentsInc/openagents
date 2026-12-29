@@ -87,7 +87,8 @@ export function decideRoundControl(input: {
   if (proposedSignature && isDuplicateCall(wm, proposedSignature)) return forceAnswer("duplicate_call")
 
   const hasUnverifiedEdits = wm.editEpoch > 0 && !wm.lastVerification
-  if (answerProb >= t.tauAnswer && !hasUnverifiedEdits && !wm.verifyDirective) return forceAnswer("s1_tau_answer")
+  const needsWorkspaceEvidence = wm.evidenceRing.length === 0 && /\b(repo|repository|codebase|project|files?|readme|package\.json|directory|folder|git|tests?|bugs?|errors?)\b/i.test(wm.goal)
+  if (answerProb >= t.tauAnswer && !hasUnverifiedEdits && !needsWorkspaceEvidence && !wm.verifyDirective) return forceAnswer("s1_tau_answer")
 
   if (top1 && top1.score >= t.tauHigh && margin >= t.marginDelta) {
     return { zone: "zone2_lock", reason: "s1_lock_tool", tools: [top1.action], toolChoice: { type: "function", function: { name: top1.action } }, lockedTool: top1.action, answerProb, topToolProb, margin }

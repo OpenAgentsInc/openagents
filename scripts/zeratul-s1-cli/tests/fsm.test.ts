@@ -3,7 +3,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import * as Effect from "effect/Effect"
 import { describe, expect, it } from "vitest"
-import { isDeferredIntentWithoutTool, parseFlags, runAgentTurn } from "../src/cli.ts"
+import { hasRawToolSpill, isDeferredIntentWithoutTool, parseFlags, runAgentTurn } from "../src/cli.ts"
 import { evalCh226Asm } from "../src/dragoonClient.ts"
 import { streamFillerCompletion } from "../src/localFiller.ts"
 import {
@@ -63,16 +63,22 @@ describe("z1 Working Memory & Hard <= 4,096-Token Ceiling", () => {
 describe("z1 Control FSM & Conformal 3-Zone Action Gate", () => {
   const baseWm = { ...createWorkingMemory("Check package.json", "/tmp/repo"), round: 1 }
 
-  it("enters Zone 1 (tools: [], toolChoice: 'none') when p(ANSWER) >= tauAnswer", () => {
+  it("enters Zone 1 (tools: [], toolChoice: 'none') when p(ANSWER) >= tauAnswer on conversational prompts, but blocks premature Zone 1 on repo prompts with 0 evidence", () => {
     const scores: ReadonlyArray<ActionScore> = [
       { action: "ANSWER", score: REANCHOR_THRESHOLDS.tauAnswer + 0.05, logit: 2.1 },
       { action: "read", score: 0.12, logit: -1.5 },
       { action: "bash", score: 0.08, logit: -2.0 }
     ]
-    const d = decideRoundControl({ wm: baseWm, maxRounds: 8, scores })
+    const chatWm = { ...createWorkingMemory("who are you", "/tmp/repo"), round: 1 }
+    const d = decideRoundControl({ wm: chatWm, maxRounds: 8, scores })
     expect(d.zone).toBe("zone1_answer")
     expect(d.tools).toEqual([])
     expect(d.toolChoice).toBe("none")
+
+    const repoWm = { ...createWorkingMemory("summarize the repo", "/tmp/repo"), round: 1 }
+    const dRepo = decideRoundControl({ wm: repoWm, maxRounds: 8, scores })
+    expect(dRepo.zone).toBe("zone3_abstain")
+    expect(dRepo.tools.length).toBeGreaterThan(0)
   })
 
   it("enters Zone 2 (tools: [t*], toolChoice: named(t*)) when p(t*) >= tauHigh and margin >= marginDelta", () => {
@@ -149,10 +155,13 @@ describe("z1 Isolation, Ch. 226 VM & --s1-only NDJSON Pipeline", () => {
     expect(totalLoc).toBeLessThanOrEqual(1200)
   })
 
-  it("detects deferred intent promises without tool calls without false-triggering on direct answers", () => {
+  it("detects raw JSON / XML tool spills and deferred intent promises without false positives", () => {
     expect(isDeferredIntentWithoutTool("I'll take a look at the project to understand what we're working with.")).toBe(true)
-    expect(isDeferredIntentWithoutTool("Let me check package.json now.")).toBe(true)
+    expect(isDeferredIntentWithoutTool("Let me explore the repo structure to give you a proper summary.")).toBe(true)
     expect(isDeferredIntentWithoutTool("The workspace name is openagents-monorepo and node is >=24.0.0.")).toBe(false)
+    expect(hasRawToolSpill('Let me explore.\n{"name": "bash", "arguments": {"command": "ls"}}')).toBe(true)
+    expect(hasRawToolSpill("<tool_call><function=read>")).toBe(true)
+    expect(hasRawToolSpill("I'm Zeratul, a local-first coding agent.")).toBe(false)
   })
 
   it("formats [GoalSpec]/[RoundState]/[WorkingMemory] envelope for oa.zealot.action.v1", () => {

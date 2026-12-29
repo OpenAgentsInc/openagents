@@ -48,7 +48,9 @@ export function parseFlags(argv: ReadonlyArray<string>, defaultCwd = process.cwd
 
 const findExplicitFile = (goal: string, files: ReadonlyArray<string>): string | undefined => files.find((f) => goal.includes(f))
 export const isDeferredIntentWithoutTool = (text: string): boolean =>
-  text.length < 280 && /\b(I'll|I will|Let me)\s+(take a look|check|read|inspect|look at|run|open|examine|fix)\b/i.test(text)
+  text.length < 280 && /\b(I'll|I will|Let me)\s+(take a look|explore|check|read|inspect|look at|run|open|examine|fix)\b/i.test(text)
+export const hasRawToolSpill = (text: string): boolean =>
+  /<tool_call|<function=|\{\s*"name"\s*:\s*"(?:list|glob|grep|read|edit|write|bash|exec_vm)"\s*,\s*"arguments"\s*:/i.test(text)
 
 export interface TurnSummary {
   readonly ok: boolean; readonly answer: string; readonly rounds: number; readonly fillerCalls: number
@@ -183,10 +185,10 @@ export const runAgentTurn = (input: {
         wm = { ...wm, consecToolErrors: 2 }
         continue
       }
-      if (!nudgedIntent && decision.zone !== "zone1_answer" && wm.evidenceRing.length === 0 && round < input.flags.maxRounds && isDeferredIntentWithoutTool(fill.content)) {
+      if (!nudgedIntent && round < input.flags.maxRounds && (hasRawToolSpill(fill.content) || (wm.evidenceRing.length === 0 && isDeferredIntentWithoutTool(fill.content)))) {
         nudgedIntent = true
-        renderer.warning("Model promised an action without emitting a tool call — continuing next round")
-        wm = { ...wm, verifyDirective: "You promised to inspect/check without calling a tool. Either emit a real tool call now or answer directly without promising an action." }
+        renderer.warning("Unparsed tool spill or deferred intent — unlocking tools next round")
+        wm = { ...wm, verifyDirective: "Previous reply spilled raw tool JSON or promised an action without calling a tool. Emit a real tool call now to gather workspace facts, then answer." }
         continue
       }
 
