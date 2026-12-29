@@ -1132,17 +1132,24 @@ fo_emit_sidebar :: (
   vw := st[0].viewport_w;
   vh := st[0].viewport_h;
   mode := st[0].sidebar_open_mode;
+  anim := clamp_f32(st[0].sidebar_open_anim, 0.0, 1.0);
 
-  if mode == SIDEBAR_OPEN_RAIL {
-    _ := cui3d_ergo_emit_rail(cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, vw, vh, 38.0, 1.0, 0, st[0].hovered_index, 1, st[0].window_active);
+  // Smoothly cross-fade the 60pt icon rail once the sliding full sidebar clears the rail zone,
+  // while keeping the full sidebar animating smoothly during both open (0 -> 1) and close (1 -> 0).
+  if mode == SIDEBAR_OPEN_RAIL || (mode == SIDEBAR_OPEN_EXPANDED && anim < 0.40 && vw >= UI3D_SIDEBAR_NARROW_VW_PT) {
+    rail_fade := clamp_f32((0.40 - anim) / 0.40, 0.0, 1.0);
+    if rail_fade > 0.01 {
+      _ := cui3d_ergo_emit_rail(cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, vw, vh, 38.0, rail_fade, 0, st[0].hovered_index, 1, st[0].window_active);
+    }
+    if mode == SIDEBAR_OPEN_RAIL && anim <= 0.01 {
+      return;
+    }
+  }
+  if anim <= 0.01 {
     return;
   }
-  show_full := mode == SIDEBAR_OPEN_EXPANDED || (mode == SIDEBAR_OPEN_HIDDEN && st[0].sidebar_hover_peek != 0);
-  if !show_full {
-    return;
-  }
 
-  m := cui3d_sidebar_layout(st[0].sidebar_width_pt, st[0].sidebar_open_anim, vw, vh, 38.0, 1.0);
+  m := cui3d_sidebar_layout(st[0].sidebar_width_pt, anim, vw, vh, 38.0, 1.0);
   cy := cui3d_sidebar_emit_chrome(cur, hdr, slabs, m, pal, full_clip);
   if cy <= 0.0 {
     return;
@@ -1299,6 +1306,28 @@ fo_emit_sidebar :: (
 
 // ---- Minimal Chat Screen Emitter ----
 
+fo_canvas_col :: (raw_vw: f32, mode: u32, sidebar_w: f32, open_anim: f32, max_col_w_pt: f32) -> Ui3dCanvasColumn #pure {
+  vw := max_f32(gpu_sanitize_f32(raw_vw, 1280.0), 320.0);
+  anim := clamp_f32(gpu_sanitize_f32(open_anim, 0.0), 0.0, 1.0);
+  outer: f32 = 0.0;
+  if vw >= UI3D_SIDEBAR_NARROW_VW_PT && mode != SIDEBAR_OPEN_HIDDEN {
+    rail_outer: f32 = UI3D_SIDEBAR_RAIL_W_PT + UI3D_SIDEBAR_OUTER_INSET_PT;
+    exp_outer: f32 = cui3d_sidebar_clamp_width(sidebar_w, vw, 0) + UI3D_SIDEBAR_OUTER_INSET_PT;
+    outer = floor(rail_outer + (exp_outer - rail_outer) * anim);
+  }
+  canvas_w := max_f32(320.0, vw - outer);
+  cap_w := gpu_sanitize_f32(max_col_w_pt, 740.0);
+  max_c := ifx cap_w > 280.0 then cap_w else 740.0;
+  col_w := min_f32(max_c, max_f32(canvas_w - 64.0, 280.0));
+  col_x := outer + floor((canvas_w - col_w) * 0.5);
+  return Ui3dCanvasColumn.{
+    canvas_left = outer,
+    canvas_w = canvas_w,
+    col_x = col_x,
+    col_w = col_w
+  };
+}
+
 fo_emit_minimal_chat :: (
   st: [] Ui3dAppState,
   cur: [] Ui3dFrameCursors,
@@ -1368,8 +1397,8 @@ fo_emit_minimal_chat :: (
   // Left sidebar
   fo_emit_sidebar(st, cur, hdr, slabs, runs, hits, a11y, utf8_buf, pal, full_clip);
 
-  // Main optically-centered chat column
-  col := cui3d_ergo_canvas_col(vw, st[0].sidebar_open_mode, st[0].sidebar_width_pt, st[0].sidebar_open_anim, 740.0);
+  // Main optically-centered chat column (smoothly interpolates between rail & expanded outer width)
+  col := fo_canvas_col(vw, st[0].sidebar_open_mode, st[0].sidebar_width_pt, st[0].sidebar_open_anim, 740.0);
   footer_y := vh - UI3D_COMPOSER_BOTTOM_MARGIN_PT - UI3D_COMPOSER_FOOTER_H_PT;
   pill_h := st[0].composer_h_pt;
   pill_y := footer_y - 8.0 - pill_h;
@@ -3267,6 +3296,33 @@ cui3d_app_render_kernel :: (
     cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
   }
   #assert st[0].sidebar_open_anim == 1.0 && st[0].static_pause_eligible == 1;
+  open_air_x := air[0].x_pt;
+
+  // 1e. Sidebar close spring smoothly slides the full panel out (no frame-1 vanish or canvas teleport) before settling on the rail
+  st[0].sidebar_open_mode = SIDEBAR_OPEN_RAIL;
+  cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  #assert st[0].sidebar_open_anim > 0.1 && st[0].sidebar_open_anim < 1.0 && st[0].static_pause_eligible == 0;
+  #assert abs(air[0].x_pt - open_air_x) < 40.0;
+  has_closing_panel := false;
+  for si: 0..<cast(int)cur[0].slab_count {
+    if slabs[si].rect.x < 8.0 && slabs[si].rect.z == 256.0 { has_closing_panel = true; }
+  }
+  #assert has_closing_panel;
+  for step: 0..<40 {
+    cui3d_app_render_kernel(st[..], 0.016, cur[..], hdr[..], slabs[..], runs[..], hits[..], a11y[..], utf8[..], air[..]);
+  }
+  #assert st[0].sidebar_open_anim == 0.0 && st[0].static_pause_eligible == 1;
+  has_settled_panel := false;
+  has_settled_rail := false;
+  for si: 0..<cast(int)cur[0].slab_count {
+    if slabs[si].rect.z == 256.0 { has_settled_panel = true; }
+  }
+  for hi: 0..<cast(int)cur[0].hit_count {
+    if hits[hi].target_kind == UI3D_HIT_ERGO_RAIL_BTN { has_settled_rail = true; }
+  }
+  #assert !has_settled_panel && has_settled_rail;
+  st[0].sidebar_open_mode = SIDEBAR_OPEN_EXPANDED;
+  st[0].sidebar_open_anim = 1.0;
 
   // 2. Workbench screen (>= 35 slabs, >= 10 a11y nodes)
   st[0].screen = UI3D_APP_SCREEN_WORKBENCH;
