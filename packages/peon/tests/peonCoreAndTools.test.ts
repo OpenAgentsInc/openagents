@@ -16,6 +16,7 @@ import {
   ZLL_ADMIT_OK,
   ZLL_MODE_FORCE_ANSWER,
   ZLL_STAGE_SELECT_ACTION,
+  buildPeonModelsManifest,
   encodeOarp1Pack,
   sanitizeRepoPath,
   type PeonEvent
@@ -237,5 +238,26 @@ describe("PeonRuntime (OARP1 + Fenix CoW + 16 Tools + Journal + /trace)", () => 
     expect(rec.truncatedCorruptTailLines).toBe(1)
     expect(rec.ambiguousNonIdempotentTools.map((t) => t.callId)).toEqual(["c_mut"])
     expect(rec.replayableIdempotentTools.map((t) => t.callId)).toEqual(["c_ro"])
+  })
+
+  it("pins verified Ironwood Waves 101-103 model fleet SHA-256s in buildPeonModelsManifest()", () => {
+    const manifest = buildPeonModelsManifest()
+    expect(manifest.tiers.tier1.cartridges.length).toBe(8)
+    const ids = manifest.tiers.tier1.cartridges.map((c) => c.id)
+    expect(ids).toContain("oa.zealot.action.v1.1")
+    expect(ids).toContain("oa.zealot.peon-steer.v1")
+    for (const c of manifest.tiers.tier1.cartridges) {
+      expect(c.sha256).toMatch(/^[0-9a-f]{64}$/)
+      expect(c.expectedBytes).toBeGreaterThan(1_700_000)
+    }
+    expect(manifest.tiers.tier2.customDistilled?.id).toBe("peon-0.6b-v1-q4_0")
+    expect(manifest.tiers.tier2.customDistilled?.expectedBytes).toBe(340_843_904)
+    expect(manifest.tiers.tier2.customDistilled?.sha256).toBe(
+      "5ebe3e87c53881672214e1a5a6019381cfaf614530b3dd83b7dabc51f827a143"
+    )
+    expect(manifest.tiers.tier1.experimentalZq4?.expectedBytes).toBe(53_359_808)
+    expect(manifest.tiers.tier1.experimentalZq4?.sha256).toBe(
+      "11565c06d5d082e15f4a845741478740de02962e01542ee1cf14f13ec53d6e65"
+    )
   })
 })

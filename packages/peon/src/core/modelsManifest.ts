@@ -31,6 +31,15 @@ export interface PeonModelsManifestV1 {
       readonly zbpeBytes: number
       readonly zq8Sha256: string
       readonly zbpeSha256: string
+      readonly experimentalZq4?: {
+        readonly id: string
+        readonly gcsUri: string
+        readonly expectedBytes: number
+        readonly sha256: string
+        readonly zstdBytes: number
+        readonly zstdSha256: string
+        readonly gateOnlyStatus: "experimental_gate_only"
+      }
       readonly cartridges: ReadonlyArray<PeonPinnedCartridgeV1>
       readonly status: "scheduled_m2" | "active"
     }
@@ -38,6 +47,14 @@ export interface PeonModelsManifestV1 {
       readonly id: string
       readonly ggufUrl: string
       readonly expectedBytes: number
+      readonly customDistilled?: {
+        readonly id: string
+        readonly fileName: string
+        readonly gcsUri: string
+        readonly expectedBytes: number
+        readonly sha256: string
+        readonly maxLayerTensorBytes: number
+      }
       readonly status: "active"
     }
   }
@@ -45,11 +62,18 @@ export interface PeonModelsManifestV1 {
 
 export const PEON_VERIFIED_ZCT1_CARTRIDGES: ReadonlyArray<PeonPinnedCartridgeV1> = Object.freeze([
   {
-    id: "oa.zealot.action.v1",
-    fileName: "oa.zealot.action.v1.zct1",
+    id: "oa.zealot.action.v1.1",
+    fileName: "oa.zealot.action.v1.1.zct1",
     expectedBytes: 1_748_712,
-    sha256: "f7dda6d6d58ccb5365ab08339804393f6f98e0b8e51190b62bb054fc069d5419",
+    sha256: "bfaaf456c6db7534285b14c06316df0bfcd9cd0d8608e8d41ef83cf083a9195c",
     role: "oarp1_action_gate"
+  },
+  {
+    id: "oa.zealot.peon-steer.v1",
+    fileName: "oa.zealot.peon-steer.v1.zct1",
+    expectedBytes: 1_751_040,
+    sha256: "545b9ef153fc864512e8993cd82422fae184309e2aad207d59bc0340f5f61fd5",
+    role: "fast_talker_mid_turn_steer"
   },
   {
     id: "oa.zealot.evidence.v3.7",
@@ -121,6 +145,15 @@ export function buildPeonModelsManifest(options?: {
         zbpeBytes: 129_962,
         zq8Sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
         zbpeSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+        experimentalZq4: {
+          id: "zealot-gate-96m-q4-v1",
+          gcsUri: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-gate-96m-q4-v1/zealot-gate-96m-q4-v1.zq4",
+          expectedBytes: 53_359_808,
+          sha256: "11565c06d5d082e15f4a845741478740de02962e01542ee1cf14f13ec53d6e65",
+          zstdBytes: 49_748_989,
+          zstdSha256: "bc00afa11a8ba35f3914f2b9d70b0a0437719a16c1c067b241c5e7661705c4b1",
+          gateOnlyStatus: "experimental_gate_only"
+        },
         cartridges: PEON_VERIFIED_ZCT1_CARTRIDGES,
         status: "active"
       },
@@ -130,6 +163,14 @@ export function buildPeonModelsManifest(options?: {
           ? `${local}/Qwen3-0.6B-Q8_0.gguf`
           : "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_0.gguf",
         expectedBytes: local ? 639_446_688 : 382_156_480,
+        customDistilled: {
+          id: "peon-0.6b-v1-q4_0",
+          fileName: "Peon-0.6B-v1-Q4_0.gguf",
+          gcsUri: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/peon-0.6b-v1/Peon-0.6B-v1-Q4_0.gguf",
+          expectedBytes: 340_843_904,
+          sha256: "5ebe3e87c53881672214e1a5a6019381cfaf614530b3dd83b7dabc51f827a143",
+          maxLayerTensorBytes: 1_769_472
+        },
         status: "active"
       }
     }

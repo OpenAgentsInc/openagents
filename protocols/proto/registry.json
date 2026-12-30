@@ -3814,7 +3814,7 @@
       "step": "new",
       "files": [
         "apps/peon-site/bootstrap/app.ts",
-        "apps/peon-site/scripts/build-vercel.mjs"
+        "packages/peon/src/core/modelsManifest.ts"
       ],
       "tests": [
         "packages/peon/tests/peonCoreAndTools.test.ts"
