@@ -246,6 +246,8 @@ describe("PeonRuntime (OARP1 + Fenix CoW + 16 Tools + Journal + /trace)", () => 
     const ids = manifest.tiers.tier1.cartridges.map((c) => c.id)
     expect(ids).toContain("oa.zealot.action.v1.1")
     expect(ids).toContain("oa.zealot.peon-steer.v1")
+    const actionV11 = manifest.tiers.tier1.cartridges.find((c) => c.id === "oa.zealot.action.v1.1")
+    expect(actionV11?.sha256).toBe("4c5b8541ce09a8fd8f6e6915ab6b72f7c33861e6362d53ab9dc166c106205de7")
     for (const c of manifest.tiers.tier1.cartridges) {
       expect(c.sha256).toMatch(/^[0-9a-f]{64}$/)
       expect(c.expectedBytes).toBeGreaterThan(1_700_000)

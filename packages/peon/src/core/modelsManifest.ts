@@ -86,7 +86,7 @@ export const PEON_VERIFIED_ZCT1_CARTRIDGES: ReadonlyArray<PeonPinnedCartridgeV1>
     id: "oa.zealot.action.v1.1",
     fileName: "oa.zealot.action.v1.1.zct1",
     expectedBytes: 1_748_712,
-    sha256: "bfaaf456c6db7534285b14c06316df0bfcd9cd0d8608e8d41ef83cf083a9195c",
+    sha256: "4c5b8541ce09a8fd8f6e6915ab6b72f7c33861e6362d53ab9dc166c106205de7",
     role: "oarp1_action_gate"
   },
   {
