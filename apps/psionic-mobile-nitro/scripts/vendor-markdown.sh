@@ -39,6 +39,14 @@ if [[ -d "$APP_ROOT/Modules/PsiTerminal" && ! -f "$APP_ROOT/Modules/PsiTerminal/
   cp -R "$APP_ROOT/vendor-sources/ghostty-vt/ios/ghostty-vt.xcframework" "$APP_ROOT/Modules/PsiTerminal/Vendor/ghostty-vt.xcframework"
 fi
 
+# Sync #authority Coax C11 mobile core into Modules/PsiPlatform/coax/generated (zero duplicate git blobs).
+COAX_SRC_DIR="$APP_ROOT/../psionic-mobile/ios/Generated"
+if [[ -d "$APP_ROOT/Modules/PsiPlatform" && -f "$COAX_SRC_DIR/psionic_mobile_core.c" && -f "$COAX_SRC_DIR/psionic_mobile_core.h" ]]; then
+  mkdir -p "$APP_ROOT/Modules/PsiPlatform/coax/generated"
+  cmp -s "$COAX_SRC_DIR/psionic_mobile_core.c" "$APP_ROOT/Modules/PsiPlatform/coax/generated/psionic_mobile_core.c" || cp "$COAX_SRC_DIR/psionic_mobile_core.c" "$APP_ROOT/Modules/PsiPlatform/coax/generated/psionic_mobile_core.c"
+  cmp -s "$COAX_SRC_DIR/psionic_mobile_core.h" "$APP_ROOT/Modules/PsiPlatform/coax/generated/psionic_mobile_core.h" || cp "$COAX_SRC_DIR/psionic_mobile_core.h" "$APP_ROOT/Modules/PsiPlatform/coax/generated/psionic_mobile_core.h"
+fi
+
 # Always sync bundled link, file, and context-chip icons into Modules/PsiMarkdown/vendor/icons.
 ICONS_SRC="$APP_ROOT/vendor-sources/icons"
 ICONS_DEST="$MODULE_DIR/vendor/icons"

@@ -8,5 +8,5 @@
     "namespace": ["psi", "platform"],
     "cxxLibName": "PsiPlatform"
   },
-  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/coax"]
 }

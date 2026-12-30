@@ -5,4 +5,5 @@ dependencies {
   implementation("com.google.android.play:review:2.0.2")
   implementation("androidx.core:core:1.17.0")
   implementation("androidx.lifecycle:lifecycle-process:2.9.3")
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }

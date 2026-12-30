@@ -47,6 +47,22 @@ let package = Package(
   ],
   targets: [
     .target(
+      name: "\(name)Coax",
+      path: "coax",
+      sources: ["psi_pmc_bridge.c", "generated/psionic_mobile_core.c"],
+      publicHeadersPath: "include",
+      cSettings: [
+        .headerSearchPath("generated"),
+        .unsafeFlags([
+          "-Wno-unused-function",
+          "-Wno-unused-variable",
+          "-Wno-unknown-attributes",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+        ]),
+      ]
+    ),
+    .target(
       name: "\(name)Cxx",
       dependencies: nitroDependencies,
       path: ".",
@@ -63,7 +79,7 @@ let package = Package(
     ),
     .target(
       name: name,
-      dependencies: [.target(name: "\(name)AppleCxx")] + nitroDependencies,
+      dependencies: [.target(name: "\(name)AppleCxx"), .target(name: "\(name)Coax")] + nitroDependencies,
       path: ".",
       exclude: excludes(in: ".", keeping: swiftSources),
       sources: swiftSources,
@@ -94,6 +110,7 @@ let package = Package(
       ]
     ),
   ],
+  cLanguageStandard: .c11,
   cxxLanguageStandard: .cxx20
 )
 

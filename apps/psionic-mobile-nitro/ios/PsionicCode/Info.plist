@@ -25,6 +25,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nitroui._tcp</string>
+		<string>_psionic._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Allow Psionic Code to use your camera to scan host pairing QR codes and attach photos.</string>

@@ -10,13 +10,52 @@
 		B8A55E013070000000000002 /* NitroUIFramework.c in Sources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000002 /* NitroUIFramework.c */; settings = {COMPILER_FLAGS = "-w -fno-modules -DSTATIC_HERMES -DNDEBUG -fno-strict-aliasing -fno-strict-overflow -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-hermes/Generated/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-hermes/hermes/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-ui-runtime/Sources/NitroUIRuntimeCxx/include\""; }; };
 		B8A55E013070000000000001 /* NitroUIImages.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000001 /* NitroUIImages.xcassets */; };
 		B85AAA02305B23CA002C8DF6 /* NitroUIApp in Frameworks */ = {isa = PBXBuildFile; productRef = B85AAA01305B23CA002C8DF6 /* NitroUIApp */; };
+		E10000013090000000000001 /* PsionicNotificationExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = E10000023090000000000001 /* PsionicNotificationExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E10000013090000000000002 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000023090000000000002 /* NotificationService.swift */; };
+		E10000013090000000000003 /* KeychainHostVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000023090000000000003 /* KeychainHostVault.swift */; };
+		E10000013090000000000004 /* PushE2eeCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000023090000000000004 /* PushE2eeCrypto.swift */; };
+		E10000013090000000000005 /* psi_pmc_bridge.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000023090000000000005 /* psi_pmc_bridge.c */; settings = {COMPILER_FLAGS = "-I\"$(SRCROOT)/../Modules/PsiPlatform/coax/generated\" -I\"$(SRCROOT)/../Modules/PsiPlatform/coax/include\""; }; };
+		E10000013090000000000006 /* psionic_mobile_core.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000023090000000000006 /* psionic_mobile_core.c */; settings = {COMPILER_FLAGS = "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -I\"$(SRCROOT)/../Modules/PsiPlatform/coax/generated\""; }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		E10000033090000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B85AA9E0305B1D50002C8DF6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E10000103090000000000001;
+			remoteInfo = PsionicNotificationExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E10000053090000000000001 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E10000013090000000000001 /* PsionicNotificationExtension.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		B8A55E023070000000000002 /* NitroUIFramework.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = NitroUIFramework.c; sourceTree = DERIVED_FILE_DIR; };
 		B8A55E023070000000000001 /* NitroUIImages.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = NitroUIImages.xcassets; sourceTree = DERIVED_FILE_DIR; };
 		AABBCCDD0000000000000001 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "../.nitro/NitroUI.xcconfig"; sourceTree = "<group>"; };
 		B85AA9E8305B1D50002C8DF6 /* PsionicCode.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "PsionicCode.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		E10000023090000000000001 /* PsionicNotificationExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PsionicNotificationExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E10000023090000000000002 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PsionicNotificationExtension/NotificationService.swift; sourceTree = "<group>"; };
+		E10000023090000000000003 /* KeychainHostVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Modules/PsiPlatform/ios/KeychainHostVault.swift"; sourceTree = "<group>"; };
+		E10000023090000000000004 /* PushE2eeCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Modules/PsiPlatform/ios/PushE2eeCrypto.swift"; sourceTree = "<group>"; };
+		E10000023090000000000005 /* psi_pmc_bridge.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../Modules/PsiPlatform/coax/psi_pmc_bridge.c"; sourceTree = "<group>"; };
+		E10000023090000000000006 /* psionic_mobile_core.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "../Modules/PsiPlatform/coax/generated/psionic_mobile_core.c"; sourceTree = "<group>"; };
+		E10000023090000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PsionicNotificationExtension/Info.plist; sourceTree = "<group>"; };
+		E10000023090000000000008 /* PsionicNotificationExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PsionicNotificationExtension/PsionicNotificationExtension.entitlements; sourceTree = "<group>"; };
+		E10000023090000000000009 /* ExtensionBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PsionicNotificationExtension/ExtensionBridge.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -48,6 +87,11 @@
 				B85AAA02305B23CA002C8DF6 /* NitroUIApp in Frameworks */,
 			);
 		};
+		E10000123090000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -57,6 +101,7 @@
 				B8A55E023070000000000002 /* NitroUIFramework.c */,
 				B8A55E023070000000000001 /* NitroUIImages.xcassets */,
 				B85AA9EA305B1D50002C8DF6 /* PsionicCode */,
+				E10000063090000000000001 /* PsionicNotificationExtension */,
 				B85AA9E9305B1D50002C8DF6 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -65,8 +110,24 @@
 			isa = PBXGroup;
 			children = (
 				B85AA9E8305B1D50002C8DF6 /* PsionicCode.app */,
+				E10000023090000000000001 /* PsionicNotificationExtension.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		E10000063090000000000001 /* PsionicNotificationExtension */ = {
+			isa = PBXGroup;
+			children = (
+				E10000023090000000000002 /* NotificationService.swift */,
+				E10000023090000000000003 /* KeychainHostVault.swift */,
+				E10000023090000000000004 /* PushE2eeCrypto.swift */,
+				E10000023090000000000005 /* psi_pmc_bridge.c */,
+				E10000023090000000000006 /* psionic_mobile_core.c */,
+				E10000023090000000000007 /* Info.plist */,
+				E10000023090000000000008 /* PsionicNotificationExtension.entitlements */,
+				E10000023090000000000009 /* ExtensionBridge.h */,
+			);
+			name = PsionicNotificationExtension;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -80,8 +141,12 @@
 				B85AA9E4305B1D50002C8DF6 /* Sources */,
 				B85AA9E5305B1D50002C8DF6 /* Frameworks */,
 				B85AA9E6305B1D50002C8DF6 /* Resources */,
+				E10000053090000000000001 /* Embed App Extensions */,
 			);
 			buildRules = (
+			);
+			dependencies = (
+				E10000043090000000000001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				B85AA9EA305B1D50002C8DF6 /* PsionicCode */,
@@ -94,6 +159,23 @@
 			productReference = B85AA9E8305B1D50002C8DF6 /* PsionicCode.app */;
 			productType = "com.apple.product-type.application";
 		};
+		E10000103090000000000001 /* PsionicNotificationExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E10000153090000000000001 /* Build configuration list for PBXNativeTarget "PsionicNotificationExtension" */;
+			buildPhases = (
+				E10000113090000000000001 /* Sources */,
+				E10000123090000000000001 /* Frameworks */,
+				E10000133090000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PsionicNotificationExtension;
+			productName = PsionicNotificationExtension;
+			productReference = E10000023090000000000001 /* PsionicNotificationExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -101,11 +183,14 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 2600;
-				LastUpgradeCheck = 2600;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
 				TargetAttributes = {
 					B85AA9E7305B1D50002C8DF6 = {
-						CreatedOnToolsVersion = 26.0;
+						CreatedOnToolsVersion = 27.0;
+					};
+					E10000103090000000000001 = {
+						CreatedOnToolsVersion = 27.0;
 					};
 				};
 			};
@@ -127,6 +212,7 @@
 			projectRoot = "";
 			targets = (
 				B85AA9E7305B1D50002C8DF6 /* PsionicCode */,
+				E10000103090000000000001 /* PsionicNotificationExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -136,6 +222,11 @@
 			isa = PBXResourcesBuildPhase;
 			files = (
 				B8A55E013070000000000001 /* NitroUIImages.xcassets in Resources */,
+			);
+		};
+		E10000133090000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
 			);
 		};
 /* End PBXResourcesBuildPhase section */
@@ -171,7 +262,25 @@
 				B8A55E013070000000000002 /* NitroUIFramework.c in Sources */,
 			);
 		};
+		E10000113090000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				E10000013090000000000002 /* NotificationService.swift in Sources */,
+				E10000013090000000000003 /* KeychainHostVault.swift in Sources */,
+				E10000013090000000000004 /* PushE2eeCrypto.swift in Sources */,
+				E10000013090000000000005 /* psi_pmc_bridge.c in Sources */,
+				E10000013090000000000006 /* psionic_mobile_core.c in Sources */,
+			);
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E10000043090000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E10000103090000000000001 /* PsionicNotificationExtension */;
+			targetProxy = E10000033090000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		B85AA9FC305B1D52002C8DF6 /* Debug configuration for PBXNativeTarget "PsionicCode" */ = {
@@ -240,6 +349,70 @@
 				SWIFT_OBJC_INTEROP_MODE = objcxx;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E10000163090000000000001 /* Debug configuration for PBXNativeTarget "PsionicNotificationExtension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PsionicNotificationExtension/PsionicNotificationExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = HQWSG26L43;
+				ENABLE_DEBUG_DYLIB = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_OPTIMIZATION_LEVEL = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PsionicNotificationExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Psionic Code Notifications";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.openagents.psioniccode.NotificationExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = PsionicNotificationExtension/ExtensionBridge.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E10000173090000000000001 /* Release configuration for PBXNativeTarget "PsionicNotificationExtension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PsionicNotificationExtension/PsionicNotificationExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = HQWSG26L43;
+				ENABLE_DEBUG_DYLIB = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_OPTIMIZATION_LEVEL = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PsionicNotificationExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Psionic Code Notifications";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.openagents.psioniccode.NotificationExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = PsionicNotificationExtension/ExtensionBridge.h;
+				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -381,6 +554,14 @@
 			buildConfigurations = (
 				B85AA9FC305B1D52002C8DF6 /* Debug configuration for PBXNativeTarget "PsionicCode" */,
 				B85AA9FD305B1D52002C8DF6 /* Release configuration for PBXNativeTarget "PsionicCode" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		E10000153090000000000001 /* Build configuration list for PBXNativeTarget "PsionicNotificationExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E10000163090000000000001 /* Debug configuration for PBXNativeTarget "PsionicNotificationExtension" */,
+				E10000173090000000000001 /* Release configuration for PBXNativeTarget "PsionicNotificationExtension" */,
 			);
 			defaultConfigurationName = Release;
 		};

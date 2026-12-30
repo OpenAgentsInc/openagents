@@ -5,6 +5,7 @@ Modules/*/nitrogen/generated/
 Modules/*/vendor/
 Modules/PsiTerminal/Vendor/
 Modules/PsiHighlights/lexer/
+Modules/PsiPlatform/coax/generated/
 ios/build/
 ios/DerivedData/
 ios/*.xcodeproj/xcuserdata/

@@ -7,3 +7,4 @@ export {
   type PrefetchedHttpResponse,
 } from "./PsiPlatform.nitro";
 export { PsiWebSocket } from "./PsiWebSocket.nitro";
+export { PsiHostLink } from "./PsiHostLink.nitro";
