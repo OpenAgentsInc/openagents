@@ -2241,8 +2241,12 @@ const isDirectEntry =
       import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 
 if (isDirectEntry) {
-  main().catch((err) => {
-    console.error(err instanceof Error ? err.stack || err.message : String(err))
-    process.exit(1)
-  })
+  main()
+    .then(() => {
+      process.exit(0)
+    })
+    .catch((err) => {
+      console.error(err instanceof Error ? err.stack || err.message : String(err))
+      process.exit(1)
+    })
 }

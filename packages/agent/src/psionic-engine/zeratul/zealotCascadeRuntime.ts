@@ -85,7 +85,7 @@ export interface CascadeVerifyVerdictBase {
 }
 
 export const ZEALOT_350M_PROBE_TIMEOUT_MS = 250
-export const MAX_ZEALOT_CPU_PROBE_TIMEOUT_MS = 10_000
+export const MAX_ZEALOT_CPU_PROBE_TIMEOUT_MS = 30_000
 
 export function resolveZealot350mTimeoutMs(): number {
   const raw = process.env["OA_ZEALOT_350M_TIMEOUT_MS"]?.trim()
