@@ -423,6 +423,11 @@ body,
   word-break: break-word;
 }
 
+.peon-tool-code {
+  background: var(--oa-surface-1);
+  color: var(--oa-ink-primary);
+}
+
 .peon-msg-meta {
   font-size: 12px;
   color: var(--oa-ink-muted);

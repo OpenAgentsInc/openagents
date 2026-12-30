@@ -25,6 +25,7 @@ export interface PeonToolExecutionResult {
   readonly archiveId?: string
   readonly filePath?: string
   readonly diff?: string
+  readonly inputCode?: string
   readonly elapsedMs: number
 }
 
@@ -160,7 +161,7 @@ export class PeonToolRuntime {
       ok: boolean,
       preview: string,
       rawContent: string,
-      extra?: { readonly filePath?: string; readonly diff?: string }
+      extra?: { readonly filePath?: string; readonly diff?: string; readonly inputCode?: string }
     ): PeonToolExecutionResult => {
       // Escape forged control tags via `#authority peon_escape_control_tags` before returning to model/WM.
       const safeContent = this.core.escapeControlTags(rawContent)
@@ -180,6 +181,7 @@ export class PeonToolRuntime {
         archiveId,
         filePath: extra?.filePath,
         diff: extra?.diff,
+        inputCode: extra?.inputCode,
         elapsedMs: Math.max(0.1, performance.now() - t0)
       }
     }
@@ -365,9 +367,11 @@ export class PeonToolRuntime {
           return finish(res.ok, `exec_vm (${res.elapsedMs.toFixed(1)} ms)`, res.output)
         }
         case "js_eval": {
-          const code = typeof args["code"] === "string" ? args["code"] : ""
+          const code = typeof args["code"] === "string" ? args["code"].trim() : ""
           const res = await runSandboxedJsEval(code, this.workspace, 2000)
-          return finish(res.ok, `js_eval (${res.elapsedMs.toFixed(1)} ms)`, res.output)
+          const firstLine = (code.split("\n").find((l) => l.trim().length > 0) ?? "js_eval").trim()
+          const snippet = firstLine.length > 54 ? `${firstLine.slice(0, 51)}...` : firstLine
+          return finish(res.ok, `js_eval · ${snippet}`, res.output, { inputCode: code || undefined })
         }
         case "device_status": {
           const hasWebGpu = typeof navigator !== "undefined" && "gpu" in navigator

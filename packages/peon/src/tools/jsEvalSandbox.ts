@@ -24,6 +24,28 @@ function buildReadOnlyRepoApi(workspace: PeonRepoPackWorkspace) {
   }
 }
 
+function prepareJsEvalBody(rawCode: string): string {
+  const trimmed = rawCode.trim()
+  if (!trimmed) return "return undefined;"
+  if (trimmed.includes("return ")) return trimmed
+  if (!trimmed.includes(";") && !trimmed.includes("\n")) return `return (${trimmed});`
+  const lines = trimmed.split("\n")
+  let lastIdx = lines.length - 1
+  while (lastIdx >= 0 && !lines[lastIdx]!.trim()) lastIdx--
+  if (lastIdx >= 0) {
+    const last = lines[lastIdx]!.trim().replace(/;+$/, "")
+    if (
+      last &&
+      !/^(?:const|let|var|if|for|while|switch|try|catch|finally|function|class|throw|\/\/|\/\*|\{|\})/.test(last) &&
+      !last.startsWith("console.")
+    ) {
+      lines[lastIdx] = `return (${last});`
+      return lines.join("\n")
+    }
+  }
+  return trimmed
+}
+
 export async function runSandboxedJsEval(
   code: string,
   workspace: PeonRepoPackWorkspace,
@@ -102,7 +124,7 @@ export async function runSandboxedJsEval(
             diff: () => snapshot.diff
           });
           try {
-            const fn = new Function("repo", "console", '"use strict";\\n' + (code.includes("return ") || code.includes(";") ? code : "return (" + code + ");"));
+            const fn = new Function("repo", "console", '"use strict";\\n' + code);
             const val = fn(repo, consoleProxy);
             const rendered = val === undefined
               ? (logs.join("\\n") || "undefined")
@@ -150,7 +172,7 @@ export async function runSandboxedJsEval(
           elapsedMs: performance.now() - t0
         })
       }
-      worker.postMessage({ code, snapshot: repoSnapshot, files: fileCache })
+      worker.postMessage({ code: prepareJsEvalBody(code), snapshot: repoSnapshot, files: fileCache })
     })
   }
 
@@ -176,10 +198,7 @@ export async function runSandboxedJsEval(
       Set,
       RegExp
     })
-    const wrapped =
-      code.includes("return ") || code.includes(";")
-        ? `(() => { "use strict"; ${code} })()`
-        : `(() => { "use strict"; return (${code}); })()`
+    const wrapped = `(() => { "use strict";\n${prepareJsEvalBody(code)}\n})()`
     const val: unknown = vm.runInContext(wrapped, sandbox, { timeout: timeoutMs })
     const out =
       val === undefined

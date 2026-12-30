@@ -390,6 +390,279 @@ export class PeonRuntime {
     return false
   }
 
+  private isShortImperativeFollowup(prompt: string): boolean {
+    const lower = prompt.trim().toLowerCase()
+    return (
+      lower.length <= 48 &&
+      /\b(?:do it|run it|show me|try it|go ahead|just do|you do|execute|run some|more|again|keep going|prove it)\b/.test(
+        lower
+      )
+    )
+  }
+
+  private wantsJsEval(prompt: string, contextText: string): { readonly wants: boolean; readonly multi: boolean } {
+    const combined = `${contextText}\n${prompt}`.toLowerCase()
+    const explicitJs = /\b(?:js[_\s-]?eval|javascript|run\s+(?:js|code|script)|eval\b|js\s+code|using\s+js)\b/.test(
+      prompt.toLowerCase()
+    )
+    const followupJs =
+      this.isShortImperativeFollowup(prompt) &&
+      /\b(?:js[_\s-]?eval|javascript|run\s+(?:js|code|script)|eval\b|repo\.info|js:)\b/.test(combined)
+    const wants = explicitJs || followupJs
+    const multi =
+      wants &&
+      /\b(?:bunch|multiple|several|demo|many|few|what\s+(?:else\s+)?(?:u|you)\s+can\s+do|show\s+me|do\s+it|keep\s+going|explore|analyze)\b/.test(
+        combined
+      )
+    return { wants, multi }
+  }
+
+  private extractCleanJs(raw: string): string {
+    let s = raw.trim()
+    const fence = /```(?:js|javascript|ts|typescript)?\s*([\s\S]*?)```/i.exec(s)
+    if (fence && fence[1]) {
+      s = fence[1].trim()
+    } else {
+      s = s.replace(/^```(?:js|javascript)?\s*/i, "").replace(/```[\s\S]*$/, "").trim()
+    }
+    if (s.includes("</think>")) s = s.split("</think>").pop()!.trim()
+    // Strip leading conversational prose lines if the 0.6B model prefixed code with a sentence
+    const lines = s.split("\n")
+    while (
+      lines.length > 1 &&
+      /^(?:here|sure|this|let|output|example|code|javascript)/i.test(lines[0]!.trim()) &&
+      !lines[0]!.includes("=") &&
+      !lines[0]!.includes("(")
+    ) {
+      lines.shift()
+    }
+    return lines.join("\n").trim()
+  }
+
+  private async generateJsEvalScript(
+    userGoal: string,
+    roundIdx: number,
+    priorResults: ReadonlyArray<PeonToolExecutionResult>,
+    lastError?: string
+  ): Promise<string> {
+    const qwen = this.qwen3!
+    const roundFocusHints = [
+      "Compute file counts and total lines of code grouped by file extension using repo.list() and repo.read(p).",
+      "Find the 5 largest files by line count and extract their top exported symbols using repo.list() and repo.read(p).",
+      "Inspect recent commits with repo.commits(8) and count matches of 'Peon' and 'WebGPU' using repo.grep().",
+      "Inspect package.json scripts and dependencies using JSON.parse(repo.read('package.json') || '{}') and repo.info()."
+    ]
+    const priorSummary =
+      priorResults.length === 0
+        ? "(none yet)"
+        : priorResults
+            .slice(-3)
+            .map((r, i) => `Run ${i + 1}: ${r.preview} -> ${r.ok ? r.content.slice(0, 180) : `ERROR: ${r.content.slice(0, 140)}`}`)
+            .join("\n")
+
+    const errHint = lastError ? `\nPrevious script failed with error: ${lastError}. Fix the bug and return a valid value.` : ""
+    const focusHint = priorResults.length > 0 ? `\nSuggested distinct angle for step ${roundIdx + 1}: ${roundFocusHints[roundIdx % roundFocusHints.length]!}` : ""
+
+    const codePrompt =
+      `<|im_start|>system\nWrite ONLY a short, self-contained JavaScript snippet for Peon's sandboxed js_eval Worker. Output raw JavaScript ONLY — no markdown fences, no prose.\n` +
+      `Available synchronous API:\n` +
+      `- repo.info() -> { repo, ref, commitSha, fileCount, modifiedCount, addedCount, deletedCount }\n` +
+      `- repo.list(dir?) -> string[] (all file paths)\n` +
+      `- repo.glob(substr) -> string[]\n` +
+      `- repo.read(path) -> string | null\n` +
+      `- repo.grep(regexStr) -> Array<{ path, line, text }>\n` +
+      `- repo.commits(n?) -> Array<{ sha, date, author, subject }>\n` +
+      `- repo.diff() -> string\n` +
+      `Rules: use only valid ES2022 JS; check null before calling .split() on repo.read(); always end with 'return ...;' returning a compact object or array.<|im_end|>\n` +
+      `<|im_start|>user\nGoal: ${userGoal}${focusHint}\nAlready executed this turn:\n${priorSummary}${errHint}\nWrite the next JavaScript snippet now:<|im_end|>\n` +
+      `<|im_start|>assistant\n<think>\n\n</think>\n\n`
+
+    const gen = await qwen.generate(codePrompt, {
+      maxNewTokens: 120,
+      forbidToolOpen: true,
+      noThink: true,
+      repetitionPenalty: 1.08,
+      stopStrings: ["```", "\n\n\n"],
+      core: this.core
+    })
+    return this.extractCleanJs(gen.text)
+  }
+
+  private async runLocalAgentTurn(
+    turnId: string,
+    scrubbed: string,
+    allowedMask: number,
+    emit: (ev: PeonEvent) => void
+  ): Promise<{ readonly results: ReadonlyArray<PeonToolExecutionResult>; readonly text: string; readonly tokensPerSec: number }> {
+    const qwen = this.qwen3!
+    const allResults: PeonToolExecutionResult[] = []
+    let callSeq = 1
+    const mk = (name: string, args: Record<string, unknown>): PeonToolCallSpec => ({
+      id: `peon_tc_${this.turnSeq}_${callSeq++}`,
+      name,
+      arguments: args
+    })
+
+    const recentContextText = this.chatHistory
+      .slice(-4)
+      .map((m) => `${m.role}: ${m.content.slice(0, 200)}`)
+      .join("\n")
+
+    // Step 0: explicit slash/command shortcut (`js: ...`, `repo_map`, `read ...`, `edit ...`, etc.)
+    const explicitCalls = this.planExplicitToolCalls(scrubbed)
+    if (explicitCalls.length > 0) {
+      const res = await this.executeAdmittedBatch(turnId, 0, allowedMask, explicitCalls, emit)
+      allResults.push(...res)
+    } else {
+      const jsIntent = this.wantsJsEval(scrubbed, recentContextText)
+      const targetMinJsRounds = jsIntent.multi ? 3 : jsIntent.wants ? 1 : 0
+      const maxRounds = jsIntent.multi ? 3 : 3
+      const executedCodes = new Set<string>()
+      const fallbackJsScripts = [
+        `const files = repo.list();\nconst byExt = {};\nlet totalLines = 0;\nfor (const f of files) {\n  const ext = f.includes('.') ? '.' + f.split('.').pop() : '(none)';\n  const lines = (repo.read(f) || '').split('\\n').length;\n  totalLines += lines;\n  byExt[ext] = { files: (byExt[ext]?.files || 0) + 1, lines: (byExt[ext]?.lines || 0) + lines };\n}\nreturn { totalFiles: files.length, totalLines, byExt };`,
+        `const top = repo.list()\n  .map((path) => ({ path, lines: (repo.read(path) || '').split('\\n').length }))\n  .sort((a, b) => b.lines - a.lines)\n  .slice(0, 6);\nreturn { largestFiles: top };`,
+        `const exportsList = repo.grep('^export (?:async )?(?:function|class|const) ');\nconst commits = repo.commits(5).map((c) => c.sha + ' ' + c.subject);\nreturn { exportHits: exportsList.length, sampleExports: exportsList.slice(0, 6).map((h) => h.path + ':' + h.line), recentCommits: commits };`
+      ]
+
+      for (let round = 0; round < maxRounds; round++) {
+        this.currentRoundIdx = round
+
+        // Stage A: Decide next action!
+        let action: string
+        if (round < targetMinJsRounds) {
+          action = "js_eval"
+        } else if (round === 0 && !jsIntent.wants && !this.isCodebaseQuestion(scrubbed) && !this.isShortImperativeFollowup(scrubbed)) {
+          // Pure conversational / identity prompt -> answer immediately without unnecessary tools
+          action = "answer"
+        } else {
+          const doneList =
+            allResults.length === 0
+              ? "(none)"
+              : allResults.map((r) => `- ${r.preview} (${r.ok ? "ok" : "err"})`).join("\n")
+          const routerPrompt =
+            `<|im_start|>system\nYou are Peon's Stage A action router. Reply with exactly one action word: js_eval, repo_map, grep, read, repo_diff, or answer.<|im_end|>\n` +
+            `<|im_start|>user\nRecent chat:\n${recentContextText || "(none)"}\nWorkspace: ${this.workspace.compactPromptSummary()}\nTools run this turn:\n${doneList}\nUser message: ${scrubbed}\nBest next action:<|im_end|>\n` +
+            `<|im_start|>assistant\n<think>\n\n</think>\n\n`
+          const choices = round === 0 ? ["js_eval", "repo_map", "grep", "read", "repo_diff", "answer"] : ["answer", "js_eval", "read", "grep", "repo_diff"]
+          const scored = await qwen.scoreChoices(routerPrompt, choices)
+          action = scored[0]?.choice ?? "answer"
+          // If the user explicitly asked a codebase question on round 0 and 0.6B hesitated, ground with repo_map/grep/read
+          if (round === 0 && action === "answer" && this.isCodebaseQuestion(scrubbed)) {
+            const grounded = this.planDeterministicCalls(scrubbed)
+            const res = await this.executeAdmittedBatch(turnId, round, allowedMask, grounded, emit)
+            allResults.push(...res)
+            break
+          }
+        }
+
+        if (action === "answer") break
+
+        if (action === "js_eval") {
+          const goal =
+            this.isShortImperativeFollowup(scrubbed) && recentContextText
+              ? `${recentContextText}\nFollow-up: ${scrubbed}`
+              : scrubbed
+          let code = await this.generateJsEvalScript(goal, round, allResults)
+          if (!code || code.length < 6 || executedCodes.has(code)) {
+            code = fallbackJsScripts[round % fallbackJsScripts.length]!
+          }
+          executedCodes.add(code)
+          let batch = await this.executeAdmittedBatch(turnId, round, allowedMask, [mk("js_eval", { code })], emit)
+          allResults.push(...batch)
+          // Self-correct once if Qwen3's generated JS threw a syntax/runtime error!
+          const firstRes = batch[0]
+          if (firstRes && !firstRes.ok) {
+            let fixed = await this.generateJsEvalScript(goal, round, allResults, firstRes.content.slice(0, 180))
+            if (!fixed || fixed === code || executedCodes.has(fixed)) {
+              fixed = fallbackJsScripts[round % fallbackJsScripts.length]!
+            }
+            executedCodes.add(fixed)
+            batch = await this.executeAdmittedBatch(turnId, round, allowedMask, [mk("js_eval", { code: fixed })], emit)
+            allResults.push(...batch)
+          }
+        } else if (action === "repo_map") {
+          const res = await this.executeAdmittedBatch(turnId, round, allowedMask, [mk("repo_map", {})], emit)
+          allResults.push(...res)
+        } else if (action === "repo_diff") {
+          const res = await this.executeAdmittedBatch(turnId, round, allowedMask, [mk("repo_diff", {})], emit)
+          allResults.push(...res)
+        } else if (action === "grep") {
+          const pGen = await qwen.generate(
+            `<|im_start|>system\nOutput ONLY a single short search term (1-2 words, no quotes) to grep the repo for the user's question.<|im_end|>\n` +
+              `<|im_start|>user\n${scrubbed}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n`,
+            { maxNewTokens: 10, forbidToolOpen: true, noThink: true, stopStrings: ["\n"] }
+          )
+          const pat = pGen.text.replace(/["'`\n]/g, "").trim() || "Peon"
+          const res = await this.executeAdmittedBatch(turnId, round, allowedMask, [mk("grep", { pattern: pat })], emit)
+          allResults.push(...res)
+        } else if (action === "read") {
+          const allPaths = this.workspace.listAllPaths()
+          const ranked = this.core.fuzzyRank(scrubbed, allPaths, 6, 0).map((r) => allPaths[r.index]!).filter(Boolean)
+          const candidates = ranked.length > 0 ? ranked : allPaths.slice(0, 6)
+          const chosen =
+            candidates.length === 1
+              ? candidates[0]!
+              : (
+                  await qwen.scoreChoices(
+                    `<|im_start|>user\nWhich file best answers: ${scrubbed}\nFiles:\n${candidates.join("\n")}\nBest file:<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n`,
+                    candidates
+                  )
+                )[0]?.choice ?? candidates[0]!
+          const res = await this.executeAdmittedBatch(
+            turnId,
+            round,
+            allowedMask,
+            [mk("read", { path: chosen, start_line: 1, end_line: 90, for_edit: true })],
+            emit
+          )
+          allResults.push(...res)
+        }
+      }
+    }
+
+    // Stage C: Final streaming synthesis over all real tool results
+    const recentTurns = this.chatHistory
+      .slice(-6)
+      .map((m) => `<|im_start|>${m.role}\n${m.content.slice(0, 260)}<|im_end|>\n`)
+      .join("")
+
+    let chatPrompt: string
+    if (allResults.length > 0) {
+      const toolDigest = allResults
+        .map((r) => `[${r.preview} (${r.ok ? "ok" : "error"})]\n${r.content.slice(0, 520)}`)
+        .join("\n\n")
+        .slice(0, 1800)
+      chatPrompt =
+        `<|im_start|>system\nYou are Peon, the tiny coding agent built by OpenAgents running 100% locally in the browser on WebGPU with live js_eval, read, grep, repo_map, edit, and diff tools. You ALREADY executed the tools below. Summarize the real results clearly and concisely in plain English. Never claim you cannot run code or tools.<|im_end|>\n` +
+        recentTurns +
+        `<|im_start|>user\nExecuted tool results:\n${toolDigest}\n\nUser request: ${scrubbed}<|im_end|>\n` +
+        `<|im_start|>assistant\n<think>\n\n</think>\n\n`
+    } else {
+      chatPrompt =
+        `<|im_start|>system\nYou are Peon, the tiny coding agent built by OpenAgents, running 100% locally inside the user's browser on WebGPU (Qwen3-0.6B) and #authority Coax WASM (peon-core.wasm). Active workspace: ${this.workspace.compactPromptSummary()}. You have live sandboxed js_eval (with repo.info, repo.list, repo.read, repo.grep, repo.commits), repo_map, grep, read, edit, and diff tools. Answer directly and concisely.<|im_end|>\n` +
+        recentTurns +
+        `<|im_start|>user\n${scrubbed}<|im_end|>\n` +
+        `<|im_start|>assistant\n<think>\n\n</think>\n\n`
+    }
+
+    const gen = await qwen.generate(chatPrompt, {
+      maxNewTokens: 256,
+      forbidToolOpen: true,
+      noThink: true,
+      repetitionPenalty: 1.15,
+      core: this.core,
+      onToken: (piece) => emit({ _tag: "Delta", turnId, text: piece })
+    })
+    const rawReply = gen.text.includes("</think>")
+      ? gen.text.split("</think>").pop()!.trim()
+      : gen.text
+    const finalText = rawReply || allResults.map((r) => `**${r.preview}**\n${r.content.slice(0, 600)}`).join("\n\n")
+    this.chatHistory.push({ role: "user", content: scrubbed })
+    this.chatHistory.push({ role: "assistant", content: finalText })
+    if (this.chatHistory.length > 8) this.chatHistory.splice(0, this.chatHistory.length - 8)
+    return { results: allResults, text: finalText, tokensPerSec: gen.tokensPerSec }
+  }
+
   private planDeterministicCalls(prompt: string): ReadonlyArray<PeonToolCallSpec> {
     const explicit = this.planExplicitToolCalls(prompt)
     if (explicit.length > 0) return explicit
@@ -558,65 +831,14 @@ export class PeonRuntime {
           }
         }
       }
-      // ---- Mode B: Peon Local / Offline (100% Local Qwen3 WebGPU, Stage A/B/C Constrained) ----
+      // ---- Mode B: Peon Local / Offline (100% Local Qwen3 WebGPU, Real Multi-Round Stage A/B/C Agent Loop) ----
       else if (this.mode === "offline" && this.qwen3) {
         await this.checkAndArmSaveBeforeSend("qwen3_turn")
         try {
-          // Only run repo tools when the prompt is an explicit tool command OR actually asks about the codebase.
-          const explicitCalls = this.planExplicitToolCalls(scrubbed)
-          const plannedCalls =
-            explicitCalls.length > 0
-              ? explicitCalls
-              : this.isCodebaseQuestion(scrubbed)
-                ? this.planDeterministicCalls(scrubbed)
-                : []
-
-          let batchRes: ReadonlyArray<PeonToolExecutionResult> = []
-          if (plannedCalls.length > 0) {
-            batchRes = await this.executeAdmittedBatch(turnId, 0, allowedMask, plannedCalls, emit)
-            allResults.push(...batchRes)
-          }
-
-          const recentTurns = this.chatHistory
-            .slice(-6)
-            .map((m) => `<|im_start|>${m.role}\n${m.content.slice(0, 320)}<|im_end|>\n`)
-            .join("")
-
-          let chatPrompt: string
-          if (batchRes.length > 0) {
-            const toolDigest = batchRes
-              .map((r) => `[${r.preview} (${r.ok ? "ok" : "error"})]\n${r.content.slice(0, 650)}`)
-              .join("\n\n")
-              .slice(0, 1400)
-            chatPrompt =
-              `<|im_start|>system\nYou are Peon, the tiny coding agent built by OpenAgents running locally in the browser on WebGPU and peon-core.wasm. Answer the user's question concisely and accurately using only the tool results below.<|im_end|>\n` +
-              recentTurns +
-              `<|im_start|>user\nTool results:\n${toolDigest}\n\nUser request: ${scrubbed}<|im_end|>\n` +
-              `<|im_start|>assistant\n<think>\n\n</think>\n\n`
-          } else {
-            chatPrompt =
-              `<|im_start|>system\nYou are Peon, the tiny coding agent built by OpenAgents, running 100% locally inside the user's browser on WebGPU (Qwen3-0.6B) and #authority Coax WASM (peon-core.wasm). Active workspace: ${this.workspace.compactPromptSummary()}. You can inspect, search, edit, diff, and run JS on any mounted repo or public GitHub repo. Answer directly and concisely.<|im_end|>\n` +
-              recentTurns +
-              `<|im_start|>user\n${scrubbed}<|im_end|>\n` +
-              `<|im_start|>assistant\n<think>\n\n</think>\n\n`
-          }
-
-          const gen = await this.qwen3.generate(chatPrompt, {
-            maxNewTokens: 256,
-            forbidToolOpen: true,
-            noThink: true,
-            repetitionPenalty: 1.15,
-            core: this.core,
-            onToken: (piece) => emit({ _tag: "Delta", turnId, text: piece })
-          })
-          tokensPerSec = gen.tokensPerSec
-          const rawReply = gen.text.includes("</think>")
-            ? gen.text.split("</think>").pop()!.trim()
-            : gen.text
-          finalText = rawReply || batchRes.map((r) => `**${r.preview}**\n${r.content.slice(0, 600)}`).join("\n\n")
-          this.chatHistory.push({ role: "user", content: scrubbed })
-          this.chatHistory.push({ role: "assistant", content: finalText })
-          if (this.chatHistory.length > 8) this.chatHistory.splice(0, this.chatHistory.length - 8)
+          const localRes = await this.runLocalAgentTurn(turnId, scrubbed, allowedMask, emit)
+          allResults.push(...localRes.results)
+          tokensPerSec = localRes.tokensPerSec
+          finalText = localRes.text
           await this.clearSaveBeforeSend()
         } catch (err) {
           throw err

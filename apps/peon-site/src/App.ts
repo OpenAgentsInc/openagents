@@ -240,11 +240,14 @@ const AttachPeonWorkbench = Mount.makeStream(
               const toolsHtml = (m.tools ?? [])
                 .map((t) => {
                   const statusCls = t.ok ? "is-ok" : "is-err"
+                  const codeBlock = t.inputCode
+                    ? `<pre class="peon-tool-pre peon-tool-code">${escapeHtml(t.inputCode)}</pre>`
+                    : ""
                   const diffHtml = t.diff
                     ? `<div class="peon-diff-view peon-inline-diff">${renderDiffHtml(t.diff)}</div>`
-                    : `<pre class="peon-tool-pre">${escapeHtml(t.content.slice(0, 2400))}</pre>`
+                    : `${codeBlock}<pre class="peon-tool-pre">${escapeHtml(t.content.slice(0, 2400))}</pre>`
                   return `
-                    <details class="peon-tool-card" ${t.diff ? "open" : ""}>
+                    <details class="peon-tool-card" ${t.diff || t.name === "js_eval" ? "open" : ""}>
                       <summary class="peon-tool-summary">
                         <span class="peon-tool-dot ${statusCls}"></span>
                         <span class="peon-tool-name">${escapeHtml(t.preview)}</span>
@@ -432,7 +435,9 @@ const AttachPeonWorkbench = Mount.makeStream(
             }
 
             const onEvent = (ev: PeonEvent) => {
-              if (ev._tag === "ToolCallResult") {
+              if (ev._tag === "ToolCallStart") {
+                setStatus(`Running ${ev.name}…`, "working")
+              } else if (ev._tag === "ToolCallResult") {
                 collectedTools.push(ev.result)
                 liveMsg.tools = [...collectedTools]
                 if (ev.result.filePath && (ev.result.name === "read" || ev.result.name === "edit" || ev.result.name === "write")) {
