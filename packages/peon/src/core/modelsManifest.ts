@@ -132,10 +132,10 @@ export const PEON_VERIFIED_ZCT1_CARTRIDGES: ReadonlyArray<PeonPinnedCartridgeV1>
     role: "safety_dominance_route"
   },
   {
-    id: "oa.zealot.meta-attn.v3.5",
-    fileName: "oa.zealot.meta-attn.v3.5.zct1",
+    id: "oa.zealot.meta-attn.v3.6",
+    fileName: "oa.zealot.meta-attn.v3.6.zct1",
     expectedBytes: 1_751_040,
-    sha256: "0dc7d556fb86d8a4016c0a07b57c322d3af7417cc403f71eaf1cbf7e9d459150",
+    sha256: "7e95dedfa3710ffbeeb815225333ab53fb433bbc97e11f318bc9e60d36fed415",
     role: "evidence_meta_attention"
   }
 ])
