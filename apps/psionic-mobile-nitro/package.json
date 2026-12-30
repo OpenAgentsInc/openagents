@@ -10,6 +10,8 @@
     "ios": "nitro-ui ios",
     "android": "nitro-ui android",
     "prepare:native": "bash scripts/vendor-markdown.sh && nitro-ui prepare",
+    "fingerprint": "node scripts/native-fingerprint.ts",
+    "build:ios-sim": "bash scripts/build-ios-sim.sh",
     "check:types": "tsc --noEmit -p tsconfig.json",
     "check:no-leaks": "node scripts/verify-no-t3-leaks.ts",
     "check": "pnpm run check:no-leaks && pnpm run check:types",
