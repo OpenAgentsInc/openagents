@@ -16,6 +16,13 @@
 		E10000013090000000000004 /* PushE2eeCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000023090000000000004 /* PushE2eeCrypto.swift */; };
 		E10000013090000000000005 /* psi_pmc_bridge.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000023090000000000005 /* psi_pmc_bridge.c */; settings = {COMPILER_FLAGS = "-I\"$(SRCROOT)/../Modules/PsiPlatform/coax/generated\" -I\"$(SRCROOT)/../Modules/PsiPlatform/coax/include\""; }; };
 		E10000013090000000000006 /* psionic_mobile_core.c in Sources */ = {isa = PBXBuildFile; fileRef = E10000023090000000000006 /* psionic_mobile_core.c */; settings = {COMPILER_FLAGS = "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -I\"$(SRCROOT)/../Modules/PsiPlatform/coax/generated\""; }; };
+		E20000013091000000000001 /* PsionicShareExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = E20000023091000000000001 /* PsionicShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E20000013091000000000002 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000023091000000000002 /* ShareViewController.swift */; };
+		E30000013092000000000001 /* PsionicWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = E30000023092000000000001 /* PsionicWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E30000013092000000000002 /* PsiWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30000023092000000000002 /* PsiWidgetsBundle.swift */; };
+		E30000013092000000000003 /* PsiAgentActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30000023092000000000003 /* PsiAgentActivityWidget.swift */; };
+		E30000013092000000000004 /* PsiHomeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30000023092000000000004 /* PsiHomeWidget.swift */; };
+		E30000013092000000000005 /* PsiLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30000023092000000000005 /* PsiLiveActivityWidget.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -25,6 +32,20 @@
 			proxyType = 1;
 			remoteGlobalIDString = E10000103090000000000001;
 			remoteInfo = PsionicNotificationExtension;
+		};
+		E20000033091000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B85AA9E0305B1D50002C8DF6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E20000103091000000000001;
+			remoteInfo = PsionicShareExtension;
+		};
+		E30000033092000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B85AA9E0305B1D50002C8DF6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E30000103092000000000001;
+			remoteInfo = PsionicWidgets;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -36,6 +57,8 @@
 			dstSubfolderSpec = 13;
 			files = (
 				E10000013090000000000001 /* PsionicNotificationExtension.appex in Embed App Extensions */,
+				E20000013091000000000001 /* PsionicShareExtension.appex in Embed App Extensions */,
+				E30000013092000000000001 /* PsionicWidgets.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -56,6 +79,17 @@
 		E10000023090000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PsionicNotificationExtension/Info.plist; sourceTree = "<group>"; };
 		E10000023090000000000008 /* PsionicNotificationExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PsionicNotificationExtension/PsionicNotificationExtension.entitlements; sourceTree = "<group>"; };
 		E10000023090000000000009 /* ExtensionBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PsionicNotificationExtension/ExtensionBridge.h; sourceTree = "<group>"; };
+		E20000023091000000000001 /* PsionicShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PsionicShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E20000023091000000000002 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PsionicShareExtension/ShareViewController.swift; sourceTree = "<group>"; };
+		E20000023091000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PsionicShareExtension/Info.plist; sourceTree = "<group>"; };
+		E20000023091000000000004 /* PsionicShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PsionicShareExtension/PsionicShareExtension.entitlements; sourceTree = "<group>"; };
+		E30000023092000000000001 /* PsionicWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PsionicWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E30000023092000000000002 /* PsiWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PsionicWidgets/PsiWidgetsBundle.swift; sourceTree = "<group>"; };
+		E30000023092000000000003 /* PsiAgentActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PsionicWidgets/PsiAgentActivityWidget.swift; sourceTree = "<group>"; };
+		E30000023092000000000004 /* PsiHomeWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PsionicWidgets/PsiHomeWidget.swift; sourceTree = "<group>"; };
+		E30000023092000000000005 /* PsiLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PsionicWidgets/PsiLiveActivityWidget.swift; sourceTree = "<group>"; };
+		E30000023092000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PsionicWidgets/Info.plist; sourceTree = "<group>"; };
+		E30000023092000000000007 /* PsionicWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PsionicWidgets/PsionicWidgets.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -92,6 +126,16 @@
 			files = (
 			);
 		};
+		E20000123091000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		E30000123092000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -102,6 +146,8 @@
 				B8A55E023070000000000001 /* NitroUIImages.xcassets */,
 				B85AA9EA305B1D50002C8DF6 /* PsionicCode */,
 				E10000063090000000000001 /* PsionicNotificationExtension */,
+				E20000063091000000000001 /* PsionicShareExtension */,
+				E30000063092000000000001 /* PsionicWidgets */,
 				B85AA9E9305B1D50002C8DF6 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -111,6 +157,8 @@
 			children = (
 				B85AA9E8305B1D50002C8DF6 /* PsionicCode.app */,
 				E10000023090000000000001 /* PsionicNotificationExtension.appex */,
+				E20000023091000000000001 /* PsionicShareExtension.appex */,
+				E30000023092000000000001 /* PsionicWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -130,6 +178,29 @@
 			name = PsionicNotificationExtension;
 			sourceTree = "<group>";
 		};
+		E20000063091000000000001 /* PsionicShareExtension */ = {
+			isa = PBXGroup;
+			children = (
+				E20000023091000000000002 /* ShareViewController.swift */,
+				E20000023091000000000003 /* Info.plist */,
+				E20000023091000000000004 /* PsionicShareExtension.entitlements */,
+			);
+			name = PsionicShareExtension;
+			sourceTree = "<group>";
+		};
+		E30000063092000000000001 /* PsionicWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				E30000023092000000000002 /* PsiWidgetsBundle.swift */,
+				E30000023092000000000003 /* PsiAgentActivityWidget.swift */,
+				E30000023092000000000004 /* PsiHomeWidget.swift */,
+				E30000023092000000000005 /* PsiLiveActivityWidget.swift */,
+				E30000023092000000000006 /* Info.plist */,
+				E30000023092000000000007 /* PsionicWidgets.entitlements */,
+			);
+			name = PsionicWidgets;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -147,6 +218,8 @@
 			);
 			dependencies = (
 				E10000043090000000000001 /* PBXTargetDependency */,
+				E20000043091000000000001 /* PBXTargetDependency */,
+				E30000043092000000000001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				B85AA9EA305B1D50002C8DF6 /* PsionicCode */,
@@ -176,6 +249,40 @@
 			productReference = E10000023090000000000001 /* PsionicNotificationExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		E20000103091000000000001 /* PsionicShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E20000153091000000000001 /* Build configuration list for PBXNativeTarget "PsionicShareExtension" */;
+			buildPhases = (
+				E20000113091000000000001 /* Sources */,
+				E20000123091000000000001 /* Frameworks */,
+				E20000133091000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PsionicShareExtension;
+			productName = PsionicShareExtension;
+			productReference = E20000023091000000000001 /* PsionicShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E30000103092000000000001 /* PsionicWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E30000153092000000000001 /* Build configuration list for PBXNativeTarget "PsionicWidgets" */;
+			buildPhases = (
+				E30000113092000000000001 /* Sources */,
+				E30000123092000000000001 /* Frameworks */,
+				E30000133092000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PsionicWidgets;
+			productName = PsionicWidgets;
+			productReference = E30000023092000000000001 /* PsionicWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -190,6 +297,12 @@
 						CreatedOnToolsVersion = 27.0;
 					};
 					E10000103090000000000001 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					E20000103091000000000001 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					E30000103092000000000001 = {
 						CreatedOnToolsVersion = 27.0;
 					};
 				};
@@ -213,6 +326,8 @@
 			targets = (
 				B85AA9E7305B1D50002C8DF6 /* PsionicCode */,
 				E10000103090000000000001 /* PsionicNotificationExtension */,
+				E20000103091000000000001 /* PsionicShareExtension */,
+				E30000103092000000000001 /* PsionicWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -225,6 +340,16 @@
 			);
 		};
 		E10000133090000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		E20000133091000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		E30000133092000000000001 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -272,6 +397,21 @@
 				E10000013090000000000006 /* psionic_mobile_core.c in Sources */,
 			);
 		};
+		E20000113091000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				E20000013091000000000002 /* ShareViewController.swift in Sources */,
+			);
+		};
+		E30000113092000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				E30000013092000000000002 /* PsiWidgetsBundle.swift in Sources */,
+				E30000013092000000000003 /* PsiAgentActivityWidget.swift in Sources */,
+				E30000013092000000000004 /* PsiHomeWidget.swift in Sources */,
+				E30000013092000000000005 /* PsiLiveActivityWidget.swift in Sources */,
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -279,6 +419,16 @@
 			isa = PBXTargetDependency;
 			target = E10000103090000000000001 /* PsionicNotificationExtension */;
 			targetProxy = E10000033090000000000001 /* PBXContainerItemProxy */;
+		};
+		E20000043091000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E20000103091000000000001 /* PsionicShareExtension */;
+			targetProxy = E20000033091000000000001 /* PBXContainerItemProxy */;
+		};
+		E30000043092000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E30000103092000000000001 /* PsionicWidgets */;
+			targetProxy = E30000033092000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -412,6 +562,126 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = PsionicNotificationExtension/ExtensionBridge.h;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E20000163091000000000001 /* Debug configuration for PBXNativeTarget "PsionicShareExtension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PsionicShareExtension/PsionicShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = HQWSG26L43;
+				ENABLE_DEBUG_DYLIB = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PsionicShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Psionic Code";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.openagents.psioniccode.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E20000173091000000000001 /* Release configuration for PBXNativeTarget "PsionicShareExtension" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PsionicShareExtension/PsionicShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = HQWSG26L43;
+				ENABLE_DEBUG_DYLIB = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PsionicShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Psionic Code";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.openagents.psioniccode.ShareExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E30000163092000000000001 /* Debug configuration for PBXNativeTarget "PsionicWidgets" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PsionicWidgets/PsionicWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = HQWSG26L43;
+				ENABLE_DEBUG_DYLIB = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PsionicWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Psionic Code Widgets";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.openagents.psioniccode.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		E30000173092000000000001 /* Release configuration for PBXNativeTarget "PsionicWidgets" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PsionicWidgets/PsionicWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = HQWSG26L43;
+				ENABLE_DEBUG_DYLIB = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PsionicWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Psionic Code Widgets";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.7.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.openagents.psioniccode.LiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -562,6 +832,22 @@
 			buildConfigurations = (
 				E10000163090000000000001 /* Debug configuration for PBXNativeTarget "PsionicNotificationExtension" */,
 				E10000173090000000000001 /* Release configuration for PBXNativeTarget "PsionicNotificationExtension" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		E20000153091000000000001 /* Build configuration list for PBXNativeTarget "PsionicShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E20000163091000000000001 /* Debug configuration for PBXNativeTarget "PsionicShareExtension" */,
+				E20000173091000000000001 /* Release configuration for PBXNativeTarget "PsionicShareExtension" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		E30000153092000000000001 /* Build configuration list for PBXNativeTarget "PsionicWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E30000163092000000000001 /* Debug configuration for PBXNativeTarget "PsionicWidgets" */,
+				E30000173092000000000001 /* Release configuration for PBXNativeTarget "PsionicWidgets" */,
 			);
 			defaultConfigurationName = Release;
 		};

@@ -27,6 +27,7 @@ final class AppDelegate: NitroUIAppDelegate {
     nitroUIRegisterAppModules()
     registerDevLoader()
     PsiAppEvents.shared.install()
+    PsiIntentsBridge.shared.install()
 
     let barAppearance = UINavigationBarAppearance()
     if #available(iOS 26.0, *) {

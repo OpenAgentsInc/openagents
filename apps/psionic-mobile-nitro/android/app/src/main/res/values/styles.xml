@@ -12,4 +12,6 @@
     <item name="colorSurface">#0B0D10</item>
     <item name="colorOnSurface">#F4F6F8</item>
   </style>
+
+  <style name="Theme.PsionicCode" parent="PsiTheme" />
 </resources>
