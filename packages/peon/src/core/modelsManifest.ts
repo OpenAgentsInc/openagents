@@ -118,17 +118,17 @@ export const PEON_VERIFIED_ZCT1_CARTRIDGES: ReadonlyArray<PeonPinnedCartridgeV1>
     role: "hybrid_local_vs_cloud_router"
   },
   {
-    id: "oa.zealot.flag-sec.v3.7",
-    fileName: "oa.zealot.flag-sec.v3.7.zct1",
+    id: "oa.zealot.flag-sec.v3.8",
+    fileName: "oa.zealot.flag-sec.v3.8.zct1",
     expectedBytes: 1_753_368,
-    sha256: "52fba90187ec8f168ec2dcfe4035ef7499f7ce59ed22c0fa44b45f7e184be1b5",
+    sha256: "0809af3ecd6433030c158ddc49865653d89e865439f7f23051eb19ba41886a8b",
     role: "bio_secret_redaction"
   },
   {
-    id: "oa.zealot.route.v3.4c",
-    fileName: "oa.zealot.route.v3.4c.zct1",
+    id: "oa.zealot.route.v3.5",
+    fileName: "oa.zealot.route.v3.5.zct1",
     expectedBytes: 1_750_264,
-    sha256: "8ae6f3975a08b41b93b30dfe89654ed5fa306259c4c3c5e162b553befd2e82a3",
+    sha256: "80e3ec7a06f7287c39d78f2181a6d40ccaa76b2097bceb62f28d9386c3876355",
     role: "safety_dominance_route"
   },
   {
