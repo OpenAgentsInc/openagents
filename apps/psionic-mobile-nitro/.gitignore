@@ -1,0 +1,11 @@
+.nitro/
+node_modules/
+dist/
+Modules/*/nitrogen/generated/
+Modules/*/vendor/
+ios/build/
+ios/DerivedData/
+android/app/build/
+android/.gradle/
+android/local.properties
+android/app/google-services.json

@@ -7,6 +7,8 @@ packages:
   - 'apps/psionic-code'
   - 'apps/psionic-desktop'
   - 'apps/psionic-mobile'
+  - 'apps/psionic-mobile-nitro'
+  - 'apps/psionic-mobile-nitro/Modules/*'
   - 'packages/*'
 
 catalog:
@@ -77,6 +79,7 @@ minimumReleaseAgeExclude:
   - '@effect/sql-sqlite-node@4.2.0'
   - '@effect/ui-devtools@4.2.0'
   - '@effect/vitest@4.2.0'
+  - '@effect/atom-react@4.2.0'
   - effect@4.2.0
   - '@anomaly/tear@0.4.0'
   - '@anomaly/tear-browser@0.4.0'
@@ -89,3 +92,9 @@ minimumReleaseAgeExclude:
 
 patchedDependencies:
   '@opentui/core@0.9.18': patches/@opentui__core@0.9.18.patch
+  nitro-ui-bundler@0.6.1: patches/nitro-ui-bundler@0.6.1.patch
+  nitro-ui-cli@0.6.1: patches/nitro-ui-cli@0.6.1.patch
+  nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
+  nitro-ui-navigation@0.6.1: patches/nitro-ui-navigation@0.6.1.patch
+  nitro-ui-renderer@0.6.1: patches/nitro-ui-renderer@0.6.1.patch
+  nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch

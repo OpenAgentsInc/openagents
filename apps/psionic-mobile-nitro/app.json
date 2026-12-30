@@ -1,0 +1,11 @@
+{
+  "name": "Psionic Code",
+  "modules": ["Modules/*", "node_modules/nitro-ui-glass"],
+  "ios": {
+    "project": "ios/PsionicCode.xcodeproj",
+    "scheme": "PsionicCode"
+  },
+  "bundler": {
+    "plugins": ["./bundler/stripImportMetaEnv.ts"]
+  }
+}

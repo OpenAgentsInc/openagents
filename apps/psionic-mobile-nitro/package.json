@@ -1,0 +1,40 @@
+{
+  "name": "@openagentsinc/psionic-mobile-nitro",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "description": "Psionic Code Mobile on Nitro UI (main-thread Hermes + direct UIKit/AndroidX + OpenAgents native AI/WASM modules).",
+  "scripts": {
+    "start": "nitro-ui start",
+    "ios": "nitro-ui ios",
+    "android": "nitro-ui android",
+    "prepare:native": "bash scripts/vendor-markdown.sh && nitro-ui prepare",
+    "check:types": "tsc --noEmit -p tsconfig.json",
+    "check:no-leaks": "node scripts/verify-no-t3-leaks.ts",
+    "check": "pnpm run check:no-leaks && pnpm run check:types",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@effect/atom-react": "4.2.0",
+    "@openagentsinc/coalesce": "workspace:*",
+    "@openagentsinc/shared": "workspace:*",
+    "effect": "catalog:effect",
+    "nitro-networking": "0.6.1",
+    "nitro-ui-cli": "0.6.1",
+    "nitro-ui-core": "0.6.1",
+    "nitro-ui-glass": "0.6.1",
+    "nitro-ui-navigation": "0.6.1",
+    "nitro-ui-renderer": "0.6.1",
+    "nitro-ui-runtime": "0.6.1",
+    "react": "19.3.0"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:effect",
+    "@types/node": "catalog:",
+    "@types/react": "~19.3.0",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}
