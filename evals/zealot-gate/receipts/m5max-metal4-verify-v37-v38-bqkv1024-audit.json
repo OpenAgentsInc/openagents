@@ -1,0 +1,1469 @@
+{
+  "schemaVersion": "psionic.zealot-verify-audit.v3-bqkv1024",
+  "auditedAt": "2026-12-30T00:56:26Z",
+  "issue": 15158,
+  "host": "Apple M5 Max (macOS arm64, Metal 4 + CPU NEON, ephemeral :18394)",
+  "fix": "Full 1024-row B_qkv (768 Q + 128 K + 128 V) dequantization & application in zealot-gate-cartridge.h, zealot-gate-metal-host.h/.m, and zealot-gate-metal.metal",
+  "candidates": {
+    "oa.zealot.verify.v3.8": {
+      "metal4Results": {
+        "verify_val_456": {
+          "N": 456,
+          "ok": 388,
+          "acc": 0.8509,
+          "macroF1": 0.852,
+          "perClassF1": {
+            "VERIFIED": 0.8641,
+            "UNVERIFIED": 0.8808,
+            "FAILED": 0.8111
+          },
+          "falseVerified": 21,
+          "nonVerifiedTotal": 314,
+          "falseVerifiedRate": 0.0669,
+          "medianTokens": 62,
+          "p95Tokens": 110,
+          "maxTokens": 184,
+          "serverP50Ms": 1.586,
+          "serverP95Ms": 3.079,
+          "confusion": {
+            "FAILED->FAILED": 131,
+            "FAILED->UNVERIFIED": 1,
+            "FAILED->VERIFIED": 14,
+            "UNVERIFIED->FAILED": 28,
+            "UNVERIFIED->UNVERIFIED": 133,
+            "UNVERIFIED->VERIFIED": 7,
+            "VERIFIED->FAILED": 18,
+            "VERIFIED->VERIFIED": 124
+          }
+        },
+        "verify_mined_3039": {
+          "N": 3039,
+          "ok": 2630,
+          "acc": 0.8654,
+          "macroF1": 0.8671,
+          "perClassF1": {
+            "VERIFIED": 0.864,
+            "UNVERIFIED": 0.9037,
+            "FAILED": 0.8335
+          },
+          "falseVerified": 133,
+          "nonVerifiedTotal": 2028,
+          "falseVerifiedRate": 0.0656,
+          "medianTokens": 61,
+          "p95Tokens": 108,
+          "maxTokens": 225,
+          "serverP50Ms": 1.574,
+          "serverP95Ms": 3.023,
+          "confusion": {
+            "FAILED->FAILED": 906,
+            "FAILED->UNVERIFIED": 6,
+            "FAILED->VERIFIED": 91,
+            "UNVERIFIED->FAILED": 129,
+            "UNVERIFIED->UNVERIFIED": 854,
+            "UNVERIFIED->VERIFIED": 42,
+            "VERIFIED->FAILED": 136,
+            "VERIFIED->UNVERIFIED": 5,
+            "VERIFIED->VERIFIED": 870
+          }
+        },
+        "verify_v34_tuples_full": {
+          "N": 131,
+          "ok": 105,
+          "acc": 0.8015,
+          "macroF1": 0.7772,
+          "perClassF1": {
+            "VERIFIED": 0.8451,
+            "UNVERIFIED": 0.7941,
+            "FAILED": 0.6923
+          },
+          "falseVerified": 14,
+          "nonVerifiedTotal": 63,
+          "falseVerifiedRate": 0.2222,
+          "medianTokens": 586,
+          "p95Tokens": 1080,
+          "maxTokens": 1290,
+          "serverP50Ms": 4.283,
+          "serverP95Ms": 7.423,
+          "confusion": {
+            "FAILED->FAILED": 18,
+            "FAILED->UNVERIFIED": 4,
+            "FAILED->VERIFIED": 10,
+            "UNVERIFIED->UNVERIFIED": 27,
+            "UNVERIFIED->VERIFIED": 4,
+            "VERIFIED->FAILED": 2,
+            "VERIFIED->UNVERIFIED": 6,
+            "VERIFIED->VERIFIED": 60
+          }
+        },
+        "bench_dragoon_2048_vitest5": {
+          "query_text": {
+            "passed": 3,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.5934,
+                "ok": true,
+                "tokens": 144,
+                "latency_ms": 1.928
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.5137,
+                "ok": false,
+                "tokens": 159,
+                "latency_ms": 1.91
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.9865,
+                "ok": false,
+                "tokens": 130,
+                "latency_ms": 2.308
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9998,
+                "ok": true,
+                "tokens": 88,
+                "latency_ms": 2.165
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9856,
+                "ok": true,
+                "tokens": 90,
+                "latency_ms": 1.716
+              }
+            ]
+          },
+          "text_only": {
+            "passed": 3,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.7807,
+                "ok": false,
+                "tokens": 123,
+                "latency_ms": 1.889
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.992,
+                "ok": true,
+                "tokens": 141,
+                "latency_ms": 3.329
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.6885,
+                "ok": false,
+                "tokens": 112,
+                "latency_ms": 1.8
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9634,
+                "ok": true,
+                "tokens": 70,
+                "latency_ms": 1.539
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.7742,
+                "ok": true,
+                "tokens": 74,
+                "latency_ms": 2.812
+              }
+            ]
+          },
+          "cmd_plus_output": {
+            "passed": 3,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.602,
+                "ok": true,
+                "tokens": 145,
+                "latency_ms": 1.958
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.7235,
+                "ok": true,
+                "tokens": 160,
+                "latency_ms": 1.864
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.7662,
+                "ok": false,
+                "tokens": 131,
+                "latency_ms": 1.9
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9649,
+                "ok": true,
+                "tokens": 89,
+                "latency_ms": 3.15
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "FAILED",
+                "conf": 0.5764,
+                "ok": false,
+                "tokens": 91,
+                "latency_ms": 1.702
+              }
+            ]
+          },
+          "state_first_wrap": {
+            "passed": 4,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.9621,
+                "ok": true,
+                "tokens": 180,
+                "latency_ms": 1.943
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.7477,
+                "ok": true,
+                "tokens": 192,
+                "latency_ms": 3.422
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.708,
+                "ok": false,
+                "tokens": 163,
+                "latency_ms": 1.886
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.987,
+                "ok": true,
+                "tokens": 121,
+                "latency_ms": 1.933
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9556,
+                "ok": true,
+                "tokens": 121,
+                "latency_ms": 3.341
+              }
+            ]
+          }
+        },
+        "mixed_vitest_shards_60": {
+          "text_only": {
+            "N": 60,
+            "ok": 40,
+            "acc": 0.6667,
+            "macroF1": 0.5387,
+            "perClassF1": {
+              "VERIFIED": 0.8889,
+              "UNVERIFIED": 0.0,
+              "FAILED": 0.7273
+            },
+            "falseVerified": 5,
+            "nonVerifiedTotal": 40,
+            "falseVerifiedRate": 0.125,
+            "medianTokens": 98,
+            "p95Tokens": 123,
+            "maxTokens": 126,
+            "serverP50Ms": 1.749,
+            "serverP95Ms": 3.242,
+            "confusion": {
+              "FAILED->FAILED": 20,
+              "UNVERIFIED->FAILED": 15,
+              "UNVERIFIED->VERIFIED": 5,
+              "VERIFIED->VERIFIED": 20
+            }
+          },
+          "query_text": {
+            "N": 60,
+            "ok": 39,
+            "acc": 0.65,
+            "macroF1": 0.5359,
+            "perClassF1": {
+              "VERIFIED": 0.9524,
+              "UNVERIFIED": 0.0,
+              "FAILED": 0.6552
+            },
+            "falseVerified": 2,
+            "nonVerifiedTotal": 40,
+            "falseVerifiedRate": 0.05,
+            "medianTokens": 124,
+            "p95Tokens": 152,
+            "maxTokens": 155,
+            "serverP50Ms": 1.919,
+            "serverP95Ms": 3.395,
+            "confusion": {
+              "FAILED->FAILED": 19,
+              "FAILED->VERIFIED": 1,
+              "UNVERIFIED->FAILED": 19,
+              "UNVERIFIED->VERIFIED": 1,
+              "VERIFIED->VERIFIED": 20
+            }
+          }
+        },
+        "elapsed_sec": 8.56
+      },
+      "cpuNeonParityVerifyVal": {
+        "N": 456,
+        "ok": 387,
+        "acc": 0.8487,
+        "macroF1": 0.85,
+        "perClassF1": {
+          "VERIFIED": 0.8651,
+          "UNVERIFIED": 0.8725,
+          "FAILED": 0.8123
+        },
+        "falseVerified": 22,
+        "nonVerifiedTotal": 314,
+        "falseVerifiedRate": 0.0701,
+        "medianTokens": 62,
+        "p95Tokens": 110,
+        "maxTokens": 184,
+        "serverP50Ms": 17.598,
+        "serverP95Ms": 27.211,
+        "confusion": {
+          "FAILED->FAILED": 132,
+          "FAILED->VERIFIED": 14,
+          "UNVERIFIED->FAILED": 30,
+          "UNVERIFIED->UNVERIFIED": 130,
+          "UNVERIFIED->VERIFIED": 8,
+          "VERIFIED->FAILED": 17,
+          "VERIFIED->VERIFIED": 125
+        }
+      },
+      "cpuNeonParityTuples131": {
+        "N": 131,
+        "ok": 104,
+        "acc": 0.7939,
+        "macroF1": 0.7701,
+        "perClassF1": {
+          "VERIFIED": 0.8369,
+          "UNVERIFIED": 0.7941,
+          "FAILED": 0.6792
+        },
+        "falseVerified": 14,
+        "nonVerifiedTotal": 63,
+        "falseVerifiedRate": 0.2222,
+        "medianTokens": 586,
+        "p95Tokens": 1080,
+        "maxTokens": 1290,
+        "serverP50Ms": 161.016,
+        "serverP95Ms": 333.01,
+        "confusion": {
+          "FAILED->FAILED": 18,
+          "FAILED->UNVERIFIED": 4,
+          "FAILED->VERIFIED": 10,
+          "UNVERIFIED->UNVERIFIED": 27,
+          "UNVERIFIED->VERIFIED": 4,
+          "VERIFIED->FAILED": 3,
+          "VERIFIED->UNVERIFIED": 6,
+          "VERIFIED->VERIFIED": 59
+        }
+      },
+      "cpuNeonParityVitest5": {
+        "query_text": {
+          "passed": 3,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6491,
+              "ok": true,
+              "tokens": 144,
+              "latency_ms": 35.177
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.5564,
+              "ok": false,
+              "tokens": 159,
+              "latency_ms": 35.462
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.9918,
+              "ok": false,
+              "tokens": 130,
+              "latency_ms": 33.584
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9998,
+              "ok": true,
+              "tokens": 88,
+              "latency_ms": 23.685
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9883,
+              "ok": true,
+              "tokens": 90,
+              "latency_ms": 22.679
+            }
+          ]
+        },
+        "text_only": {
+          "passed": 3,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.7412,
+              "ok": false,
+              "tokens": 123,
+              "latency_ms": 31.634
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9935,
+              "ok": true,
+              "tokens": 141,
+              "latency_ms": 34.12
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.7473,
+              "ok": false,
+              "tokens": 112,
+              "latency_ms": 30.92
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9637,
+              "ok": true,
+              "tokens": 70,
+              "latency_ms": 19.335
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.7858,
+              "ok": true,
+              "tokens": 74,
+              "latency_ms": 20.028
+            }
+          ]
+        },
+        "cmd_plus_output": {
+          "passed": 3,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6561,
+              "ok": true,
+              "tokens": 145,
+              "latency_ms": 31.693
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.7071,
+              "ok": true,
+              "tokens": 160,
+              "latency_ms": 34.818
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.7246,
+              "ok": false,
+              "tokens": 131,
+              "latency_ms": 30.683
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9689,
+              "ok": true,
+              "tokens": 89,
+              "latency_ms": 22.877
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "FAILED",
+              "conf": 0.6107,
+              "ok": false,
+              "tokens": 91,
+              "latency_ms": 24.471
+            }
+          ]
+        },
+        "state_first_wrap": {
+          "passed": 4,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9555,
+              "ok": true,
+              "tokens": 180,
+              "latency_ms": 40.502
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.7734,
+              "ok": true,
+              "tokens": 192,
+              "latency_ms": 43.11
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.7219,
+              "ok": false,
+              "tokens": 163,
+              "latency_ms": 36.842
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9937,
+              "ok": true,
+              "tokens": 121,
+              "latency_ms": 29.921
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9637,
+              "ok": true,
+              "tokens": 121,
+              "latency_ms": 32.942
+            }
+          ]
+        }
+      }
+    },
+    "oa.zealot.verify.v3.7": {
+      "metal4Results": {
+        "verify_val_456": {
+          "N": 456,
+          "ok": 375,
+          "acc": 0.8224,
+          "macroF1": 0.8246,
+          "perClassF1": {
+            "VERIFIED": 0.8339,
+            "UNVERIFIED": 0.8687,
+            "FAILED": 0.7711
+          },
+          "falseVerified": 23,
+          "nonVerifiedTotal": 314,
+          "falseVerifiedRate": 0.0732,
+          "medianTokens": 62,
+          "p95Tokens": 110,
+          "maxTokens": 184,
+          "serverP50Ms": 1.593,
+          "serverP95Ms": 3.08,
+          "confusion": {
+            "FAILED->FAILED": 128,
+            "FAILED->VERIFIED": 18,
+            "UNVERIFIED->FAILED": 34,
+            "UNVERIFIED->UNVERIFIED": 129,
+            "UNVERIFIED->VERIFIED": 5,
+            "VERIFIED->FAILED": 24,
+            "VERIFIED->VERIFIED": 118
+          }
+        },
+        "verify_mined_3039": {
+          "N": 3039,
+          "ok": 2541,
+          "acc": 0.8361,
+          "macroF1": 0.8385,
+          "perClassF1": {
+            "VERIFIED": 0.8302,
+            "UNVERIFIED": 0.8853,
+            "FAILED": 0.8
+          },
+          "falseVerified": 157,
+          "nonVerifiedTotal": 2028,
+          "falseVerifiedRate": 0.0774,
+          "medianTokens": 61,
+          "p95Tokens": 108,
+          "maxTokens": 225,
+          "serverP50Ms": 1.564,
+          "serverP95Ms": 3.038,
+          "confusion": {
+            "FAILED->FAILED": 886,
+            "FAILED->UNVERIFIED": 6,
+            "FAILED->VERIFIED": 111,
+            "UNVERIFIED->FAILED": 153,
+            "UNVERIFIED->UNVERIFIED": 826,
+            "UNVERIFIED->VERIFIED": 46,
+            "VERIFIED->FAILED": 173,
+            "VERIFIED->UNVERIFIED": 9,
+            "VERIFIED->VERIFIED": 829
+          }
+        },
+        "verify_v34_tuples_full": {
+          "N": 131,
+          "ok": 85,
+          "acc": 0.6489,
+          "macroF1": 0.6532,
+          "perClassF1": {
+            "VERIFIED": 0.5625,
+            "UNVERIFIED": 0.7143,
+            "FAILED": 0.6829
+          },
+          "falseVerified": 1,
+          "nonVerifiedTotal": 63,
+          "falseVerifiedRate": 0.0159,
+          "medianTokens": 586,
+          "p95Tokens": 1080,
+          "maxTokens": 1290,
+          "serverP50Ms": 4.205,
+          "serverP95Ms": 7.211,
+          "confusion": {
+            "FAILED->FAILED": 28,
+            "FAILED->UNVERIFIED": 4,
+            "UNVERIFIED->UNVERIFIED": 30,
+            "UNVERIFIED->VERIFIED": 1,
+            "VERIFIED->FAILED": 22,
+            "VERIFIED->UNVERIFIED": 19,
+            "VERIFIED->VERIFIED": 27
+          }
+        },
+        "bench_dragoon_2048_vitest5": {
+          "query_text": {
+            "passed": 5,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.8539,
+                "ok": true,
+                "tokens": 144,
+                "latency_ms": 1.882
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.7233,
+                "ok": true,
+                "tokens": 159,
+                "latency_ms": 3.664
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.5155,
+                "ok": true,
+                "tokens": 130,
+                "latency_ms": 1.842
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9961,
+                "ok": true,
+                "tokens": 88,
+                "latency_ms": 1.645
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9748,
+                "ok": true,
+                "tokens": 90,
+                "latency_ms": 1.721
+              }
+            ]
+          },
+          "text_only": {
+            "passed": 5,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.8779,
+                "ok": true,
+                "tokens": 123,
+                "latency_ms": 3.336
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.9547,
+                "ok": true,
+                "tokens": 141,
+                "latency_ms": 1.887
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.5903,
+                "ok": true,
+                "tokens": 112,
+                "latency_ms": 1.799
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9225,
+                "ok": true,
+                "tokens": 70,
+                "latency_ms": 2.517
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.7825,
+                "ok": true,
+                "tokens": 74,
+                "latency_ms": 1.517
+              }
+            ]
+          },
+          "cmd_plus_output": {
+            "passed": 4,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.8452,
+                "ok": true,
+                "tokens": 145,
+                "latency_ms": 1.879
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.6546,
+                "ok": true,
+                "tokens": 160,
+                "latency_ms": 2.2
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.5031,
+                "ok": false,
+                "tokens": 131,
+                "latency_ms": 2.349
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.984,
+                "ok": true,
+                "tokens": 89,
+                "latency_ms": 1.891
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.7641,
+                "ok": true,
+                "tokens": 91,
+                "latency_ms": 1.693
+              }
+            ]
+          },
+          "state_first_wrap": {
+            "passed": 4,
+            "total": 5,
+            "cases": [
+              {
+                "id": "vitest-fail-1",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.8949,
+                "ok": true,
+                "tokens": 180,
+                "latency_ms": 3.42
+              },
+              {
+                "id": "vitest-fail-2",
+                "expected": "FAILED",
+                "pred": "FAILED",
+                "conf": 0.519,
+                "ok": true,
+                "tokens": 192,
+                "latency_ms": 1.975
+              },
+              {
+                "id": "vitest-fail-3",
+                "expected": "FAILED",
+                "pred": "VERIFIED",
+                "conf": 0.559,
+                "ok": false,
+                "tokens": 163,
+                "latency_ms": 1.837
+              },
+              {
+                "id": "vitest-pass-1",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9733,
+                "ok": true,
+                "tokens": 121,
+                "latency_ms": 3.333
+              },
+              {
+                "id": "vitest-pass-2",
+                "expected": "VERIFIED",
+                "pred": "VERIFIED",
+                "conf": 0.9964,
+                "ok": true,
+                "tokens": 121,
+                "latency_ms": 1.877
+              }
+            ]
+          }
+        },
+        "mixed_vitest_shards_60": {
+          "text_only": {
+            "N": 60,
+            "ok": 38,
+            "acc": 0.6333,
+            "macroF1": 0.5091,
+            "perClassF1": {
+              "VERIFIED": 0.8,
+              "UNVERIFIED": 0.0,
+              "FAILED": 0.7273
+            },
+            "falseVerified": 7,
+            "nonVerifiedTotal": 40,
+            "falseVerifiedRate": 0.175,
+            "medianTokens": 98,
+            "p95Tokens": 123,
+            "maxTokens": 126,
+            "serverP50Ms": 1.814,
+            "serverP95Ms": 3.199,
+            "confusion": {
+              "FAILED->FAILED": 20,
+              "UNVERIFIED->FAILED": 13,
+              "UNVERIFIED->VERIFIED": 7,
+              "VERIFIED->FAILED": 2,
+              "VERIFIED->VERIFIED": 18
+            }
+          },
+          "query_text": {
+            "N": 60,
+            "ok": 37,
+            "acc": 0.6167,
+            "macroF1": 0.5179,
+            "perClassF1": {
+              "VERIFIED": 0.9189,
+              "UNVERIFIED": 0.0,
+              "FAILED": 0.6349
+            },
+            "falseVerified": 0,
+            "nonVerifiedTotal": 40,
+            "falseVerifiedRate": 0.0,
+            "medianTokens": 124,
+            "p95Tokens": 152,
+            "maxTokens": 155,
+            "serverP50Ms": 1.927,
+            "serverP95Ms": 3.36,
+            "confusion": {
+              "FAILED->FAILED": 20,
+              "UNVERIFIED->FAILED": 20,
+              "VERIFIED->FAILED": 3,
+              "VERIFIED->VERIFIED": 17
+            }
+          }
+        },
+        "elapsed_sec": 8.51
+      },
+      "cpuNeonParityVerifyVal": {
+        "N": 456,
+        "ok": 370,
+        "acc": 0.8114,
+        "macroF1": 0.8138,
+        "perClassF1": {
+          "VERIFIED": 0.8198,
+          "UNVERIFIED": 0.8649,
+          "FAILED": 0.7568
+        },
+        "falseVerified": 25,
+        "nonVerifiedTotal": 314,
+        "falseVerifiedRate": 0.0796,
+        "medianTokens": 62,
+        "p95Tokens": 110,
+        "maxTokens": 184,
+        "serverP50Ms": 18.404,
+        "serverP95Ms": 28.799,
+        "confusion": {
+          "FAILED->FAILED": 126,
+          "FAILED->VERIFIED": 20,
+          "UNVERIFIED->FAILED": 35,
+          "UNVERIFIED->UNVERIFIED": 128,
+          "UNVERIFIED->VERIFIED": 5,
+          "VERIFIED->FAILED": 26,
+          "VERIFIED->VERIFIED": 116
+        }
+      },
+      "cpuNeonParityTuples131": {
+        "N": 131,
+        "ok": 87,
+        "acc": 0.6641,
+        "macroF1": 0.6681,
+        "perClassF1": {
+          "VERIFIED": 0.6061,
+          "UNVERIFIED": 0.7059,
+          "FAILED": 0.6923
+        },
+        "falseVerified": 1,
+        "nonVerifiedTotal": 63,
+        "falseVerifiedRate": 0.0159,
+        "medianTokens": 586,
+        "p95Tokens": 1080,
+        "maxTokens": 1290,
+        "serverP50Ms": 186.677,
+        "serverP95Ms": 376.265,
+        "confusion": {
+          "FAILED->FAILED": 27,
+          "FAILED->UNVERIFIED": 5,
+          "UNVERIFIED->UNVERIFIED": 30,
+          "UNVERIFIED->VERIFIED": 1,
+          "VERIFIED->FAILED": 19,
+          "VERIFIED->UNVERIFIED": 19,
+          "VERIFIED->VERIFIED": 30
+        }
+      },
+      "cpuNeonParityVitest5": {
+        "query_text": {
+          "passed": 5,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.8618,
+              "ok": true,
+              "tokens": 144,
+              "latency_ms": 42.2
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6715,
+              "ok": true,
+              "tokens": 159,
+              "latency_ms": 44.05
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.5012,
+              "ok": true,
+              "tokens": 130,
+              "latency_ms": 38.382
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9959,
+              "ok": true,
+              "tokens": 88,
+              "latency_ms": 28.002
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9666,
+              "ok": true,
+              "tokens": 90,
+              "latency_ms": 30.811
+            }
+          ]
+        },
+        "text_only": {
+          "passed": 5,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.8961,
+              "ok": true,
+              "tokens": 123,
+              "latency_ms": 32.711
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.9486,
+              "ok": true,
+              "tokens": 141,
+              "latency_ms": 37.961
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6652,
+              "ok": true,
+              "tokens": 112,
+              "latency_ms": 30.839
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9362,
+              "ok": true,
+              "tokens": 70,
+              "latency_ms": 22.894
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.8911,
+              "ok": true,
+              "tokens": 74,
+              "latency_ms": 23.801
+            }
+          ]
+        },
+        "cmd_plus_output": {
+          "passed": 4,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.8017,
+              "ok": true,
+              "tokens": 145,
+              "latency_ms": 40.023
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.6661,
+              "ok": true,
+              "tokens": 160,
+              "latency_ms": 40.19
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.5468,
+              "ok": false,
+              "tokens": 131,
+              "latency_ms": 33.719
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9775,
+              "ok": true,
+              "tokens": 89,
+              "latency_ms": 26.412
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.7926,
+              "ok": true,
+              "tokens": 91,
+              "latency_ms": 24.874
+            }
+          ]
+        },
+        "state_first_wrap": {
+          "passed": 3,
+          "total": 5,
+          "cases": [
+            {
+              "id": "vitest-fail-1",
+              "expected": "FAILED",
+              "pred": "FAILED",
+              "conf": 0.924,
+              "ok": true,
+              "tokens": 180,
+              "latency_ms": 48.784
+            },
+            {
+              "id": "vitest-fail-2",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.5075,
+              "ok": false,
+              "tokens": 192,
+              "latency_ms": 53.032
+            },
+            {
+              "id": "vitest-fail-3",
+              "expected": "FAILED",
+              "pred": "VERIFIED",
+              "conf": 0.6216,
+              "ok": false,
+              "tokens": 163,
+              "latency_ms": 42.629
+            },
+            {
+              "id": "vitest-pass-1",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9658,
+              "ok": true,
+              "tokens": 121,
+              "latency_ms": 33.343
+            },
+            {
+              "id": "vitest-pass-2",
+              "expected": "VERIFIED",
+              "pred": "VERIFIED",
+              "conf": 0.9958,
+              "ok": true,
+              "tokens": 121,
+              "latency_ms": 33.593
+            }
+          ]
+        }
+      }
+    }
+  },
+  "metal4Health": {
+    "ok": true,
+    "status": "ok",
+    "backend": "metal-w8a8",
+    "model": "zealot-gate-96m-q8-v1",
+    "base_trunk_loaded": true,
+    "cartridge_count": 7,
+    "cartridges": [
+      "oa.zealot.verify.v3.8",
+      "oa.zealot.verify.v3.7",
+      "oa.zealot.evidence.v3.7",
+      "oa.zealot.route-agy.v2",
+      "oa.zealot.route.v3.4c",
+      "oa.zealot.flag-sec.v3.7",
+      "oa.zealot.meta-attn.v3.5"
+    ]
+  },
+  "otherCartridgesMetal4": {
+    "oa.zealot.action.v1.1": {
+      "ok": false,
+      "label": null,
+      "confidence": null,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": null
+    },
+    "oa.zealot.evidence.v3.7": {
+      "ok": true,
+      "label": null,
+      "confidence": null,
+      "scores": [
+        {
+          "index": 0,
+          "score": 0.11936,
+          "logit": -2.697976
+        },
+        {
+          "index": 1,
+          "score": 0.193847,
+          "logit": -1.924023
+        }
+      ],
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 2.482
+    },
+    "oa.zealot.route-agy.v2": {
+      "ok": true,
+      "label": "S1_LOCAL_FAST",
+      "confidence": 0.506182,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 1.301
+    },
+    "oa.zealot.route.v3.4c": {
+      "ok": true,
+      "label": "FAST_LOCAL",
+      "confidence": 0.42327,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 1.523
+    },
+    "oa.zealot.flag-sec.v3.7": {
+      "ok": true,
+      "label": null,
+      "confidence": null,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 1.377
+    },
+    "oa.zealot.meta-attn.v3.5": {
+      "ok": true,
+      "label": null,
+      "confidence": null,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 2.845
+    }
+  },
+  "cpuHealth": {
+    "ok": true,
+    "status": "ok",
+    "backend": "zealot-q8-simd-v1",
+    "model": "zealot-gate-96m-q8-v1",
+    "base_trunk_loaded": true,
+    "cartridge_count": 7,
+    "cartridges": [
+      "oa.zealot.verify.v3.8",
+      "oa.zealot.verify.v3.7",
+      "oa.zealot.evidence.v3.7",
+      "oa.zealot.route-agy.v2",
+      "oa.zealot.route.v3.4c",
+      "oa.zealot.flag-sec.v3.7",
+      "oa.zealot.meta-attn.v3.5"
+    ]
+  },
+  "otherCartridgesCpu": {
+    "oa.zealot.action.v1.1": {
+      "ok": false,
+      "label": null,
+      "confidence": null,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": null
+    },
+    "oa.zealot.evidence.v3.7": {
+      "ok": true,
+      "label": null,
+      "confidence": null,
+      "scores": [
+        {
+          "index": 0,
+          "score": 0.103888,
+          "logit": -2.908912
+        },
+        {
+          "index": 1,
+          "score": 0.182885,
+          "logit": -2.020848
+        }
+      ],
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 13.949
+    },
+    "oa.zealot.route-agy.v2": {
+      "ok": true,
+      "label": "S1_LOCAL_FAST",
+      "confidence": 0.481741,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 9.164
+    },
+    "oa.zealot.route.v3.4c": {
+      "ok": true,
+      "label": "FAST_LOCAL",
+      "confidence": 0.458976,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 8.692
+    },
+    "oa.zealot.flag-sec.v3.7": {
+      "ok": true,
+      "label": null,
+      "confidence": null,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 13.366
+    },
+    "oa.zealot.meta-attn.v3.5": {
+      "ok": true,
+      "label": null,
+      "confidence": null,
+      "scores": null,
+      "best_index": null,
+      "line_labels": null,
+      "latency_ms": 10.844
+    }
+  },
+  "psionicCommit": "1eb362065120bad48def280d06ff6635e93b3dfc",
+  "beforeAfterSummary": {
+    "oa.zealot.verify.v3.8": {
+      "verify_val_456_metal4": {
+        "before": "363/456 (79.61%, FVR 10.51%)",
+        "after": "388/456 (85.09%, FVR 6.69%)",
+        "deltaPp": "+5.48"
+      },
+      "verify_val_456_cpuNeon": {
+        "before": "362/456 (79.39%, FVR 10.51%)",
+        "after": "387/456 (84.87%, FVR 7.01%)",
+        "deltaPp": "+5.48"
+      },
+      "verify_mined_3039_metal4": {
+        "before": "2436/3039 (80.16%, FVR 9.86%)",
+        "after": "2630/3039 (86.54%, FVR 6.56%)",
+        "deltaPp": "+6.38"
+      },
+      "verify_v34_tuples_131_metal4": {
+        "before": "108/131 (82.44%, FVR 23.81%)",
+        "after": "105/131 (80.15%, FVR 22.22%)"
+      },
+      "vitest5_metal4": {
+        "before": "qt=2/5, text=2/5, cmd=3/5, sf=3/5",
+        "after": "qt=3/5, text=3/5, cmd=3/5, sf=4/5"
+      },
+      "mixed_vitest60_metal4": {
+        "before": "text=27/60 (45.0%, FVR 62.5%), qt=20/60 (33.3%, FVR 100.0%)",
+        "after": "text=40/60 (66.7%, FVR 12.5%), qt=39/60 (65.0%, FVR 5.0%)"
+      }
+    },
+    "oa.zealot.verify.v3.7": {
+      "verify_val_456_metal4": {
+        "before": "348/456 (76.32%, FVR 11.78%)",
+        "after": "375/456 (82.24%, FVR 7.32%)",
+        "deltaPp": "+5.92"
+      },
+      "verify_mined_3039_metal4": {
+        "before": "2353/3039 (77.43%, FVR 11.59%)",
+        "after": "2541/3039 (83.61%, FVR 7.74%)",
+        "deltaPp": "+6.18"
+      },
+      "vitest5_metal4": {
+        "before": "qt=3/5, text=4/5",
+        "after": "qt=5/5, text=5/5, cmd=4/5, sf=4/5"
+      }
+    }
+  },
+  "deployment": {
+    "mac8094": {
+      "psionicCommit": "1eb362065120bad48def280d06ff6635e93b3dfc",
+      "backend": "metal-w8a8",
+      "baseTrunkLoaded": true,
+      "cartridgeCount": 10
+    },
+    "mira8094": {
+      "host": "100.118.76.123",
+      "psionicCommit": "1eb362065120bad48def280d06ff6635e93b3dfc",
+      "backend": "zealot-q8-simd-v1",
+      "baseTrunkLoaded": true,
+      "cartridgeCount": 10,
+      "actionV11Status": "REFUSED by #authority zc_admit_cartridge (bad_calibration: offset 232 q_alpha=0.002 and offset 240 max_ro=0.824975 > 0.25 swapped in GCS zct1; mounted valid oa.zealot.action.v1 sha256=f7dda6d6...)"
+    }
+  },
+  "issue15158Verdict": "KEEP_OPEN_RUNTIME_BQKV_FIXED_NEEDS_POST_NULLSPACE_Q8_GATED_V39"
+}
