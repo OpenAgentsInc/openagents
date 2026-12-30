@@ -111,7 +111,8 @@ export const defaultTailscaleJsonRunner: TailscaleJsonRunner = async (args, time
   const { stdout } = await execFileAsync(bin, [...args], {
     timeout: timeoutMs,
     maxBuffer: 2 * 1024 * 1024,
-    windowsHide: true
+    windowsHide: true,
+    env: { ...process.env, TAILSCALE_BE_CLI: "1" }
   })
   return JSON.parse(stdout) as Record<string, unknown>
 }
