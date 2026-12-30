@@ -117,6 +117,7 @@ extension PureGpuZeratulViewController {
 
         let showVoiceCard = (voiceModePinned || isVoiceDictating)
         stepSpring(&menuAnim, &menuVel, target: menuOpen ? 1 : 0, k: 280, c: 28, dt: dt)
+        stepSpring(&modelsAnim, &modelsVel, target: modelsSheetOpen ? 1 : 0, k: 290, c: 28, dt: dt)
         stepSpring(&gymAnim, &gymVel, target: zealotGymSheetOpen ? 1 : 0, k: 290, c: 28, dt: dt)
         stepSpring(&voiceCallAnim, &voiceCallVel, target: voiceCallOpen ? 1 : 0, k: 300, c: 30, dt: dt)
         stepSpring(&voiceCardAnim, &voiceCardVel, target: showVoiceCard ? 1 : 0, k: 300, c: 28, dt: dt)
@@ -332,9 +333,10 @@ extension PureGpuZeratulViewController {
         hitDenyRects.removeAll(keepingCapacity: true)
         hitRetryRect = .zero
 
+        hitWelcomeLocalModelsRect = .zero
         if nodeCap == 0 && approvals.isEmpty {
             let showDemoChips = !isBusyBoot && isStandaloneMode && localDaemonHost.toolRuntime.repoWorkspace.hasMountedPack && scrollVisH >= 240
-            let cy = scrollClip.y + scrollVisH * (showDemoChips ? 0.27 : 0.44)
+            let cy = scrollClip.y + scrollVisH * (showDemoChips ? 0.25 : 0.44)
             if isBusyBoot {
                 // Zeron 5x3 AgentLoader squircle-flip grid while booting on-device stack
                 pushSlab(x: vw * 0.5 - 15, y: cy - 30, w: 30, h: 18, clip: scrollClip, fill: cWell, accent: cAccent, kind: 12)
@@ -342,16 +344,49 @@ extension PureGpuZeratulViewController {
                 // Crisp Psionic brand emblem on calm OLED canvas
                 pushSlab(x: vw * 0.5 - 16, y: cy - 38, w: 32, h: 32, clip: scrollClip, fill: SIMD4<Float>(0, 0, 0, 1), accent: cAccent, radius: 9, kind: 10, border: 0.42)
             }
-            let msg = isBusyBoot ? (!activeActivity.isEmpty ? activeActivity : "Loading on-device stack...") : (isStandaloneMode ? "On-Device Zeratul ready." : "Speak, and Zeratul shall act.")
+            let hasS2Local = OnDeviceQwen3Host.shared.isModelInstalled
+            let msg: String = {
+                if isBusyBoot {
+                    return !activeActivity.isEmpty ? activeActivity : "Loading on-device stack..."
+                }
+                if isStandaloneMode {
+                    if localDaemonHost.isCloudLoggedIn { return "Cloud PQ4A ready." }
+                    return hasS2Local ? "On-Device Zeratul ready." : "Zeratul ready."
+                }
+                return "Speak, and Zeratul shall act."
+            }()
             let mw = atlas.measureWidth(msg, style: .sansBody)
             pushText(msg, x: (vw - mw) * 0.5, baselineY: cy + 16, style: .sansBody, color: cInk, clip: scrollClip)
             if !isBusyBoot && isStandaloneMode {
-                let subText = localDaemonHost.isCloudLoggedIn
-                    ? "S1 96M + S1.5 300M + Cloud PQ4A / 1.7B"
-                    : "S1 Zealot 96M + S1.5 Dragoon 300M + S2 1.7B"
+                let subText: String = {
+                    if localDaemonHost.isCloudLoggedIn {
+                        return hasS2Local ? "Cloud PQ4A + Local 1.7B ready" : "Cloud PQ4A · Local models optional"
+                    }
+                    if hasS2Local {
+                        return "S1 Zealot 96M + S1.5 Dragoon 300M + S2 1.7B"
+                    }
+                    if let pct = localModelsCoordinator.aggregateDownloadPercent {
+                        return "Downloading local models (\(pct)%)"
+                    }
+                    return "Log in for Cloud or download local models"
+                }()
                 let sub = truncatedText(subText, style: .sansSmall, maxWidth: vw - 36)
                 let sw = atlas.measureWidth(sub, style: .sansSmall)
                 pushText(sub, x: (vw - sw) * 0.5, baselineY: cy + 38, style: .sansSmall, color: cMuted, clip: scrollClip)
+
+                var nextY = cy + 59
+                if !hasS2Local {
+                    let dlW = min(vw - 36, 260)
+                    let dlX = (vw - dlW) * 0.5
+                    let dlH: Float = 36
+                    let dlY = cy + 50
+                    let dlLabel = localModelsCoordinator.aggregateDownloadPercent.map { "Local Models · \($0)%" } ?? "Download local models"
+                    pushSlab(x: dlX, y: dlY, w: dlW, h: dlH, clip: scrollClip, fill: cBtnPrim, accent: cAccent, radius: 10, kind: 2, border: 0.62)
+                    let dw = atlas.measureWidth(dlLabel, style: .sansButton)
+                    pushText(dlLabel, x: dlX + (dlW - dw) * 0.5, baselineY: dlY + 23, style: .sansButton, color: cIce, clip: scrollClip)
+                    hitWelcomeLocalModelsRect = CGRect(x: CGFloat(dlX), y: CGFloat(dlY), width: CGFloat(dlW), height: CGFloat(dlH))
+                    nextY = dlY + dlH + 22
+                }
 
                 if showDemoChips {
                     let rs = localDaemonHost.toolRuntime.repoWorkspace.currentSummary()
@@ -364,7 +399,7 @@ extension PureGpuZeratulViewController {
                         maxWidth: vw - 36
                     )
                     let bw = atlas.measureWidth(badgeText, style: .sansSmall)
-                    pushText(badgeText, x: (vw - bw) * 0.5, baselineY: cy + 59, style: .sansSmall, color: cAccent, clip: scrollClip)
+                    pushText(badgeText, x: (vw - bw) * 0.5, baselineY: nextY, style: .sansSmall, color: cAccent, clip: scrollClip)
 
                     let demoPrompts: [(label: String, prompt: String)] = [
                         (
@@ -384,7 +419,7 @@ extension PureGpuZeratulViewController {
                     let chipX = (vw - chipW) * 0.5
                     let chipH: Float = 40
                     let chipGap: Float = 9
-                    var chipY = cy + 78
+                    var chipY = nextY + 19
                     for (idx, item) in demoPrompts.enumerated() {
                         if chipY + chipH > scrollClip.w - 8 { break }
                         let isPressed = (activeHit == .demoChip(idx))
@@ -1073,7 +1108,7 @@ extension PureGpuZeratulViewController {
             let hasCloud = !(cloudVault?.accessToken.isEmpty ?? true)
             pushSlab(x: mx, y: my, w: mw, h: 108, clip: fullClip, fill: cWell, accent: isStandaloneMode ? cOk : cAccent, radius: 12, kind: 1, border: 0.28)
             let hostTitle = isStandaloneMode
-                ? (hasCloud ? "Standalone iOS · Cloud PQ4A" : "Standalone iOS · Zeratul 3-Tier")
+                ? (hasCloud ? "Standalone iOS · Cloud PQ4A" : (OnDeviceQwen3Host.shared.isModelInstalled ? "Standalone iOS · Local 1.7B" : "Standalone iOS"))
                 : (curHost?.name ?? "Standalone iOS")
             pushText(truncatedText(hostTitle, style: .sansBold, maxWidth: mw - 24), x: mx + 12, baselineY: my + 24, style: .sansBold, color: cInk, clip: fullClip)
             let hStat: String = {
@@ -1081,7 +1116,10 @@ extension PureGpuZeratulViewController {
                     if let email = cloudVault?.email, !email.isEmpty {
                         return "\(email) · openagents/pq4a"
                     }
-                    return curHost != nil ? "Zeratul 3-Tier ready · \(curHost!.name) offline" : "S1 Zealot + S1.5 Dragoon + S2 1.7B · 100% offline"
+                    if OnDeviceQwen3Host.shared.isModelInstalled {
+                        return curHost != nil ? "Local 1.7B ready · \(curHost!.name) offline" : "Local weights installed (\(localModelsCoordinator.installedCount)/3)"
+                    }
+                    return "Local models opt-in · \(localModelsCoordinator.installedCount)/3 installed"
                 }
                 return curHost.map { "\($0.reachability)\($0.rttMs.map { " · \($0)ms" } ?? "")" } ?? "standalone"
             }()
@@ -1204,14 +1242,15 @@ extension PureGpuZeratulViewController {
                 hitMenuVoiceSecondaryChipRect = .zero
             }
 
-            let vcallY = vh - bottomSafe - 184
-            let gymY = vh - bottomSafe - 140
-            let labY = vh - bottomSafe - 96
+            let modelsY = vh - bottomSafe - 220
+            let vcallY = vh - bottomSafe - 178
+            let gymY = vh - bottomSafe - 136
+            let labY = vh - bottomSafe - 94
             my += voiceCardH + 8
-            if my + 58 < vcallY {
+            if my + 58 < modelsY {
                 pushText("Recent chats", x: mx, baselineY: my + 12, style: .sansSmall, color: cMuted, clip: fullClip)
                 my += 20
-                let maxSessions = max(0, min(4, Int((vcallY - my - 6) / 39)))
+                let maxSessions = max(0, min(4, Int((modelsY - my - 6) / 39)))
                 for (si, s) in recentSessions.prefix(maxSessions).enumerated() {
                     let isSel = s.sessionId == activeSessionId
                     pushSlab(x: mx, y: my, w: mw, h: 34, clip: fullClip, fill: isSel ? cBtnPrim : cWell, accent: isSel ? cAccent : cMuted, radius: 9, kind: 1, border: isSel ? 0.55 : 0.16)
@@ -1221,22 +1260,113 @@ extension PureGpuZeratulViewController {
                 }
             }
 
-            pushSlab(x: mx, y: vcallY, w: mw, h: 38, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 10, kind: 2, border: 0.66)
-            pushText("Voice call", x: mx + (mw - atlas.measureWidth("Voice call", style: .sansButton)) * 0.5, baselineY: vcallY + 23.5, style: .sansButton, color: cIce, clip: fullClip)
-            hitMenuVoiceCallRect = CGRect(x: CGFloat(mx), y: CGFloat(vcallY), width: CGFloat(mw), height: 38)
+            let modelsBadge: String = {
+                if let pct = localModelsCoordinator.aggregateDownloadPercent {
+                    return "Local Models · \(pct)%"
+                }
+                return "Local Models · \(localModelsCoordinator.installedCount)/3"
+            }()
+            pushSlab(x: mx, y: modelsY, w: mw, h: 36, clip: fullClip, fill: cBtnPrim, accent: localModelsCoordinator.installedCount == 3 ? cOk : cAccent, radius: 10, kind: 2, border: 0.66)
+            pushText(modelsBadge, x: mx + (mw - atlas.measureWidth(modelsBadge, style: .sansButton)) * 0.5, baselineY: modelsY + 22.5, style: .sansButton, color: localModelsCoordinator.installedCount == 3 ? cOk : cIce, clip: fullClip)
+            hitMenuLocalModelsRect = CGRect(x: CGFloat(mx), y: CGFloat(modelsY), width: CGFloat(mw), height: 36)
 
-            pushSlab(x: mx, y: gymY, w: mw, h: 38, clip: fullClip, fill: cBtnPrim, accent: cOk, radius: 10, kind: 2, border: 0.62)
-            pushText("Zealot Gym", x: mx + (mw - atlas.measureWidth("Zealot Gym", style: .sansButton)) * 0.5, baselineY: gymY + 23.5, style: .sansButton, color: cOk, clip: fullClip)
-            hitMenuZealotGymRect = CGRect(x: CGFloat(mx), y: CGFloat(gymY), width: CGFloat(mw), height: 38)
+            pushSlab(x: mx, y: vcallY, w: mw, h: 36, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 10, kind: 2, border: 0.60)
+            pushText("Voice call", x: mx + (mw - atlas.measureWidth("Voice call", style: .sansButton)) * 0.5, baselineY: vcallY + 22.5, style: .sansButton, color: cIce, clip: fullClip)
+            hitMenuVoiceCallRect = CGRect(x: CGFloat(mx), y: CGFloat(vcallY), width: CGFloat(mw), height: 36)
 
-            pushSlab(x: mx, y: labY, w: mw, h: 38, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 10, kind: 2, border: 0.60)
-            pushText("3D UI Lab", x: mx + (mw - atlas.measureWidth("3D UI Lab", style: .sansButton)) * 0.5, baselineY: labY + 23.5, style: .sansButton, color: cIce, clip: fullClip)
-            hitMenuLabRect = CGRect(x: CGFloat(mx), y: CGFloat(labY), width: CGFloat(mw), height: 38)
+            pushSlab(x: mx, y: gymY, w: mw, h: 36, clip: fullClip, fill: cBtnPrim, accent: cOk, radius: 10, kind: 2, border: 0.58)
+            pushText("Zealot Gym", x: mx + (mw - atlas.measureWidth("Zealot Gym", style: .sansButton)) * 0.5, baselineY: gymY + 22.5, style: .sansButton, color: cOk, clip: fullClip)
+            hitMenuZealotGymRect = CGRect(x: CGFloat(mx), y: CGFloat(gymY), width: CGFloat(mw), height: 36)
+
+            pushSlab(x: mx, y: labY, w: mw, h: 36, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 10, kind: 2, border: 0.56)
+            pushText("3D UI Lab", x: mx + (mw - atlas.measureWidth("3D UI Lab", style: .sansButton)) * 0.5, baselineY: labY + 22.5, style: .sansButton, color: cIce, clip: fullClip)
+            hitMenuLabRect = CGRect(x: CGFloat(mx), y: CGFloat(labY), width: CGFloat(mw), height: 36)
 
             let classicY = vh - bottomSafe - 50
             pushSlab(x: mx, y: classicY, w: mw, h: 36, clip: fullClip, fill: cBtn, accent: cMuted, radius: 10, kind: 2, border: 0.28)
             pushText("Open classic web", x: mx + (mw - atlas.measureWidth("Open classic web", style: .sansSmall)) * 0.5, baselineY: classicY + 22, style: .sansSmall, color: cMuted, clip: fullClip)
             hitMenuClassicRect = CGRect(x: CGFloat(mx), y: CGFloat(classicY), width: CGFloat(mw), height: 36)
+        }
+
+        // Layer 3.5: Dedicated Opt-In Local Models Download Window (separate downloads, user opt-in only)
+        hitModelsPackActionRects.removeAll(keepingCapacity: true)
+        if modelsAnim > 0.01 {
+            pushSlab(x: 0, y: 0, w: vw, h: vh, clip: fullClip, fill: SIMD4<Float>(0, 0, 0, 0.76 * modelsAnim), accent: cAccent, radius: 0, kind: 6, border: 0)
+            let mwCard = min(vw - 24, 356)
+            let mhCard: Float = 390
+            let mxCard = (vw - mwCard) * 0.5
+            let myCard = (vh - mhCard) * 0.5 + (1.0 - modelsAnim) * 28.0
+            modelsCardRect = CGRect(x: CGFloat(mxCard), y: CGFloat(myCard), width: CGFloat(mwCard), height: CGFloat(mhCard))
+            pushSlab(x: mxCard, y: myCard, w: mwCard, h: mhCard, clip: fullClip, fill: cCard, accent: cAccent, radius: 18, bevel: 0.9, kind: 0, border: 0.58)
+            pushSlab(x: mxCard + 16, y: myCard + 18, w: 14, h: 14, clip: fullClip, fill: cWell, accent: localModelsCoordinator.installedCount == 3 ? cOk : cAccent, kind: 3, ringProg: Float(max(1, localModelsCoordinator.installedCount)) / 3.0)
+            pushText("Local Models", x: mxCard + 38, baselineY: myCard + 30, style: .sansTitle, color: cInk, clip: fullClip)
+            let mCloseX = mxCard + mwCard - 54
+            pushSlab(x: mCloseX, y: myCard + 13, w: 38, h: 28, clip: fullClip, fill: cBtn, accent: cMuted, radius: 8, kind: 2, border: 0.34)
+            pushText("Done", x: mCloseX + 5.5, baselineY: myCard + 31, style: .monoStat, color: cInk, clip: fullClip)
+            hitModelsCloseRect = CGRect(x: CGFloat(mCloseX), y: CGFloat(myCard + 13), width: 38, height: 28)
+
+            pushText("Optional offline weights · Wi-Fi recommended", x: mxCard + 16, baselineY: myCard + 50, style: .sansSmall, color: cMuted, clip: fullClip)
+
+            var rowY = myCard + 62
+            let rowW = mwCard - 28
+            let rowH: Float = 76
+            let btnW: Float = 84
+            for pack in LocalModelsCoordinator.PackId.allCases {
+                let st = localModelsCoordinator.states[pack] ?? LocalModelsCoordinator.PackState()
+                let rowAcc = st.installed ? cOk : (st.error != nil ? cAlert : cAccent)
+                pushSlab(x: mxCard + 14, y: rowY, w: rowW, h: rowH, clip: fullClip, fill: cWell, accent: rowAcc, radius: 11, kind: 1, border: st.downloading ? 0.56 : 0.24)
+                pushText(pack.title, x: mxCard + 24, baselineY: rowY + 22, style: .sansBold, color: cInk, clip: fullClip)
+                pushText(truncatedText(pack.subtitle, style: .monoStat, maxWidth: rowW - btnW - 28), x: mxCard + 24, baselineY: rowY + 39, style: .monoStat, color: cMuted, clip: fullClip)
+
+                let statusLine: String
+                let statusCol: SIMD4<Float>
+                if st.downloading {
+                    let pct = Int((st.progressFraction * 100.0).rounded())
+                    let spd = st.speedMbps > 0.05 ? String(format: " · %.1f MB/s", st.speedMbps) : ""
+                    statusLine = "\(pct)% · \(LocalModelsCoordinator.formatBytes(st.downloadedBytes))\(spd)"
+                    statusCol = cIce
+                } else if let err = st.error, !err.isEmpty {
+                    statusLine = truncatedText(err, style: .monoStat, maxWidth: rowW - btnW - 28)
+                    statusCol = cAlert
+                } else if st.installed {
+                    statusLine = "Downloaded · SHA-256 verified"
+                    statusCol = cOk
+                } else {
+                    statusLine = "Not downloaded"
+                    statusCol = cMuted
+                }
+                pushText(truncatedText(statusLine, style: .monoStat, maxWidth: rowW - btnW - 28), x: mxCard + 24, baselineY: rowY + 56, style: .monoStat, color: statusCol, clip: fullClip)
+
+                let progFrac: Float = st.installed ? 1.0 : (st.downloading ? max(0.04, st.progressFraction) : 0.0)
+                if progFrac > 0.0 {
+                    pushSlab(x: mxCard + 24, y: rowY + rowH - 11, w: rowW - 20, h: 4, clip: fullClip, fill: cCard, accent: st.installed ? cOk : cAccent, radius: 2, kind: 15, morph: progFrac)
+                }
+
+                let actX = mxCard + 14 + rowW - btnW - 8
+                let actY = rowY + 14
+                let actLbl = st.downloading ? "Cancel" : (st.installed ? "Remove" : "Download")
+                let actFill = st.downloading ? cBtnDanger : (st.installed ? cBtn : cBtnPrim)
+                let actAcc = st.downloading ? cAlert : (st.installed ? cMuted : cAccent)
+                let actTextCol = st.downloading ? cAlert : (st.installed ? cMuted : cIce)
+                pushSlab(x: actX, y: actY, w: btnW, h: 30, clip: fullClip, fill: actFill, accent: actAcc, radius: 8, kind: 2, border: 0.48)
+                pushText(actLbl, x: actX + (btnW - atlas.measureWidth(actLbl, style: .monoStat)) * 0.5, baselineY: actY + 19, style: .monoStat, color: actTextCol, clip: fullClip)
+                hitModelsPackActionRects.append((pack.rawValue, CGRect(x: CGFloat(actX), y: CGFloat(actY), width: CGFloat(btnW), height: 30)))
+
+                rowY += rowH + 8
+            }
+
+            let diskText = "Disk \(LocalModelsCoordinator.formatBytes(localModelsCoordinator.totalInstalledBytes)) · Excluded from backup"
+            pushText(diskText, x: mxCard + 16, baselineY: myCard + mhCard - 54, style: .monoStat, color: cMuted, clip: fullClip)
+
+            let allInstalled = (localModelsCoordinator.installedCount == LocalModelsCoordinator.PackId.allCases.count)
+            let anyDownloading = localModelsCoordinator.isAnyDownloading
+            let ctaLbl = anyDownloading ? "Cancel downloads" : (allInstalled ? "All 3 models ready" : "Download all (1.40 GB)")
+            let ctaFill = anyDownloading ? cBtnDanger : (allInstalled ? cWell : cPrimarySolid)
+            let ctaAcc = anyDownloading ? cAlert : (allInstalled ? cOk : cIce)
+            let ctaCol = anyDownloading ? cAlert : (allInstalled ? cOk : cPrimaryInk)
+            pushSlab(x: mxCard + 14, y: myCard + mhCard - 44, w: mwCard - 28, h: 34, clip: fullClip, fill: ctaFill, accent: ctaAcc, radius: 10, bevel: 0.0, kind: 2, border: 0.36)
+            pushText(ctaLbl, x: mxCard + 14 + (mwCard - 28 - atlas.measureWidth(ctaLbl, style: .sansButton)) * 0.5, baselineY: myCard + mhCard - 22, style: .sansButton, color: ctaCol, clip: fullClip)
+            hitModelsDownloadAllRect = CGRect(x: CGFloat(mxCard + 14), y: CGFloat(myCard + mhCard - 44), width: CGFloat(mwCard - 28), height: 34)
         }
 
         // Layer 3: On-device Zealot Gym 3D Telemetry Sheet (<= 35 words, 0 ALL-CAPS, USD $ credits only)
@@ -1433,10 +1563,12 @@ extension PureGpuZeratulViewController {
 
         let springsSettled = !anyNodeSpringAnimating
             && abs(menuAnim - (menuOpen ? 1 : 0)) < 0.005
+            && abs(modelsAnim - (modelsSheetOpen ? 1 : 0)) < 0.005
             && abs(gymAnim - (zealotGymSheetOpen ? 1 : 0)) < 0.005
             && abs(voiceCallAnim - (voiceCallOpen ? 1 : 0)) < 0.005
             && abs(voiceCardAnim - (showVoiceCard ? 1 : 0)) < 0.005
         let isIdleFrame = springsSettled
+            && !localModelsCoordinator.isAnyDownloading
             && !isDraggingScroll
             && abs(scrollVel) < 0.5
             && !scrollToBottomActive
@@ -1458,10 +1590,10 @@ extension PureGpuZeratulViewController {
     }
 
     func syncAccessibilityOverlay(vw: Float, vh: Float, headerBottom: Float) {
-        let hasUndo = (undoSnapshot != nil && !menuOpen && !zealotGymSheetOpen && !isVoiceDictating)
+        let hasUndo = (undoSnapshot != nil && !menuOpen && !modelsSheetOpen && !zealotGymSheetOpen && !isVoiceDictating)
         let lastNodeText = nodes.last?.text ?? ""
         let expandedCount = nodes.reduce(0) { $0 + ($1.expanded ? 1 : 0) }
-        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(zealotGymSheetOpen)|\(voiceCallOpen)|\(voiceCallPhase)|\(voiceCallMuted)|\(voiceCallVisualConsentKind ?? "")|\(voiceCallUserCaption.count)|\(voiceCallAssistantCaption.count)|\(voiceCallBargeCount)|\(voicePartialPreview.count)|\(voiceActiveModelShort)|\(Int((menuAnim * 20).rounded()))|\(Int((gymAnim * 20).rounded()))|\(computeTarget)|\(activeSessionUsingCloud)|\(activeCloudModelId)|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.count)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(expandedCount)|\(Int(scrollY.rounded()))|\(approvals.count)|\(lastNodeText.count)|\(isFollowingTail)|\(hitThinkingRects.count)"
+        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(modelsSheetOpen)|\(localModelsCoordinator.installedCount)|\(localModelsCoordinator.aggregateDownloadPercent ?? -1)|\(zealotGymSheetOpen)|\(voiceCallOpen)|\(voiceCallPhase)|\(voiceCallMuted)|\(voiceCallVisualConsentKind ?? "")|\(voiceCallUserCaption.count)|\(voiceCallAssistantCaption.count)|\(voiceCallBargeCount)|\(voicePartialPreview.count)|\(voiceActiveModelShort)|\(Int((menuAnim * 20).rounded()))|\(Int((modelsAnim * 20).rounded()))|\(Int((gymAnim * 20).rounded()))|\(computeTarget)|\(activeSessionUsingCloud)|\(activeCloudModelId)|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.count)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(expandedCount)|\(Int(scrollY.rounded()))|\(approvals.count)|\(lastNodeText.count)|\(isFollowingTail)|\(hitThinkingRects.count)"
         guard sig != lastA11ySignature else { return }
         lastA11ySignature = sig
 
@@ -1497,6 +1629,23 @@ extension PureGpuZeratulViewController {
             return
         }
 
+        if modelsSheetOpen {
+            els.append(makeEl(label: "Local Models", id: "zeratul-models-heading", rect: CGRect(x: modelsCardRect.minX + 16, y: modelsCardRect.minY + 12, width: 180, height: 28), traits: [.header, .staticText]))
+            for row in hitModelsPackActionRects {
+                if let pack = LocalModelsCoordinator.PackId(rawValue: row.idx) {
+                    let st = localModelsCoordinator.states[pack] ?? LocalModelsCoordinator.PackState()
+                    let action = st.downloading ? "Cancel" : (st.installed ? "Remove" : "Download")
+                    els.append(makeEl(label: "\(action) \(pack.title)", id: "zeratul-models-pack-\(row.idx)", rect: row.rect))
+                }
+            }
+            let allInstalled = (localModelsCoordinator.installedCount == LocalModelsCoordinator.PackId.allCases.count)
+            let ctaLbl = localModelsCoordinator.isAnyDownloading ? "Cancel downloads" : (allInstalled ? "All 3 models ready" : "Download all")
+            els.append(makeEl(label: ctaLbl, id: "zeratul-models-download-all", rect: hitModelsDownloadAllRect))
+            els.append(makeEl(label: "Done", id: "zeratul-models-close", rect: hitModelsCloseRect))
+            view.accessibilityElements = els
+            return
+        }
+
         if zealotGymSheetOpen {
             let stageLine = gymStageNote.isEmpty ? "Stage \(gymStage)/4 · \(gymProgressPct)%" : gymStageNote
             els.append(makeEl(label: "Zealot Gym", id: "zeratul-gym-heading", rect: CGRect(x: gymCardRect.minX + 16, y: gymCardRect.minY + 12, width: 160, height: 28), traits: [.header, .staticText]))
@@ -1523,6 +1672,7 @@ extension PureGpuZeratulViewController {
             els.append(makeEl(label: "Reconnect", id: "zeratul-menu-reconnect", rect: hitMenuReconnectRect))
             els.append(makeEl(label: "Pair new Mac", id: "zeratul-menu-pair", rect: hitMenuPairNewRect))
             els.append(makeEl(label: "Unpair", id: "zeratul-menu-unpair", rect: hitMenuUnpairRect))
+            els.append(makeEl(label: "Local Models", id: "zeratul-menu-local-models", rect: hitMenuLocalModelsRect))
             els.append(makeEl(label: "Voice call", id: "zeratul-menu-voice-call", rect: hitMenuVoiceCallRect))
             els.append(makeEl(label: "Zealot Gym", id: "zeratul-menu-zealot-gym", rect: hitMenuZealotGymRect))
             els.append(makeEl(label: "3D UI Lab", id: "zeratul-menu-lab", rect: hitMenuLabRect))
@@ -1550,6 +1700,9 @@ extension PureGpuZeratulViewController {
         }
         for d in hitDenyRects {
             els.append(makeEl(label: "Deny", id: "zeratul-approval-deny-\(d.idx)", rect: d.rect))
+        }
+        if !hitWelcomeLocalModelsRect.isEmpty {
+            els.append(makeEl(label: "Download local models", id: "zeratul-welcome-local-models", rect: hitWelcomeLocalModelsRect))
         }
         if !hitLatestRect.isEmpty {
             els.append(makeEl(label: "Latest", id: "zeratul-scroll-latest", rect: hitLatestRect))

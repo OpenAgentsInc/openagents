@@ -20,6 +20,9 @@ extern "C" {
 const char *pmc_zealot_expected_zq8_sha256(void);
 const char *pmc_zealot_expected_config_sha256(void);
 const char *pmc_zealot_expected_zbpe_sha256(void);
+const char *pmc_zealot_expected_dragoon_dq8_sha256(void);
+const char *pmc_zealot_expected_dragoon_manifest_sha256(void);
+const char *pmc_zealot_expected_qwen3_gguf_sha256(void);
 
 bool pmc_zealot_admit_download_url(bool is_debug, const char *url);
 bool pmc_zealot_admit_bundle_pins(
@@ -29,6 +32,16 @@ bool pmc_zealot_admit_bundle_pins(
     int64_t cfg_bytes,
     const char *zbpe_sha,
     int64_t zbpe_bytes
+);
+bool pmc_zealot_admit_dragoon_pins(
+    const char *dq8_sha,
+    int64_t dq8_bytes,
+    const char *manifest_sha,
+    int64_t manifest_bytes
+);
+bool pmc_zealot_admit_qwen3_pin(
+    const char *gguf_sha,
+    int64_t gguf_bytes
 );
 bool pmc_zealot_admit_jetsam_headroom(
     int64_t available_bytes,

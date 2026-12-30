@@ -953,17 +953,17 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         let hasCloudAuth = !(KeychainHostVault.shared.loadCloudVault()?.accessToken.isEmpty ?? true)
         let q3Info = OnDeviceQwen3Host.shared.info
         let onDeviceS2 = q3Info.map { "\($0.modelName) (\($0.deviceName))" }
-            ?? (OnDeviceQwen3Host.shared.isBundledModelPresent ? "Qwen3-1.7B-Q4_0 (1.01 GB bundled)" : "not bundled")
+            ?? (OnDeviceQwen3Host.shared.isModelInstalled ? "Qwen3-1.7B-Q4_0 (1.01 GB downloaded)" : "not downloaded")
         let s1Loaded = zealotLoaded || pmc_zealot_is_loaded()
         let s1Carts = Int(pmc_zealot_cartridge_count())
-        let s1Backend = s1Loaded ? String(cString: pmc_zealot_active_backend_id()) : "bundled"
+        let s1Backend = s1Loaded ? String(cString: pmc_zealot_active_backend_id()) : "downloaded"
         let s1Label = s1Loaded
             ? "loaded (\(s1Backend), \(s1Carts) carts)"
-            : (ZealotGymHost.bundledModelDirectoryURL() != nil ? "bundled (96M + 8 carts)" : "not downloaded")
+            : (ZealotGymHost.shared.isModelInstalled ? "downloaded (96M + 8 carts)" : "not downloaded")
         let dgInfo = OnDeviceDragoonHost.shared.info
         let s15Label = dgInfo.loaded
             ? "loaded (\(dgInfo.backend), FFN \(dgInfo.ffnWidth))"
-            : (OnDeviceDragoonHost.shared.isBundledModelPresent ? "bundled (300M NEON)" : "not bundled")
+            : (OnDeviceDragoonHost.shared.isModelInstalled ? "downloaded (300M NEON)" : "not downloaded")
         let wsLabel: String
         if repoWorkspace.hasMountedPack {
             let rs = repoWorkspace.currentSummary()

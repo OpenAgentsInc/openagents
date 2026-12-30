@@ -8,7 +8,7 @@ import UIKit
 extension PureGpuZeratulViewController {
 
     @objc func handlePan(_ g: UIPanGestureRecognizer) {
-        if voiceCallOpen || menuOpen || zealotGymSheetOpen || activeHit == .micBtn || isVoiceDictating { return }
+        if voiceCallOpen || menuOpen || modelsSheetOpen || zealotGymSheetOpen || activeHit == .micBtn || isVoiceDictating { return }
         let vel = g.velocity(in: view)
         let tr = g.translation(in: view)
         wakeRenderLoop()
@@ -44,6 +44,15 @@ extension PureGpuZeratulViewController {
             if hitCallEndRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceCallEndBtn }
             return .none
         }
+        if modelsSheetOpen {
+            if hitModelsCloseRect.insetBy(dx: -8, dy: -8).contains(pt) { return .modelsSheetClose }
+            for row in hitModelsPackActionRects where row.rect.insetBy(dx: -6, dy: -6).contains(pt) {
+                return .modelsSheetPackAction(row.idx)
+            }
+            if hitModelsDownloadAllRect.insetBy(dx: -6, dy: -6).contains(pt) { return .modelsSheetDownloadAll }
+            if !modelsCardRect.contains(pt) { return .modelsSheetBackdrop }
+            return .none
+        }
         if zealotGymSheetOpen {
             if hitGymCloseRect.insetBy(dx: -8, dy: -8).contains(pt) { return .gymSheetClose }
             if hitGymRunRect.insetBy(dx: -6, dy: -6).contains(pt) { return .gymSheetRunBench }
@@ -64,6 +73,7 @@ extension PureGpuZeratulViewController {
             if !hitMenuVoiceSecondaryChipRect.isEmpty && hitMenuVoiceSecondaryChipRect.contains(pt) { return .menuVoiceSecondaryChip }
             if hitMenuVoiceStyleRect.contains(pt) { return .menuVoiceStyle }
             if hitMenuVoiceSendRect.contains(pt) { return .menuVoiceSendOnRelease }
+            if hitMenuLocalModelsRect.contains(pt) { return .menuOpenLocalModels }
             if hitMenuVoiceCallRect.contains(pt) { return .menuOpenVoiceCall }
             if hitMenuZealotGymRect.contains(pt) { return .menuOpenZealotGym }
             if hitMenuLabRect.contains(pt) { return .menuOpenLab }
@@ -123,6 +133,7 @@ extension PureGpuZeratulViewController {
         for c in hitCopyRects where c.rect.insetBy(dx: -8, dy: -8).contains(pt) { return .copyMsg(c.idx) }
         for th in hitThinkingRects where th.rect.contains(pt) { return .thinkingToggle(th.idx) }
         for t in hitToolRects where t.rect.contains(pt) { return .toolToggle(t.idx) }
+        if !hitWelcomeLocalModelsRect.isEmpty && hitWelcomeLocalModelsRect.contains(pt) { return .welcomeLocalModelsBtn }
         for chip in hitDemoChipRects where chip.rect.contains(pt) { return .demoChip(chip.idx) }
         return .none
     }
@@ -271,6 +282,30 @@ extension PureGpuZeratulViewController {
                 } else if let hid = activeHostId {
                     Task { @MainActor in await self.openSession(hostId: hid, sessionId: s.sessionId) }
                 }
+            }
+        case .menuOpenLocalModels:
+            menuOpen = false
+            setLocalModelsSheetOpen(true)
+        case .welcomeLocalModelsBtn:
+            setLocalModelsSheetOpen(true)
+        case .modelsSheetBackdrop, .modelsSheetClose:
+            setLocalModelsSheetOpen(false)
+        case .modelsSheetPackAction(let idx):
+            if let pack = LocalModelsCoordinator.PackId(rawValue: idx) {
+                let st = localModelsCoordinator.states[pack] ?? LocalModelsCoordinator.PackState()
+                if st.downloading {
+                    localModelsCoordinator.cancelDownload(pack: pack)
+                } else if st.installed {
+                    localModelsCoordinator.deletePack(pack)
+                } else {
+                    localModelsCoordinator.startDownload(pack: pack)
+                }
+            }
+        case .modelsSheetDownloadAll:
+            if localModelsCoordinator.isAnyDownloading {
+                localModelsCoordinator.cancelAllDownloads()
+            } else if localModelsCoordinator.installedCount < LocalModelsCoordinator.PackId.allCases.count {
+                localModelsCoordinator.downloadAllMissing()
             }
         case .menuOpenVoiceCall:
             startZeratulVoiceCall(trigger: "menu_voice_call", heldMs: 700)
@@ -435,6 +470,17 @@ extension PureGpuZeratulViewController {
         if wasMic && isVoiceDictating {
             cancelDictation(reason: "touch_cancelled")
         }
+    }
+
+    func setLocalModelsSheetOpen(_ open: Bool) {
+        modelsSheetOpen = open
+        if open {
+            zealotGymSheetOpen = false
+            composerTextView.resignFirstResponder()
+            localModelsCoordinator.refreshInstalledStates()
+        }
+        updateComposerFrame()
+        wakeRenderLoop()
     }
 
     func setZealotGymSheetOpen(_ open: Bool) {
@@ -615,7 +661,7 @@ extension PureGpuZeratulViewController {
             width: max(60, hitComposerRect.width - reserveSuggestionPill),
             height: hitComposerRect.height
         )
-        let shouldHide = menuOpen || zealotGymSheetOpen || isVoiceDictating || voiceCallOpen
+        let shouldHide = menuOpen || modelsSheetOpen || zealotGymSheetOpen || isVoiceDictating || voiceCallOpen
         composerTextView.isHidden = shouldHide
         if hasLegacyVoiceFixtureEnv {
             legacyVoiceTestField.frame = hitComposerRect

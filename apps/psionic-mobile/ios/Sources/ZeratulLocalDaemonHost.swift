@@ -9,12 +9,12 @@ import UIKit
 /// and persisting threads in `ZeratulLocalThreadStore`.
 ///
 /// S1 / S1.5 / S2 3-Tier Standalone Zeratul Stack (zero fake stubs, zero Apple Intelligence):
-///   - S1  : Bundled `zealot-gate-96m-q8-v1` + 8 active ZCT1 v3.4c cartridges (`ZealotGymHost`,
+///   - S1  : Opt-in `zealot-gate-96m-q8-v1` + 8 active ZCT1 v3.4c cartridges (`ZealotGymHost`,
 ///           104 MB read-only mmap) for BIO secret redact, safety dominance, `route`, `select`, `verify`.
-///   - S1.5: Bundled `dragoon-compact-300m-q8-v3` (`OnDeviceDragoonHost`, 291 MB DQ8V0001 ARM64 NEON)
+///   - S1.5: Opt-in `dragoon-compact-300m-q8-v3` (`OnDeviceDragoonHost`, 291 MB DQ8V0001 ARM64 NEON)
 ///           for tool-output & context compaction with deterministic verbatim error verification.
 ///   - S2  : Cloud `openagents/pq4a` via `https://openagents.com/api/v1` (when logged in & compute != "local")
-///           OR bundled on-device `Qwen3-1.7B-Q4_0` Metal GPU (`OnDeviceQwen3Host`, 1.01 GB GGUF)
+///           OR opt-in on-device `Qwen3-1.7B-Q4_0` Metal GPU (`OnDeviceQwen3Host`, 1.01 GB GGUF)
 ///           executing a real multi-round `<tool_call>` agent loop over `ZeratulMobileToolRuntime`!
 @MainActor
 final class ZeratulLocalDaemonHost {
@@ -63,14 +63,18 @@ final class ZeratulLocalDaemonHost {
         if isCloudLoggedIn {
             return "openagents/pq4a (Cloud)"
         }
-        return "Zeratul 3-Tier (1.7B Metal)"
+        if onDeviceModel.isModelInstalled {
+            return "Zeratul 3-Tier (1.7B Metal)"
+        }
+        return "Standalone iOS"
     }
 
     func warmOnDeviceModelIfNeeded(onStatus: @escaping @MainActor (String) -> Void) {
         guard warmTask == nil else { return }
-        let needS1 = ZealotGymHost.bundledModelDirectoryURL() != nil && !pmc_zealot_is_loaded()
-        let needS15 = s15Dragoon.isBundledModelPresent && !s15Dragoon.isLoaded
-        let needS2 = onDeviceModel.isBundledModelPresent && !onDeviceModel.isLoaded
+        // Only warm models the user has explicitly opted in to download; zero auto-downloads.
+        let needS1 = s1Zealot.isModelInstalled && !pmc_zealot_is_loaded()
+        let needS15 = s15Dragoon.isModelInstalled && !s15Dragoon.isLoaded
+        let needS2 = onDeviceModel.isModelInstalled && !onDeviceModel.isLoaded
         guard needS1 || needS15 || needS2 else { return }
 
         warmTask = Task { @MainActor [weak self] in
@@ -470,6 +474,17 @@ final class ZeratulLocalDaemonHost {
         startMs: Double,
         emit: @escaping ([String: Any]) -> Void
     ) async {
+        guard onDeviceModel.isModelInstalled else {
+            emitHonestReply(
+                threadId: threadId,
+                text: "On-device model weights are not downloaded yet. Open **Menu → Local Models** to opt in and download S2 Qwen3 1.7B (1.01 GB) for offline inference, or **Log in** to use Cloud PQ4A.",
+                model: "Local Models Required",
+                startMs: startMs,
+                prompt: prompt,
+                emit: emit
+            )
+            return
+        }
         guard let zllState = zll_bridge_state_new() else { return }
         defer { zll_bridge_state_free(zllState) }
 
@@ -588,7 +603,7 @@ final class ZeratulLocalDaemonHost {
             var modelPayload = toolRes.content
             if ["grep", "web_fetch", "js_eval"].contains(toolName),
                (modelPayload.count > 2400 || modelPayload.components(separatedBy: "\n").count > 48),
-               s15Dragoon.isBundledModelPresent
+               s15Dragoon.isModelInstalled
             {
                 emitTransientStatus("S1.5 Dragoon 300M · Compacting \(toolName)...", emit: emit)
                 if let compacted = await s15Dragoon.compact(goal: prompt, toolOutput: modelPayload, maxTokens: 128, ffnWidth: 1408),

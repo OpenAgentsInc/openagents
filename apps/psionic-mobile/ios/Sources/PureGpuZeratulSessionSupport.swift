@@ -842,6 +842,10 @@ extension PureGpuZeratulViewController {
             activeCloudModelId = Self.cloudPq4aModelId
         } else if next == "local" {
             activeSessionUsingCloud = false
+            if isStandaloneMode && !OnDeviceQwen3Host.shared.isModelInstalled {
+                menuOpen = false
+                setLocalModelsSheetOpen(true)
+            }
         }
         if !isStandaloneMode, let hid = activeHostId, let sid = activeSessionId {
             let wantCloud = (next == "cloud" || next == "tee")

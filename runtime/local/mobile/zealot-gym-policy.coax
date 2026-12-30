@@ -5,9 +5,12 @@
 // Compiled into the main mobile application target only (never linked into NotificationExtension,
 // ShareExtension, or LiveActivityExtension so extension RSS stays < 4 MB with 0 Zealot symbols).
 
-ZGP_ZQ8_EXPECTED_BYTES    :: 95171520;
-ZGP_CONFIG_EXPECTED_BYTES :: 604;
-ZGP_ZBPE_EXPECTED_BYTES   :: 129944;
+ZGP_ZQ8_EXPECTED_BYTES              :: 95171520;
+ZGP_CONFIG_EXPECTED_BYTES           :: 604;
+ZGP_ZBPE_EXPECTED_BYTES             :: 129944;
+ZGP_DRAGOON_DQ8_EXPECTED_BYTES      :: 305292864;
+ZGP_DRAGOON_MANIFEST_EXPECTED_BYTES :: 46803;
+ZGP_QWEN3_GGUF_EXPECTED_BYTES       :: 1056782912;
 
 ZGP_MIN_JETSAM_AVAIL_BYTES   :: 402653184; // 384 MiB minimum OS headroom floor
 ZGP_MIN_JETSAM_RESERVE_BYTES :: 134217728; // 128 MiB minimum post-budget safety reserve
@@ -22,6 +25,18 @@ zgp_config_sha256 :: () -> string #export_c #pure {
 
 zgp_zbpe_sha256 :: () -> string #export_c #pure {
   return "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99";
+}
+
+zgp_dragoon_dq8_sha256 :: () -> string #export_c #pure {
+  return "b26ae8ceb4103893818bb5c287adf9dd0f89f0046c737e3b416a42ad07843981";
+}
+
+zgp_dragoon_manifest_sha256 :: () -> string #export_c #pure {
+  return "6a8caf173ef64881c80328495fd8ff6d27bd58b84b464f0e0e6ac02b6b662565";
+}
+
+zgp_qwen3_gguf_sha256 :: () -> string #export_c #pure {
+  return "c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5";
 }
 
 zgp_bench_schema_id :: () -> string #export_c #pure {
@@ -60,6 +75,28 @@ zgp_admit_bundle_pins :: (
   return zq8_sha == zgp_zq8_sha256()
     && cfg_sha == zgp_config_sha256()
     && zbpe_sha == zgp_zbpe_sha256();
+}
+
+// Fail-closed opt-in pin verification for S1.5 Dragoon-Compact-300M v3 Q8 before mmap():
+zgp_admit_dragoon_pins :: (
+  dq8_sha: string,
+  dq8_bytes: int,
+  manifest_sha: string,
+  manifest_bytes: int
+) -> bool #export_c #effects(reads, traps) {
+  if dq8_bytes != ZGP_DRAGOON_DQ8_EXPECTED_BYTES { return false; }
+  if manifest_bytes != ZGP_DRAGOON_MANIFEST_EXPECTED_BYTES { return false; }
+  return dq8_sha == zgp_dragoon_dq8_sha256()
+    && manifest_sha == zgp_dragoon_manifest_sha256();
+}
+
+// Fail-closed opt-in pin verification for S2 Qwen3-1.7B-Q4_0 GGUF before mmap():
+zgp_admit_qwen3_pin :: (
+  gguf_sha: string,
+  gguf_bytes: int
+) -> bool #export_c #effects(reads, traps) {
+  if gguf_bytes != ZGP_QWEN3_GGUF_EXPECTED_BYTES { return false; }
+  return gguf_sha == zgp_qwen3_gguf_sha256();
 }
 
 // Pre-load Jetsam / Android LMK headroom admission (Coalesce §3.4):
@@ -123,7 +160,13 @@ zgp_combine_layer1_and_zealot :: (
 // (plus loopback HTTP in debug/test mode), rejecting traversal '..', '@', '\\', and controls.
 zgp_admit_download_url :: (is_debug: bool, url: string) -> bool #export_c #effects(reads, traps) {
   if url.count < 24 || !zgp_url_chars_safe(url) { return false; }
+  if zgp_starts_with(url, "https://releases.openagents.com/psionic-mobile/models/") {
+    return true;
+  }
   if zgp_starts_with(url, "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/") {
+    return true;
+  }
+  if zgp_starts_with(url, "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/") {
     return true;
   }
   if zgp_starts_with(url, "https://storage.googleapis.com/openagentsgemini-psionic-ergo-us/zealot-v1/zealot-gate-96m-q8-v1/") {
@@ -238,10 +281,16 @@ zgp_admit_download_url :: (is_debug: bool, url: string) -> bool #export_c #effec
 
   hf_ok := "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/config.json";
   gcs_ok := "https://storage.googleapis.com/openagentsgemini-psionic-ergo-us/zealot-v1/zealot-gate-96m-q8-v1/config.json";
+  rel_ok := "https://releases.openagents.com/psionic-mobile/models/dragoon-compact-300m-q8-v3/oa.dragoon.compact-300m.v3.q8.dq8";
+  qwen_ok := "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_0.gguf";
   #assert zgp_admit_download_url(false, hf_ok);
   #assert zgp_admit_download_url(false, gcs_ok);
+  #assert zgp_admit_download_url(false, rel_ok);
+  #assert zgp_admit_download_url(false, qwen_ok);
 
   // Wrong repo or HTTP rejected in release & debug
+  #assert !zgp_admit_download_url(true, "https://releases.openagents.com/other/model.gguf");
+  #assert !zgp_admit_download_url(true, "http://releases.openagents.com/psionic-mobile/models/x.gguf");
   #assert !zgp_admit_download_url(true, "https://huggingface.co/EvilOrg/zealot-gate-96m-q8-v1/config.json");
   #assert !zgp_admit_download_url(true, "http://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/config.json");
 
@@ -277,4 +326,28 @@ zgp_admit_download_url :: (is_debug: bool, url: string) -> bool #export_c #effec
   #assert zgp_admit_download_url(true, cast(string) max_u[0..<512]);
   #assert !zgp_admit_download_url(true, cast(string) max_u[0..<513]);
   #assert zgp_bench_schema_id() == "oa.psionic.mobile.zealot-bench.v1";
+}
+
+#test "zgp_admit_dragoon_pins and zgp_admit_qwen3_pin enforce exact opt-in SHA-256 and byte lengths" {
+  dq8 := "b26ae8ceb4103893818bb5c287adf9dd0f89f0046c737e3b416a42ad07843981";
+  man := "6a8caf173ef64881c80328495fd8ff6d27bd58b84b464f0e0e6ac02b6b662565";
+  q3  := "c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5";
+  bad := "0000000000000000000000000000000000000000000000000000000000000000";
+
+  #assert zgp_dragoon_dq8_sha256() == dq8;
+  #assert zgp_dragoon_manifest_sha256() == man;
+  #assert zgp_qwen3_gguf_sha256() == q3;
+
+  #assert zgp_admit_dragoon_pins(dq8, 305292864, man, 46803);
+  #assert !zgp_admit_dragoon_pins(bad, 305292864, man, 46803);
+  #assert !zgp_admit_dragoon_pins(dq8, 305292864, bad, 46803);
+  #assert !zgp_admit_dragoon_pins(dq8, 305292863, man, 46803);
+  #assert !zgp_admit_dragoon_pins(dq8, 305292865, man, 46803);
+  #assert !zgp_admit_dragoon_pins(dq8, 305292864, man, 46802);
+  #assert !zgp_admit_dragoon_pins(dq8, 305292864, man, 46804);
+
+  #assert zgp_admit_qwen3_pin(q3, 1056782912);
+  #assert !zgp_admit_qwen3_pin(bad, 1056782912);
+  #assert !zgp_admit_qwen3_pin(q3, 1056782911);
+  #assert !zgp_admit_qwen3_pin(q3, 1056782913);
 }

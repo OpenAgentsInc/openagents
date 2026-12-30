@@ -224,10 +224,16 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case menuVoiceStyle
         case menuVoiceSendOnRelease
         case menuSelectSession(Int)
+        case menuOpenLocalModels
         case menuOpenZealotGym
         case menuOpenVoiceCall
         case menuOpenLab
         case menuOpenClassicWeb
+        case modelsSheetClose
+        case modelsSheetBackdrop
+        case modelsSheetPackAction(Int)
+        case modelsSheetDownloadAll
+        case welcomeLocalModelsBtn
         case gymSheetClose
         case gymSheetRunBench
         case gymSheetBackdrop
@@ -320,6 +326,16 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var dictationDraftBytes = [UInt8](repeating: 0, count: 8192)
     var dictationBackupBytes = [UInt8](repeating: 0, count: 8192)
     var dictationUndoState = cui3d_zeratul_dictation_undo_t()
+
+    let localModelsCoordinator = LocalModelsCoordinator.shared
+    var modelsSheetOpen = false
+    var modelsAnim: Float = 0, modelsVel: Float = 0
+    var modelsCardRect: CGRect = .zero
+    var hitMenuLocalModelsRect: CGRect = .zero
+    var hitModelsCloseRect: CGRect = .zero
+    var hitModelsPackActionRects: [(idx: Int, rect: CGRect)] = []
+    var hitModelsDownloadAllRect: CGRect = .zero
+    var hitWelcomeLocalModelsRect: CGRect = .zero
 
     let zealotGymHost = ZealotGymHost.shared
     var zealotGymSheetOpen = false
@@ -557,6 +573,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         self.atlas = Cui3dGlyphAtlas(device: dev, dpr: view.traitCollection.displayScale)
         self.zeratulState = cui3d_bridge_zeratul_init(reducedMotion ? 1 : 0)
         self.bootstrapJarvisIfConfigured()
+        self.localModelsCoordinator.onChange = { [weak self] in
+            self?.wakeRenderLoop()
+        }
 
         let fmt: MTLPixelFormat = .bgra8Unorm
         if let bv = lib.makeFunction(name: "cui3dBgVertex"),
@@ -1135,6 +1154,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     func triggerVoiceAutostart(callMode: Bool = false) {
         loadViewIfNeeded()
         if menuOpen { menuOpen = false }
+        if modelsSheetOpen { modelsSheetOpen = false }
         if zealotGymSheetOpen { zealotGymSheetOpen = false }
         if callMode {
             startZeratulVoiceCall(trigger: "quick_url", heldMs: 700)
@@ -1174,6 +1194,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
         composerTextView.resignFirstResponder()
         menuOpen = false
+        modelsSheetOpen = false
         zealotGymSheetOpen = false
         voiceCallOpen = true
         voiceCallEpoch &+= 1

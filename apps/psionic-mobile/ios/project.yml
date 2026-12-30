@@ -7,7 +7,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: HQWSG26L43
     MARKETING_VERSION: "0.7.0"
-    CURRENT_PROJECT_VERSION: "38"
+    CURRENT_PROJECT_VERSION: "39"
     PSIONIC_IOS_BUNDLE_ID: com.openagents.psioniccode
     PSIONIC_APP_PROVISIONING_PROFILE: ""
     PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE: ""
@@ -96,14 +96,6 @@ targets:
         compilerFlags: "-IGenerated -I../native-qwen3"
       - path: ../native-qwen3/pmc_qwen3_metal.m
         compilerFlags: "-fobjc-arc -I../native-qwen3"
-      - path: Generated/Models/zeratul-edge.gguf
-        buildPhase: resources
-      - path: Generated/Models/Zealot
-        type: folder
-        buildPhase: resources
-      - path: Generated/Models/Dragoon
-        type: folder
-        buildPhase: resources
       - path: Generated/WebUI
         type: folder
         buildPhase: resources

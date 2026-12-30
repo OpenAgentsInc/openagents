@@ -34,9 +34,11 @@ final class ZealotGymHost: @unchecked Sendable {
     static let modelId = "zealot-gate-96m-q8-v1"
     static let hfRevision = "0b4c4cc7e6cb688a3055836390137ed3709bea98"
     static let defaultBaseUrl =
+        "https://releases.openagents.com/psionic-mobile/models/zealot-gate-96m-q8-v1/"
+    static let fallbackBaseUrl =
         "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/\(hfRevision)/"
     static let defaultCartridgesBaseUrl =
-        "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/cartridges-v2/"
+        "https://releases.openagents.com/psionic-mobile/models/zealot-gate-96m-q8-v1/cartridges-v3.4c-active8/"
 
     static let zq8ExpectedBytes: Int64 = 95_171_520
     static let configExpectedBytes: Int64 = 604
@@ -52,42 +54,57 @@ final class ZealotGymHost: @unchecked Sendable {
 
     private static let pinnedCartridgeSpecs: [CartridgeSpec] = [
         CartridgeSpec(
-            id: "oa.zealot.route.v2",
-            fileName: "oa.zealot.route.v2.zct1",
-            expectedBytes: 1_750_264,
-            expectedSha256: "3e711b3e347a4b7961cc7f693c799477d2571dcff2f4f41a658e4a776d05a5e1"
-        ),
-        CartridgeSpec(
-            id: "oa.zealot.flag-sec.v2",
-            fileName: "oa.zealot.flag-sec.v2.zct1",
-            expectedBytes: 1_753_368,
-            expectedSha256: "876a5689520ed2b68fe82e8999966f3dc37c76b9b62e935aec8517d5618708f3"
-        ),
-        CartridgeSpec(
-            id: "oa.zealot.meta-attn.v2",
-            fileName: "oa.zealot.meta-attn.v2.zct1",
-            expectedBytes: 1_751_040,
-            expectedSha256: "018ac1e13803d2bd1da54de4a6059cbf34cbbc328b0a2fb1c1181f601dc1e1b1"
-        ),
-        CartridgeSpec(
-            id: "oa.zealot.verify.v2",
-            fileName: "oa.zealot.verify.v2.zct1",
-            expectedBytes: 1_750_264,
-            expectedSha256: "882ffcf4e7ebdeb7d48606ce4097d4066211a5c8972fa8fcf24b690c8850f778"
-        ),
-        CartridgeSpec(
-            id: "oa.zealot.evidence.v2",
-            fileName: "oa.zealot.evidence.v2.zct1",
+            id: "oa.zealot.evidence.v3",
+            fileName: "oa.zealot.evidence.v3.zct1",
             expectedBytes: 1_748_712,
-            expectedSha256: "12972374829d45a8fa39938bb10df2506c22363c1ffe897bd4a2ce9d6ffbf0b2"
+            expectedSha256: "e1a0c80d8c0ecea8cb5f126c90d041fac46cf19bdbcc4a5b05f478bb7f069a2f"
         ),
         CartridgeSpec(
-            id: "oa.zealot.dictation-clean.v1",
-            fileName: "oa.zealot.dictation-clean.v1.zct1",
-            expectedBytes: 1_766_560,
-            expectedSha256: "9d897e7279dcdce258b5780a8b32f68a22f05e674e56bb3e43dd91a0394ffe50"
+            id: "oa.zealot.exec-route.v3",
+            fileName: "oa.zealot.exec-route.v3.zct1",
+            expectedBytes: 1_750_264,
+            expectedSha256: "e1dc99cf35555ea452007c2713d1b9d9e79f218b43d636ad198ccf76b49eddcc"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.flag-bug.v3.3",
+            fileName: "oa.zealot.flag-bug.v3.3.zct1",
+            expectedBytes: 1_753_368,
+            expectedSha256: "2bc1ca26c5a76586e50e69d73c47e2e0e56d1be67f6806494cbd53133d15494c"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.flag-sec.v3.3",
+            fileName: "oa.zealot.flag-sec.v3.3.zct1",
+            expectedBytes: 1_753_368,
+            expectedSha256: "29a02f740425c916bf0b1f76b7b7703a75570c4041bd7cfa4974b57a0573d55c"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.meta-attn.v3",
+            fileName: "oa.zealot.meta-attn.v3.zct1",
+            expectedBytes: 1_751_040,
+            expectedSha256: "71679b5749f1e48a8a8502cec329f349a45b53eaa83211af4c2750cf165fc072"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.route.v3.4c",
+            fileName: "oa.zealot.route.v3.4c.zct1",
+            expectedBytes: 1_750_264,
+            expectedSha256: "8ae6f3975a08b41b93b30dfe89654ed5fa306259c4c3c5e162b553befd2e82a3"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.select.v3",
+            fileName: "oa.zealot.select.v3.zct1",
+            expectedBytes: 1_748_712,
+            expectedSha256: "8db56d3f1eb032faa864823a32cd2632de04f0ffb1a2be3a15ed4e4908bb1cf0"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.verify.v3.4",
+            fileName: "oa.zealot.verify.v3.4.zct1",
+            expectedBytes: 1_750_264,
+            expectedSha256: "96f889b2267bc29c495291e7253d9fffdd38b7bccb0592c05cfdb4493bb32d32"
         )
     ]
+
+    static let totalCartridgesExpectedBytes: Int64 = pinnedCartridgeSpecs.reduce(0) { $0 + $1.expectedBytes }
+    static let totalWithCartridgesBytes: Int64 = totalExpectedBytes + totalCartridgesExpectedBytes
 
     static let testBackgroundDrainNotification = Notification.Name(
         "com.openagents.psioniccode.testBackgroundDrain"
@@ -150,6 +167,42 @@ final class ZealotGymHost: @unchecked Sendable {
             return dir
         }
         return nil
+    }
+
+    /// Returns true when the verified Zealot 96M model files exist on disk (opt-in download or local seed).
+    var isModelInstalled: Bool {
+        if Self.bundledModelDirectoryURL() != nil { return true }
+        guard let dir = try? modelDirectoryURL(createIfNeeded: false) else { return false }
+        let fm = FileManager.default
+        let zq8 = dir.appendingPathComponent("zealot-gate-96m-q8-v1.zq8")
+        let cfg = dir.appendingPathComponent("config.json")
+        let zbpe = dir.appendingPathComponent("zealot-bpe-32k.zbpe")
+        let zq8Sz = (try? fm.attributesOfItem(atPath: zq8.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let cfgSz = (try? fm.attributesOfItem(atPath: cfg.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let zbpeSz = (try? fm.attributesOfItem(atPath: zbpe.path)[.size] as? NSNumber)?.int64Value ?? 0
+        return zq8Sz == Self.zq8ExpectedBytes && cfgSz == Self.configExpectedBytes && zbpeSz == Self.zbpeExpectedBytes
+    }
+
+    func installedBytesOnDisk() -> Int64 {
+        guard let dir = try? modelDirectoryURL(createIfNeeded: false) else { return 0 }
+        let fm = FileManager.default
+        var total: Int64 = 0
+        for name in ["zealot-gate-96m-q8-v1.zq8", "config.json", "zealot-bpe-32k.zbpe"] {
+            let p = dir.appendingPathComponent(name).path
+            if let sz = (try? fm.attributesOfItem(atPath: p)[.size] as? NSNumber)?.int64Value {
+                total += sz
+            }
+        }
+        if let cartDir = try? cartridgesDirectoryURL(createIfNeeded: false),
+           let items = try? fm.contentsOfDirectory(at: cartDir, includingPropertiesForKeys: [.fileSizeKey])
+        {
+            for item in items where item.pathExtension == "zct1" {
+                if let sz = (try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize) {
+                    total += Int64(sz)
+                }
+            }
+        }
+        return total
     }
 
     /// Resolves the active model directory: prefers read-only `Bundle.main/Zealot` (zero disk copy)
@@ -344,6 +397,7 @@ final class ZealotGymHost: @unchecked Sendable {
             let candidates = [
                 srcDir.appendingPathComponent(spec.fileName),
                 srcDir.appendingPathComponent("cartridges").appendingPathComponent(spec.fileName),
+                srcDir.appendingPathComponent("cartridges-v3.4c-active8").appendingPathComponent(spec.fileName),
                 srcDir.appendingPathComponent("cartridges-v2").appendingPathComponent(spec.fileName),
                 srcDir.appendingPathComponent("cartridges-v2-psionic-native")
                     .appendingPathComponent(spec.id)
@@ -389,11 +443,12 @@ final class ZealotGymHost: @unchecked Sendable {
         let overridePrefix: String? = (baseUrlOverride?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             guard !$0.isEmpty else { return nil }
             let trimmed = $0.hasSuffix("/") ? $0 : ($0 + "/")
-            return trimmed + "cartridges-v2/"
+            return trimmed + "cartridges-v3.4c-active8/"
         }
         let basePrefix = overridePrefix ?? Self.defaultCartridgesBaseUrl
 
         for spec in Self.pinnedCartridgeSpecs {
+            if Task.isCancelled { return }
             var finalURL = cartDir.appendingPathComponent(spec.fileName)
             if fm.fileExists(atPath: finalURL.path),
                let res = try? Self.sha256Hex(of: finalURL),
@@ -410,68 +465,14 @@ final class ZealotGymHost: @unchecked Sendable {
                 continue
             }
 
-            let partURL = cartDir.appendingPathComponent(spec.fileName + ".part")
-            var existingBytes = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-            if existingBytes > spec.expectedBytes {
-                try? fm.removeItem(at: partURL)
-                existingBytes = 0
-            }
-
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 45
-            if existingBytes > 0 && existingBytes < spec.expectedBytes {
-                req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
-            }
-
             do {
-                let (bytesStream, response) = try await URLSession.shared.bytes(for: req)
-                guard let http = response as? HTTPURLResponse else { continue }
-                if http.statusCode == 404 {
-                    continue
-                }
-                if http.statusCode == 200 {
-                    existingBytes = 0
-                    _ = fm.createFile(atPath: partURL.path, contents: nil)
-                } else if http.statusCode == 206 {
-                    if !fm.fileExists(atPath: partURL.path) {
-                        _ = fm.createFile(atPath: partURL.path, contents: nil)
-                    }
-                } else if !(http.statusCode == 416 && existingBytes == spec.expectedBytes) {
-                    continue
-                }
-
-                if http.statusCode == 200 || http.statusCode == 206 {
-                    let handle = try FileHandle(forWritingTo: partURL)
-                    defer { try? handle.close() }
-                    if http.statusCode == 206 {
-                        try handle.seekToEnd()
-                    } else {
-                        try handle.truncate(atOffset: 0)
-                    }
-                    var chunkBuf = Data()
-                    chunkBuf.reserveCapacity(131_072)
-                    for try await byte in bytesStream {
-                        chunkBuf.append(byte)
-                        if chunkBuf.count >= 131_072 {
-                            try handle.write(contentsOf: chunkBuf)
-                            chunkBuf.removeAll(keepingCapacity: true)
-                        }
-                    }
-                    if !chunkBuf.isEmpty {
-                        try handle.write(contentsOf: chunkBuf)
-                    }
-                }
-
-                let partDigest = try Self.sha256Hex(of: partURL)
-                guard partDigest.bytes == spec.expectedBytes, partDigest.hex == spec.expectedSha256 else {
-                    try? fm.removeItem(at: partURL)
-                    continue
-                }
-                try? fm.removeItem(at: finalURL)
-                try fm.moveItem(at: partURL, to: finalURL)
-                var rv = URLResourceValues()
-                rv.isExcludedFromBackup = true
-                try? finalURL.setResourceValues(rv)
+                try await PsionicRangeDownloader.downloadFile(
+                    url: url,
+                    destinationURL: finalURL,
+                    expectedBytes: spec.expectedBytes,
+                    expectedSha256: spec.expectedSha256,
+                    onProgress: nil
+                )
             } catch {
                 // Optional companion cartridge download failure must not fail core bundle verification
                 continue
@@ -732,7 +733,8 @@ final class ZealotGymHost: @unchecked Sendable {
 
         do {
             for spec in artifactSpecs() {
-                var finalURL = modelDir.appendingPathComponent(spec.fileName)
+                try Task.checkCancellation()
+                let finalURL = modelDir.appendingPathComponent(spec.fileName)
                 if fm.fileExists(atPath: finalURL.path),
                    let res = try? Self.sha256Hex(of: finalURL),
                    res.bytes == spec.expectedBytes && res.hex == spec.expectedSha256
@@ -753,122 +755,29 @@ final class ZealotGymHost: @unchecked Sendable {
                     )
                 }
 
-                let partURL = modelDir.appendingPathComponent(spec.fileName + ".part")
-                var existingBytes = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-                if existingBytes > spec.expectedBytes {
-                    try? fm.removeItem(at: partURL)
-                    existingBytes = 0
-                }
-
-                var req = URLRequest(url: url)
-                req.timeoutInterval = 120
-                if existingBytes > 0 && existingBytes < spec.expectedBytes {
-                    req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
-                    totalResumedFrom += existingBytes
-                }
-
-                let (bytesStream, response) = try await URLSession.shared.bytes(for: req)
-                guard let http = response as? HTTPURLResponse else {
-                    throw NSError(
-                        domain: "ZealotGym",
-                        code: 500,
-                        userInfo: [NSLocalizedDescriptionKey: "Invalid HTTP response downloading \(spec.fileName)"]
-                    )
-                }
-                if http.statusCode == 200 {
-                    existingBytes = 0
-                    _ = fm.createFile(atPath: partURL.path, contents: nil)
-                } else if http.statusCode == 206 {
-                    if !fm.fileExists(atPath: partURL.path) {
-                        _ = fm.createFile(atPath: partURL.path, contents: nil)
-                    }
-                } else if http.statusCode == 416 && existingBytes == spec.expectedBytes {
-                    // Already complete in .part
-                } else {
-                    throw NSError(
-                        domain: "ZealotGym",
-                        code: http.statusCode,
-                        userInfo: [NSLocalizedDescriptionKey: "Download HTTP \(http.statusCode) on \(spec.fileName)"]
-                    )
-                }
-
-                if http.statusCode == 200 || http.statusCode == 206 {
-                    let handle = try FileHandle(forWritingTo: partURL)
-                    defer { try? handle.close() }
-                    if http.statusCode == 206 {
-                        try handle.seekToEnd()
-                    } else {
-                        try handle.truncate(atOffset: 0)
-                    }
-
-                    var chunkBuf = Data()
-                    chunkBuf.reserveCapacity(262_144)
-                    var fileReceived = existingBytes
-
-                    for try await byte in bytesStream {
-                        chunkBuf.append(byte)
-                        if chunkBuf.count >= 262_144 {
-                            try handle.write(contentsOf: chunkBuf)
-                            let n = Int64(chunkBuf.count)
-                            fileReceived += n
-                            sessionTransferred += n
-                            chunkBuf.removeAll(keepingCapacity: true)
-
-                            let now = CFAbsoluteTimeGetCurrent()
-                            if now - lastEmitTime >= 0.12 {
-                                lastEmitTime = now
-                                let dt = max(0.05, now - startedAt)
-                                let mbps = (Double(sessionTransferred) / (1024.0 * 1024.0)) / dt
-                                let curTot = cumulativeCompleted + fileReceived
-                                stateLock.withLock {
-                                    downloadedBytes = curTot
-                                    speedMbps = mbps
-                                }
-                                onProgress?([
-                                    "phase": "downloading",
-                                    "downloadedBytes": curTot,
-                                    "totalBytes": Self.totalExpectedBytes,
-                                    "speedMbps": mbps,
-                                    "resumedFromByte": totalResumedFrom,
-                                    "currentFile": spec.fileName,
-                                    "sha256Verified": false
-                                ])
-                            }
+                let baseDone = cumulativeCompleted
+                try await PsionicRangeDownloader.downloadFile(
+                    url: url,
+                    destinationURL: finalURL,
+                    expectedBytes: spec.expectedBytes,
+                    expectedSha256: spec.expectedSha256,
+                    onProgress: { fileBytes, _, mbps, resumedFrom in
+                        let curTot = baseDone + fileBytes
+                        self.stateLock.withLock {
+                            self.downloadedBytes = curTot
+                            self.speedMbps = mbps
                         }
+                        self.onProgress?([
+                            "phase": "downloading",
+                            "downloadedBytes": curTot,
+                            "totalBytes": Self.totalExpectedBytes,
+                            "speedMbps": mbps,
+                            "resumedFromByte": totalResumedFrom + resumedFrom,
+                            "currentFile": spec.fileName,
+                            "sha256Verified": false
+                        ])
                     }
-                    if !chunkBuf.isEmpty {
-                        try handle.write(contentsOf: chunkBuf)
-                        sessionTransferred += Int64(chunkBuf.count)
-                    }
-                }
-
-                onProgress?([
-                    "phase": "verifying",
-                    "downloadedBytes": cumulativeCompleted + spec.expectedBytes,
-                    "totalBytes": Self.totalExpectedBytes,
-                    "speedMbps": speedMbps,
-                    "resumedFromByte": totalResumedFrom,
-                    "currentFile": spec.fileName,
-                    "sha256Verified": false
-                ])
-
-                let partDigest = try Self.sha256Hex(of: partURL)
-                guard partDigest.bytes == spec.expectedBytes, partDigest.hex == spec.expectedSha256 else {
-                    try? fm.removeItem(at: partURL)
-                    throw NSError(
-                        domain: "ZealotGym",
-                        code: 422,
-                        userInfo: [
-                            NSLocalizedDescriptionKey:
-                                "SHA-256 mismatch on \(spec.fileName) (got \(partDigest.hex.prefix(12))…)"
-                        ]
-                    )
-                }
-                try? fm.removeItem(at: finalURL)
-                try fm.moveItem(at: partURL, to: finalURL)
-                var rv = URLResourceValues()
-                rv.isExcludedFromBackup = true
-                try? finalURL.setResourceValues(rv)
+                )
                 cumulativeCompleted += spec.expectedBytes
             }
 

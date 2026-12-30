@@ -1,14 +1,21 @@
 import Foundation
 import UIKit
 
-/// Thread-safe native Swift coordinator around `pmc_qwen3` (Metal Q8_0 GGUF Qwen3 engine).
+/// Thread-safe native Swift coordinator around `pmc_qwen3` (Metal Q4_0 GGUF Qwen3 engine).
 ///
-/// Discovers bundled `zeratul-edge.gguf` inside `Bundle.main` (staged at build/release time),
-/// mmaps weights read-only (`PROT_READ, MAP_PRIVATE`), compiles Metal Q8_0 shaders on a
-/// background queue while publishing live load progress, drains GPU work cleanly on
-/// `willResignActive` (`0` `0xdead10cc` kills), and streams live tokens + `<think>` reasoning.
+/// Weights (`Qwen3-1.7B-Q4_0.gguf`, 1.01 GiB) are NOT bundled in `PsionicMobile.app`;
+/// users explicitly opt in to download them into non-backed-up `Application Support/PsionicModels/qwen3-1.7b-q4_0`
+/// via the dedicated Local Models window, verified against `#authority` Coax SHA-256 pins before `mmap`.
 final class OnDeviceQwen3Host: @unchecked Sendable {
     static let shared = OnDeviceQwen3Host()
+
+    static let modelId = "qwen3-1.7b-q4_0"
+    static let fileName = "Qwen3-1.7B-Q4_0.gguf"
+    static let expectedBytes: Int64 = 1_056_782_912
+    static let primaryDownloadUrl =
+        "https://releases.openagents.com/psionic-mobile/models/qwen3-1.7b-q4_0/Qwen3-1.7B-Q4_0.gguf"
+    static let fallbackDownloadUrl =
+        "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_0.gguf"
 
     struct ModelInfo: Equatable {
         let modelName: String
@@ -68,26 +75,152 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
         unload()
     }
 
-    /// Resolves the bundled or locally staged `zeratul-edge.gguf` model pack.
+    /// Strictly checks `Bundle.main` only (always `nil` in unbundled builds).
     static func bundledModelURL() -> URL? {
         if let res = Bundle.main.url(forResource: "zeratul-edge", withExtension: "gguf"),
            FileManager.default.fileExists(atPath: res.path)
         {
             return res
         }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        if let cached = appSupport?
+        return nil
+    }
+
+    static func storageDirectoryURL(createIfNeeded: Bool) throws -> URL {
+        let fm = FileManager.default
+        let appSupport = try fm.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: createIfNeeded
+        )
+        var root = appSupport.appendingPathComponent("PsionicModels", isDirectory: true)
+        var dir = root.appendingPathComponent(modelId, isDirectory: true)
+        if createIfNeeded {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            var rv = URLResourceValues()
+            rv.isExcludedFromBackup = true
+            try? root.setResourceValues(rv)
+            try? dir.setResourceValues(rv)
+        }
+        return dir
+    }
+
+    /// Resolves the opt-in downloaded `Qwen3-1.7B-Q4_0.gguf` pack in non-backed-up Application Support.
+    static func installedModelURL() -> URL? {
+        if let bundled = bundledModelURL() { return bundled }
+        let fm = FileManager.default
+        if let dir = try? storageDirectoryURL(createIfNeeded: false) {
+            let file = dir.appendingPathComponent(fileName)
+            if let sz = (try? fm.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value,
+               sz == expectedBytes
+            {
+                return file
+            }
+        }
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        if let legacy = appSupport?
             .appendingPathComponent("PsionicEdgeModels", isDirectory: true)
             .appendingPathComponent("zeratul-edge.gguf"),
-           FileManager.default.fileExists(atPath: cached.path)
+           let sz = (try? fm.attributesOfItem(atPath: legacy.path)[.size] as? NSNumber)?.int64Value,
+           sz == expectedBytes
         {
-            return cached
+            return legacy
         }
         return nil
     }
 
+    func installedBytesOnDisk() -> Int64 {
+        guard let url = Self.installedModelURL() else { return 0 }
+        return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
     var isBundledModelPresent: Bool {
         Self.bundledModelURL() != nil
+    }
+
+    var isModelInstalled: Bool {
+        Self.installedModelURL() != nil
+    }
+
+    func downloadModel(
+        urlOverride: String? = nil,
+        onProgress: (@Sendable (Int64, Int64, Double) -> Void)? = nil
+    ) async throws {
+        let dir = try Self.storageDirectoryURL(createIfNeeded: true)
+        let dst = dir.appendingPathComponent(Self.fileName)
+        let expectedSha = String(cString: pmc_zealot_expected_qwen3_gguf_sha256())
+
+        #if DEBUG
+        let isDebug = true
+        #else
+        let isDebug = false
+        #endif
+
+        let candidates: [String] = {
+            if let custom = urlOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+                return [custom]
+            }
+            return [Self.primaryDownloadUrl, Self.fallbackDownloadUrl]
+        }()
+
+        var lastErr: Error?
+        for urlStr in candidates {
+            try Task.checkCancellation()
+            let admitted = urlStr.withCString { pmc_zealot_admit_download_url(isDebug, $0) }
+            guard admitted, let url = URL(string: urlStr) else {
+                lastErr = NSError(
+                    domain: "PsionicQwen3",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "#authority rejected Qwen3 URL: \(urlStr)"]
+                )
+                continue
+            }
+            do {
+                try await PsionicRangeDownloader.downloadFile(
+                    url: url,
+                    destinationURL: dst,
+                    expectedBytes: Self.expectedBytes,
+                    expectedSha256: expectedSha,
+                    onProgress: { fileBytes, total, mbps, _ in
+                        onProgress?(fileBytes, total, mbps)
+                    }
+                )
+                let digest = try PsionicRangeDownloader.sha256Hex(of: dst)
+                let pinOk = digest.hex.withCString { pmc_zealot_admit_qwen3_pin($0, digest.bytes) }
+                guard pinOk else {
+                    try? FileManager.default.removeItem(at: dst)
+                    throw NSError(
+                        domain: "PsionicQwen3",
+                        code: 422,
+                        userInfo: [NSLocalizedDescriptionKey: "#authority Qwen3 SHA-256 pin verification failed"]
+                    )
+                }
+                onProgress?(Self.expectedBytes, Self.expectedBytes, 0.0)
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastErr = error
+            }
+        }
+        throw lastErr ?? NSError(
+            domain: "PsionicQwen3",
+            code: 500,
+            userInfo: [NSLocalizedDescriptionKey: "Failed to download Qwen3-1.7B-Q4_0.gguf"]
+        )
+    }
+
+    func deleteDownloadedModel() {
+        unload()
+        if let dir = try? Self.storageDirectoryURL(createIfNeeded: false) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let legacy = appSupport
+                .appendingPathComponent("PsionicEdgeModels", isDirectory: true)
+                .appendingPathComponent("zeratul-edge.gguf")
+            try? FileManager.default.removeItem(at: legacy)
+        }
     }
 
     var isLoaded: Bool {
@@ -159,11 +292,11 @@ final class OnDeviceQwen3Host: @unchecked Sendable {
         }
         stateLock.unlock()
 
-        guard let modelUrl = Self.bundledModelURL() else {
+        guard let modelUrl = Self.installedModelURL() else {
             let err = NSError(
                 domain: "PsionicQwen3",
                 code: 404,
-                userInfo: [NSLocalizedDescriptionKey: "Bundled zeratul-edge.gguf missing from app bundle."]
+                userInfo: [NSLocalizedDescriptionKey: "On-device Qwen3-1.7B weights are not downloaded yet. Open Local Models in the menu to download them."]
             )
             return .failure(err)
         }

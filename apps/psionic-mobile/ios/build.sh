@@ -113,52 +113,9 @@ cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" "$ios
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" "$ios_dir/Generated/PsionicMono-Variable.ttf"
 echo "==> [2.2/4] Packing compressed OpenAgents demo repo (OARP1 + zstd -19)..."
 node "$app_dir/scripts/build-mobile-repo-pack.mjs" --out "$ios_dir/Generated/DemoRepo/openagents-demo.oarp1.zst"
-echo "==> [2.5/4] Staging bundled 3-tier Zeratul weights (S1 Zealot 96M + 8 carts, S1.5 Dragoon 300M, S2 Qwen3-1.7B-Q4_0)..."
-mkdir -p "$ios_dir/Generated/Models"
-
-# S1: Zealot-96M + 8 active ZCT1 v3.4c cartridges (104 MB)
-zealot_src_dir="${PSIONIC_ZEALOT_MODEL_DIR:-$HOME/.openagents/models/zealot-gate-96m-q8-v1}"
-zealot_carts_src="${PSIONIC_ZEALOT_CARTS_DIR:-$zealot_src_dir/cartridges-v3.4c-active8}"
-rm -rf "$ios_dir/Generated/Models/Zealot"
-mkdir -p "$ios_dir/Generated/Models/Zealot/cartridges"
-for zf in zealot-gate-96m-q8-v1.zq8 config.json zealot-bpe-32k.zbpe; do
-  [[ -f "$zealot_src_dir/$zf" ]] || { echo "ERROR: Missing S1 Zealot file $zealot_src_dir/$zf" >&2; exit 1; }
-  cp -c "$zealot_src_dir/$zf" "$ios_dir/Generated/Models/Zealot/$zf" 2>/dev/null || cp "$zealot_src_dir/$zf" "$ios_dir/Generated/Models/Zealot/$zf"
-done
-shopt -s nullglob
-cart_files=("$zealot_carts_src"/*.zct1)
-shopt -u nullglob
-(( ${#cart_files[@]} >= 8 )) || { echo "ERROR: Expected >= 8 ZCT1 cartridges in $zealot_carts_src (got ${#cart_files[@]})" >&2; exit 1; }
-for cf in "${cart_files[@]}"; do
-  cp -c "$cf" "$ios_dir/Generated/Models/Zealot/cartridges/$(basename "$cf")" 2>/dev/null || cp "$cf" "$ios_dir/Generated/Models/Zealot/cartridges/$(basename "$cf")"
-done
-
-# S1.5: Dragoon-Compact-300M v3 Q8 (291 MB)
-dragoon_src_dir="${PSIONIC_DRAGOON_MODEL_DIR:-$HOME/.openagents/models/dragoon-compact-300m-q8-v3}"
-rm -rf "$ios_dir/Generated/Models/Dragoon"
-mkdir -p "$ios_dir/Generated/Models/Dragoon"
-for df in oa.dragoon.compact-300m.v3.q8.dq8 oa.dragoon.compact-300m.v3.q8.dq8.manifest.json; do
-  [[ -f "$dragoon_src_dir/$df" ]] || { echo "ERROR: Missing S1.5 Dragoon file $dragoon_src_dir/$df" >&2; exit 1; }
-  cp -c "$dragoon_src_dir/$df" "$ios_dir/Generated/Models/Dragoon/$df" 2>/dev/null || cp "$dragoon_src_dir/$df" "$ios_dir/Generated/Models/Dragoon/$df"
-done
-
-# S2: Qwen3-1.7B-Q4_0 GGUF (1.01 GiB)
-edge_gguf_src="${PSIONIC_EDGE_GGUF_PATH:-$HOME/.openagents/models/Qwen3-1.7B-Q4_0.gguf}"
-edge_gguf_sha="c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5"
-if [[ ! -f "$edge_gguf_src" ]]; then
-  mkdir -p "$(dirname "$edge_gguf_src")"
-  echo "    Downloading Qwen3-1.7B-Q4_0.gguf (1.01 GiB) into $edge_gguf_src..."
-  curl -fSL --retry 3 -o "${edge_gguf_src}.part" \
-    "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_0.gguf"
-  actual_sha="$(shasum -a 256 "${edge_gguf_src}.part" | awk '{print $1}')"
-  if [[ "$actual_sha" != "$edge_gguf_sha" ]]; then
-    rm -f "${edge_gguf_src}.part"
-    echo "ERROR: Qwen3-1.7B-Q4_0.gguf SHA-256 mismatch ($actual_sha != $edge_gguf_sha)" >&2
-    exit 1
-  fi
-  mv "${edge_gguf_src}.part" "$edge_gguf_src"
-fi
-cp -c "$edge_gguf_src" "$ios_dir/Generated/Models/zeratul-edge.gguf" 2>/dev/null || cp "$edge_gguf_src" "$ios_dir/Generated/Models/zeratul-edge.gguf"
+# Big model weights (S1 Zealot 96M, S1.5 Dragoon 300M, S2 Qwen3-1.7B) are NEVER bundled in the app binary;
+# users opt in to download them separately from the dedicated Local Models window.
+rm -rf "$ios_dir/Generated/Models"
 node -e '
 const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
 if (!Number.isInteger(m.embeddedGeneration) || !/^[0-9a-f]{64}$/.test(m.runtimeFingerprint ?? "")) {
@@ -205,5 +162,9 @@ if [[ -d "$sim_app/PlugIns" ]]; then
     fi
     codesign --force --sign - --entitlements "$sim_ent" "$appex"
   done
+fi
+if find "$sim_app" -type f \( -iname '*.gguf' -o -iname '*.zq8' -o -iname '*.dq8' -o -iname '*.zct1' -o -iname '*.pq8' -o -iname '*.safetensors' \) | grep -q .; then
+  echo "ERROR: Forbidden model weight artifact bundled inside PsionicMobile.app!" >&2
+  exit 1
 fi
 codesign --force --sign - --entitlements "$sim_ent" "$sim_app"

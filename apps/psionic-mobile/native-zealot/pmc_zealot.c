@@ -84,21 +84,24 @@ static void zg_set_err(char *buf, size_t cap, const char *fmt, ...) {
 static char g_sha_zq8[68];
 static char g_sha_cfg[68];
 static char g_sha_zbpe[68];
+static char g_sha_dragoon_dq8[68];
+static char g_sha_dragoon_manifest[68];
+static char g_sha_qwen3_gguf[68];
 static pthread_once_t g_sha_once = PTHREAD_ONCE_INIT;
 
+static void zg_copy_sha(char dst[68], coax_string src) {
+    size_t n = (src.count > 0 && src.count < 67) ? (size_t)src.count : 0;
+    if (n) memcpy(dst, src.data, n);
+    dst[n] = '\0';
+}
+
 static void zg_init_shas(void) {
-    coax_string s1 = zgp_zq8_sha256();
-    coax_string s2 = zgp_config_sha256();
-    coax_string s3 = zgp_zbpe_sha256();
-    size_t n1 = (s1.count > 0 && s1.count < 67) ? (size_t)s1.count : 0;
-    size_t n2 = (s2.count > 0 && s2.count < 67) ? (size_t)s2.count : 0;
-    size_t n3 = (s3.count > 0 && s3.count < 67) ? (size_t)s3.count : 0;
-    if (n1) memcpy(g_sha_zq8, s1.data, n1);
-    g_sha_zq8[n1] = '\0';
-    if (n2) memcpy(g_sha_cfg, s2.data, n2);
-    g_sha_cfg[n2] = '\0';
-    if (n3) memcpy(g_sha_zbpe, s3.data, n3);
-    g_sha_zbpe[n3] = '\0';
+    zg_copy_sha(g_sha_zq8, zgp_zq8_sha256());
+    zg_copy_sha(g_sha_cfg, zgp_config_sha256());
+    zg_copy_sha(g_sha_zbpe, zgp_zbpe_sha256());
+    zg_copy_sha(g_sha_dragoon_dq8, zgp_dragoon_dq8_sha256());
+    zg_copy_sha(g_sha_dragoon_manifest, zgp_dragoon_manifest_sha256());
+    zg_copy_sha(g_sha_qwen3_gguf, zgp_qwen3_gguf_sha256());
 }
 
 const char *pmc_zealot_expected_zq8_sha256(void) {
@@ -114,6 +117,21 @@ const char *pmc_zealot_expected_config_sha256(void) {
 const char *pmc_zealot_expected_zbpe_sha256(void) {
     pthread_once(&g_sha_once, zg_init_shas);
     return g_sha_zbpe;
+}
+
+const char *pmc_zealot_expected_dragoon_dq8_sha256(void) {
+    pthread_once(&g_sha_once, zg_init_shas);
+    return g_sha_dragoon_dq8;
+}
+
+const char *pmc_zealot_expected_dragoon_manifest_sha256(void) {
+    pthread_once(&g_sha_once, zg_init_shas);
+    return g_sha_dragoon_manifest;
+}
+
+const char *pmc_zealot_expected_qwen3_gguf_sha256(void) {
+    pthread_once(&g_sha_once, zg_init_shas);
+    return g_sha_qwen3_gguf;
 }
 
 bool pmc_zealot_admit_download_url(bool is_debug, const char *url) {
@@ -135,6 +153,27 @@ bool pmc_zealot_admit_bundle_pins(
     coax_string s2 = {cfg_sha, (int64_t)strlen(cfg_sha)};
     coax_string s3 = {zbpe_sha, (int64_t)strlen(zbpe_sha)};
     return zgp_admit_bundle_pins(s1, zq8_bytes, s2, cfg_bytes, s3, zbpe_bytes) ? true : false;
+}
+
+bool pmc_zealot_admit_dragoon_pins(
+    const char *dq8_sha,
+    int64_t dq8_bytes,
+    const char *manifest_sha,
+    int64_t manifest_bytes
+) {
+    if (!dq8_sha || !manifest_sha) return false;
+    coax_string s1 = {dq8_sha, (int64_t)strlen(dq8_sha)};
+    coax_string s2 = {manifest_sha, (int64_t)strlen(manifest_sha)};
+    return zgp_admit_dragoon_pins(s1, dq8_bytes, s2, manifest_bytes) ? true : false;
+}
+
+bool pmc_zealot_admit_qwen3_pin(
+    const char *gguf_sha,
+    int64_t gguf_bytes
+) {
+    if (!gguf_sha) return false;
+    coax_string s1 = {gguf_sha, (int64_t)strlen(gguf_sha)};
+    return zgp_admit_qwen3_pin(s1, gguf_bytes) ? true : false;
 }
 
 bool pmc_zealot_admit_jetsam_headroom(

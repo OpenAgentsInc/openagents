@@ -281,35 +281,41 @@ final class ZeratulPureGpuTests: XCTestCase {
         vc.appendErrorNode("My MacBook Pro is offline.")
         XCTAssertFalse(vc.nodes.contains(where: { $0.kind == .error }), "Host-unreachable errors must never appear under local responses")
 
-        // 4. Real 3-tier bundled Zeratul stack verification (#15093, #15094, #15095):
-        //    (a) S1 Zealot-96M + 8 ZCT1 v3.4c cartridges bundled & live
-        XCTAssertNotNil(ZealotGymHost.bundledModelDirectoryURL(), "Zealot/ must be bundled inside PsionicMobile.app")
-        let s1Ok = await ZealotGymHost.shared.ensureLoaded()
-        XCTAssertTrue(s1Ok, "S1 Zealot-96M must load from app bundle")
-        XCTAssertGreaterThanOrEqual(Int(pmc_zealot_cartridge_count()), 8, "All 8 active ZCT1 v3.4c cartridges must mount")
-        let s1Pre = await ZealotGymHost.shared.runS1PreTurn(
-            prompt: "List the files in my workspace and read README.md",
-            workspaceFiles: ["README.md", "notes.md"]
+        // 4. Verify zero big model weights are bundled in PsionicMobile.app (opt-in separate downloads only):
+        XCTAssertNil(ZealotGymHost.bundledModelDirectoryURL(), "Zealot/ must NOT be bundled inside PsionicMobile.app")
+        XCTAssertNil(OnDeviceDragoonHost.bundledModelURL(), "Dragoon/ must NOT be bundled inside PsionicMobile.app")
+        XCTAssertNil(OnDeviceQwen3Host.bundledModelURL(), "zeratul-edge.gguf must NOT be bundled inside PsionicMobile.app")
+        XCTAssertFalse(OnDeviceDragoonHost.shared.isBundledModelPresent, "Dragoon must not be bundled")
+        XCTAssertFalse(OnDeviceQwen3Host.shared.isBundledModelPresent, "Qwen3 must not be bundled")
+
+        //    Verify #authority Coax URL admission & SHA-256 pins for opt-in Local Models downloads:
+        XCTAssertTrue(OnDeviceQwen3Host.primaryDownloadUrl.withCString { pmc_zealot_admit_download_url(false, $0) })
+        XCTAssertTrue(OnDeviceQwen3Host.fallbackDownloadUrl.withCString { pmc_zealot_admit_download_url(false, $0) })
+        XCTAssertTrue((OnDeviceDragoonHost.defaultBaseUrl + OnDeviceDragoonHost.dq8FileName).withCString { pmc_zealot_admit_download_url(false, $0) })
+        XCTAssertTrue((ZealotGymHost.defaultBaseUrl + "zealot-gate-96m-q8-v1.zq8").withCString { pmc_zealot_admit_download_url(false, $0) })
+        XCTAssertTrue(
+            pmc_zealot_admit_qwen3_pin(pmc_zealot_expected_qwen3_gguf_sha256(), OnDeviceQwen3Host.expectedBytes),
+            "#authority Qwen3 SHA-256 pin must admit canonical pack"
         )
-        XCTAssertTrue(s1Pre.loaded)
-        XCTAssertEqual(s1Pre.safetyVerdict, "allow")
-        XCTAssertFalse(s1Pre.routeVerdict.isEmpty)
-        XCTAssertGreaterThan(s1Pre.latencyMs, 0.0)
+        XCTAssertTrue(
+            pmc_zealot_admit_dragoon_pins(
+                pmc_zealot_expected_dragoon_dq8_sha256(), OnDeviceDragoonHost.dq8ExpectedBytes,
+                pmc_zealot_expected_dragoon_manifest_sha256(), OnDeviceDragoonHost.manifestExpectedBytes
+            ),
+            "#authority Dragoon SHA-256 pins must admit canonical pack"
+        )
 
-        //    (b) S1.5 Dragoon-Compact-300M NEON bundled & live compaction with verbatim error retention
-        XCTAssertTrue(OnDeviceDragoonHost.shared.isBundledModelPresent, "Dragoon/ must be bundled inside PsionicMobile.app")
-        let dgLoaded = await OnDeviceDragoonHost.shared.ensureLoaded()
-        XCTAssertTrue(dgLoaded, "S1.5 Dragoon-Compact-300M must load from app bundle")
-        let sampleLog = "PASS a.test.ts\nPASS b.test.ts\nFAIL router.ts:88 AssertionError: expected 200 got 503\nerror: 1 failed (exit code 1)\n"
-        let dgRes = await OnDeviceDragoonHost.shared.compact(goal: "fix failing router test", toolOutput: sampleLog)
-        XCTAssertNotNil(dgRes, "S1.5 Dragoon compact must succeed")
-        XCTAssertTrue(dgRes?.compactedText.contains("AssertionError") ?? false, "Dragoon compact must preserve verbatim error line")
-        XCTAssertGreaterThan(dgRes?.tokensPerSec ?? 0, 5.0)
+        //    Verify dedicated opt-in Local Models sheet opens/closes cleanly with 0 auto-downloads:
+        XCTAssertFalse(LocalModelsCoordinator.shared.isAnyDownloading, "Must never auto-download weights without user opt-in")
+        vc.setLocalModelsSheetOpen(true)
+        XCTAssertTrue(vc.modelsSheetOpen)
+        vc.setLocalModelsSheetOpen(false)
+        XCTAssertFalse(vc.modelsSheetOpen)
 
-        //    (c) S2 Qwen3-1.7B-Q4_0 Metal real multi-round `<tool_call>` Zeratul agent loop!
-        XCTAssertTrue(OnDeviceQwen3Host.shared.isBundledModelPresent, "zeratul-edge.gguf must be bundled inside PsionicMobile.app")
-        let llmExp = expectation(description: "3-tier Zeratul executes multi-round tool calls and grounded summary")
-        let llmThread = store.createThread(title: "3-Tier Zeratul Tool Loop Test", workspacePath: tools.workspaceRoot.path)
+        //    Verify local turn behavior: if S2 is not downloaded, emits honest Local Models guidance;
+        //    if S2 is downloaded (e.g. seeded), executes real multi-round constrained tool loop.
+        let llmExp = expectation(description: "Standalone local turn completes cleanly")
+        let llmThread = store.createThread(title: "Standalone Local Turn Test", workspacePath: tools.workspaceRoot.path)
         vc.nodes = []
         vc.lastSeq = 0
         vc.resetFenwickIndex()
@@ -320,7 +326,7 @@ final class ZeratulPureGpuTests: XCTestCase {
             prompt: "List the files in my workspace and read README.md, then summarize what it says in one sentence.",
             computeTarget: "local",
             pairedHostCount: 0,
-            zealotLoaded: true,
+            zealotLoaded: ZealotGymHost.shared.isModelInstalled,
             scrubPrompt: { $0 },
             emit: { entry in
                 if (entry["type"] as? String) == "turn_event",
@@ -338,15 +344,18 @@ final class ZeratulPureGpuTests: XCTestCase {
         )
         await fulfillment(of: [llmExp], timeout: 45.0)
         XCTAssertEqual(vc.sessionStatus, "idle")
-        XCTAssertFalse(seenToolCalls.isEmpty, "S2 Qwen3-1.7B must emit real <tool_call> invocations (saw \(seenToolCalls))")
         let assistantNodes = vc.nodes.filter { $0.kind == .assistant }
         XCTAssertEqual(assistantNodes.count, 1, "Must never duplicate the assistant response card (saw \(assistantNodes.count))")
         XCTAssertEqual(vc.nodes.last?.kind, .assistant, "No stray Thought card may appear after the final assistant response")
         let reply = vc.nodes.last?.text ?? ""
-        XCTAssertFalse(reply.isEmpty, "3-tier Zeratul must emit a real grounded assistant reply")
-        XCTAssertFalse(reply.lowercased().contains("not bundled"), "Must never say weights are not bundled")
+        XCTAssertFalse(reply.isEmpty, "Standalone local turn must emit a real assistant reply")
         XCTAssertFalse(reply.lowercased().contains("apple intelligence"), "Must never impersonate Apple Intelligence")
-        XCTAssertGreaterThan(vc.nodes.last?.metrics.tokensPerSecond ?? 0, 1.0)
+        if OnDeviceQwen3Host.shared.isModelInstalled {
+            XCTAssertFalse(seenToolCalls.isEmpty, "S2 Qwen3-1.7B must emit real <tool_call> invocations (saw \(seenToolCalls))")
+            XCTAssertGreaterThan(vc.nodes.last?.metrics.tokensPerSecond ?? 0, 1.0)
+        } else {
+            XCTAssertTrue(reply.contains("Local Models"), "Uninstalled local turn must guide user to Local Models opt-in window")
+        }
 
         //    (d) repo_log must forgive repo-slug path filters (e.g. "OpenAgentsInc/opensources")
         let bogusSlugLog = await tools.execute(
@@ -444,8 +453,10 @@ final class ZeratulPureGpuTests: XCTestCase {
         XCTAssertTrue(unknownRes.content.contains("repo_map"))
         XCTAssertTrue(unknownRes.content.contains("web_fetch"))
 
-        // 3. Run real 20-prompt multi-round suite on mounted OARP1 with bundled S1 Zealot + S2 Qwen3-1.7B Metal!
-        XCTAssertTrue(OnDeviceQwen3Host.shared.isBundledModelPresent, "zeratul-edge.gguf must be bundled")
+        // 3. Run real 20-prompt multi-round suite on mounted OARP1 when opt-in S2 Qwen3-1.7B weights are installed!
+        guard OnDeviceQwen3Host.shared.isModelInstalled else {
+            return
+        }
         let store = ZeratulLocalThreadStore(rootDirectory: tmpDir.appendingPathComponent("threads", isDirectory: true))
         let host = ZeratulLocalDaemonHost(threadStore: store, toolRuntime: tools)
 
