@@ -1280,6 +1280,12 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     if (pathname.startsWith("/auth/connect/") && (method === "GET" || method === "HEAD")) {
       return true
     }
+    if (pathname === "/auth/tailnet-status" && (method === "GET" || method === "HEAD")) {
+      return true
+    }
+    if (pathname === "/auth/tailnet-pair" && method === "POST") {
+      return true
+    }
     if ((pathname === "/api/pair/redeem" || pathname === "/pair/redeem") && method === "POST") {
       return true
     }
