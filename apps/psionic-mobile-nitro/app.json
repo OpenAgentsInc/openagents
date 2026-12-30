@@ -1,5 +1,5 @@
 {
-  "name": "Psionic Code",
+  "name": "PsionicCode",
   "modules": ["Modules/*", "node_modules/nitro-ui-glass"],
   "ios": {
     "project": "ios/PsionicCode.xcodeproj",

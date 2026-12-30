@@ -1,0 +1,15 @@
+<resources>
+  <style name="PsiTheme" parent="Theme.Material3.Dark.NoActionBar">
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowLightNavigationBar">false</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:enforceNavigationBarContrast">false</item>
+    <item name="android:windowBackground">#000000</item>
+    <item name="android:colorBackground">#000000</item>
+    <item name="colorPrimary">#22D3EE</item>
+    <item name="colorOnPrimary">#000000</item>
+    <item name="colorSurface">#0B0D10</item>
+    <item name="colorOnSurface">#F4F6F8</item>
+  </style>
+</resources>

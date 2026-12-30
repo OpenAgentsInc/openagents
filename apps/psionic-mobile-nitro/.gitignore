@@ -5,6 +5,8 @@ Modules/*/nitrogen/generated/
 Modules/*/vendor/
 ios/build/
 ios/DerivedData/
+ios/*.xcodeproj/xcuserdata/
+ios/*.xcodeproj/project.xcworkspace/xcuserdata/
 android/app/build/
 android/.gradle/
 android/local.properties
