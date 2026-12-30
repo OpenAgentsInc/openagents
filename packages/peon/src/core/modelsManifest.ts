@@ -40,6 +40,18 @@ export interface PeonModelsManifestV1 {
         readonly zstdSha256: string
         readonly gateOnlyStatus: "experimental_gate_only"
       }
+      readonly experimentalZq4Qat?: {
+        readonly id: string
+        readonly gcsUri: string
+        readonly expectedBytes: number
+        readonly sha256: string
+        readonly zstdBytes: number
+        readonly zstdSha256: string
+        readonly minHiddenCosine: number
+        readonly maxAbsAccDeltaPp: number
+        readonly promotedToCanonicalM2: boolean
+        readonly status: "experimental_qat_not_promoted" | "promoted_canonical"
+      }
       readonly cartridges: ReadonlyArray<PeonPinnedCartridgeV1>
       readonly status: "scheduled_m2" | "active"
     }
@@ -54,6 +66,15 @@ export interface PeonModelsManifestV1 {
         readonly expectedBytes: number
         readonly sha256: string
         readonly maxLayerTensorBytes: number
+      }
+      readonly customDistilledHighSpec?: {
+        readonly id: string
+        readonly fileName: string
+        readonly gcsUri: string
+        readonly expectedBytes: number
+        readonly sha256: string
+        readonly maxLayerTensorBytes: number
+        readonly targetSurfaces: ReadonlyArray<string>
       }
       readonly status: "active"
     }
@@ -154,6 +175,19 @@ export function buildPeonModelsManifest(options?: {
           zstdSha256: "bc00afa11a8ba35f3914f2b9d70b0a0437719a16c1c067b241c5e7661705c4b1",
           gateOnlyStatus: "experimental_gate_only"
         },
+        experimentalZq4Qat: {
+          id: "zealot-base-96m-q4-qat-v1",
+          gcsUri:
+            "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-base-96m-q4-qat-v1/zealot-base-96m-q4-qat-v1.zq4",
+          expectedBytes: 53_359_808,
+          sha256: "d609b429eb4cf834d293ad65dafb2cc3590d3e813c0067b85ac8a2227e8cb3ed",
+          zstdBytes: 49_719_392,
+          zstdSha256: "fa171cb4057c329f7b33092b20f978b79534cd0da524b420a83ae3711ea9bb1b",
+          minHiddenCosine: 0.959758,
+          maxAbsAccDeltaPp: 1.518,
+          promotedToCanonicalM2: false,
+          status: "experimental_qat_not_promoted"
+        },
         cartridges: PEON_VERIFIED_ZCT1_CARTRIDGES,
         status: "active"
       },
@@ -170,6 +204,15 @@ export function buildPeonModelsManifest(options?: {
           expectedBytes: 340_843_904,
           sha256: "5ebe3e87c53881672214e1a5a6019381cfaf614530b3dd83b7dabc51f827a143",
           maxLayerTensorBytes: 1_769_472
+        },
+        customDistilledHighSpec: {
+          id: "peon-1.7b-v1-q4_0",
+          fileName: "Peon-1.7B-v1-Q4_0.gguf",
+          gcsUri: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/peon-1.7b-v1/Peon-1.7B-v1-Q4_0.gguf",
+          expectedBytes: 973_589_888,
+          sha256: "c30c2d598e4fc86f12956d5d9fb3d69f4fb228e1069dee5d36913b44329f373f",
+          maxLayerTensorBytes: 7_077_888,
+          targetSurfaces: ["browser_high_spec", "mobile_ios", "mobile_android"]
         },
         status: "active"
       }

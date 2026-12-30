@@ -240,7 +240,7 @@ describe("PeonRuntime (OARP1 + Fenix CoW + 16 Tools + Journal + /trace)", () => 
     expect(rec.replayableIdempotentTools.map((t) => t.callId)).toEqual(["c_ro"])
   })
 
-  it("pins verified Ironwood Waves 101-103 model fleet SHA-256s in buildPeonModelsManifest()", () => {
+  it("pins verified Ironwood Waves 101-105 model fleet SHA-256s in buildPeonModelsManifest()", () => {
     const manifest = buildPeonModelsManifest()
     expect(manifest.tiers.tier1.cartridges.length).toBe(8)
     const ids = manifest.tiers.tier1.cartridges.map((c) => c.id)
@@ -255,9 +255,21 @@ describe("PeonRuntime (OARP1 + Fenix CoW + 16 Tools + Journal + /trace)", () => 
     expect(manifest.tiers.tier2.customDistilled?.sha256).toBe(
       "5ebe3e87c53881672214e1a5a6019381cfaf614530b3dd83b7dabc51f827a143"
     )
+    expect(manifest.tiers.tier2.customDistilledHighSpec?.id).toBe("peon-1.7b-v1-q4_0")
+    expect(manifest.tiers.tier2.customDistilledHighSpec?.expectedBytes).toBe(973_589_888)
+    expect(manifest.tiers.tier2.customDistilledHighSpec?.sha256).toBe(
+      "c30c2d598e4fc86f12956d5d9fb3d69f4fb228e1069dee5d36913b44329f373f"
+    )
+    expect(manifest.tiers.tier2.customDistilledHighSpec?.maxLayerTensorBytes).toBeLessThanOrEqual(64 * 1024 * 1024)
     expect(manifest.tiers.tier1.experimentalZq4?.expectedBytes).toBe(53_359_808)
     expect(manifest.tiers.tier1.experimentalZq4?.sha256).toBe(
       "11565c06d5d082e15f4a845741478740de02962e01542ee1cf14f13ec53d6e65"
     )
+    expect(manifest.tiers.tier1.experimentalZq4Qat?.id).toBe("zealot-base-96m-q4-qat-v1")
+    expect(manifest.tiers.tier1.experimentalZq4Qat?.expectedBytes).toBe(53_359_808)
+    expect(manifest.tiers.tier1.experimentalZq4Qat?.sha256).toBe(
+      "d609b429eb4cf834d293ad65dafb2cc3590d3e813c0067b85ac8a2227e8cb3ed"
+    )
+    expect(manifest.tiers.tier1.experimentalZq4Qat?.promotedToCanonicalM2).toBe(false)
   })
 })
