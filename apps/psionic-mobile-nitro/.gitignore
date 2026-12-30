@@ -6,6 +6,8 @@ Modules/*/vendor/
 Modules/PsiTerminal/Vendor/
 Modules/PsiHighlights/lexer/
 Modules/PsiPlatform/coax/generated/
+Modules/PsiLocalAI/vendor-native/
+Modules/PsiFenix/vendor-native/
 ios/build/
 ios/DerivedData/
 ios/*.xcodeproj/xcuserdata/

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { TapGestureRecognizer, Text, View } from "nitro-ui-renderer";
-import { PsiHighlights } from "psi-highlights";
-import { PsiPlatform } from "psi-platform";
 import { FilesScreen } from "./features/files/FilesScreen";
 import { GitScreen } from "./features/git/GitScreen";
+import { GymScreen } from "./features/gym/GymScreen";
 import { HostsScreen } from "./features/hosts/HostsScreen";
 import { InboxScreen } from "./features/inbox/InboxScreen";
 import { ReviewScreen } from "./features/review/ReviewScreen";
@@ -12,13 +11,10 @@ import { TerminalScreen } from "./features/terminal/TerminalScreen";
 import { ThreadScreen } from "./features/thread/ThreadScreen";
 import {
   bootstrapWaveN2State,
-  cloudSummaryAtom,
-  outboxItemsAtom,
-  pairedHostsAtom,
-  pushStatusAtom,
   teardownWaveN2State,
   waveN2Registry,
 } from "./state/atoms";
+import { bootstrapLocalAiState } from "./state/localAiAtoms";
 import {
   activeThreadSubTabAtom,
   loadPreviewWorkbench,
@@ -87,73 +83,6 @@ function TabButton({
   );
 }
 
-function GymPlaceholderScreen() {
-  const pairedHosts = useAtomValue(pairedHostsAtom);
-  const outboxItems = useAtomValue(outboxItemsAtom);
-  const pushStatus = useAtomValue(pushStatusAtom);
-  const cloudSummary = useAtomValue(cloudSummaryAtom);
-
-  const probe = useMemo(() => {
-    try {
-      const platform = new PsiPlatform();
-      const build = platform.getAppBuild();
-      const highlights = new PsiHighlights();
-      const tokens = highlights.tokenize("fn main() -> u64 { 42 }\n", 1);
-      return {
-        host: `${build.deviceName} · iOS ${build.systemVersion}`,
-        version: build.version,
-        tokens: tokens ? Math.floor(tokens.byteLength / 8) : 0,
-      };
-    } catch {
-      return { host: "Psionic Code Mobile", version: "0.7.0", tokens: 0 };
-    }
-  }, []);
-
-  return (
-    <View layout={{ flexDirection: "column", gap: 16, paddingHorizontal: 4, paddingTop: 8 }}>
-      <View
-        layout={{ alignSelf: "flex-start", paddingHorizontal: 10, paddingVertical: 5 }}
-        style={{ background: "#0E1A24", borderColor: "#1F3B4D", cornerRadius: 999 }}
-      >
-        <Text color="#22D3EE" fontSize={11} fontWeight="bold">
-          ON-DEVICE AI · WAVE N4 NEXT
-        </Text>
-      </View>
-
-      <Text color="#F8FAFC" fontSize={26} fontWeight="bold">
-        Local AI &amp; Fenix
-      </Text>
-
-      <Text color="#94A3B8" fontSize={14}>
-        Zealot Metal/NEON Gym · Dragoon &amp; Qwen3 local models · 120 Hz Duplex Voice · Fenix PMW1 WASI Cartridges.
-      </Text>
-
-      <View
-        layout={{ flexDirection: "column", gap: 10, padding: 16, borderWidth: 1 }}
-        style={{ background: "#0B0D10", borderColor: "#1E242D", cornerRadius: 14 }}
-      >
-        <Text color="#E2E8F0" fontSize={14} fontWeight="semibold">
-          Runtime Readiness
-        </Text>
-        <Text color="#22D3EE" fontSize={13} numberOfLines={1} iosRenderer="core-text">
-          {`• Device: ${probe.host} (v${probe.version})`}
-        </Text>
-        <Text color="#34D399" fontSize={13} numberOfLines={1} iosRenderer="core-text">
-          {`• E2EE Push Key: ${pushStatus?.keyFingerprint ?? "ready"}`}
-        </Text>
-        <Text color="#CBD5E1" fontSize={13}>
-          {`• Paired Hosts: ${pairedHosts.length} · Outbox: ${outboxItems.length} · Lexer: ${probe.tokens} tok`}
-        </Text>
-        <Text color="#94A3B8" fontSize={12}>
-          {cloudSummary.configured
-            ? `• Cloud Mirror: Mode 2 OA3E v3 (${cloudSummary.email ?? "connected"})`
-            : "• Cloud Mirror: Mode 1 Zero Cloud (strict local isolation)"}
-        </Text>
-      </View>
-    </View>
-  );
-}
-
 function PsionicCodeShell() {
   const [activeTab, setActiveTab] = useState<TabId>("Inbox");
   const sessions = useAtomValue(sessionsAtom);
@@ -165,6 +94,7 @@ function PsionicCodeShell() {
 
   useEffect(() => {
     bootstrapWaveN2State();
+    bootstrapLocalAiState();
     loadPreviewWorkbench();
     void refreshInbox();
     void subscribeActiveHostEvents();
@@ -219,7 +149,7 @@ function PsionicCodeShell() {
         ) : activeTab === "Hosts" ? (
           <HostsScreen />
         ) : (
-          <GymPlaceholderScreen />
+          <GymScreen />
         )}
       </View>
 

@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["psi", "fenix"],
+  "apple": {
+    "moduleName": "PsiFenix"
+  },
+  "android": {
+    "namespace": ["psi", "fenix"],
+    "cxxLibName": "PsiFenix"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/vendor-native"]
+}

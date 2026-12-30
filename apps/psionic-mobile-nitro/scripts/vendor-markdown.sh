@@ -47,6 +47,31 @@ if [[ -d "$APP_ROOT/Modules/PsiPlatform" && -f "$COAX_SRC_DIR/psionic_mobile_cor
   cmp -s "$COAX_SRC_DIR/psionic_mobile_core.h" "$APP_ROOT/Modules/PsiPlatform/coax/generated/psionic_mobile_core.h" || cp "$COAX_SRC_DIR/psionic_mobile_core.h" "$APP_ROOT/Modules/PsiPlatform/coax/generated/psionic_mobile_core.h"
 fi
 
+# Sync native Zealot (Metal/NEON + Coax bundle) and Dragoon C11 sources into Modules/PsiLocalAI/vendor-native.
+MOBILE_ROOT="$APP_ROOT/../psionic-mobile"
+if [[ -d "$APP_ROOT/Modules/PsiLocalAI" && -d "$MOBILE_ROOT/native-zealot" && -d "$MOBILE_ROOT/native-dragoon" ]]; then
+  LOCALAI_VENDOR="$APP_ROOT/Modules/PsiLocalAI/vendor-native"
+  mkdir -p "$LOCALAI_VENDOR/zealot/include" "$LOCALAI_VENDOR/dragoon/include"
+  for f in pmc_zealot.c pmc_zealot_metal.m; do
+    cmp -s "$MOBILE_ROOT/native-zealot/$f" "$LOCALAI_VENDOR/zealot/$f" || cp "$MOBILE_ROOT/native-zealot/$f" "$LOCALAI_VENDOR/zealot/$f"
+  done
+  for f in pmc_zealot.h pmc_zealot_cartridge.h pmc_zealot_metal.h; do
+    cmp -s "$MOBILE_ROOT/native-zealot/$f" "$LOCALAI_VENDOR/zealot/include/$f" || cp "$MOBILE_ROOT/native-zealot/$f" "$LOCALAI_VENDOR/zealot/include/$f"
+  done
+  for f in zealot_gym_bundle.c; do
+    cmp -s "$COAX_SRC_DIR/$f" "$LOCALAI_VENDOR/zealot/$f" || cp "$COAX_SRC_DIR/$f" "$LOCALAI_VENDOR/zealot/$f"
+  done
+  for f in zealot_gym_bundle.h zealot_gate_metal_src.h; do
+    cmp -s "$COAX_SRC_DIR/$f" "$LOCALAI_VENDOR/zealot/include/$f" || cp "$COAX_SRC_DIR/$f" "$LOCALAI_VENDOR/zealot/include/$f"
+  done
+  cmp -s "$MOBILE_ROOT/native-dragoon/pmc_dragoon.c" "$LOCALAI_VENDOR/dragoon/pmc_dragoon.c" || cp "$MOBILE_ROOT/native-dragoon/pmc_dragoon.c" "$LOCALAI_VENDOR/dragoon/pmc_dragoon.c"
+  cmp -s "$COAX_SRC_DIR/dragoon_dq8.c" "$LOCALAI_VENDOR/dragoon/dragoon_dq8.c" || cp "$COAX_SRC_DIR/dragoon_dq8.c" "$LOCALAI_VENDOR/dragoon/dragoon_dq8.c"
+  for f in pmc_dragoon.h dragoon-coax.h dragoon-model.h dragoon-prompt.h; do
+    cmp -s "$MOBILE_ROOT/native-dragoon/$f" "$LOCALAI_VENDOR/dragoon/include/$f" || cp "$MOBILE_ROOT/native-dragoon/$f" "$LOCALAI_VENDOR/dragoon/include/$f"
+  done
+  cmp -s "$COAX_SRC_DIR/dragoon_dq8.h" "$LOCALAI_VENDOR/dragoon/include/dragoon_dq8.h" || cp "$COAX_SRC_DIR/dragoon_dq8.h" "$LOCALAI_VENDOR/dragoon/include/dragoon_dq8.h"
+fi
+
 # Always sync bundled link, file, and context-chip icons into Modules/PsiMarkdown/vendor/icons.
 ICONS_SRC="$APP_ROOT/vendor-sources/icons"
 ICONS_DEST="$MODULE_DIR/vendor/icons"

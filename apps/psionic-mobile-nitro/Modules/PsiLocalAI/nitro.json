@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["psi", "localai"],
+  "apple": {
+    "moduleName": "PsiLocalAI"
+  },
+  "android": {
+    "namespace": ["psi", "localai"],
+    "cxxLibName": "PsiLocalAI"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/vendor-native"]
+}
