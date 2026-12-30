@@ -206,11 +206,11 @@ export function buildPeonModelsManifest(options?: {
           maxLayerTensorBytes: 1_769_472
         },
         customDistilledHighSpec: {
-          id: "peon-1.7b-v1-q4_0",
-          fileName: "Peon-1.7B-v1-Q4_0.gguf",
-          gcsUri: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/peon-1.7b-v1/Peon-1.7B-v1-Q4_0.gguf",
+          id: "peon-1.7b-v2-q4_0",
+          fileName: "Peon-1.7B-v2-Q4_0.gguf",
+          gcsUri: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/peon-1.7b-v2/Peon-1.7B-v2-Q4_0.gguf",
           expectedBytes: 973_589_888,
-          sha256: "c30c2d598e4fc86f12956d5d9fb3d69f4fb228e1069dee5d36913b44329f373f",
+          sha256: "613d8ec1312d56ac1c186c0395f6557d2759bd08e0a00729012ea3ed5c72f24a",
           maxLayerTensorBytes: 7_077_888,
           targetSurfaces: ["browser_high_spec", "mobile_ios", "mobile_android"]
         },

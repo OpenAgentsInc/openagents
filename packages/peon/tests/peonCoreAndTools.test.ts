@@ -257,10 +257,10 @@ describe("PeonRuntime (OARP1 + Fenix CoW + 16 Tools + Journal + /trace)", () => 
     expect(manifest.tiers.tier2.customDistilled?.sha256).toBe(
       "5ebe3e87c53881672214e1a5a6019381cfaf614530b3dd83b7dabc51f827a143"
     )
-    expect(manifest.tiers.tier2.customDistilledHighSpec?.id).toBe("peon-1.7b-v1-q4_0")
+    expect(manifest.tiers.tier2.customDistilledHighSpec?.id).toBe("peon-1.7b-v2-q4_0")
     expect(manifest.tiers.tier2.customDistilledHighSpec?.expectedBytes).toBe(973_589_888)
     expect(manifest.tiers.tier2.customDistilledHighSpec?.sha256).toBe(
-      "c30c2d598e4fc86f12956d5d9fb3d69f4fb228e1069dee5d36913b44329f373f"
+      "613d8ec1312d56ac1c186c0395f6557d2759bd08e0a00729012ea3ed5c72f24a"
     )
     expect(manifest.tiers.tier2.customDistilledHighSpec?.maxLayerTensorBytes).toBeLessThanOrEqual(64 * 1024 * 1024)
     expect(manifest.tiers.tier1.experimentalZq4?.expectedBytes).toBe(53_359_808)
