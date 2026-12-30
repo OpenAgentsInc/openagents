@@ -111,10 +111,10 @@ export const PEON_VERIFIED_ZCT1_CARTRIDGES: ReadonlyArray<PeonPinnedCartridgeV1>
     role: "post_edit_verify"
   },
   {
-    id: "oa.zealot.route-agy.v2",
-    fileName: "oa.zealot.route-agy.v2.zct1",
+    id: "oa.zealot.route-agy.v3",
+    fileName: "oa.zealot.route-agy.v3.zct1",
     expectedBytes: 1_751_040,
-    sha256: "c72d86f6e366f8d10a1ee46327773fad1cf4e2f1334cd328f83634902cbca55e",
+    sha256: "1767116b1ec945b68da6c5961b2fccc744b4d2550ea4d90708fb30619e9bc23d",
     role: "hybrid_local_vs_cloud_router"
   },
   {
