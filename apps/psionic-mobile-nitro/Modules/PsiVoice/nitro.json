@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["psi", "voice"],
+  "apple": {
+    "moduleName": "PsiVoice"
+  },
+  "android": {
+    "namespace": ["psi", "voice"],
+    "cxxLibName": "PsiVoice"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

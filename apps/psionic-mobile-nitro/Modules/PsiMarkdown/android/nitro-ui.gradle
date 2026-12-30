@@ -1,0 +1,9 @@
+dependencies {
+  implementation("io.github.erweixin:ratex-android:0.1.15")
+  implementation("androidx.customview:customview:1.2.0")
+  implementation("com.squareup.okhttp3:okhttp:4.12.0")
+}
+
+// The link, file and chip icons scripts/vendor-markdown.sh copies into vendor/icons, which the
+// markdown renderer opens as assets by the paths `linksJson` names (`link-icons/github.png`).
+android.sourceSets.main.assets.srcDir(new File(rootProject.projectDir, "../Modules/PsiMarkdown/vendor/icons"))

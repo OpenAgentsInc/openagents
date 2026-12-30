@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["psi", "highlights"],
+  "apple": {
+    "moduleName": "PsiHighlights"
+  },
+  "android": {
+    "namespace": ["psi", "highlights"],
+    "cxxLibName": "PsiHighlights"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/lexer"]
+}

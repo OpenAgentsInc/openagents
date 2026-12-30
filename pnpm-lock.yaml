@@ -515,6 +515,27 @@ importers:
       nitro-ui-runtime:
         specifier: 0.6.1
         version: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
+      psi-highlights:
+        specifier: workspace:*
+        version: link:Modules/PsiHighlights
+      psi-markdown:
+        specifier: workspace:*
+        version: link:Modules/PsiMarkdown
+      psi-platform:
+        specifier: workspace:*
+        version: link:Modules/PsiPlatform
+      psi-reviewdiff:
+        specifier: workspace:*
+        version: link:Modules/PsiReviewDiff
+      psi-terminal:
+        specifier: workspace:*
+        version: link:Modules/PsiTerminal
+      psi-uikit:
+        specifier: workspace:*
+        version: link:Modules/PsiUIKit
+      psi-voice:
+        specifier: workspace:*
+        version: link:Modules/PsiVoice
       react:
         specifier: 19.3.0
         version: 19.3.0
@@ -537,6 +558,60 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
+  apps/psionic-mobile-nitro/Modules/PsiHighlights:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/psionic-mobile-nitro/Modules/PsiMarkdown:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      nitro-ui-renderer:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=6d757759985b0a5dff18800cda000339ccad509b83645e3812d25faa9bcbeaca)(@types/react@19.3.4)
+
+  apps/psionic-mobile-nitro/Modules/PsiPlatform:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/psionic-mobile-nitro/Modules/PsiReviewDiff:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      nitro-ui-renderer:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=6d757759985b0a5dff18800cda000339ccad509b83645e3812d25faa9bcbeaca)(@types/react@19.3.4)
+
+  apps/psionic-mobile-nitro/Modules/PsiTerminal:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      nitro-ui-renderer:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=6d757759985b0a5dff18800cda000339ccad509b83645e3812d25faa9bcbeaca)(@types/react@19.3.4)
+
+  apps/psionic-mobile-nitro/Modules/PsiUIKit:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      nitro-ui-renderer:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=6d757759985b0a5dff18800cda000339ccad509b83645e3812d25faa9bcbeaca)(@types/react@19.3.4)
+
+  apps/psionic-mobile-nitro/Modules/PsiVoice:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
 
   apps/web:
     dependencies:

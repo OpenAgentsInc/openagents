@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["psi", "terminal"],
+  "apple": {
+    "moduleName": "PsiTerminal"
+  },
+  "android": {
+    "namespace": ["psi", "terminal"],
+    "cxxLibName": "PsiTerminal"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/Vendor"]
+}

@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["psi", "markdown"],
+  "apple": {
+    "moduleName": "PsiMarkdown"
+  },
+  "android": {
+    "namespace": ["psi", "markdown"],
+    "cxxLibName": "PsiMarkdown"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/vendor"]
+}

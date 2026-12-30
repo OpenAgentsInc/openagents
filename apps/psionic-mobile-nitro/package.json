@@ -27,6 +27,13 @@
     "nitro-ui-navigation": "0.6.1",
     "nitro-ui-renderer": "0.6.1",
     "nitro-ui-runtime": "0.6.1",
+    "psi-highlights": "workspace:*",
+    "psi-markdown": "workspace:*",
+    "psi-platform": "workspace:*",
+    "psi-reviewdiff": "workspace:*",
+    "psi-terminal": "workspace:*",
+    "psi-uikit": "workspace:*",
+    "psi-voice": "workspace:*",
     "react": "19.3.0"
   },
   "devDependencies": {

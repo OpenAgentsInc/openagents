@@ -26,6 +26,26 @@ if [[ ! -d "$MODULE_DIR" ]]; then
   exit 0
 fi
 
+# Always sync dereferenced native vendor copies from vendor-sources/ so git stores each
+# artifact once while SwiftPM/CMake see local real files inside each module (zero symlinks).
+if [[ -d "$APP_ROOT/Modules/PsiHighlights" && ! -f "$APP_ROOT/Modules/PsiHighlights/lexer/psi_highlights.c" ]]; then
+  rm -rf "$APP_ROOT/Modules/PsiHighlights/lexer"
+  cp -R "$APP_ROOT/vendor-sources/highlights-c" "$APP_ROOT/Modules/PsiHighlights/lexer"
+fi
+
+if [[ -d "$APP_ROOT/Modules/PsiTerminal" && ! -f "$APP_ROOT/Modules/PsiTerminal/Vendor/ghostty-vt.xcframework/Info.plist" ]]; then
+  mkdir -p "$APP_ROOT/Modules/PsiTerminal/Vendor"
+  rm -rf "$APP_ROOT/Modules/PsiTerminal/Vendor/ghostty-vt.xcframework"
+  cp -R "$APP_ROOT/vendor-sources/ghostty-vt/ios/ghostty-vt.xcframework" "$APP_ROOT/Modules/PsiTerminal/Vendor/ghostty-vt.xcframework"
+fi
+
+# Always sync bundled link, file, and context-chip icons into Modules/PsiMarkdown/vendor/icons.
+ICONS_SRC="$APP_ROOT/vendor-sources/icons"
+ICONS_DEST="$MODULE_DIR/vendor/icons"
+mkdir -p "$ICONS_DEST"
+rm -rf "$ICONS_DEST/link-icons" "$ICONS_DEST/file-icons" "$ICONS_DEST/context-chip-icons"
+cp -R "$ICONS_SRC/link-icons" "$ICONS_SRC/file-icons" "$ICONS_SRC/context-chip-icons" "$ICONS_DEST/"
+
 DEST="$MODULE_DIR/vendor/enrm"
 STAMP="$DEST/.tarball"
 FINGERPRINT="$(basename "$ARCHIVE"):$ACTUAL_SHA"

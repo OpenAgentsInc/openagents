@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["psi", "uikit"],
+  "apple": {
+    "moduleName": "PsiUIKit"
+  },
+  "android": {
+    "namespace": ["psi", "uikit"],
+    "cxxLibName": "PsiUIKit"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

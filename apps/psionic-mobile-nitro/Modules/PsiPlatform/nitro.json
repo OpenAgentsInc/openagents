@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["psi", "platform"],
+  "apple": {
+    "moduleName": "PsiPlatform"
+  },
+  "android": {
+    "namespace": ["psi", "platform"],
+    "cxxLibName": "PsiPlatform"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

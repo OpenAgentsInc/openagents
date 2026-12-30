@@ -3,10 +3,13 @@ node_modules/
 dist/
 Modules/*/nitrogen/generated/
 Modules/*/vendor/
+Modules/PsiTerminal/Vendor/
+Modules/PsiHighlights/lexer/
 ios/build/
 ios/DerivedData/
 ios/*.xcodeproj/xcuserdata/
 ios/*.xcodeproj/project.xcworkspace/xcuserdata/
+android/build/
 android/app/build/
 android/.gradle/
 android/local.properties
