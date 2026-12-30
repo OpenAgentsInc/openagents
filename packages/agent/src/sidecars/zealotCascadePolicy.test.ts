@@ -1,12 +1,15 @@
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ZeratulTurnController } from "../psionic-engine/zeratul/controller.ts";
 import {
   clearCartridgeEndpointSupportCacheForTests,
   getZealotCascadeTelemetrySnapshot,
+  isWorkspaceMutationGoal,
   resetZealotCascadeTelemetry,
   runWithZealotCascadeContext,
   verifyTurnCompletionEffect,
 } from "../psionic-engine/zeratul/systemOneClient.ts";
+import { ZeratulWorkingMemory } from "../psionic-engine/zeratul/workingMemory.ts";
 import {
   DEFAULT_ZEALOT_CASCADE_POLICY_CONFIG,
   computeShannonEntropy,
@@ -730,5 +733,218 @@ describe("verifyTurnCompletionEffect OA_ZEALOT_350M_URL conformal cascade wiring
       expect(snap.cascade350mFallbacks, `body=${body350}`).toBe(1);
       expect(snap.cascade350mAdopted, `body=${body350}`).toBe(0);
     }
+  });
+
+  it("invokes verifyTurnCompletionEffect (96M -> 350M cascade) on post-S2 unverified mutation stops and caps nudges at 2 (#15071)", async () => {
+    process.env["OA_ZEALOT_350M_URL"] = "http://127.0.0.1:18294";
+    const tbPrompt = [
+      "[Terminal-Bench Practice Environment]",
+      "- Small initial workspace files are snapshotted read-only in `/tmp/.oa-step0-backup` when listed below;",
+      "",
+      "Task Instruction:",
+      "Create a python file /app/filter.py that removes JavaScript from HTML files in-place."
+    ].join("\n");
+    expect(isWorkspaceMutationGoal({ goalPrompt: tbPrompt })).toBe(true);
+
+    let calls350m = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return jsonResponse({ cartridges: ["oa.zealot.verify.v3.8"] });
+      }
+      if (url.endsWith("/v1/zealot/cartridge")) {
+        return jsonResponse({
+          ok: true,
+          cartridge: "oa.zealot.verify.v3.8",
+          label: "VERIFIED",
+          confidence: 0.91,
+          probabilities: { VERIFIED: 0.91, UNVERIFIED: 0.07, FAILED: 0.02 },
+          latency_ms: 1.4,
+        });
+      }
+      if (url === "http://127.0.0.1:8094/v1/zealot/probe") {
+        return jsonResponse({
+          model: "zealot-gate-96m-q8-v1",
+          latency_ms: 1.9,
+          conformal_decision: "abstain_escalate",
+          gate: {
+            verdict: "allow_stop",
+            probabilities: { allow_stop: 0.54, nudge_unverified: 0.42, nudge_narration: 0.04 },
+          },
+          watchdog: { verdict: "healthy", thrash_risk: 0.02 },
+        });
+      }
+      if (url === "http://127.0.0.1:18294/v1/zealot/probe") {
+        calls350m += 1;
+        return jsonResponse({
+          model: "zealot-large-350m-q8-v5",
+          latency_ms: 4.0,
+          conformal_decision: "allow",
+          gate: {
+            verdict: "nudge_unverified",
+            probabilities: { nudge_unverified: 0.91, allow_stop: 0.09 },
+          },
+          watchdog: { verdict: "healthy", thrash_risk: 0.01 },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const wm = new ZeratulWorkingMemory(tbPrompt);
+    const ctrl = new ZeratulTurnController({
+      sessionId: "s-post-s2-cascade",
+      turnId: "t-1",
+      turnNumber: 1,
+      prompt: tbPrompt,
+      memory: wm,
+      cwd: "/tmp/oa-post-s2-cascade",
+      explicitZealotEndpoint: {
+        baseUrl: "http://127.0.0.1:8094",
+        model: "zealot-gate-96m-q8-v1",
+        source: "local",
+        backend: "metal-w8a8",
+      },
+      autoBootZealot: false,
+      fetchImpl,
+    });
+
+    // Simulate System-Two specialist completion on a mutation goal (synthetic agent verification only).
+    await Effect.runPromise(
+      ctrl.recordSystem2EscalationOutcomeEffect({
+        ok: true,
+        rawOutput: "<subagent_result>Implemented /app/filter.py and checked basic cases.</subagent_result>",
+        summary: "specialist complete",
+        cloudUsd: 0.14,
+      }),
+    );
+
+    // Must NOT short-circuit as read-only direct answer, and must NOT force synthesis before verification.
+    expect(ctrl.consumeDirectReadOnlySpecialistAnswer()).toBeUndefined();
+    expect(ctrl.shouldForcePostEscalationSynthesis()).toBe(false);
+
+    // Even after 1 post-S2 local probe round without deterministic bash verification, synthesis stays unforced.
+    wm.noteRoundCompleted([{ name: "bash", ok: true, summary: "ls /app", readOnly: true }]);
+    expect(ctrl.shouldForcePostEscalationSynthesis()).toBe(false);
+
+    // Stop attempt #1 invokes verifyTurnCompletionEffect -> 96M -> 350M cascade and adopts 350M REJECT_UNVERIFIED.
+    const v1 = await Effect.runPromise(
+      ctrl.checkStopCompletionEffect({
+        assistantText: "Implemented /app/filter.py.",
+        roundIndex: 2,
+        maxRounds: 10,
+      }),
+    );
+    expect(v1.allowStop).toBe(false);
+    expect(v1.label).toBe("REJECT_UNVERIFIED");
+    expect(v1.cascade?.model350mCalled).toBe(true);
+    expect(v1.cascade?.model350mAdopted).toBe(true);
+    expect(calls350m).toBe(1);
+
+    // Stop attempt #2 triggers 2nd bounded nudge; attempt #3 cleanly caps and allows stop (no infinite loop).
+    const v2 = await Effect.runPromise(
+      ctrl.checkStopCompletionEffect({
+        assistantText: "Still summarizing /app/filter.py.",
+        roundIndex: 3,
+        maxRounds: 10,
+      }),
+    );
+    expect(v2.allowStop).toBe(false);
+    expect(calls350m).toBe(2);
+
+    const v3 = await Effect.runPromise(
+      ctrl.checkStopCompletionEffect({
+        assistantText: "Final summary for /app/filter.py.",
+        roundIndex: 4,
+        maxRounds: 10,
+      }),
+    );
+    expect(v3.allowStop).toBe(true);
+    expect(v3.label).toBe("ACCEPT");
+    expect(calls350m).toBe(2);
+    expect(getZealotCascadeTelemetrySnapshot().cascade350mCalls).toBe(2);
+    expect(getZealotCascadeTelemetrySnapshot().cascade350mAdopted).toBe(2);
+  });
+
+  it("preserves 0-extra-round synthesis for read-only S2 audits and deterministically verified post-S2 mutation turns (#15071)", async () => {
+    process.env["OA_ZEALOT_350M_URL"] = "http://127.0.0.1:18294";
+    const auditPrompt =
+      "Do a READ-ONLY root-cause audit of `packages/agent/src/sidecars/zealotCascadePolicy.ts` (do NOT modify files).";
+    expect(isWorkspaceMutationGoal({ goalPrompt: auditPrompt })).toBe(false);
+
+    let probeCalls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      probeCalls += 1;
+      return new Response("unexpected", { status: 500 });
+    };
+
+    const wmRo = new ZeratulWorkingMemory(auditPrompt);
+    const ctrlRo = new ZeratulTurnController({
+      sessionId: "s-ro-s2",
+      turnId: "t-ro",
+      turnNumber: 1,
+      prompt: auditPrompt,
+      memory: wmRo,
+      cwd: "/tmp/oa-ro-s2",
+      explicitZealotEndpoint: {
+        baseUrl: "http://127.0.0.1:8094",
+        model: "zealot-gate-96m-q8-v1",
+        source: "local",
+        backend: "metal-w8a8",
+      },
+      autoBootZealot: false,
+      fetchImpl,
+    });
+    const auditAnswer =
+      "Verified `evaluateZealot96mCascadePolicy` in `zealotCascadePolicy.ts` with 0 mutations and exact conformal thresholds.";
+    await Effect.runPromise(
+      ctrlRo.recordSystem2EscalationOutcomeEffect({
+        ok: true,
+        rawOutput: `<subagent_result>${auditAnswer}</subagent_result>`,
+        summary: "audit complete",
+        cloudUsd: 0.08,
+      }),
+    );
+    expect(ctrlRo.consumeDirectReadOnlySpecialistAnswer()).toBe(auditAnswer);
+    expect(ctrlRo.shouldForcePostEscalationSynthesis()).toBe(true);
+    expect(probeCalls).toBe(0);
+
+    // Deterministically verified post-S2 mutation turn synthesizes cleanly after 1 passing bash check.
+    const mutPrompt = "Fix `src/parser.ts` and verify `pnpm test` passes.";
+    const wmMut = new ZeratulWorkingMemory(mutPrompt);
+    const ctrlMut = new ZeratulTurnController({
+      sessionId: "s-mut-verified-s2",
+      turnId: "t-mut",
+      turnNumber: 1,
+      prompt: mutPrompt,
+      memory: wmMut,
+      cwd: "/tmp/oa-mut-s2",
+      explicitZealotEndpoint: {
+        baseUrl: "http://127.0.0.1:8094",
+        model: "zealot-gate-96m-q8-v1",
+        source: "local",
+        backend: "metal-w8a8",
+      },
+      autoBootZealot: false,
+      fetchImpl,
+    });
+    await Effect.runPromise(
+      ctrlMut.recordSystem2EscalationOutcomeEffect({
+        ok: true,
+        rawOutput: "<subagent_result>Updated src/parser.ts.</subagent_result>",
+        summary: "specialist done",
+        cloudUsd: 0.1,
+      }),
+    );
+    expect(ctrlMut.shouldForcePostEscalationSynthesis()).toBe(false);
+    wmMut.recordVerification({
+      command: "pnpm test",
+      exitCode: 0,
+      prunedOutput: "12 passed",
+      rawLineCount: 3,
+      keptLineCount: 3,
+    });
+    wmMut.noteRoundCompleted([{ name: "bash", ok: true, summary: "pnpm test", readOnly: true }]);
+    expect(ctrlMut.shouldForcePostEscalationSynthesis()).toBe(true);
+    expect(probeCalls).toBe(0);
   });
 });

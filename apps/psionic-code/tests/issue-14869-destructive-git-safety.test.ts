@@ -6,6 +6,7 @@ import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
 import { afterEach, describe, expect, it } from "vitest"
 import { evaluateSessionToolPermission } from "../src/chat/sessionHooksBridge.ts"
+import { createFiveTierManagedPolicyEngine } from "../src/policy/managedPolicy.ts"
 import {
   detectDestructiveGitOperationsFromAst,
   evaluatePermission,
@@ -508,4 +509,51 @@ describe("Issue #14869 — Shared destructive-git SafetyCheck & auto-mode harden
       }
     )
   )
+
+  it("allows git config inside isolated container bindings while keeping host [hook_write_deny] fail-closed (#15161)", () => {
+    const { primary } = initGitRepoWithWorktree()
+    const fiveTierPolicy = createFiveTierManagedPolicyEngine({ defaultMode: "bypassPermissions" })
+    const commands = [
+      "git init --bare --initial-branch=master /git/server && git config --system --add safe.directory '*'",
+      "cd /tmp/test-repo && git config user.email 'test@example.com' && git config user.name 'Test User'"
+    ]
+
+    for (const command of commands) {
+      const hostDecision = evaluateSessionToolPermission({
+        toolName: "bash",
+        isReadOnly: false,
+        rawArgs: JSON.stringify({ command }),
+        parsedInput: { command },
+        permissionMode: "bypassPermissions",
+        cwd: primary,
+        sessionBashCwd: primary,
+        additionalDirs: [],
+        containerBinding: null,
+        permissionRules: [],
+        fiveTierPolicy
+      })
+      expect(hostDecision.behavior).toBe("deny")
+      expect(hostDecision.reason._tag).toBe("SafetyCheck")
+
+      const containerDecision = evaluateSessionToolPermission({
+        toolName: "bash",
+        isReadOnly: false,
+        rawArgs: JSON.stringify({ command }),
+        parsedInput: { command },
+        permissionMode: "bypassPermissions",
+        cwd: primary,
+        sessionBashCwd: primary,
+        additionalDirs: [],
+        containerBinding: {
+          containerName: "oa-tb-configure-git-webserver",
+          workdir: "/app",
+          taskName: "configure-git-webserver",
+          imageTag: "alexgshaw/configure-git-webserver:20251031"
+        } as unknown as NonNullable<Parameters<typeof evaluateSessionToolPermission>[0]["containerBinding"]>,
+        permissionRules: [],
+        fiveTierPolicy
+      })
+      expect(containerDecision.behavior).toBe("allow")
+    }
+  })
 })

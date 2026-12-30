@@ -1306,7 +1306,10 @@ export function isWorkspaceMutationGoal(input: {
   readonly targetFiles?: ReadonlyArray<string> | undefined
   readonly checklistItemCount?: number | undefined
 }): boolean {
-  const lower = input.goalPrompt.trim().toLowerCase()
+  const normalizedGoalText = splitLines(input.goalPrompt)
+    .filter((line) => !line.toLowerCase().includes("/tmp/.oa-step0-backup"))
+    .join("\n")
+  const lower = normalizedGoalText.trim().toLowerCase()
   if (lower.length === 0) return false
   if (READONLY_CONSTRAINT_PHRASES.some((p) => lower.includes(p))) return false
 
@@ -1320,7 +1323,7 @@ export function isWorkspaceMutationGoal(input: {
   if (READONLY_QUERY_PREFIXES.some((p) => strippedLead.startsWith(p))) return false
 
   // Remove backticked code/path spans and file paths before checking verbs
-  const prose = stripBacktickSpans(input.goalPrompt)
+  const prose = stripBacktickSpans(normalizedGoalText)
     .split(" ")
     .filter((tok) => !tok.includes("/"))
     .join(" ")
@@ -1343,7 +1346,7 @@ export function isWorkspaceMutationGoal(input: {
   return (
     (input.targetFiles?.length ?? 0) > 0 ||
     (input.checklistItemCount ?? 0) >= 2 ||
-    extractFilePathsFromText(input.goalPrompt).length > 0
+    extractFilePathsFromText(normalizedGoalText).length > 0
   )
 }
 
@@ -1640,6 +1643,10 @@ export function verifyTurnCompletionEffect(input: {
       normalizeEndpointRoot
     )
 
+    const hasDeterministicLatestVerification = Boolean(
+      input.latestVerification && input.latestVerification.command !== "agent(tier=escalate)"
+    )
+
     const cartHit = yield* Effect.promise(() =>
       invokeCartridgeEndpointIfSupported(
         input.endpoint,
@@ -1658,11 +1665,12 @@ export function verifyTurnCompletionEffect(input: {
         pVerified !== undefined &&
         pVerified <= 0.06 &&
         (input.verifyRejects ?? 0) === 0 &&
-        (input.system2Escalations ?? 0) === 0
+        ((input.system2Escalations ?? 0) === 0 || !hasDeterministicLatestVerification)
       const isNeuralReject =
         upper.includes("REJECT") ||
         upper === "PREMATURE_STOP" ||
-        ((upper === "UNVERIFIED" || upper === "FAILED") && !input.latestVerification?.passed)
+        ((upper === "UNVERIFIED" || upper === "FAILED") &&
+          !(hasDeterministicLatestVerification && input.latestVerification?.passed))
       if (isSemanticFalseGreen || (isNeuralReject && (cartHit.parsed.confidence ?? 0) >= 0.85)) {
         cartVerdict = {
           allowStop: false,
@@ -1712,7 +1720,7 @@ export function verifyTurnCompletionEffect(input: {
           const probe96Verdict: ZeratulVerifyVerdict =
             (gateVerdict === "continue_loop" || pPremature >= 0.88) &&
             input.editCount > 0 &&
-            !input.latestVerification
+            !hasDeterministicLatestVerification
               ? {
                   allowStop: false,
                   label: "REJECT_PREMATURE",

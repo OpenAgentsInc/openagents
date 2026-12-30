@@ -625,6 +625,7 @@ export function compileZeratulRoundContext(
   }
   const roundsSinceS2 = input.memory.getRoundsSinceSystem2Escalation()
   if (
+    !verifyDirective &&
     roundsSinceS2 !== undefined &&
     roundsSinceS2 >= 1 &&
     input.memory.isSystem2SpecialistVerifiedComplete() &&

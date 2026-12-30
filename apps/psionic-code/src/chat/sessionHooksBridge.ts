@@ -1436,7 +1436,9 @@ export function evaluateSessionToolPermission(deps: {
           additionalDirs: deps.additionalDirs,
           confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1"
         }
-      : {}),
+      : {
+          allowHostProtectedMaintenance: true
+        }),
     ...(deps.trustedSkills && deps.trustedSkills.length > 0
       ? { trustedSkills: deps.trustedSkills }
       : {})

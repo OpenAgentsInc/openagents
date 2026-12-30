@@ -469,6 +469,9 @@ export class ZeratulTurnController {
   private downloadInFlight = false
   private candidateSweepDone = false
   private lastRoundHadTools = true
+  private turnHadWorkspaceTools = false
+  private postS2VerifyChecks = 0
+  private postS2VerifyRejects = 0
 
   private routeMs = 0
   private actionMs = 0
@@ -620,6 +623,7 @@ export class ZeratulTurnController {
       const hasWorkspaceTools = input.availableTools.some(
         (t) => t.name !== ON_DEMAND_PLUGIN_TOOL_NAME
       )
+      if (hasWorkspaceTools) self.turnHadWorkspaceTools = true
       const evidenceEffect = Effect.gen(function* () {
         let evidenceLatencyMs = 0
         if (!self.candidateSweepDone && self.init.cwd && hasWorkspaceTools) {
@@ -815,6 +819,8 @@ export class ZeratulTurnController {
 
         if (lower === "agent") {
           self.system2Escalations += 1
+          self.postS2VerifyChecks = 0
+          self.postS2VerifyRejects = 0
           if (exec.ok) {
             self.memory.clearCachedFiles()
             self.memory.recordShellMutation({
@@ -1278,22 +1284,17 @@ export class ZeratulTurnController {
   }
 
   shouldForcePostEscalationSynthesis(): boolean {
-    if (this.system2Escalations <= 0) return false
-    if (!this.memory.isSystem2SpecialistVerifiedComplete()) return false
-    if (!this.promptGate.isSatisfied()) return false
+    if (this.system2Escalations <= 0 || !this.memory.isSystem2SpecialistVerifiedComplete() || !this.promptGate.isSatisfied()) return false
     const roundsSince = this.memory.getRoundsSinceSystem2Escalation()
     if (roundsSince === undefined) return false
     const goal = this.memory.getGoalSpec()
-    const isMutationTask = isWorkspaceMutationGoal({
-      goalPrompt: goal.objective,
-      targetFiles: goal.targetFiles
-    })
-    if (!isMutationTask && roundsSince >= 0 && !this.memory.hasUnverifiedEdits()) {
-      return true
-    }
+    const isMutationTask = isWorkspaceMutationGoal({ goalPrompt: goal.objective, targetFiles: goal.targetFiles })
+    if (!isMutationTask && roundsSince >= 0 && !this.memory.hasUnverifiedEdits()) return true
     if (roundsSince < 1) return false
     const latestVer = this.memory.getLatestVerification()
-    return !this.memory.hasUnverifiedEdits() && Boolean(latestVer?.passed)
+    const hasDeterministicGreen = !this.memory.hasUnverifiedEdits() && Boolean(latestVer?.passed) && latestVer?.command !== "agent(tier=escalate)"
+    if (hasDeterministicGreen) return true
+    return this.postS2VerifyChecks > 0 && !this.memory.hasUnverifiedEdits() && Boolean(latestVer?.passed)
   }
 
   evaluateProactiveSystem2EscalationEffect(input: {
@@ -1659,6 +1660,8 @@ export class ZeratulTurnController {
     const self = this
     return Effect.gen(function* () {
       self.system2Escalations += 1
+      self.postS2VerifyChecks = 0
+      self.postS2VerifyRejects = 0
       if (input.cloudUsd !== undefined && Number.isFinite(input.cloudUsd) && input.cloudUsd > 0) {
         self.cloudUsdUsed += input.cloudUsd
       }
@@ -1800,28 +1803,15 @@ export class ZeratulTurnController {
       )
       const latestVer = self.memory.getLatestVerification()
 
-      // Cap repair rejections at 5 per turn so Zeratul recovers from prose/JSON-spill stops without infinite loops
-      if (self.verifyRejects >= 5 || input.roundIndex + 1 >= input.maxRounds) {
-        return {
-          allowStop: true,
-          label: "ACCEPT",
-          latencyMs: 0,
-          source: "layer1"
-        }
-      }
-
+      // Cap repair rejections at 5 per turn (and post-S2 verification nudges at 2) so turns never hang
       const goalSpec = self.memory.getGoalSpec()
-      const checklistItemCount =
-        goalSpec.acceptanceCriteria.length + goalSpec.constraints.length
-      const effectiveEditCount =
-        self.system2Escalations > 0 || goalSpec.objective.includes("/tmp/")
-          ? editsThisTurn
-          : solutionEditsThisTurn
-      const editSummary = self.memory
-        .getEditHistory()
-        .slice(-3)
-        .map((e) => `${e.path} (${e.toolName}): ${e.diffSummary}`)
-        .join("; ")
+      const isPostS2MutationStop = self.system2Escalations > 0 && isWorkspaceMutationGoal({ goalPrompt: goalSpec.objective, targetFiles: goalSpec.targetFiles })
+      if (self.verifyRejects >= 5 || (isPostS2MutationStop && self.postS2VerifyRejects >= 2) || input.roundIndex + 1 >= input.maxRounds) {
+        return { allowStop: true, label: "ACCEPT", latencyMs: 0, source: "layer1" }
+      }
+      const checklistItemCount = goalSpec.acceptanceCriteria.length + goalSpec.constraints.length
+      const effectiveEditCount = self.system2Escalations > 0 || goalSpec.objective.includes("/tmp/") ? editsThisTurn : solutionEditsThisTurn
+      const editSummary = self.memory.getEditHistory().slice(-3).map((e) => `${e.path} (${e.toolName}): ${e.diffSummary}`).join("; ")
 
       // Gate 1: Trailing-colon / no-tool intent auto-nudge (capped strictly at 2 nudges/turn).
       // Prevents premature exit when the model announces an action ("Reading ...:", "Let me check ...")
@@ -1843,14 +1833,10 @@ export class ZeratulTurnController {
         }
       }
 
-      // Bare / weights-only mode (0 tools on wire): never trigger tool-retry stop rejections.
-      if (!self.lastRoundHadTools) {
-        return {
-          allowStop: true,
-          label: "ACCEPT",
-          latencyMs: 0,
-          source: "layer1"
-        }
+      // Bare / weights-only mode (0 tools on wire): skip tool-retry rejections, except post-S2 unverified mutation stops.
+      const allowPostS2Verify = self.turnHadWorkspaceTools && isPostS2MutationStop && !self.memory.isVerifiedGreen() && self.postS2VerifyChecks === 0
+      if (!self.lastRoundHadTools && !allowPostS2Verify) {
+        return { allowStop: true, label: "ACCEPT", latencyMs: 0, source: "layer1" }
       }
 
       // Deterministic Step-0 Prompt-Derived Acceptance Gate (exact interface, anti-protocol-downgrade,
@@ -1896,12 +1882,12 @@ export class ZeratulTurnController {
 
       self.verifyMs += verdict.latencyMs
       if (verdict.latencyMs > 0) self.zealotCalls += 1
+      if (isPostS2MutationStop) self.postS2VerifyChecks += 1
 
       if (!verdict.allowStop && verdict.directive) {
         self.verifyRejects += 1
-        if (verdict.directive.includes("/tmp/selftest_verify")) {
-          self.selftestRejects += 1
-        }
+        if (isPostS2MutationStop) self.postS2VerifyRejects += 1
+        if (verdict.directive.includes("/tmp/selftest_verify")) self.selftestRejects += 1
         self.memory.setPendingVerifyDirective(verdict.directive)
       }
 

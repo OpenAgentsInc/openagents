@@ -691,6 +691,7 @@ export interface FiveTierPolicyEvaluatorLike {
     readonly parsedInput?: unknown
     readonly cwd?: string | undefined
     readonly allowExternalNonCoreRmToPrompt?: boolean | undefined
+    readonly allowHostProtectedMaintenance?: boolean | undefined
   }): {
     readonly behavior: "allow" | "deny" | "ask"
     readonly reason: string
@@ -737,6 +738,7 @@ export interface EvaluateAgentToolPermissionOptions {
     | ReadonlyArray<string>
     | undefined
   readonly fiveTierPolicy?: FiveTierPolicyEvaluatorLike | undefined
+  readonly allowHostProtectedMaintenance?: boolean | undefined
 }
 
 const VALID_CONTRACT_SOURCES = new Set<PermissionRuleSource>([
@@ -865,7 +867,10 @@ export function evaluateAgentToolPermission(
       rawArgs: effectiveRawForPolicy,
       parsedInput: options.input,
       cwd: effectiveCwd,
-      allowExternalNonCoreRmToPrompt: true
+      allowExternalNonCoreRmToPrompt: true,
+      ...(options.allowHostProtectedMaintenance === true
+        ? { allowHostProtectedMaintenance: true }
+        : {})
     })
 
     // Hard `[hook_write_deny]` and confined workspace escapes ALWAYS fail-closed with `SafetyCheck`

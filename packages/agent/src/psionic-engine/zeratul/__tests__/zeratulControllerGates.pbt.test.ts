@@ -433,6 +433,28 @@ describe("Zeratul Controller RealRepo-12 Failure-Mode Gates", () => {
       expect(isWorkspaceMutationGoal({ goalPrompt: fixPrompt })).toBe(true)
       expect(userPromptRequestsDirectAction(fixPrompt)).toBe(true)
     })
+
+    propTest(
+      "PBT: /tmp/.oa-step0-backup preamble never misclassifies mutation goals as read-only while genuine read-only audits stay false (#15071, #15161)",
+      property(
+        gen.constantFrom(
+          "Configure a git server at /git/server and serve hello.html on port 8080.",
+          "Create a python file /app/filter.py that removes JavaScript from HTML files in-place.",
+          "Fix the bug in src/server.ts and verify tests pass.",
+          "Implement /app/solver.py and write output to /app/result.json."
+        ),
+        gen.constantFrom(
+          "- Small initial workspace files are snapshotted read-only in `/tmp/.oa-step0-backup` when listed below;",
+          "- Small initial workspace files are preserved as untouched backups in `/tmp/.oa-step0-backup` when listed below;"
+        ),
+        (instruction, backupLine) => {
+          const wrapped = `[Terminal-Bench Practice Environment]\n${backupLine}\n\nTask Instruction:\n${instruction}`
+          expect(isWorkspaceMutationGoal({ goalPrompt: wrapped })).toBe(true)
+          const readOnlyAudit = `${backupLine}\nDo a READ-ONLY audit of src/server.ts (do NOT modify files).`
+          expect(isWorkspaceMutationGoal({ goalPrompt: readOnlyAudit })).toBe(false)
+        }
+      )
+    )
   })
 
   describe("Gate 5: Raw <tool_call> XML text spill recovery & hard-none structural retry", () => {
