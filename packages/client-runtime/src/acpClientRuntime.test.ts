@@ -757,5 +757,26 @@ describe("@openagentsinc/client-runtime", () => {
       interruptedAutoResumed: false,
       interruptedLastStep: "pnpm run build",
     });
+
+    // Also heals settled (`streaming: false`) synthetic restart pairs left behind after cancellation.
+    const settledStuckThread = {
+      ...stuckThread,
+      id: "t-settled-stuck",
+      messages: [
+        stuckThread.messages[0]!,
+        stuckThread.messages[1]!,
+        stuckThread.messages[2]!,
+        {
+          id: "a-fake-settled",
+          role: "assistant" as const,
+          text: "",
+          streaming: false,
+        },
+      ],
+    };
+    const settledRes = reconcileInterruptedThreads([settledStuckThread], now);
+    expect(settledRes.interruptedThreads).toHaveLength(1);
+    expect(settledRes.threads[0]!.messages).toHaveLength(2);
+    expect(settledRes.threads[0]!.messages[1]!.interrupted).toBe(true);
   });
 });

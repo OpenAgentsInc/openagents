@@ -151,4 +151,32 @@ describe("antigravityImporter", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("falls back to secondary antigravity-cli brain directories when resolving and importing transcripts", () => {
+    const guiDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-agy-gui-"));
+    const cliDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-agy-cli-"));
+    try {
+      const cliLogsDir = path.join(cliDir, "brain", "conv-cli-9876", ".system_generated", "logs");
+      fs.mkdirSync(cliLogsDir, { recursive: true });
+      const transcriptFile = path.join(cliLogsDir, "transcript.jsonl");
+      fs.writeFileSync(
+        transcriptFile,
+        `${JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: "<USER_REQUEST>\nFix file viewer\n</USER_REQUEST>" })}\n${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", model: "gemini-4-neon-medium", content: "Fixed and pushed to main." })}\n`,
+      );
+
+      expect(resolveAntigravityConversationDiskPath("conv-cli-9876", [guiDir, cliDir])).toBe(
+        transcriptFile,
+      );
+
+      const imported = importAntigravityConversation("conv-cli-9876", {
+        antigravityDirs: [guiDir, cliDir],
+      });
+      expect(imported.ok).toBe(true);
+      expect(imported.messages).toHaveLength(2);
+      expect(imported.messages[1]?.text).toBe("Fixed and pushed to main.");
+    } finally {
+      fs.rmSync(guiDir, { recursive: true, force: true });
+      fs.rmSync(cliDir, { recursive: true, force: true });
+    }
+  });
 });

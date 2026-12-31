@@ -1756,6 +1756,9 @@ export function DesktopApp({
                                   thought: lastDiskMsg.thought ?? m.thought,
                                   toolCalls: lastDiskMsg.toolCalls ?? m.toolCalls,
                                   planSteps: lastDiskMsg.planSteps ?? m.planSteps,
+                                  // Clear stale pre-interrupt `parts` so the full recovered
+                                  // disk transcript (work + final response) renders cleanly.
+                                  parts: undefined,
                                   interrupted: false,
                                   interruptedReason: undefined,
                                   interruptedLastStep: undefined,

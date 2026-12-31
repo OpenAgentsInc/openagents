@@ -339,8 +339,7 @@ export function reconcileInterruptedThreads(
       if (
         prev.role === "user" &&
         SYNTHETIC_RESTART_PROMPT_RE.test(prev.text.trim()) &&
-        isEmptyAssistantMessage(tail) &&
-        (tail.streaming || tail.interrupted || tail.error)
+        isEmptyAssistantMessage(tail)
       ) {
         if (!capturedLastStep) {
           const stepMatch = SYNTHETIC_RESTART_STEP_RE.exec(prev.text);

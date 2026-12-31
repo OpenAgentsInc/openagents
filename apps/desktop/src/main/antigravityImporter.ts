@@ -23,24 +23,42 @@ export function defaultAntigravityDir(): string {
 }
 
 /**
+ * Default directories where Antigravity GUI (`~/.gemini/antigravity`) and
+ * `agy acp` CLI (`~/.gemini/antigravity-cli`) persist conversation transcripts.
+ */
+export function defaultAntigravityDirs(): readonly string[] {
+  const geminiRoot = path.join(os.homedir(), ".gemini");
+  return [path.join(geminiRoot, "antigravity"), path.join(geminiRoot, "antigravity-cli")];
+}
+
+/**
  * Resolves the on-disk conversation transcript / artifact path for an Antigravity conversation ID.
- * Prefers `brain/<id>/.system_generated/logs/transcript.jsonl`, falling back to the brain folder
- * or raw `conversations/<id>.{db,pb}` files. Rejects invalid / traversal IDs.
+ * Searches both `~/.gemini/antigravity` and `~/.gemini/antigravity-cli` (unless `baseDir` is given),
+ * preferring `brain/<id>/.system_generated/logs/transcript.jsonl`, then the brain folder or raw
+ * `conversations/<id>.{db,pb}` files. Rejects invalid / traversal IDs.
  */
 export function resolveAntigravityConversationDiskPath(
   conversationId: string,
-  baseDir = defaultAntigravityDir(),
+  baseDir?: string | readonly string[],
 ): string | null {
   const id = conversationId.trim();
   if (!VALID_CONVERSATION_ID_RE.test(id)) return null;
-  const candidates = [
-    path.join(baseDir, "brain", id, ".system_generated", "logs", "transcript.jsonl"),
-    path.join(baseDir, "brain", id),
-    path.join(baseDir, "conversations", `${id}.db`),
-    path.join(baseDir, "conversations", `${id}.pb`),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
+  const dirs =
+    typeof baseDir === "string"
+      ? [baseDir]
+      : Array.isArray(baseDir)
+        ? baseDir
+        : defaultAntigravityDirs();
+  for (const dir of dirs) {
+    const candidates = [
+      path.join(dir, "brain", id, ".system_generated", "logs", "transcript.jsonl"),
+      path.join(dir, "brain", id),
+      path.join(dir, "conversations", `${id}.db`),
+      path.join(dir, "conversations", `${id}.pb`),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
   }
   return null;
 }
@@ -454,11 +472,15 @@ export function parseAntigravityTranscriptJsonl(jsonl: string, cwd = ""): {
 }
 
 /**
- * Loads and parses a full Antigravity conversation by `conversationId` from `~/.gemini/antigravity/`.
+ * Loads and parses a full Antigravity conversation by `conversationId` from
+ * `~/.gemini/antigravity/` or `~/.gemini/antigravity-cli/`.
  */
 export function importAntigravityConversation(
   conversationId: string,
-  options?: { readonly antigravityDir?: string },
+  options?: {
+    readonly antigravityDir?: string;
+    readonly antigravityDirs?: readonly string[];
+  },
 ): ImportedAntigravityConversation {
   const cleanId = conversationId.trim();
   if (!VALID_CONVERSATION_ID_RE.test(cleanId)) {
@@ -473,14 +495,19 @@ export function importAntigravityConversation(
     };
   }
 
-  const baseDir = options?.antigravityDir ?? defaultAntigravityDir();
-  const dbPath = path.join(baseDir, "conversation_summaries.db");
+  const dirs = options?.antigravityDirs
+    ? options.antigravityDirs
+    : options?.antigravityDir
+      ? [options.antigravityDir]
+      : defaultAntigravityDirs();
 
   let title = "Imported conversation";
   let cwd = "";
   let updatedAt = Date.now();
 
-  if (fs.existsSync(dbPath)) {
+  for (const baseDir of dirs) {
+    const dbPath = path.join(baseDir, "conversation_summaries.db");
+    if (!fs.existsSync(dbPath)) continue;
     let db: DatabaseSync | null = null;
     try {
       db = new DatabaseSync(dbPath, { readOnly: true });
@@ -497,9 +524,10 @@ export function importAntigravityConversation(
         if (row.title && row.title.trim()) title = row.title.trim();
         cwd = parseWorkspaceUri(row.workspace_uris ?? "");
         updatedAt = parseTimestampMs(row.last_modified_time);
+        break;
       }
     } catch {
-      // Non-fatal; continue reading transcript file directly.
+      // Non-fatal; continue checking remaining directories or reading transcript file directly.
     } finally {
       try {
         db?.close();
@@ -509,7 +537,11 @@ export function importAntigravityConversation(
     }
   }
 
-  const transcriptPath = resolveTranscriptPath(baseDir, cleanId);
+  let transcriptPath: string | null = null;
+  for (const baseDir of dirs) {
+    transcriptPath = resolveTranscriptPath(baseDir, cleanId);
+    if (transcriptPath) break;
+  }
   if (!transcriptPath) {
     return {
       ok: true,
