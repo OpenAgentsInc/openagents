@@ -260,9 +260,11 @@ function desktopThreadToBridgeSession(
   const userTurns = messages.filter((m) => m?.role === "user").length;
   const lastMsg = messages[messages.length - 1];
   const title =
-    (typeof thread.title === "string" && thread.title.trim()) ||
-    existing?.title ||
-    "Untitled chat";
+    id === "autopilot-main"
+      ? "Autopilot"
+      : (typeof thread.title === "string" && thread.title.trim()) ||
+        existing?.title ||
+        "Untitled chat";
   const cwd =
     (typeof thread.worktreePath === "string" && thread.worktreePath.trim()) ||
     (typeof thread.projectCwd === "string" && thread.projectCwd.trim()) ||
@@ -417,7 +419,7 @@ export function mirrorAgyEventToBridgeSession(
 
   if (ev.type === "init" && ev.conversationId) {
     session.conversationId = ev.conversationId;
-  } else if (ev.type === "title" && ev.title.trim()) {
+  } else if (ev.type === "title" && ev.title.trim() && session.id !== "autopilot-main") {
     session.title = ev.title.trim();
   } else if (ev.type === "delta" && ev.text) {
     deps.appendEvent(session, {

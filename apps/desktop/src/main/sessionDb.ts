@@ -541,6 +541,92 @@ export class DesktopSessionDb {
     return recovered;
   }
 
+  /**
+   * Persists a completed headless/routine turn into canonical `workspace_kv.threads_json`
+   * (bounded to the last 200 messages per thread) so overnight/background Autopilot turns
+   * appear seamlessly when Desktop opens later.
+   */
+  appendCompletedTurnToThread(options: {
+    readonly threadId: string;
+    readonly title?: string;
+    readonly projectCwd: string;
+    readonly agentId: string;
+    readonly model: string;
+    readonly prompt: string;
+    readonly assistantText: string;
+    readonly errorMessage?: string;
+    readonly nowMs?: number;
+    readonly maxMessages?: number;
+  }): void {
+    const now = options.nowMs ?? Date.now();
+    const maxMessages = Math.max(10, options.maxMessages ?? 200);
+    const raw = this.getKv("threads_json");
+    let threads: Array<Record<string, unknown>> = [];
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          threads = parsed.filter(
+            (item): item is Record<string, unknown> => Boolean(item && typeof item === "object"),
+          );
+        }
+      } catch {
+        // Leave empty if corrupt.
+      }
+    }
+
+    const userMsg = {
+      id: `m-user-${now}-${crypto.randomBytes(3).toString("hex")}`,
+      role: "user",
+      text: options.prompt,
+      createdAt: now,
+    };
+    const assistantMsg = {
+      id: `m-asst-${now}-${crypto.randomBytes(3).toString("hex")}`,
+      role: "assistant",
+      text: options.assistantText,
+      streaming: false,
+      ...(options.errorMessage
+        ? { error: true, errorMessage: options.errorMessage }
+        : {}),
+      createdAt: now + 1,
+    };
+
+    const idx = threads.findIndex((t) => t.id === options.threadId);
+    if (idx >= 0) {
+      const existing = threads[idx]!;
+      const prevMessages = Array.isArray(existing.messages) ? existing.messages : [];
+      const mergedMessages = [...prevMessages, userMsg, assistantMsg].slice(-maxMessages);
+      threads[idx] = {
+        ...existing,
+        title:
+          options.threadId === "autopilot-main"
+            ? "Autopilot"
+            : (typeof existing.title === "string" && existing.title.trim()) ||
+              options.title ||
+              "Chat",
+        agentId: options.agentId,
+        ...(options.model ? { model: options.model } : {}),
+        updatedAt: now,
+        messages: mergedMessages,
+      };
+    } else {
+      threads.unshift({
+        id: options.threadId,
+        title:
+          options.threadId === "autopilot-main" ? "Autopilot" : options.title || "Chat",
+        projectCwd: options.projectCwd,
+        agentId: options.agentId,
+        model: options.model,
+        effort: "medium",
+        updatedAt: now,
+        messages: [userMsg, assistantMsg],
+      });
+    }
+
+    this.setKv("threads_json", JSON.stringify(threads), now);
+  }
+
   listMemoryItems(options?: {
     readonly includeDeleted?: boolean;
     readonly since?: number;

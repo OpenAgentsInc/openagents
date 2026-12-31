@@ -289,6 +289,22 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
         const finish = (outcome: RoutineExecutionOutcome) => {
           if (settled) return;
           settled = true;
+          try {
+            sessionDb.appendCompletedTurnToThread({
+              threadId,
+              title: "Autopilot",
+              projectCwd: cwd,
+              agentId,
+              model,
+              prompt,
+              assistantText: textBuf.trim() || outcome.summary || "",
+              ...(outcome.status === "failed"
+                ? { errorMessage: outcome.summary || lastError || "Routine failed" }
+                : {}),
+            });
+          } catch {
+            // Non-fatal: bridge_sessions and routine_runs already recorded the run.
+          }
           resolve(outcome);
         };
 

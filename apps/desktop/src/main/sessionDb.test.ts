@@ -287,4 +287,45 @@ describe("DesktopSessionDb", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("persists headless routine turns to threads_json while locking Autopilot title and bounding message history", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-session-db-headless-"));
+    try {
+      const dbPath = path.join(tmpDir, "openagents-desktop.sqlite");
+      const db = new DesktopSessionDb(dbPath);
+
+      for (let i = 1; i <= 8; i++) {
+        db.appendCompletedTurnToThread({
+          threadId: "autopilot-main",
+          title: "Should Be Ignored",
+          projectCwd: tmpDir,
+          agentId: i % 2 === 0 ? "maple" : "psionic",
+          model: i % 2 === 0 ? "deepseek-v4-1-flash-1214" : "psionic/zeratul",
+          prompt: `Prompt ${i}`,
+          assistantText: `Reply ${i}`,
+          nowMs: 10_000 + i * 100,
+          maxMessages: 10,
+        });
+      }
+
+      const state = db.loadWorkspaceState();
+      const threads = JSON.parse(state.threadsJson ?? "[]") as Array<{
+        id: string;
+        title: string;
+        agentId: string;
+        messages: Array<{ role: string; text: string }>;
+      }>;
+      expect(threads).toHaveLength(1);
+      expect(threads[0]?.id).toBe("autopilot-main");
+      expect(threads[0]?.title).toBe("Autopilot");
+      expect(threads[0]?.agentId).toBe("maple");
+      // 8 turns = 16 messages, bounded cleanly to maxMessages = 10 (last 5 turns).
+      expect(threads[0]?.messages).toHaveLength(10);
+      expect(threads[0]?.messages[0]?.text).toBe("Prompt 4");
+      expect(threads[0]?.messages[9]?.text).toBe("Reply 8");
+      db.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
