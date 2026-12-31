@@ -7,6 +7,7 @@ import type {
   AgyQuestionAnswer,
   AgyStreamEvent,
   AgyTurnRequest,
+  WorkspaceDirectoryListResult,
   WorkspaceFileReadResult,
   WorkspaceFileWriteResult,
 } from "@openagentsinc/app-contracts";
@@ -27,6 +28,7 @@ import {
   getGitDiffSnapshot,
   inspectWorkspace,
   listGitWorktrees,
+  listWorkspaceDirectory,
   listWorkspaceFiles,
   pushGitBranch,
   removeGitWorktree,
@@ -129,6 +131,12 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
         };
       }
     },
+  );
+
+  ipc.handle(
+    "oa:desktop:listWorkspaceDirectory",
+    async (_event, dirPath: unknown): Promise<WorkspaceDirectoryListResult> =>
+      listWorkspaceDirectory(typeof dirPath === "string" ? dirPath : ""),
   );
 
   ipc.handle(

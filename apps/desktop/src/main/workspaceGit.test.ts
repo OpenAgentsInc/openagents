@@ -7,6 +7,7 @@ import {
   getGitDiffSnapshot,
   inspectWorkspace,
   isValidGitRefName,
+  listWorkspaceDirectory,
   listWorkspaceFiles,
   switchGitBranch,
 } from "./workspaceGit.ts";
@@ -71,6 +72,37 @@ describe("switchGitBranch", () => {
       expect(switchBackRes.ok).toBe(true);
       const infoAfterSwitch = await inspectWorkspace(tmpDir);
       expect(infoAfterSwitch.branch).toBe("main");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("listWorkspaceDirectory", () => {
+  it("lists folders before files case-insensitively and skips .git", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-dir-list-test-"));
+    try {
+      fs.mkdirSync(path.join(tmpDir, ".git"));
+      fs.mkdirSync(path.join(tmpDir, "zeta"));
+      fs.mkdirSync(path.join(tmpDir, "Alpha"));
+      fs.writeFileSync(path.join(tmpDir, "b.ts"), "export const b = 1;\n");
+      fs.writeFileSync(path.join(tmpDir, "A.md"), "# A\n");
+
+      const res = listWorkspaceDirectory(tmpDir);
+      expect(res.ok).toBe(true);
+      expect(res.entries.map((e) => ({ name: e.name, isDirectory: e.isDirectory }))).toEqual([
+        { name: "Alpha", isDirectory: true },
+        { name: "zeta", isDirectory: true },
+        { name: "A.md", isDirectory: false },
+        { name: "b.ts", isDirectory: false },
+      ]);
+
+      const fileRes = listWorkspaceDirectory(path.join(tmpDir, "b.ts"));
+      expect(fileRes.ok).toBe(false);
+      expect(fileRes.error).toContain("not a directory");
+
+      const missingRes = listWorkspaceDirectory(path.join(tmpDir, "does-not-exist"));
+      expect(missingRes.ok).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

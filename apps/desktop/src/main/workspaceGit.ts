@@ -7,6 +7,8 @@ import type {
   GitChangedFile,
   GitDiffSnapshot,
   GitWorktreeEntry,
+  WorkspaceDirectoryEntry,
+  WorkspaceDirectoryListResult,
   WorkspaceGitInfo,
 } from "@openagentsinc/app-contracts";
 
@@ -258,6 +260,71 @@ export async function listWorkspaceFiles(
   }
   scored.sort((a, b) => b.score - a.score || a.path.length - b.path.length);
   return scored.slice(0, cap).map((s) => s.path);
+}
+
+const MAX_DIRECTORY_ENTRIES = 500;
+
+/**
+ * Lists immediate children of a workspace directory for the file viewer
+ * breadcrumb folder browser. Directories sort first, followed by files,
+ * both case-insensitively.
+ */
+export function listWorkspaceDirectory(dirPath: string): WorkspaceDirectoryListResult {
+  if (typeof dirPath !== "string" || !dirPath.trim()) {
+    return { ok: false, resolvedPath: "", entries: [], error: "Directory path is empty." };
+  }
+  const resolved = path.resolve(dirPath.trim().replace(/^~(?=\/|$)/, os.homedir()));
+  if (!fs.existsSync(resolved)) {
+    return { ok: false, resolvedPath: resolved, entries: [], error: "Directory does not exist." };
+  }
+  try {
+    const stat = fs.statSync(resolved);
+    if (!stat.isDirectory()) {
+      return {
+        ok: false,
+        resolvedPath: resolved,
+        entries: [],
+        error: "Path is not a directory.",
+      };
+    }
+    const rawEntries = fs.readdirSync(resolved, { withFileTypes: true });
+    const entries: WorkspaceDirectoryEntry[] = [];
+    for (const entry of rawEntries) {
+      if (entry.name === ".git") continue;
+      const fullPath = path.join(resolved, entry.name);
+      let isDirectory = entry.isDirectory();
+      if (!isDirectory && entry.isSymbolicLink()) {
+        try {
+          isDirectory = fs.statSync(fullPath).isDirectory();
+        } catch {
+          isDirectory = false;
+        }
+      }
+      entries.push({
+        name: entry.name,
+        path: fullPath,
+        isDirectory,
+      });
+    }
+    entries.sort((a, b) => {
+      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    });
+    const truncated = entries.length > MAX_DIRECTORY_ENTRIES;
+    return {
+      ok: true,
+      resolvedPath: resolved,
+      entries: truncated ? entries.slice(0, MAX_DIRECTORY_ENTRIES) : entries,
+      truncated: truncated || undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      resolvedPath: resolved,
+      entries: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 function assertSafeRelativePath(cwd: string, filePath: string): string {

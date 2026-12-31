@@ -523,6 +523,20 @@ export interface WorkspaceFileWriteResult {
   readonly error?: string | undefined;
 }
 
+export interface WorkspaceDirectoryEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly isDirectory: boolean;
+}
+
+export interface WorkspaceDirectoryListResult {
+  readonly ok: boolean;
+  readonly resolvedPath: string;
+  readonly entries: readonly WorkspaceDirectoryEntry[];
+  readonly truncated?: boolean | undefined;
+  readonly error?: string | undefined;
+}
+
 export interface AutopilotChannelSetting {
   readonly id: string;
   readonly title: string;
@@ -627,6 +641,7 @@ export interface DesktopBridgeApi {
   openPathInTerminal(targetPath: string): Promise<boolean>;
   resolveConversationPath(threadId: string, conversationId?: string): Promise<string | null>;
   readWorkspaceFile(targetPath: string, baseCwd?: string): Promise<WorkspaceFileReadResult>;
+  listWorkspaceDirectory(dirPath: string): Promise<WorkspaceDirectoryListResult>;
   writeWorkspaceFile(
     targetPath: string,
     content: string,

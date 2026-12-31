@@ -29,18 +29,28 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
-import type { DesktopBridgeApi } from "@openagentsinc/app-contracts";
+import type {
+  DesktopBridgeApi,
+  WorkspaceDirectoryEntry,
+} from "@openagentsinc/app-contracts";
 import { getPlatformBridge } from "@openagentsinc/app-contracts";
 import {
   noirColors,
   noirCursor,
+  noirElevation,
   noirMotion,
   noirRadii,
   noirType,
+  noirZIndex,
 } from "@openagentsinc/design-tokens/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatMarkdown } from "./ChatMarkdown.tsx";
+import {
+  basenameOf,
+  buildBreadcrumbSegments,
+  parentDirOf,
+} from "./fileEditorBreadcrumbs.ts";
 
 export interface OpenEditorFileRequest {
   readonly path: string;
@@ -275,12 +285,6 @@ function isMarkdownPath(filePath: string): boolean {
   return lower.endsWith(".md") || lower.endsWith(".mdx") || lower.endsWith(".markdown");
 }
 
-function basenameOf(filePath: string): string {
-  const trimmed = filePath.replace(/\/+$/, "");
-  const idx = trimmed.lastIndexOf("/");
-  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
-}
-
 function fileBadgeMeta(filePath: string): { readonly label: string; readonly color: string } {
   const lower = filePath.toLowerCase();
   if (lower.endsWith(".tsx")) return { label: "TSX", color: "#7fb2e8" };
@@ -295,23 +299,6 @@ function fileBadgeMeta(filePath: string): { readonly label: string; readonly col
   if (lower.endsWith(".py")) return { label: "PY", color: "#9fd08a" };
   if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return { label: "YML", color: "#9fd08a" };
   return { label: "TXT", color: "#818181" };
-}
-
-function buildBreadcrumbSegments(filePath: string, activeCwd?: string): readonly string[] {
-  const normalized = filePath.replace(/\/+$/, "");
-  if (activeCwd) {
-    const cwdNorm = activeCwd.replace(/\/+$/, "");
-    if (normalized.startsWith(`${cwdNorm}/`)) {
-      const rootName = basenameOf(cwdNorm);
-      const rel = normalized.slice(cwdNorm.length + 1).split("/").filter(Boolean);
-      return [rootName, ...rel];
-    }
-  }
-  const parts = normalized.split("/").filter(Boolean);
-  if (parts.length > 6) {
-    return ["…", ...parts.slice(parts.length - 5)];
-  }
-  return parts;
 }
 
 const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
@@ -453,13 +440,14 @@ const sx = stylex.create({
     borderLeftColor: noirColors.borderSubtle,
   },
   subHeader: {
+    position: "relative",
     height: "34px",
     flexShrink: 0,
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: "10px",
-    paddingInline: "12px 8px",
+    paddingInline: "10px 8px",
     backgroundColor: noirColors.bg,
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
@@ -470,13 +458,8 @@ const sx = stylex.create({
     minWidth: 0,
     display: "flex",
     alignItems: "center",
-    gap: "5px",
+    gap: "2px",
     overflow: "hidden",
-    backgroundColor: "transparent",
-    borderWidth: 0,
-    padding: 0,
-    cursor: noirCursor.control,
-    textAlign: "left",
     fontSize: noirType.xs,
     color: noirColors.inkMuted,
   },
@@ -484,18 +467,235 @@ const sx = stylex.create({
     color: noirColors.inkMuted,
     opacity: 0.55,
     flexShrink: 0,
+    userSelect: "none",
+    paddingInline: "1px",
+  },
+  crumbBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    maxWidth: "160px",
+    height: "22px",
+    paddingInline: "5px",
+    borderRadius: "4px",
+    borderWidth: 0,
+    backgroundColor: {
+      default: "transparent",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
+    },
+    color: {
+      default: noirColors.inkSecondary,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
+    },
+    fontSize: noirType.xs,
+    cursor: noirCursor.control,
+    outlineWidth: {
+      default: 0,
+      ":focus-visible": "1px",
+    },
+    outlineStyle: {
+      default: "none",
+      ":focus-visible": "solid",
+    },
+    outlineColor: {
+      default: "transparent",
+      ":focus-visible": noirColors.focusRing,
+    },
+    outlineOffset: "-1px",
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
+  },
+  crumbBtnActive: {
+    backgroundColor: noirColors.raised,
+    color: noirColors.ink,
   },
   crumbPart: {
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
-    color: noirColors.inkSecondary,
   },
   crumbLeaf: {
-    whiteSpace: "nowrap",
     color: noirColors.ink,
     fontWeight: 500,
     flexShrink: 0,
+    maxWidth: "220px",
+  },
+  folderPopover: {
+    position: "absolute",
+    top: "calc(100% + 4px)",
+    width: "280px",
+    maxWidth: "calc(100% - 16px)",
+    display: "flex",
+    flexDirection: "column",
+    backgroundColor: noirColors.popover,
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: noirColors.border,
+    borderRadius: "8px",
+    boxShadow: noirElevation.shadowHigh,
+    zIndex: noirZIndex.popover,
+    overflow: "hidden",
+  },
+  folderPopoverHeader: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    paddingBlock: "6px",
+    paddingInline: "8px",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: noirColors.borderSubtle,
+    backgroundColor: noirColors.card,
+  },
+  folderUpBtn: {
+    width: "22px",
+    height: "22px",
+    borderRadius: "4px",
+    borderWidth: 0,
+    backgroundColor: {
+      default: "transparent",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
+    },
+    color: {
+      default: noirColors.inkSecondary,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
+    },
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    cursor: noirCursor.control,
+    flexShrink: 0,
+    outlineWidth: {
+      default: 0,
+      ":focus-visible": "1px",
+    },
+    outlineStyle: {
+      default: "none",
+      ":focus-visible": "solid",
+    },
+    outlineColor: {
+      default: "transparent",
+      ":focus-visible": noirColors.focusRing,
+    },
+    outlineOffset: "-1px",
+  },
+  folderPopoverTitle: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: noirType.xs,
+    fontWeight: 500,
+    color: noirColors.ink,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  folderFilterWrap: {
+    paddingBlock: "6px",
+    paddingInline: "8px",
+    borderBottomWidth: "1px",
+    borderBottomStyle: "solid",
+    borderBottomColor: noirColors.borderSubtle,
+  },
+  folderFilterInput: {
+    width: "100%",
+    height: "26px",
+    paddingInline: "8px",
+    borderRadius: "5px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: {
+      default: noirColors.border,
+      ":focus": noirColors.focusRing,
+    },
+    backgroundColor: noirColors.bg,
+    color: noirColors.ink,
+    fontSize: noirType.xs,
+    outlineStyle: "none",
+  },
+  folderList: {
+    maxHeight: "300px",
+    overflowY: "auto",
+    padding: "4px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "1px",
+  },
+  folderRow: {
+    width: "100%",
+    display: "flex",
+    alignItems: "center",
+    gap: "7px",
+    height: "28px",
+    paddingInline: "8px",
+    borderRadius: "5px",
+    borderWidth: 0,
+    backgroundColor: {
+      default: "transparent",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
+    },
+    color: noirColors.inkSecondary,
+    fontSize: noirType.xs,
+    textAlign: "left",
+    cursor: noirCursor.control,
+    outlineWidth: {
+      default: 0,
+      ":focus-visible": "1px",
+    },
+    outlineStyle: {
+      default: "none",
+      ":focus-visible": "solid",
+    },
+    outlineColor: {
+      default: "transparent",
+      ":focus-visible": noirColors.focusRing,
+    },
+    outlineOffset: "-1px",
+  },
+  folderRowActive: {
+    backgroundColor: noirColors.hover,
+    color: noirColors.ink,
+  },
+  folderRowCurrent: {
+    color: noirColors.ink,
+    fontWeight: 500,
+  },
+  folderRowLabel: {
+    flex: 1,
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  folderRowChevron: {
+    color: noirColors.inkMuted,
+    flexShrink: 0,
+    fontSize: "12px",
+  },
+  folderEmpty: {
+    paddingBlock: "14px",
+    paddingInline: "10px",
+    textAlign: "center",
+    fontSize: noirType.xs,
+    color: noirColors.inkMuted,
   },
   toolbar: {
     display: "inline-flex",
@@ -530,6 +730,19 @@ const sx = stylex.create({
     fontSize: noirType.xs,
     fontWeight: 500,
     cursor: noirCursor.control,
+    outlineWidth: {
+      default: 0,
+      ":focus-visible": "1px",
+    },
+    outlineStyle: {
+      default: "none",
+      ":focus-visible": "solid",
+    },
+    outlineColor: {
+      default: "transparent",
+      ":focus-visible": noirColors.focusRing,
+    },
+    outlineOffset: "-1px",
     transitionProperty: "background-color, color",
     transitionDuration: {
       default: noirMotion.hoverOut,
@@ -775,6 +988,24 @@ export function FileEditorPanel({
   const [savedPath, setSavedPath] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // Breadcrumb folder browser popover state
+  const [folderBrowser, setFolderBrowser] = useState<{
+    readonly anchorKey: string;
+    readonly anchorLeft: number;
+    readonly dirPath: string;
+    readonly entries: readonly WorkspaceDirectoryEntry[];
+    readonly loading: boolean;
+    readonly error?: string;
+    readonly truncated?: boolean;
+  } | null>(null);
+  const [folderFilter, setFolderFilter] = useState("");
+  const [folderHighlightIdx, setFolderHighlightIdx] = useState(0);
+
+  const subHeaderRef = useRef<HTMLDivElement | null>(null);
+  const folderPopoverRef = useRef<HTMLDivElement | null>(null);
+  const folderFilterRef = useRef<HTMLInputElement | null>(null);
+  const folderLoadSeqRef = useRef(0);
+
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.path === activePath) ?? tabs[0] ?? null,
     [tabs, activePath],
@@ -784,6 +1015,123 @@ export function FileEditorPanel({
   const canPreviewMarkdown = Boolean(activeTab && isMarkdownPath(activeTab.path));
   const showingPreview = Boolean(
     activeTab && canPreviewMarkdown && markdownPreviewPaths[activeTab.path],
+  );
+
+  const closeFolderBrowser = useCallback(() => {
+    folderLoadSeqRef.current += 1;
+    setFolderBrowser(null);
+    setFolderFilter("");
+    setFolderHighlightIdx(0);
+  }, []);
+
+  const loadDirectoryIntoPopover = useCallback(
+    async (dirPath: string, anchorKey: string, anchorLeft: number) => {
+      if (!desktopApi?.listWorkspaceDirectory) return;
+      const seq = ++folderLoadSeqRef.current;
+      setFolderFilter("");
+      setFolderHighlightIdx(0);
+      setFolderBrowser({
+        anchorKey,
+        anchorLeft,
+        dirPath,
+        entries: [],
+        loading: true,
+      });
+      try {
+        const res = await desktopApi.listWorkspaceDirectory(dirPath);
+        if (folderLoadSeqRef.current !== seq) return;
+        setFolderBrowser({
+          anchorKey,
+          anchorLeft,
+          dirPath: res.resolvedPath || dirPath,
+          entries: res.ok ? res.entries : [],
+          loading: false,
+          error: res.ok ? undefined : (res.error ?? "Unable to list folder."),
+          truncated: res.truncated,
+        });
+      } catch (err) {
+        if (folderLoadSeqRef.current !== seq) return;
+        setFolderBrowser({
+          anchorKey,
+          anchorLeft,
+          dirPath,
+          entries: [],
+          loading: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [desktopApi],
+  );
+
+  // Close folder browser when switching active file tab.
+  useEffect(() => {
+    closeFolderBrowser();
+  }, [activeTab?.path, closeFolderBrowser]);
+
+  // Close folder browser on outside click or Escape key.
+  useEffect(() => {
+    if (!folderBrowser) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (folderPopoverRef.current?.contains(target)) return;
+      if (subHeaderRef.current?.contains(target)) return;
+      closeFolderBrowser();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeFolderBrowser();
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [folderBrowser, closeFolderBrowser]);
+
+  // Focus the filter input when the popover opens or navigates to a new folder.
+  useEffect(() => {
+    if (folderBrowser && !folderBrowser.loading) {
+      folderFilterRef.current?.focus();
+    }
+  }, [folderBrowser?.dirPath, folderBrowser?.loading]);
+
+  const filteredFolderEntries = useMemo(() => {
+    if (!folderBrowser) return [];
+    const needle = folderFilter.trim().toLowerCase();
+    if (!needle) return folderBrowser.entries;
+    return folderBrowser.entries.filter((entry) =>
+      entry.name.toLowerCase().includes(needle),
+    );
+  }, [folderBrowser, folderFilter]);
+
+  useEffect(() => {
+    setFolderHighlightIdx((prev) =>
+      filteredFolderEntries.length === 0
+        ? 0
+        : Math.min(prev, filteredFolderEntries.length - 1),
+    );
+  }, [filteredFolderEntries.length]);
+
+  const handleOpenFolderEntry = useCallback(
+    (entry: WorkspaceDirectoryEntry) => {
+      if (!folderBrowser) return;
+      if (entry.isDirectory) {
+        void loadDirectoryIntoPopover(
+          entry.path,
+          folderBrowser.anchorKey,
+          folderBrowser.anchorLeft,
+        );
+        return;
+      }
+      closeFolderBrowser();
+      onOpenFileLink?.({ path: entry.path });
+    },
+    [folderBrowser, loadDirectoryIntoPopover, closeFolderBrowser, onOpenFileLink],
   );
 
   const handleSave = useCallback(
@@ -808,6 +1156,10 @@ export function FileEditorPanel({
   if (!activeTab) return null;
 
   const breadcrumbs = buildBreadcrumbSegments(activeTab.path, activeCwd);
+  const canNavigateUp = Boolean(
+    folderBrowser && folderBrowser.dirPath && folderBrowser.dirPath !== "/",
+  );
+  const folderPopoverSx = stylex.props(sx.folderPopover);
 
   return (
     <aside {...stylex.props(sx.root)} aria-label="Built-in file editor">
@@ -900,38 +1252,222 @@ export function FileEditorPanel({
       </div>
 
       {/* Path breadcrumb & editor actions */}
-      <div {...stylex.props(sx.subHeader)}>
-        <button
-          type="button"
-          {...stylex.props(sx.breadcrumbs)}
-          title={`${activeTab.path} (click to copy)`}
-          onClick={() => {
-            getPlatformBridge()?.copyToClipboard(activeTab.path);
-            setCopiedPath(true);
-            window.setTimeout(() => setCopiedPath(false), 1200);
-          }}
-        >
-          {breadcrumbs.map((part, idx) => {
-            const isLeaf = idx === breadcrumbs.length - 1;
+      <div ref={subHeaderRef} {...stylex.props(sx.subHeader)}>
+        <nav {...stylex.props(sx.breadcrumbs)} aria-label="File path breadcrumbs">
+          {breadcrumbs.map((seg, idx) => {
+            const segKey = `${seg.path}-${idx}`;
+            const isOpen = folderBrowser?.anchorKey === segKey;
             return (
               <span
-                key={`${part}-${idx}`}
-                style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}
+                key={segKey}
+                style={{ display: "inline-flex", alignItems: "center", gap: 2, minWidth: 0 }}
               >
-                {idx > 0 && <span {...stylex.props(sx.crumbSep)}>›</span>}
-                <span {...stylex.props(isLeaf ? sx.crumbLeaf : sx.crumbPart)}>{part}</span>
+                {idx > 0 && <span {...stylex.props(sx.crumbSep)} aria-hidden="true">›</span>}
+                <button
+                  type="button"
+                  {...stylex.props(
+                    sx.crumbBtn,
+                    seg.isLeaf && sx.crumbLeaf,
+                    isOpen && sx.crumbBtnActive,
+                  )}
+                  aria-expanded={isOpen}
+                  aria-haspopup="menu"
+                  title={
+                    seg.isLeaf
+                      ? `Browse ${basenameOf(seg.browsePath)}`
+                      : `Browse ${seg.path}`
+                  }
+                  onClick={(e) => {
+                    if (isOpen && folderBrowser?.dirPath === seg.browsePath) {
+                      closeFolderBrowser();
+                      return;
+                    }
+                    const headerRect = subHeaderRef.current?.getBoundingClientRect();
+                    const btnRect = e.currentTarget.getBoundingClientRect();
+                    const popoverWidth = 280;
+                    const rawLeft = headerRect ? btnRect.left - headerRect.left : 8;
+                    const maxLeft = headerRect
+                      ? Math.max(8, headerRect.width - popoverWidth - 8)
+                      : rawLeft;
+                    const clampedLeft = Math.max(8, Math.min(rawLeft, maxLeft));
+                    void loadDirectoryIntoPopover(seg.browsePath, segKey, clampedLeft);
+                  }}
+                >
+                  <span {...stylex.props(sx.crumbPart)}>{seg.label}</span>
+                </button>
               </span>
             );
           })}
-          {copiedPath && (
-            <span style={{ color: "#9fd08a", marginLeft: 6, flexShrink: 0 }}>Copied</span>
-          )}
-        </button>
+        </nav>
+
+        {folderBrowser && (
+          <div
+            ref={folderPopoverRef}
+            className={folderPopoverSx.className}
+            style={{ ...folderPopoverSx.style, left: folderBrowser.anchorLeft }}
+            role="menu"
+            aria-label={`Files in ${basenameOf(folderBrowser.dirPath) || "/"}`}
+          >
+            <div {...stylex.props(sx.folderPopoverHeader)}>
+              {canNavigateUp && (
+                <button
+                  type="button"
+                  {...stylex.props(sx.folderUpBtn)}
+                  title="Parent folder"
+                  aria-label="Parent folder"
+                  onClick={() =>
+                    void loadDirectoryIntoPopover(
+                      parentDirOf(folderBrowser.dirPath),
+                      folderBrowser.anchorKey,
+                      folderBrowser.anchorLeft,
+                    )
+                  }
+                >
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M10 3.5L5.5 8L10 12.5"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              )}
+              <span
+                {...stylex.props(sx.folderPopoverTitle)}
+                title={folderBrowser.dirPath}
+              >
+                {basenameOf(folderBrowser.dirPath) || "/"}
+              </span>
+            </div>
+
+            <div {...stylex.props(sx.folderFilterWrap)}>
+              <input
+                ref={folderFilterRef}
+                type="text"
+                value={folderFilter}
+                placeholder="Filter files…"
+                aria-label="Filter folder entries"
+                {...stylex.props(sx.folderFilterInput)}
+                onChange={(e) => {
+                  setFolderFilter(e.target.value);
+                  setFolderHighlightIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setFolderHighlightIdx((prev) =>
+                      filteredFolderEntries.length === 0
+                        ? 0
+                        : (prev + 1) % filteredFolderEntries.length,
+                    );
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setFolderHighlightIdx((prev) =>
+                      filteredFolderEntries.length === 0
+                        ? 0
+                        : (prev - 1 + filteredFolderEntries.length) %
+                          filteredFolderEntries.length,
+                    );
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    const chosen = filteredFolderEntries[folderHighlightIdx];
+                    if (chosen) handleOpenFolderEntry(chosen);
+                  } else if (e.key === "Backspace" && !folderFilter && canNavigateUp) {
+                    e.preventDefault();
+                    void loadDirectoryIntoPopover(
+                      parentDirOf(folderBrowser.dirPath),
+                      folderBrowser.anchorKey,
+                      folderBrowser.anchorLeft,
+                    );
+                  }
+                }}
+              />
+            </div>
+
+            <div {...stylex.props(sx.folderList)}>
+              {folderBrowser.loading ? (
+                <div {...stylex.props(sx.folderEmpty)}>Loading…</div>
+              ) : folderBrowser.error ? (
+                <div {...stylex.props(sx.folderEmpty)}>{folderBrowser.error}</div>
+              ) : filteredFolderEntries.length === 0 ? (
+                <div {...stylex.props(sx.folderEmpty)}>
+                  {folderFilter ? "No matching files" : "Empty folder"}
+                </div>
+              ) : (
+                filteredFolderEntries.map((entry, idx) => {
+                  const isHighlighted = idx === folderHighlightIdx;
+                  const isOnActivePath =
+                    entry.path === activeTab.path ||
+                    (entry.isDirectory && activeTab.path.startsWith(`${entry.path}/`));
+                  const badge = entry.isDirectory ? null : fileBadgeMeta(entry.path);
+                  const badgeSx = stylex.props(sx.tabBadge);
+                  return (
+                    <button
+                      key={entry.path}
+                      type="button"
+                      role="menuitem"
+                      title={entry.path}
+                      {...stylex.props(
+                        sx.folderRow,
+                        isHighlighted && sx.folderRowActive,
+                        isOnActivePath && sx.folderRowCurrent,
+                      )}
+                      onMouseEnter={() => setFolderHighlightIdx(idx)}
+                      onClick={() => handleOpenFolderEntry(entry)}
+                    >
+                      {entry.isDirectory ? (
+                        <svg
+                          width="13"
+                          height="13"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                          style={{ flexShrink: 0, color: "#818181" }}
+                        >
+                          <path
+                            d="M2.5 4.2C2.5 3.54 3.04 3 3.7 3H6.4L7.7 4.4H12.3C12.96 4.4 13.5 4.94 13.5 5.6V11.8C13.5 12.46 12.96 13 12.3 13H3.7C3.04 13 2.5 12.46 2.5 11.8V4.2Z"
+                            stroke="currentColor"
+                            strokeWidth="1.35"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      ) : (
+                        <span
+                          className={`mono ${badgeSx.className ?? ""}`}
+                          style={{
+                            ...badgeSx.style,
+                            color: badge?.color,
+                            minWidth: 22,
+                            textAlign: "left",
+                          }}
+                        >
+                          {badge?.label}
+                        </span>
+                      )}
+                      <span {...stylex.props(sx.folderRowLabel)}>{entry.name}</span>
+                      {entry.isDirectory && (
+                        <span {...stylex.props(sx.folderRowChevron)} aria-hidden="true">
+                          ›
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+              {folderBrowser.truncated && !folderFilter && (
+                <div {...stylex.props(sx.folderEmpty)}>Showing first 500 items</div>
+              )}
+            </div>
+          </div>
+        )}
 
         <div {...stylex.props(sx.toolbar)}>
           {savedPath === activeTab.path && !isDirty && (
             <span {...stylex.props(sx.savedBadge)}>Saved</span>
           )}
+          {copiedPath && <span {...stylex.props(sx.savedBadge)}>Copied</span>}
           {isDirty && (
             <button
               type="button"
@@ -958,6 +1494,35 @@ export function FileEditorPanel({
               {showingPreview ? "Code" : "Preview"}
             </button>
           )}
+          <button
+            type="button"
+            {...stylex.props(sx.iconBtn)}
+            onClick={() => {
+              getPlatformBridge()?.copyToClipboard(activeTab.path);
+              setCopiedPath(true);
+              window.setTimeout(() => setCopiedPath(false), 1200);
+            }}
+            title="Copy file path"
+            aria-label="Copy file path"
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect
+                x="5.5"
+                y="5.5"
+                width="8"
+                height="8"
+                rx="1.5"
+                stroke="currentColor"
+                strokeWidth="1.35"
+              />
+              <path
+                d="M10.5 5.5V4C10.5 3.17 9.83 2.5 9 2.5H4C3.17 2.5 2.5 3.17 2.5 4V9C2.5 9.83 3.17 10.5 4 10.5H5.5"
+                stroke="currentColor"
+                strokeWidth="1.35"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
           {!showingPreview && (
             <button
               type="button"

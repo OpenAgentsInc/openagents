@@ -33,6 +33,7 @@ import type {
   PlatformBridge,
   RoutineRecord,
   RoutineRunRecord,
+  WorkspaceDirectoryListResult,
   WorkspaceFileReadResult,
   WorkspaceFileWriteResult,
   WorkspaceGitInfo,
@@ -205,6 +206,12 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
       targetPath,
       baseCwd,
     ) as Promise<WorkspaceFileReadResult>;
+  },
+  listWorkspaceDirectory(dirPath: string): Promise<WorkspaceDirectoryListResult> {
+    return ipcRenderer.invoke(
+      "oa:desktop:listWorkspaceDirectory",
+      dirPath,
+    ) as Promise<WorkspaceDirectoryListResult>;
   },
   writeWorkspaceFile(
     targetPath: string,

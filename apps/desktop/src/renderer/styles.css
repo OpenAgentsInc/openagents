@@ -71,6 +71,7 @@ html, body, #root {
   overflow: hidden;
 }
 button, input, textarea { font-family: inherit; color: inherit; }
+button:focus { outline: none; } button:focus-visible { outline: 1px solid var(--oa-focus-ring, rgba(237, 237, 237, 0.6)); outline-offset: -1px; }
 a[href*="//"] { cursor: var(--oa-cursor-external, pointer); }
 code, pre, .mono { font-family: "Psionic Mono", "OpenAgents Upright Emoji", monospace; }
 
