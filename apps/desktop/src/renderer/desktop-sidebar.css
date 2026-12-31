@@ -487,7 +487,16 @@ html.electron-disable-drag * {
   min-height: 30px;
   border-radius: 8px;
   color: var(--oa-sb-ink-2);
-  transition: background-color 150ms var(--ease-fast-out), color 150ms var(--ease-fast-out), box-shadow 150ms var(--ease-fast-out);
+  transition: background-color 150ms var(--ease-fast-out), color 150ms var(--ease-fast-out);
+}
+.oa-sb-row::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  transition: box-shadow 150ms var(--ease-fast-out);
 }
 @media (any-hover: hover) and (any-pointer: fine) {
   .oa-sb-row:hover { --row-bg: #141414; background-color: var(--row-bg); color: var(--oa-sb-ink); transition-duration: 0s; }
@@ -496,9 +505,16 @@ html.electron-disable-drag * {
   --row-bg: var(--oa-onyx-row-selected);
   background-color: var(--row-bg);
   color: var(--oa-sb-ink);
+}
+.oa-sb-row[data-selected="true"]::after {
   box-shadow: inset 0 1px 0 var(--oa-onyx-specular), inset 0 0 0 1px rgba(255, 255, 255, 0.055);
 }
-.oa-sb-row[data-focused="true"] { outline: 1px solid var(--oa-focus-ring, rgba(237, 237, 237, 0.6)); outline-offset: -1px; }
+.oa-sb-row[data-focused="true"]::after {
+  box-shadow: inset 0 0 0 1px var(--oa-focus-ring, rgba(237, 237, 237, 0.6));
+}
+.oa-sb-row:has(.oa-sb-row-btn:focus-visible)::after {
+  box-shadow: inset 0 0 0 1.5px var(--oa-sb-accent);
+}
 .oa-sb-row-btn {
   flex: 1;
   min-width: 0;
@@ -523,7 +539,6 @@ html.electron-disable-drag * {
 }
 
 .oa-sb-row-btn:focus-visible {
-  box-shadow: inset 0 0 0 1.5px var(--oa-sb-accent);
   border-radius: 8px;
 }
 
@@ -573,14 +588,15 @@ html.electron-disable-drag * {
 /* 3-Layer Gradient Hover Action Fade (Zero Layout Shift) */
 .oa-row-actions {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 0;
+  top: 1px;
+  bottom: 1px;
+  right: 1px;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 1px;
-  padding: 0 4px 0 22px;
-  border-radius: 0 8px 8px 0;
+  padding: 0 3px 0 22px;
+  border-radius: 0 7px 7px 0;
   background: linear-gradient(
     to right,
     transparent 0%,
