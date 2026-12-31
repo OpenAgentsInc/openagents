@@ -28,16 +28,19 @@ import {
   type AcpAgentSpec,
   buildShellEnv,
   getAcpAgentSpecs,
+  resolveAcpLaunchTarget,
   resolveExecutable,
 } from "./acp/specs.ts";
 
 export {
   type AcpConnectionCloseInfo,
+  type AcpConnectionOptions,
   type AcpRequestOptions,
   AcpRpcError,
   type AcpRpcErrorCode,
   type AcpRpcErrorDetails,
   AcpStdioConnection,
+  type AcpTransportKind,
 } from "./acp/connection.ts";
 export {
   buildAcpPromptBlocks,
@@ -55,8 +58,21 @@ export {
   type AcpAgentSpec,
   buildShellEnv,
   getAcpAgentSpecs,
+  type ResolvedAcpLaunchTarget,
+  resolveAcpLaunchTarget,
+  resolveBundledPsionicAcpWorkerPath,
+  resolveBundledPsionicBinDir,
   resolveExecutable,
 } from "./acp/specs.ts";
+export {
+  type AcpUtilityProcessTransport,
+  type AcpUtilityProcessTransportOptions,
+  makeAcpUtilityProcessTransport,
+  resolveElectronUtilityProcessFork,
+  type UtilityProcessForkFn,
+  type UtilityProcessForkOptions,
+  type UtilityProcessLike,
+} from "./acp/utilityProcessTransport.ts";
 
 /**
  * Default inactivity timeout for `session/prompt`: MUST remain `null` (disabled).
@@ -216,9 +232,25 @@ export class DesktopAcpManager {
       );
     }
 
-    const conn = new AcpStdioConnection(binaryPath, spec.args, cwd, this.env, {
-      killGraceMs: this.killGraceMs,
-    });
+    const launchTarget = resolveAcpLaunchTarget(spec, { binaryPath, env: this.env });
+    if (!launchTarget) {
+      throw new Error(`${spec.name} (${spec.command}) is not installed`);
+    }
+    const launchEnv: NodeJS.ProcessEnv = launchTarget.envOverrides
+      ? { ...this.env, ...launchTarget.envOverrides }
+      : this.env;
+
+    const conn = new AcpStdioConnection(
+      launchTarget.binaryPath,
+      launchTarget.args,
+      cwd,
+      launchEnv,
+      {
+        killGraceMs: this.killGraceMs,
+        transportKind: launchTarget.transportKind,
+        serviceName: spec.name,
+      },
+    );
     conn.setCloseHandler((info) => {
       this.evictSessionIfMatches(req.threadId, conn);
       if (!info.expected) {

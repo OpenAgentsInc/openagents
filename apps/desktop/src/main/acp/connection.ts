@@ -4,8 +4,8 @@ import {
   type AcpError,
   AcpProtocolError,
   type AcpRpcConnection,
-  type AcpStdioTransport,
   AcpTimeoutError,
+  type AcpTransport,
   AcpTransportError,
   type JsonRpcNotification,
   makeAcpRpcConnection,
@@ -22,6 +22,11 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import { selectAllowAllPermissionOption } from "./parsing.ts";
+import {
+  makeAcpUtilityProcessTransport,
+  resolveElectronUtilityProcessFork,
+  type UtilityProcessForkFn,
+} from "./utilityProcessTransport.ts";
 
 export type AcpRpcErrorCode =
   | "TIMEOUT"
@@ -82,9 +87,18 @@ export type AcpServerRequestHandler = (
   respond: (result: Record<string, unknown>) => void,
 ) => boolean;
 
+export type AcpTransportKind = "stdio" | "utility-process";
+
+export interface AcpConnectionOptions {
+  readonly killGraceMs?: number;
+  readonly transportKind?: AcpTransportKind;
+  readonly serviceName?: string;
+  readonly utilityProcessFork?: UtilityProcessForkFn;
+}
+
 interface ReadyAcpHandles {
   readonly scope: Scope.Closeable;
-  readonly transport: AcpStdioTransport;
+  readonly transport: AcpTransport;
   readonly rpc: AcpRpcConnection;
 }
 
@@ -132,26 +146,66 @@ export class AcpStdioConnection {
     args: readonly string[],
     cwd: string,
     env: NodeJS.ProcessEnv,
-    options?: { readonly killGraceMs?: number },
+    options?: AcpConnectionOptions,
   ) {
     const killGraceMs = options?.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
+    const transportKind: AcpTransportKind = options?.transportKind ?? "stdio";
+    const serviceName = options?.serviceName ?? "Psionic Code";
+    const customUtilityFork = options?.utilityProcessFork;
 
     const self = this;
+    const onStderr = (chunk: string): void => {
+      if (!chunk) return;
+      self.stderrTail = (self.stderrTail + chunk).slice(-MAX_STDERR_TAIL_CHARS);
+    };
+
     const initEffect = Effect.gen(function* () {
       const scope = yield* Scope.make();
-      const transport = yield* makeAcpStdioTransport({
-        command: binaryPath,
-        args,
-        cwd,
-        env,
-        exactEnv: true,
-        gracefulShutdownMs: killGraceMs,
-        ignoreNonJsonLines: true,
-        onStderr: (chunk) => {
-          if (!chunk) return;
-          self.stderrTail = (self.stderrTail + chunk).slice(-MAX_STDERR_TAIL_CHARS);
-        },
-      }).pipe(Scope.provide(scope));
+      let transport: AcpTransport;
+
+      if (transportKind === "utility-process") {
+        const electronFork =
+          customUtilityFork ??
+          (yield* Effect.promise(() => resolveElectronUtilityProcessFork()));
+
+        if (electronFork) {
+          transport = yield* makeAcpUtilityProcessTransport({
+            modulePath: binaryPath,
+            args,
+            cwd,
+            env,
+            exactEnv: true,
+            gracefulShutdownMs: killGraceMs,
+            serviceName,
+            fork: electronFork,
+            onStderr,
+          }).pipe(Scope.provide(scope));
+        } else {
+          // Non-Electron runtime (e.g. Vitest/Node): execute the exact same bundled
+          // ESM worker over stdio via `process.execPath`.
+          transport = yield* makeAcpStdioTransport({
+            command: process.execPath,
+            args: [binaryPath, ...args],
+            cwd,
+            env,
+            exactEnv: true,
+            gracefulShutdownMs: killGraceMs,
+            ignoreNonJsonLines: true,
+            onStderr,
+          }).pipe(Scope.provide(scope));
+        }
+      } else {
+        transport = yield* makeAcpStdioTransport({
+          command: binaryPath,
+          args,
+          cwd,
+          env,
+          exactEnv: true,
+          gracefulShutdownMs: killGraceMs,
+          ignoreNonJsonLines: true,
+          onStderr,
+        }).pipe(Scope.provide(scope));
+      }
 
       const rpc = yield* makeAcpRpcConnection(transport, {
         defaultTimeoutMs: Number.POSITIVE_INFINITY,

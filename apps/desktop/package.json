@@ -8,15 +8,16 @@
   "scripts": {
     "build:main": "esbuild src/main/index.ts --bundle --platform=node --format=cjs --target=node22 --conditions=development --external:electron --outfile=dist/main/index.cjs",
     "build:preload": "esbuild src/preload/index.ts --bundle --platform=node --format=cjs --target=node22 --external:electron --outfile=dist/preload/index.cjs && pnpm run verify:preload",
+    "build:psionic-acp": "esbuild src/psionic-worker/index.ts --bundle --platform=node --format=esm --minify --target=node22 --conditions=development,psionic-cloud,psionic-delegates,psionic-wallet,psionic-earn,psionic-dev-tbench-disabled --define:__PSIONIC_FEATURE_REMOTE__=true --define:__PSIONIC_FEATURE_CLOUD__=true '--banner:js=import{createRequire as __oaCreateRequire}from\"node:module\";import{fileURLToPath as __oaFileURLToPath}from\"node:url\";import{dirname as __oaDirname}from\"node:path\";const require=__oaCreateRequire(import.meta.url);const __filename=__oaFileURLToPath(import.meta.url);const __dirname=__oaDirname(__filename);' --outfile=dist/psionic-acp/index.mjs",
     "verify:preload": "node scripts/verify-preload-bundle.mjs",
     "verify:security": "node scripts/verify-desktop-security.mjs",
     "build:renderer": "vp build",
-    "build": "pnpm run build:main && pnpm run build:preload && pnpm run verify:security && pnpm run build:renderer",
-    "build:dmg": "pnpm run build && electron-builder --config electron-builder.yml --mac dmg zip",
-    "dev": "pnpm run build:main && pnpm run build:preload && vp dev",
+    "build": "pnpm run build:main && pnpm run build:preload && pnpm run build:psionic-acp && pnpm run verify:security && pnpm run build:renderer",
+    "build:dmg": "node scripts/stage-psionic-sidecars.mjs && pnpm run build && electron-builder --config electron-builder.yml --mac dmg zip",
+    "dev": "pnpm run build:main && pnpm run build:preload && pnpm run build:psionic-acp && vp dev",
     "start": "pnpm run build && node scripts/start-electron.mjs",
     "check": "tsc --noEmit -p tsconfig.json",
-    "test": "pnpm run build:preload && vitest run"
+    "test": "pnpm run build:preload && pnpm run build:psionic-acp && vitest run"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -50,6 +51,7 @@
   "devDependencies": {
     "@anomaly/tear": "catalog:",
     "@electron/fuses": "2.1.3",
+    "@openagentsinc/psionic-code": "workspace:*",
     "@stylexjs/unplugin": "0.19.2",
     "@types/node": "catalog:",
     "@types/react": "~19.3.0",

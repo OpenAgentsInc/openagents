@@ -11,7 +11,11 @@ directories:
 files:
   - dist/**/*
   - resources/**/*
+  - "!resources/psionic-bin/**"
   - package.json
+extraResources:
+  - from: resources/psionic-bin
+    to: psionic-bin
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.icns

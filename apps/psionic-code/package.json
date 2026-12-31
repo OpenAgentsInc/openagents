@@ -25,6 +25,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./acp": "./src/modes/acp.ts",
     "./cloud": "./src/index.cloud.ts",
     "./cli": "./src/cli.ts",
     "./contracts/*": "./src/contracts/*.ts"

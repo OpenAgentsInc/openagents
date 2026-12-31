@@ -5,7 +5,7 @@ import type {
 } from "@openagentsinc/app-contracts";
 import { AcpStdioConnection } from "./connection.ts";
 import { extractAcpModelsFromSessionResult } from "./parsing.ts";
-import type { AcpAgentSpec } from "./specs.ts";
+import { type AcpAgentSpec, resolveAcpLaunchTarget } from "./specs.ts";
 
 /**
  * Tracks unexpected subprocess crashes per agent over a rolling window so a broken
@@ -105,7 +105,37 @@ export async function probeAcpAgentSpec(options: {
     };
   }
 
-  const conn = new AcpStdioConnection(binaryPath, spec.args, cwd, env, { killGraceMs });
+  const launchTarget = resolveAcpLaunchTarget(spec, { binaryPath, env });
+  if (!launchTarget) {
+    return {
+      id: spec.id,
+      name: spec.name,
+      installed: false,
+      ready: false,
+      binaryPath: null,
+      version: null,
+      defaultModel: null,
+      models: [],
+      supportsEffort: spec.supportsEffort,
+      statusDetail: "Not installed",
+    };
+  }
+
+  const launchEnv: NodeJS.ProcessEnv = launchTarget.envOverrides
+    ? { ...env, ...launchTarget.envOverrides }
+    : env;
+
+  const conn = new AcpStdioConnection(
+    launchTarget.binaryPath,
+    launchTarget.args,
+    cwd,
+    launchEnv,
+    {
+      killGraceMs,
+      transportKind: launchTarget.transportKind,
+      serviceName: spec.name,
+    },
+  );
   try {
     const initRes = await conn.request(
       "initialize",

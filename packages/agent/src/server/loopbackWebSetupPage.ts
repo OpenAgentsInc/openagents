@@ -840,13 +840,14 @@ export const renderLoopbackServeCoalesceEffect = (input: {
       clientVersion !== undefined &&
       clientVersion !== assetVersion
     ) {
+      const conflictHeaders: Readonly<Record<string, string>> = {
+        "x-coalesce-location": input.url,
+        vary: "X-Coalesce"
+      }
       return {
         status: 409,
         contentType: "text/plain; charset=utf-8",
-        headers: {
-          "x-coalesce-location": input.url,
-          vary: "X-Coalesce"
-        },
+        headers: conflictHeaders,
         body: ""
       }
     }
@@ -860,10 +861,11 @@ export const renderLoopbackServeCoalesceEffect = (input: {
       })
     )
     if (Result.isFailure(decodedRes)) {
+      const errorHeaders: Readonly<Record<string, string>> = {}
       return {
         status: 500,
         contentType: "application/json; charset=utf-8",
-        headers: {},
+        headers: errorHeaders,
         body: JSON.stringify({ error: "Invalid page props" })
       }
     }
@@ -894,13 +896,14 @@ export const renderLoopbackServeCoalesceEffect = (input: {
     }
 
     if (isCoalesceVisit) {
+      const visitHeaders: Readonly<Record<string, string>> = {
+        "x-coalesce": "true",
+        vary: "X-Coalesce"
+      }
       return {
         status: 200,
         contentType: "application/json; charset=utf-8",
-        headers: {
-          "x-coalesce": "true",
-          vary: "X-Coalesce"
-        },
+        headers: visitHeaders,
         body: JSON.stringify(envelope)
       }
     }
@@ -940,10 +943,11 @@ export const renderLoopbackServeCoalesceEffect = (input: {
       "</html>"
     ].join("\n")
 
+    const htmlHeaders: Readonly<Record<string, string>> = { vary: "X-Coalesce" }
     return {
       status: 200,
       contentType: "text/html; charset=utf-8",
-      headers: { vary: "X-Coalesce" },
+      headers: htmlHeaders,
       body: html
     }
   })

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { AcpTransportKind } from "./connection.ts";
 
 export interface AcpAgentSpec {
   readonly id: string;
@@ -10,6 +11,86 @@ export interface AcpAgentSpec {
   readonly candidatePaths: readonly string[];
   readonly supportsEffort: boolean;
   readonly preferredMode?: string;
+}
+
+export interface ResolvedAcpLaunchTarget {
+  readonly binaryPath: string;
+  readonly args: readonly string[];
+  readonly transportKind: AcpTransportKind;
+  readonly envOverrides?: Readonly<Record<string, string>>;
+}
+
+export function resolveBundledPsionicAcpWorkerPath(options?: {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly baseDir?: string;
+}): string | null {
+  const env = options?.env ?? process.env;
+  const override = env.OA_PSIONIC_BUNDLED_ACP_WORKER?.trim();
+  if (override) {
+    try {
+      if (fs.existsSync(override)) return override;
+    } catch {
+      // Ignore unreadable override.
+    }
+  }
+
+  const baseDir = options?.baseDir ?? __dirname;
+  const candidates = [
+    path.resolve(baseDir, "../psionic-acp/index.mjs"),
+    path.resolve(baseDir, "../../../dist/psionic-acp/index.mjs"),
+    path.resolve(baseDir, "../../dist/psionic-acp/index.mjs"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return null;
+}
+
+export function resolveBundledPsionicBinDir(options?: {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly resourcesPath?: string;
+  readonly baseDir?: string;
+}): string | null {
+  const env = options?.env ?? process.env;
+  const resourcesPath =
+    options?.resourcesPath ??
+    (process as NodeJS.Process & { readonly resourcesPath?: string }).resourcesPath;
+  const baseDir = options?.baseDir ?? __dirname;
+
+  const candidates = [
+    env.OA_PSIONIC_BUNDLED_BIN_DIR?.trim() ?? "",
+    resourcesPath ? path.join(resourcesPath, "psionic-bin") : "",
+    path.resolve(baseDir, "../../resources/psionic-bin"),
+    path.resolve(baseDir, "../../../resources/psionic-bin"),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      if (fs.statSync(candidate).isDirectory()) {
+        return candidate;
+      }
+    } catch {
+      // Ignore absent directory.
+    }
+  }
+  return null;
+}
+
+function resolveExplicitPsionicOverride(env: NodeJS.ProcessEnv = process.env): string | null {
+  for (const raw of [env.PSIONIC_CODE_BIN?.trim() ?? "", env.PSI_BIN?.trim() ?? ""]) {
+    if (!raw) continue;
+    try {
+      fs.accessSync(raw, fs.constants.X_OK);
+      return raw;
+    } catch {
+      // Try next override.
+    }
+  }
+  return null;
 }
 
 export function buildShellEnv(): NodeJS.ProcessEnv {
@@ -127,6 +208,14 @@ export function getAcpAgentSpecs(): readonly AcpAgentSpec[] {
 }
 
 export function resolveExecutable(spec: AcpAgentSpec): string | null {
+  if (spec.id === "psionic") {
+    const explicitOverride = resolveExplicitPsionicOverride(process.env);
+    if (explicitOverride) return explicitOverride;
+
+    const bundledWorker = resolveBundledPsionicAcpWorkerPath();
+    if (bundledWorker) return bundledWorker;
+  }
+
   for (const candidate of spec.candidatePaths) {
     if (!candidate) continue;
     try {
@@ -147,4 +236,51 @@ export function resolveExecutable(spec: AcpAgentSpec): string | null {
     }
   }
   return null;
+}
+
+export function resolveAcpLaunchTarget(
+  spec: AcpAgentSpec,
+  options?: {
+    readonly binaryPath?: string | null;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly resourcesPath?: string;
+    readonly baseDir?: string;
+  },
+): ResolvedAcpLaunchTarget | null {
+  const env = options?.env ?? process.env;
+  const binaryPath =
+    options && "binaryPath" in options ? (options.binaryPath ?? null) : resolveExecutable(spec);
+  if (!binaryPath) return null;
+
+  if (spec.id === "psionic") {
+    const explicitOverride = resolveExplicitPsionicOverride(env);
+    const isExplicitExternal = Boolean(explicitOverride && binaryPath === explicitOverride);
+    const bundledWorker = resolveBundledPsionicAcpWorkerPath({ env, baseDir: options?.baseDir });
+    const isBundledWorker =
+      !isExplicitExternal &&
+      ((bundledWorker !== null && path.resolve(binaryPath) === path.resolve(bundledWorker)) ||
+        binaryPath.endsWith(".mjs"));
+
+    if (isBundledWorker) {
+      const bundledBinDir = resolveBundledPsionicBinDir({
+        env,
+        resourcesPath: options?.resourcesPath,
+        baseDir: options?.baseDir,
+      });
+      return {
+        binaryPath,
+        args: [],
+        transportKind: "utility-process",
+        ...(bundledBinDir
+          ? { envOverrides: { OA_PSIONIC_BUNDLED_BIN_DIR: bundledBinDir } }
+          : {}),
+      };
+    }
+  }
+
+  return {
+    binaryPath,
+    args: spec.args,
+    transportKind: "stdio",
+  };
 }
