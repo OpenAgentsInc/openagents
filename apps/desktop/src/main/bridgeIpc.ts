@@ -299,9 +299,10 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
       runRoutineNow: (id, options) => routineCoordinator.runRoutineNow(id, options),
     },
     onBroadcastEvent: (streamEvent) => {
-      const win = ctx.getMainWindow();
-      if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
-        win.webContents.send("oa:agy:event", streamEvent);
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+          win.webContents.send("oa:agy:event", streamEvent);
+        }
       }
     },
   });

@@ -1,4 +1,5 @@
 import {
+  type ActiveAcpRunSnapshot,
   type AgyEffortLevel,
   type AgyPlanStep,
   type AgyPromptAttachment,
@@ -233,16 +234,43 @@ export function loadSavedThreads(): AcpThread[] {
   }
 }
 
+const SYNTHETIC_RESTART_PROMPT_RE =
+  /^OpenAgents Desktop restarted while you were in the middle of your previous turn\b/;
+const SYNTHETIC_RESTART_STEP_RE = /\(interrupted during:\s*([^)]+)\)/;
+
+function isEmptyAssistantMessage(m: TimelineMessage): boolean {
+  if (m.role !== "assistant") return false;
+  if (m.text.trim().length > 0) return false;
+  if (m.thought && m.thought.trim().length > 0) return false;
+  if (m.parts && m.parts.length > 0) return false;
+  if (m.toolCalls && m.toolCalls.length > 0) return false;
+  if (m.planSteps && m.planSteps.length > 0) return false;
+  return true;
+}
+
+export type LiveRunLookupEntry =
+  | string
+  | {
+      readonly runId: string;
+      readonly conversationId?: string | undefined;
+    };
+
 /**
  * Reconciles persisted threads after an app restart/crash:
- * - Any message left `streaming: true` is cleanly marked `interrupted: true`
+ * - Any thread whose `threadId` is in `liveRunIds` (still actively running in the main process)
+ *   is left `streaming: true` and NOT marked interrupted or queued for auto-resume
+ * - Self-heals legacy stuck synthetic restart pairs (a synthetic `"OpenAgents Desktop restarted..."`
+ *   user bubble followed by an empty streaming/interrupted/errored assistant bubble) by stripping
+ *   the bogus pair and flagging the preceding real assistant message for silent in-place resume
+ * - Any message left `streaming: true` without a live run is cleanly marked `interrupted: true`
  * - Any `pending`/`in_progress` tool calls are settled to `failed` (stopping zombie spinners)
  * - Captures the last active tool/step and flags interrupted turns within `AUTO_RESUME_WINDOW_MS`
- *   (24 hours) — including unresumed interrupted tail messages — for seamless auto-resume
+ *   (24 hours) — including unresumed interrupted tail messages — for seamless silent auto-resume
  */
 export function reconcileInterruptedThreads(
   threads: readonly AcpThread[],
   nowMs = Date.now(),
+  liveRunIds?: ReadonlySet<string> | ReadonlyMap<string, LiveRunLookupEntry>,
 ): {
   readonly threads: readonly AcpThread[];
   readonly interruptedThreads: readonly InterruptedThreadInfo[];
@@ -250,11 +278,107 @@ export function reconcileInterruptedThreads(
   const interruptedThreads: InterruptedThreadInfo[] = [];
 
   const nextThreads = threads.map((t) => {
+    // 1. Live main-process turn: never mark interrupted or auto-resume — rebind runId in place.
+    if (liveRunIds?.has(t.id)) {
+      const liveEntry = liveRunIds instanceof Map ? liveRunIds.get(t.id) : undefined;
+      const liveRunId = typeof liveEntry === "string" ? liveEntry : liveEntry?.runId;
+      const liveConversationId =
+        typeof liveEntry === "object" && liveEntry ? liveEntry.conversationId : undefined;
+
+      if (!liveRunId && !liveConversationId) {
+        return t;
+      }
+
+      let rebound = false;
+      const reboundMessages = liveRunId
+        ? t.messages.map((m, idx) => {
+            if (m.runId === liveRunId) {
+              rebound = true;
+              return m.streaming ? m : { ...m, streaming: true, interrupted: false };
+            }
+            if (m.streaming && m.role === "assistant") {
+              rebound = true;
+              return { ...m, runId: liveRunId, streaming: true, interrupted: false };
+            }
+            if (
+              !rebound &&
+              idx === t.messages.length - 1 &&
+              m.role === "assistant" &&
+              m.interrupted
+            ) {
+              rebound = true;
+              return {
+                ...m,
+                runId: liveRunId,
+                streaming: true,
+                interrupted: false,
+                interruptedReason: undefined,
+                interruptedLastStep: undefined,
+              };
+            }
+            return m;
+          })
+        : t.messages;
+
+      return {
+        ...t,
+        ...(liveConversationId ? { conversationId: liveConversationId } : {}),
+        messages: reboundMessages,
+      };
+    }
+
     let threadHadInterrupted = false;
     let capturedLastStep: string | undefined;
-    const lastMsgIdx = t.messages.length - 1;
 
-    const nextMessages = t.messages.map((m, idx) => {
+    // 2. Self-heal any trailing synthetic restart user bubble + empty assistant bubble pair(s).
+    const workingMessages = [...t.messages];
+    let healedSyntheticTail = false;
+    while (workingMessages.length >= 2) {
+      const tail = workingMessages[workingMessages.length - 1]!;
+      const prev = workingMessages[workingMessages.length - 2]!;
+      if (
+        prev.role === "user" &&
+        SYNTHETIC_RESTART_PROMPT_RE.test(prev.text.trim()) &&
+        isEmptyAssistantMessage(tail) &&
+        (tail.streaming || tail.interrupted || tail.error)
+      ) {
+        if (!capturedLastStep) {
+          const stepMatch = SYNTHETIC_RESTART_STEP_RE.exec(prev.text);
+          if (stepMatch?.[1]?.trim()) {
+            capturedLastStep = stepMatch[1].trim();
+          }
+        }
+        workingMessages.pop();
+        workingMessages.pop();
+        healedSyntheticTail = true;
+        threadHadInterrupted = true;
+      } else {
+        break;
+      }
+    }
+
+    // If we stripped a bogus synthetic pair, re-mark the preceding real assistant message as interrupted
+    // so silent in-place resume picks it up cleanly.
+    if (healedSyntheticTail && workingMessages.length > 0) {
+      const prevTailIdx = workingMessages.length - 1;
+      const prevTail = workingMessages[prevTailIdx]!;
+      if (prevTail.role === "assistant" && !prevTail.streaming) {
+        if (!capturedLastStep && prevTail.interruptedLastStep) {
+          capturedLastStep = prevTail.interruptedLastStep;
+        }
+        workingMessages[prevTailIdx] = {
+          ...prevTail,
+          interrupted: true,
+          interruptedReason: "Interrupted when OpenAgents restarted",
+          interruptedAutoResumed: false,
+          ...(capturedLastStep ? { interruptedLastStep: capturedLastStep } : {}),
+        };
+      }
+    }
+
+    const lastMsgIdx = workingMessages.length - 1;
+
+    const nextMessages = workingMessages.map((m, idx) => {
       if (!m.streaming) {
         // Also recover an unresumed interrupted tail assistant message from an earlier restart.
         if (
@@ -338,6 +462,223 @@ export function reconcileInterruptedThreads(
   });
 
   return { threads: nextThreads, interruptedThreads };
+}
+
+function seedPartsFromLegacyMessage(
+  m: TimelineMessage,
+  nowMs: number,
+): readonly TimelineMessagePart[] | undefined {
+  if (m.parts && m.parts.length > 0) {
+    return closeOpenWorkParts(m.parts, nowMs);
+  }
+  const seeded: TimelineMessagePart[] = [];
+  const hasWork =
+    Boolean(m.thought && m.thought.trim().length > 0) || Boolean(m.toolCalls && m.toolCalls.length > 0);
+  if (hasWork) {
+    seeded.push({
+      kind: "work",
+      id: `work-seed-0-${m.startedAt ?? nowMs}`,
+      startedAt: m.startedAt ?? nowMs,
+      completedAt: nowMs,
+      ...(m.thought ? { thought: m.thought } : {}),
+      toolCalls: m.toolCalls ?? [],
+    });
+  }
+  if (m.text.trim().length > 0) {
+    seeded.push({
+      kind: "text",
+      id: `text-seed-${seeded.length}-${m.startedAt ?? nowMs}`,
+      text: m.text,
+    });
+  }
+  return seeded.length > 0 ? seeded : undefined;
+}
+
+/**
+ * Re-opens an existing interrupted (or target) assistant message **in place** for silent resume
+ * without injecting any synthetic `role: "user"` bubble into the visible transcript.
+ * Preserves all prior `text`, `thought`, `parts`, `toolCalls`, `planSteps`, and `startedAt`.
+ */
+export function prepareSilentResumeTurn(
+  threads: readonly AcpThread[],
+  params: {
+    readonly threadId: string;
+    readonly runId: string;
+    readonly targetMessageId?: string | undefined;
+    readonly modelLabel?: string | undefined;
+  },
+): readonly AcpThread[] {
+  const nowMs = Date.now();
+  return threads.map((t) => {
+    if (t.id !== params.threadId) return t;
+
+    let targetIdx = -1;
+    if (params.targetMessageId) {
+      targetIdx = t.messages.findIndex(
+        (m) => m.id === params.targetMessageId && m.role === "assistant",
+      );
+    }
+    if (targetIdx < 0) {
+      for (let i = t.messages.length - 1; i >= 0; i -= 1) {
+        const m = t.messages[i]!;
+        if (m.role === "assistant" && m.interrupted) {
+          targetIdx = i;
+          break;
+        }
+      }
+    }
+    if (targetIdx < 0) {
+      for (let i = t.messages.length - 1; i >= 0; i -= 1) {
+        if (t.messages[i]!.role === "assistant") {
+          targetIdx = i;
+          break;
+        }
+      }
+    }
+
+    if (targetIdx < 0) {
+      const freshAssistant: TimelineMessage = {
+        id: `a-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+        role: "assistant",
+        text: "",
+        runId: params.runId,
+        streaming: true,
+        startedAt: nowMs,
+        activity: "Resuming…",
+        interruptedAutoResumed: true,
+        ...(params.modelLabel ? { modelLabel: params.modelLabel } : {}),
+      };
+      return {
+        ...t,
+        updatedAt: nowMs,
+        messages: [...t.messages, freshAssistant],
+      };
+    }
+
+    const nextMessages = t.messages.map((m, idx) => {
+      if (idx === targetIdx) {
+        const seededParts = seedPartsFromLegacyMessage(m, nowMs);
+        return {
+          ...m,
+          runId: params.runId,
+          streaming: true,
+          startedAt: m.startedAt ?? nowMs,
+          interrupted: false,
+          interruptedReason: undefined,
+          interruptedLastStep: undefined,
+          interruptedAutoResumed: true,
+          error: false,
+          errorMessage: undefined,
+          activity: "Resuming…",
+          ...(seededParts ? { parts: seededParts } : {}),
+          ...(params.modelLabel && !m.modelLabel ? { modelLabel: params.modelLabel } : {}),
+        };
+      }
+      if (m.interrupted) {
+        return {
+          ...m,
+          interrupted: false,
+          interruptedReason: undefined,
+          interruptedLastStep: undefined,
+          interruptedAutoResumed: true,
+        };
+      }
+      return m;
+    });
+
+    return {
+      ...t,
+      updatedAt: nowMs,
+      messages: nextMessages,
+    };
+  });
+}
+
+function findAlreadyPersistedChunkCount(
+  persistedFull: string,
+  chunks: readonly string[],
+): number {
+  const persistedCompact = persistedFull.replace(/\s+/g, "");
+  if (!persistedCompact || chunks.length === 0) return 0;
+  let cumulative = "";
+  let matchedCount = 0;
+  for (let i = 0; i < chunks.length; i += 1) {
+    cumulative += chunks[i]!.replace(/\s+/g, "");
+    if (cumulative.length > 0 && persistedCompact.endsWith(cumulative)) {
+      matchedCount = i + 1;
+    }
+  }
+  return matchedCount;
+}
+
+/**
+ * Re-attaches a freshly hydrated renderer to still-running main-process ACP runs,
+ * rebinding `activeRunByThread` and replaying any buffered events missed while the window
+ * was closed/reloading without duplicating already-persisted prose or thoughts.
+ */
+export function replayActiveRunEvents(
+  state: AcpStreamState,
+  liveRuns: readonly ActiveAcpRunSnapshot[],
+): AcpStreamState {
+  if (liveRuns.length === 0) return state;
+
+  let nextState: AcpStreamState = {
+    threads: state.threads,
+    activeRunByThread: { ...state.activeRunByThread },
+  };
+
+  for (const liveRun of liveRuns) {
+    const existingThread = nextState.threads.find((t) => t.id === liveRun.threadId);
+    if (!existingThread) continue;
+
+    // Ensure a streaming assistant message bound to `liveRun.runId` exists before replaying events.
+    const hasBoundMsg = existingThread.messages.some((m) => m.runId === liveRun.runId);
+    if (!hasBoundMsg) {
+      nextState = {
+        ...nextState,
+        threads: prepareSilentResumeTurn(nextState.threads, {
+          threadId: liveRun.threadId,
+          runId: liveRun.runId,
+        }),
+      };
+    }
+
+    nextState = {
+      ...nextState,
+      activeRunByThread: {
+        ...nextState.activeRunByThread,
+        [liveRun.threadId]: liveRun.runId,
+      },
+    };
+
+    const threadAfterBind = nextState.threads.find((t) => t.id === liveRun.threadId);
+    const boundMsg = threadAfterBind?.messages.find((m) => m.runId === liveRun.runId);
+
+    const deltaChunks = liveRun.bufferedEvents
+      .filter((e): e is Extract<AgyStreamEvent, { type: "delta" }> => e.type === "delta")
+      .map((e) => e.text);
+    const thoughtChunks = liveRun.bufferedEvents
+      .filter((e): e is Extract<AgyStreamEvent, { type: "thought" }> => e.type === "thought")
+      .map((e) => e.text);
+
+    const skipDeltaCount = findAlreadyPersistedChunkCount(boundMsg?.text ?? "", deltaChunks);
+    const skipThoughtCount = findAlreadyPersistedChunkCount(boundMsg?.thought ?? "", thoughtChunks);
+
+    let deltaIdx = 0;
+    let thoughtIdx = 0;
+    for (const ev of liveRun.bufferedEvents) {
+      if (ev.type === "delta") {
+        const currentIdx = deltaIdx++;
+        if (currentIdx < skipDeltaCount) continue;
+      } else if (ev.type === "thought") {
+        const currentIdx = thoughtIdx++;
+        if (currentIdx < skipThoughtCount) continue;
+      }
+      nextState = applyAgyStreamEvent(nextState, ev);
+    }
+  }
+
+  return nextState;
 }
 
 export function buildResumeInterruptedPrompt(lastStep?: string): string {
@@ -543,10 +884,17 @@ function appendTextDeltaPart(
   parts: readonly TimelineMessagePart[] | undefined,
   delta: string,
   nowMs: number,
+  options?: { readonly runId?: string | undefined; readonly separateFromPriorRun?: boolean | undefined },
 ): { readonly parts: readonly TimelineMessagePart[]; readonly startedNewTextBlock: boolean } {
   const list = parts ?? [];
   const last = list[list.length - 1];
-  if (last && last.kind === "text") {
+  const runPrefix = options?.runId ? `text-${options.runId}-` : "text-";
+  const shouldStartFreshBlockForResumedRun =
+    Boolean(options?.separateFromPriorRun && options?.runId) &&
+    last?.kind === "text" &&
+    !last.id.startsWith(runPrefix);
+
+  if (last && last.kind === "text" && !shouldStartFreshBlockForResumedRun) {
     return {
       parts: [...list.slice(0, -1), { ...last, text: last.text + delta }],
       startedNewTextBlock: false,
@@ -566,7 +914,7 @@ function appendTextDeltaPart(
       ...closedPrev,
       {
         kind: "text",
-        id: `text-${closedPrev.length}-${nowMs}`,
+        id: `${runPrefix}${closedPrev.length}-${nowMs}`,
         text: trimmedLeading,
       },
     ],
@@ -593,6 +941,7 @@ export function applyAgyStreamEvent(
   ev: AgyStreamEvent,
 ): AcpStreamState {
   if (ev.type === "init") {
+    const nowMs = Date.now();
     return {
       ...state,
       threads: state.threads.map((t) =>
@@ -601,7 +950,16 @@ export function applyAgyStreamEvent(
               ...t,
               conversationId: ev.conversationId,
               projectCwd: t.projectCwd || ev.cwd || t.projectCwd,
-              updatedAt: Date.now(),
+              updatedAt: nowMs,
+              messages: t.messages.map((m) =>
+                m.runId === ev.runId &&
+                (m.activity === "Starting turn…" ||
+                  m.activity === "Resuming…" ||
+                  m.activity === "Connecting…" ||
+                  m.activity === "Resuming session…")
+                  ? { ...m, activity: "Thinking…" }
+                  : m,
+              ),
             }
           : t,
       ),
@@ -619,10 +977,16 @@ export function applyAgyStreamEvent(
               updatedAt: nowMs,
               messages: t.messages.map((m) => {
                 if (m.runId !== ev.runId) return m;
+                const baseParts =
+                  m.parts && m.parts.length > 0 ? m.parts : seedPartsFromLegacyMessage(m, nowMs);
                 const { parts, startedNewTextBlock } = appendTextDeltaPart(
-                  m.parts,
+                  baseParts,
                   ev.text,
                   nowMs,
+                  {
+                    runId: ev.runId,
+                    separateFromPriorRun: Boolean(m.interruptedAutoResumed),
+                  },
                 );
                 const sep =
                   startedNewTextBlock && m.text.trim().length > 0 && !m.text.endsWith("\n\n")
@@ -788,20 +1152,48 @@ export function applyAgyStreamEvent(
               updatedAt: nowMs,
               messages: t.messages.map((m) => {
                 if (m.runId !== ev.runId) return m;
-                const closedParts = closeOpenWorkParts(m.parts, nowMs);
-                const nextText = m.text || ev.response || "";
+                const baseParts =
+                  m.parts && m.parts.length > 0 ? m.parts : seedPartsFromLegacyMessage(m, nowMs);
+                const closedParts = closeOpenWorkParts(baseParts, nowMs);
+
+                const rawResponse = ev.response ?? "";
+                const respCompact = rawResponse.replace(/\s+/g, "");
+                const existingCompact = m.text.replace(/\s+/g, "");
+
+                let nextText = m.text;
+                let appendedUnstreamedResponse = false;
+                if (respCompact.length > 0) {
+                  if (!existingCompact) {
+                    nextText = rawResponse;
+                    appendedUnstreamedResponse = true;
+                  } else if (!existingCompact.endsWith(respCompact)) {
+                    const sep = m.text.endsWith("\n\n") ? "" : "\n\n";
+                    nextText = m.text + sep + rawResponse.replace(/^\n+/, "");
+                    appendedUnstreamedResponse = true;
+                  }
+                }
+
                 const hasTextPart = closedParts?.some((p) => p.kind === "text") ?? false;
-                const nextParts =
-                  !hasTextPart && nextText.trim().length > 0
+                const nextParts = appendedUnstreamedResponse
+                  ? [
+                      ...(closedParts ?? []),
+                      {
+                        kind: "text" as const,
+                        id: `text-${ev.runId}-${(closedParts ?? []).length}-${nowMs}`,
+                        text: existingCompact ? rawResponse.replace(/^\n+/, "") : rawResponse,
+                      },
+                    ]
+                  : !hasTextPart && nextText.trim().length > 0
                     ? [
                         ...(closedParts ?? []),
                         {
                           kind: "text" as const,
-                          id: `text-${(closedParts ?? []).length}-${nowMs}`,
+                          id: `text-${ev.runId}-${(closedParts ?? []).length}-${nowMs}`,
                           text: nextText,
                         },
                       ]
                     : closedParts;
+
                 return {
                   ...m,
                   text: nextText,

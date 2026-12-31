@@ -32,11 +32,13 @@ import {
   persistProjects,
   persistSidebarPrefs,
   persistThreads,
+  prepareSilentResumeTurn,
   type ProjectEntry,
   projectsAtom,
   queuedPromptsByThreadAtom,
   reconcileInterruptedThreads,
   removeThreadFromList,
+  replayActiveRunEvents,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   sidebarCollapsedAtom,
@@ -49,6 +51,7 @@ import {
   unreadThreadIdsAtom,
 } from "@openagentsinc/client-runtime";
 import {
+  type ActiveAcpRunSnapshot,
   type AgyEffortLevel,
   type AgyPromptAttachment,
   type AgyQuestionAnswer,
@@ -361,36 +364,57 @@ export function DesktopApp({
   );
   const activeQueued = queuedByThread[activeThreadKey] ?? [];
 
-  // Prefer the Electron-supervised loopback HTTP/SSE bridge when ready, with seamless IPC fallback.
+  // Inside Electron Desktop, always use direct zero-hop IPC transport so `onAgyEvent`
+  // never tears down or drops events when `localBridgeInfo` updates (e.g. startup,
+  // pairing code rotation, or remote tunnel toggles). The loopback HTTP/SSE bridge
+  // remains active for paired Mobile clients and standalone browser previews.
   const transport: AcpTransport | null = useMemo(() => {
+    if (desktopApi) {
+      return createDesktopIpcTransport(desktopApi);
+    }
     if (localBridgeInfo?.running && localBridgeInfo.loopbackUrl && localBridgeInfo.loopbackToken) {
       return createHttpBridgeTransport({
         baseUrl: localBridgeInfo.loopbackUrl,
         bearerToken: localBridgeInfo.loopbackToken,
       });
     }
-    if (desktopApi) {
-      return createDesktopIpcTransport(desktopApi);
-    }
     return null;
-  }, [localBridgeInfo, desktopApi]);
+  }, [desktopApi, localBridgeInfo]);
 
   const activeAgentId = activeThread?.agentId || "antigravity";
 
-  // Hydrate unified SQLite state on startup, reconciling any turns interrupted by restart.
+  // Hydrate unified SQLite state on startup, re-attaching to still-running main-process turns
+  // and reconciling genuinely interrupted turns for silent in-place recovery.
   useEffect(() => {
     if (!desktopApi) return;
-    void desktopApi
-      .loadSqliteWorkspaceState()
-      .then((res) => {
+    void Promise.all([
+      desktopApi.loadSqliteWorkspaceState(),
+      desktopApi.listActiveAcpRuns().catch(() => [] as readonly ActiveAcpRunSnapshot[]),
+    ])
+      .then(([res, liveRuns]) => {
         sqliteHydratedRef.current = true;
         if (res.threadsJson) {
           try {
             const parsed = JSON.parse(res.threadsJson) as AcpThread[];
             if (Array.isArray(parsed) && parsed.length > 0) {
-              const reconciled = reconcileInterruptedThreads(parsed);
-              setThreads(reconciled.threads);
-              setActiveThreadId(reconciled.threads[0]!.id);
+              const liveRunByThread = new Map(liveRuns.map((r) => [r.threadId, r]));
+              const reconciled = reconcileInterruptedThreads(
+                parsed,
+                Date.now(),
+                liveRunByThread,
+              );
+              const reattached = replayActiveRunEvents(
+                {
+                  threads: reconciled.threads,
+                  activeRunByThread: activeRunsRef.current,
+                },
+                liveRuns,
+              );
+              threadsRef.current = reattached.threads;
+              activeRunsRef.current = reattached.activeRunByThread;
+              setThreads(reattached.threads);
+              setActiveRunByThread(reattached.activeRunByThread);
+              setActiveThreadId(reattached.threads[0]!.id);
               if (reconciled.interruptedThreads.length > 0) {
                 setPendingInterrupted(reconciled.interruptedThreads);
               }
@@ -413,7 +437,7 @@ export function DesktopApp({
       .catch(() => {
         sqliteHydratedRef.current = true;
       });
-  }, [desktopApi, setThreads, setActiveThreadId, setProjects]);
+  }, [desktopApi, setThreads, setActiveRunByThread, setActiveThreadId, setProjects]);
 
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
@@ -666,18 +690,19 @@ export function DesktopApp({
 
   const [pendingDrainThreadId, setPendingDrainThreadId] = useState<string | null>(null);
 
-  // Subscribe to live ACP stream events (SSE over loopback bridge or IPC) via shared pure reducer.
+  // Subscribe to live ACP stream events (IPC in Electron Desktop, SSE over HTTP bridge otherwise) via shared pure reducer.
   useEffect(() => {
     if (!transport) return;
     return transport.onAgyEvent((ev: AgyStreamEvent) => {
+      const prevActiveRuns = activeRunsRef.current;
       const next = applyAgyStreamEvent(
-        { threads: threadsRef.current, activeRunByThread: activeRunsRef.current },
+        { threads: threadsRef.current, activeRunByThread: prevActiveRuns },
         ev,
       );
       threadsRef.current = next.threads;
       activeRunsRef.current = next.activeRunByThread;
       setThreads(next.threads);
-      if (next.activeRunByThread !== activeRunsRef.current || ev.type === "done") {
+      if (next.activeRunByThread !== prevActiveRuns || ev.type === "done") {
         setActiveRunByThread(next.activeRunByThread);
       }
       if (ev.type === "done") {
@@ -1299,30 +1324,30 @@ export function DesktopApp({
         targetThread.effort,
       );
 
-      setThreads((prev) => {
-        const next = appendOptimisticTurn(prev, {
-          threadId: targetThreadId,
-          runId,
-          prompt: finalPrompt,
-          modelLabel,
-          attachments: sendAttachments,
-        });
-        return next.map((t) => {
-          if (t.id !== targetThreadId) return t;
-          const patched =
-            targetThreadId === AUTOPILOT_THREAD_ID ? { ...t, title: "Autopilot" } : t;
-          return sidebarCustomize.autoPin ? { ...patched, pinned: true } : patched;
-        });
+      const nextOptimisticThreads = appendOptimisticTurn(threadsRef.current, {
+        threadId: targetThreadId,
+        runId,
+        prompt: finalPrompt,
+        modelLabel,
+        attachments: sendAttachments,
+      }).map((t) => {
+        if (t.id !== targetThreadId) return t;
+        const patched =
+          targetThreadId === AUTOPILOT_THREAD_ID ? { ...t, title: "Autopilot" } : t;
+        return sidebarCustomize.autoPin ? { ...patched, pinned: true } : patched;
       });
+      const nextActiveRuns = { ...activeRunsRef.current, [targetThreadId]: runId };
+      threadsRef.current = nextOptimisticThreads;
+      activeRunsRef.current = nextActiveRuns;
+      setThreads(nextOptimisticThreads);
       stickToBottomRef.current = true;
-      setActiveRunByThread((prev) => ({ ...prev, [targetThreadId]: runId }));
+      setActiveRunByThread(nextActiveRuns);
 
       if (!transport) {
-        setActiveRunByThread((prev) => {
-          const next = { ...prev };
-          delete next[targetThreadId];
-          return next;
-        });
+        const cleared = { ...activeRunsRef.current };
+        delete cleared[targetThreadId];
+        activeRunsRef.current = cleared;
+        setActiveRunByThread(cleared);
         return;
       }
 
@@ -1517,31 +1542,32 @@ export function DesktopApp({
       });
 
       if (!res.ok) {
-        setActiveRunByThread((prev) => {
-          const next = { ...prev };
-          delete next[targetThreadId];
-          return next;
-        });
-        setThreads((prev) =>
-          prev.map((t) =>
-            t.id === targetThreadId
-              ? {
-                  ...t,
-                  messages: t.messages.map((m) =>
-                    m.runId === runId
-                      ? {
-                          ...m,
-                          text: res.error ?? "Failed to launch ACP agent",
-                          streaming: false,
-                          error: true,
-                          activity: undefined,
-                        }
-                      : m,
-                  ),
-                }
-              : t,
-          ),
+        const clearedRuns = { ...activeRunsRef.current };
+        if (clearedRuns[targetThreadId] === runId) {
+          delete clearedRuns[targetThreadId];
+        }
+        activeRunsRef.current = clearedRuns;
+        setActiveRunByThread(clearedRuns);
+        const erroredThreads = threadsRef.current.map((t) =>
+          t.id === targetThreadId
+            ? {
+                ...t,
+                messages: t.messages.map((m) =>
+                  m.runId === runId
+                    ? {
+                        ...m,
+                        text: res.error ?? "Failed to launch ACP agent",
+                        streaming: false,
+                        error: true,
+                        activity: undefined,
+                      }
+                    : m,
+                ),
+              }
+            : t,
         );
+        threadsRef.current = erroredThreads;
+        setThreads(erroredThreads);
       }
     },
     [
@@ -1566,6 +1592,103 @@ export function DesktopApp({
     ],
   );
 
+  // Silently resume an interrupted turn in place: reopens the existing assistant message
+  // without injecting any synthetic user bubble into the visible chat transcript.
+  const handleResumeInterruptedTurn = useCallback(
+    async (
+      threadId: string,
+      lastStep?: string,
+      targetMessageId?: string,
+    ): Promise<void> => {
+      const targetThread = threadsRef.current.find((t) => t.id === threadId);
+      if (!targetThread || !transport) return;
+      if (activeRunsRef.current[threadId]) return;
+
+      const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const selectedFamily =
+        modelFamilies.find((f) => f.familyId === targetThread.model) ?? modelFamilies[0];
+      const modelLabel =
+        targetThread.id === AUTOPILOT_THREAD_ID
+          ? "Autopilot"
+          : selectedFamily
+            ? activeAgent?.supportsEffort !== false
+              ? `${selectedFamily.label} ${EFFORT_LABELS[targetThread.effort]}`
+              : selectedFamily.label
+            : (activeAgent?.name ?? "Antigravity");
+
+      const targetCwd =
+        targetThread.worktreePath || targetThread.projectCwd || agyStatus?.defaultCwd || "";
+      const resolvedSelection = resolveAgyCliSelection(
+        modelFamilies,
+        targetThread.model,
+        targetThread.effort,
+      );
+
+      // Update refs synchronously before calling `transport.startAgyTurn` so no incoming
+      // IPC events can race ahead of React state.
+      const nextThreads = prepareSilentResumeTurn(threadsRef.current, {
+        threadId,
+        runId,
+        targetMessageId,
+        modelLabel,
+      });
+      const nextActiveRuns = { ...activeRunsRef.current, [threadId]: runId };
+      threadsRef.current = nextThreads;
+      activeRunsRef.current = nextActiveRuns;
+      setThreads(nextThreads);
+      setActiveRunByThread(nextActiveRuns);
+
+      const res = await transport.startAgyTurn({
+        runId,
+        threadId,
+        agentId: targetThread.agentId || "antigravity",
+        prompt: buildResumeInterruptedPrompt(lastStep),
+        conversationId: targetThread.conversationId,
+        cwd: targetCwd || undefined,
+        model: resolvedSelection.model,
+        effort: activeAgent?.supportsEffort !== false ? resolvedSelection.effort : undefined,
+      });
+
+      if (!res.ok) {
+        const clearedRuns = { ...activeRunsRef.current };
+        if (clearedRuns[threadId] === runId) {
+          delete clearedRuns[threadId];
+        }
+        activeRunsRef.current = clearedRuns;
+        setActiveRunByThread(clearedRuns);
+        const erroredThreads = threadsRef.current.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                messages: t.messages.map((m) =>
+                  m.runId === runId
+                    ? {
+                        ...m,
+                        streaming: false,
+                        error: true,
+                        errorMessage: res.error ?? "Failed to resume ACP turn",
+                        text: m.text || (res.error ?? "Failed to resume ACP turn"),
+                        activity: undefined,
+                      }
+                    : m,
+                ),
+              }
+            : t,
+        );
+        threadsRef.current = erroredThreads;
+        setThreads(erroredThreads);
+      }
+    },
+    [
+      transport,
+      modelFamilies,
+      activeAgent,
+      agyStatus?.defaultCwd,
+      setThreads,
+      setActiveRunByThread,
+    ],
+  );
+
   // Auto-dispatch queued follow-up prompts when a turn finishes.
   useEffect(() => {
     if (!pendingDrainThreadId) return;
@@ -1581,17 +1704,21 @@ export function DesktopApp({
 
   // Reconcile interrupted turns on startup: check on-disk Antigravity transcript first
   // (for standard non-scheduled threads), and seamlessly auto-resume any interrupted turn
-  // within AUTO_RESUME_WINDOW_MS (24h) without leaving a broken orange banner on screen.
+  // within AUTO_RESUME_WINDOW_MS (24h) silently in place with staggered launches.
   useEffect(() => {
     if (pendingInterrupted.length === 0 || !transport) return;
     if (desktopApi && !authSession) return;
     const batch = pendingInterrupted;
     setPendingInterrupted([]);
 
+    let cancelled = false;
     void (async () => {
+      let launchedCount = 0;
       for (const info of batch) {
+        if (cancelled) return;
         const localThread = threadsRef.current.find((t) => t.id === info.threadId);
         if (!localThread) continue;
+        if (activeRunsRef.current[info.threadId]) continue;
 
         // 1. Check if the backend finished writing the final answer to disk before shutdown.
         // Skip disk short-circuit for Autopilot or scheduled loops so multi-window runs always resume.
@@ -1606,77 +1733,70 @@ export function DesktopApp({
               ? [...imported.messages].reverse().find((m) => m.role === "assistant")
               : undefined;
             if (lastDiskMsg && lastDiskMsg.text.trim().length > 0) {
-              const lastLocalIdx = [...localThread.messages]
-                .map((m, idx) => ({ m, idx }))
-                .reverse()
-                .find(({ m }) => m.role === "assistant" && m.interrupted)?.idx;
-              if (lastLocalIdx !== undefined) {
-                const localText = localThread.messages[lastLocalIdx]?.text.trim() ?? "";
+              const latestThread = threadsRef.current.find((t) => t.id === info.threadId);
+              const lastLocalIdx = latestThread
+                ? [...latestThread.messages]
+                    .map((m, idx) => ({ m, idx }))
+                    .reverse()
+                    .find(({ m }) => m.role === "assistant" && m.interrupted)?.idx
+                : undefined;
+              if (latestThread && lastLocalIdx !== undefined) {
+                const localText = latestThread.messages[lastLocalIdx]?.text.trim() ?? "";
                 if (!localText || lastDiskMsg.text.trim().length > localText.length) {
                   reconciledFromDisk = true;
-                  setThreads((prev) =>
-                    prev.map((t) =>
-                      t.id === info.threadId
-                        ? {
-                            ...t,
-                            messages: t.messages.map((m, idx) =>
-                              idx === lastLocalIdx
-                                ? {
-                                    ...m,
-                                    text: lastDiskMsg.text,
-                                    thought: lastDiskMsg.thought ?? m.thought,
-                                    toolCalls: lastDiskMsg.toolCalls ?? m.toolCalls,
-                                    planSteps: lastDiskMsg.planSteps ?? m.planSteps,
-                                    interrupted: false,
-                                    interruptedReason: undefined,
-                                    interruptedLastStep: undefined,
-                                    interruptedAutoResumed: true,
-                                  }
-                                : m,
-                            ),
-                          }
-                        : t,
-                    ),
+                  const updatedThreads = threadsRef.current.map((t) =>
+                    t.id === info.threadId
+                      ? {
+                          ...t,
+                          messages: t.messages.map((m, idx) =>
+                            idx === lastLocalIdx
+                              ? {
+                                  ...m,
+                                  text: lastDiskMsg.text,
+                                  thought: lastDiskMsg.thought ?? m.thought,
+                                  toolCalls: lastDiskMsg.toolCalls ?? m.toolCalls,
+                                  planSteps: lastDiskMsg.planSteps ?? m.planSteps,
+                                  interrupted: false,
+                                  interruptedReason: undefined,
+                                  interruptedLastStep: undefined,
+                                  interruptedAutoResumed: true,
+                                }
+                              : m,
+                          ),
+                        }
+                      : t,
                   );
+                  threadsRef.current = updatedThreads;
+                  setThreads(updatedThreads);
                 }
               }
             }
           } catch {
-            // Fall through to auto-resume.
+            // Fall through to silent auto-resume.
           }
         }
 
-        // 2. Seamlessly auto-resume interrupted runs (clear the interrupted banner immediately).
+        // 2. Seamlessly auto-resume interrupted runs silently in place (staggered so multiple
+        // threads never stampede cold `agy acp` spawns).
         if (
+          !cancelled &&
           !reconciledFromDisk &&
           info.shouldAutoResume &&
           !activeRunsRef.current[info.threadId]
         ) {
-          setThreads((prev) =>
-            prev.map((t) =>
-              t.id === info.threadId
-                ? {
-                    ...t,
-                    messages: t.messages.map((m) =>
-                      m.interrupted
-                        ? {
-                            ...m,
-                            interrupted: false,
-                            interruptedReason: undefined,
-                            interruptedLastStep: undefined,
-                            interruptedAutoResumed: true,
-                          }
-                        : m,
-                    ),
-                  }
-                : t,
-            ),
-          );
-          void handleSend(buildResumeInterruptedPrompt(info.lastStep), [], info.threadId);
+          if (launchedCount > 0) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          if (cancelled || activeRunsRef.current[info.threadId]) continue;
+          launchedCount += 1;
+          await handleResumeInterruptedTurn(info.threadId, info.lastStep);
         }
       }
     })();
-  }, [pendingInterrupted, transport, desktopApi, authSession, handleSend, setThreads]);
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingInterrupted, transport, desktopApi, authSession, handleResumeInterruptedTurn, setThreads]);
 
   const handleAnswerQuestion = useCallback(
     (answer: AgyQuestionAnswer) => {
@@ -2968,28 +3088,10 @@ export function DesktopApp({
                       onResumeInterrupted={
                         msg.interrupted && !activeRunId
                           ? () => {
-                              setThreads((prev) =>
-                                prev.map((t) =>
-                                  t.id === activeThread.id
-                                    ? {
-                                        ...t,
-                                        messages: t.messages.map((m) =>
-                                          m.id === msg.id
-                                            ? {
-                                                ...m,
-                                                interruptedReason:
-                                                  "Interrupted when OpenAgents restarted — resumed below",
-                                              }
-                                            : m,
-                                        ),
-                                      }
-                                    : t,
-                                ),
-                              );
-                              void handleSend(
-                                buildResumeInterruptedPrompt(msg.interruptedLastStep),
-                                [],
+                              void handleResumeInterruptedTurn(
                                 activeThread.id,
+                                msg.interruptedLastStep,
+                                msg.id,
                               );
                             }
                           : undefined

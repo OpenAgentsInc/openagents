@@ -1,6 +1,7 @@
 import type {
   AcpAgentDescriptor,
   AcpHarnessConfigPatch,
+  ActiveAcpRunSnapshot,
   AgentPersonaRecord,
   AgyPromptAttachment,
   AgyQuestionAnswer,
@@ -248,6 +249,11 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
       "oa:acp:saveHarnessConfig",
       patch,
     ) as Promise<readonly AcpAgentDescriptor[]>;
+  },
+  listActiveAcpRuns(): Promise<readonly ActiveAcpRunSnapshot[]> {
+    return ipcRenderer.invoke("oa:acp:listActiveRuns") as Promise<
+      readonly ActiveAcpRunSnapshot[]
+    >;
   },
   pickDirectory(defaultPath?: string): Promise<string | null> {
     return ipcRenderer.invoke("oa:agy:pickDirectory", defaultPath) as Promise<string | null>;

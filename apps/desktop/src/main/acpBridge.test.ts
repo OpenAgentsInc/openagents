@@ -335,6 +335,22 @@ rl.on("line", (line) => {
     return;
   }
 
+  if (msg.method === "session/resume" || msg.method === "session/load") {
+    if (mode === "hang-on-resume") {
+      // Intentionally never respond to session/resume.
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: (msg.params && msg.params.sessionId) || "resumed-" + process.pid,
+        configOptions: [],
+      },
+    });
+    return;
+  }
+
   if (msg.method === "session/new") {
     sessionSeq += 1;
     send({
@@ -804,6 +820,130 @@ describe("AcpStdioConnection & DesktopAcpManager lifecycle resilience", () => {
       exitCode: 0,
       cancelled: true,
     });
+  });
+
+  it("evicts an already-busy connection when a second startTurn targets the same threadId instead of deadlocking", async () => {
+    const manager = new DesktopAcpManager({
+      specs: [makeFakeSpec()],
+      resolveExecutable: () => process.execPath,
+      promptIdleTimeoutMs: null,
+      killGraceMs: 200,
+    });
+    activeManagers.push(manager);
+
+    const firstEvents: AgyStreamEvent[] = [];
+    let firstDoneResolve: (() => void) | null = null;
+    const firstDone = new Promise<void>((resolve) => {
+      firstDoneResolve = resolve;
+    });
+    let firstInitResolve: (() => void) | null = null;
+    const firstInit = new Promise<void>((resolve) => {
+      firstInitResolve = resolve;
+    });
+
+    const res1 = manager.startTurn(
+      {
+        runId: "run-busy-1",
+        threadId: "thread-busy",
+        agentId: "fake",
+        prompt: "hang",
+        cwd: tmpDir,
+      },
+      (ev) => {
+        firstEvents.push(ev);
+        if (ev.type === "init") firstInitResolve?.();
+        if (ev.type === "done") firstDoneResolve?.();
+      },
+    );
+    expect(res1.ok).toBe(true);
+    await firstInit;
+    expect(manager.hasActiveRunForThread("thread-busy")).toBe(true);
+
+    // Starting a second turn on the same threadId must cancel/evict the wedged connection and succeed cleanly.
+    const secondEvents = await runTurnAndWait(manager, {
+      runId: "run-busy-2",
+      threadId: "thread-busy",
+      prompt: "fresh-after-evict",
+      cwd: tmpDir,
+    });
+    await firstDone;
+
+    expect(firstEvents.find((e) => e.type === "done")).toMatchObject({
+      type: "done",
+      cancelled: true,
+    });
+    const secondResult = secondEvents.find((e) => e.type === "result") as
+      | Extract<AgyStreamEvent, { type: "result" }>
+      | undefined;
+    expect(secondResult?.response).toContain("fresh-after-evict");
+    expect(secondEvents.find((e) => e.type === "done")).toMatchObject({
+      type: "done",
+      exitCode: 0,
+      cancelled: false,
+    });
+  });
+
+  it("getActiveRuns reports in-flight runs with buffered events and clears them on done", async () => {
+    const manager = new DesktopAcpManager({
+      specs: [makeFakeSpec()],
+      resolveExecutable: () => process.execPath,
+      promptIdleTimeoutMs: null,
+      killGraceMs: 200,
+    });
+    activeManagers.push(manager);
+
+    let snapshotMidRun: ReturnType<DesktopAcpManager["getActiveRuns"]> = [];
+    const events = await runTurnAndWait(
+      manager,
+      {
+        runId: "run-active-snap",
+        threadId: "thread-snap",
+        prompt: "stream-keepalive",
+        cwd: tmpDir,
+      },
+      (ev) => {
+        if (ev.type === "delta" && snapshotMidRun.length === 0) {
+          snapshotMidRun = manager.getActiveRuns();
+        }
+      },
+    );
+
+    expect(events.find((e) => e.type === "done")).toMatchObject({ exitCode: 0 });
+    expect(snapshotMidRun).toHaveLength(1);
+    expect(snapshotMidRun[0]).toMatchObject({
+      runId: "run-active-snap",
+      threadId: "thread-snap",
+      agentId: "fake",
+    });
+    expect(snapshotMidRun[0]!.conversationId).toBeTruthy();
+    expect(snapshotMidRun[0]!.bufferedEvents.some((e) => e.type === "init")).toBe(true);
+    expect(snapshotMidRun[0]!.bufferedEvents.some((e) => e.type === "delta")).toBe(true);
+
+    // Cleared immediately once `done` finishes.
+    expect(manager.getActiveRuns()).toEqual([]);
+    expect(manager.hasActiveRunForThread("thread-snap")).toBe(false);
+  });
+
+  it("AcpStdioConnection.request timeout reliably rejects even when the child never responds", async () => {
+    process.env.FAKE_ACP_MODE = "hang-on-resume";
+    const conn = new AcpStdioConnection(process.execPath, [fakeScriptPath], tmpDir, process.env, {
+      killGraceMs: 200,
+    });
+    activeConnections.push(conn);
+
+    await conn.request("initialize", { protocolVersion: 1 }, 3_000);
+
+    let caught: unknown = null;
+    try {
+      await conn.request("session/resume", { sessionId: "conv-hung", cwd: tmpDir }, 150);
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(AcpRpcError);
+    expect((caught as AcpRpcError).code).toBe("TIMEOUT");
+    expect((caught as AcpRpcError).method).toBe("session/resume");
+    expect(conn.getPendingCount()).toBe(0);
   });
 
   it("defaults session/prompt idle timeout to null so long scheduled Autopilot loops are never killed", () => {

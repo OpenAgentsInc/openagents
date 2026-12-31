@@ -324,6 +324,15 @@ export type AgyStreamEvent =
       readonly cancelled?: boolean | undefined;
     };
 
+export interface ActiveAcpRunSnapshot {
+  readonly runId: string;
+  readonly threadId: string;
+  readonly conversationId?: string | undefined;
+  readonly agentId: string;
+  readonly startedAt: number;
+  readonly bufferedEvents: readonly AgyStreamEvent[];
+}
+
 export type WorkspaceEnvMode = "local" | "worktree" | "cloud";
 
 export interface WorkspaceGitInfo {
@@ -653,6 +662,7 @@ export interface DesktopBridgeApi {
   getAgyStatus(): Promise<AgyStatus>;
   listAcpAgents(forceRefresh?: boolean): Promise<readonly AcpAgentDescriptor[]>;
   saveAcpHarnessConfig?(patch: AcpHarnessConfigPatch): Promise<readonly AcpAgentDescriptor[]>;
+  listActiveAcpRuns(): Promise<readonly ActiveAcpRunSnapshot[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
   pickAttachments(defaultPath?: string): Promise<readonly AgyPromptAttachment[]>;
   inspectWorkspace(cwd: string): Promise<WorkspaceGitInfo>;

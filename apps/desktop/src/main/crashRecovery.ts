@@ -477,6 +477,7 @@ export interface RenderProcessGoneDetailsLike {
 
 export interface CrashRecoverableWebContents {
   readonly id: number;
+  isDestroyed?(): boolean;
   on(
     event: "render-process-gone",
     listener: (event: unknown, details: RenderProcessGoneDetailsLike) => void,
@@ -517,7 +518,8 @@ export function attachRendererCrashRecovery(
   const { crashLog, circuitBreaker } = options;
   const scheduleTimeout = options.scheduleTimeout ?? ((fn, ms) => setTimeout(fn, ms));
   const cancelTimeout = options.cancelTimeout ?? ((timer) => clearTimeout(timer));
-  const webContentsId = win.webContents.id;
+  const webContents = win.webContents;
+  const webContentsId = webContents.id;
   const key = `wc:${webContentsId}`;
 
   let pendingReloadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -569,9 +571,9 @@ export function attachRendererCrashRecovery(
     clearPendingTimer();
     pendingReloadTimer = scheduleTimeout(() => {
       pendingReloadTimer = null;
-      if (disposed || win.isDestroyed()) return;
+      if (disposed || win.isDestroyed() || webContents.isDestroyed?.()) return;
       try {
-        win.webContents.reloadIgnoringCache();
+        webContents.reloadIgnoringCache();
       } catch (err) {
         crashLog.recordError("uncaughtException", err);
       }
@@ -587,11 +589,23 @@ export function attachRendererCrashRecovery(
     disposed = true;
     clearPendingTimer();
     circuitBreaker.clear(key);
-    win.webContents.off?.("render-process-gone", onRenderProcessGone);
-    win.off?.("closed", onClosed);
+    try {
+      if (!webContents.isDestroyed?.()) {
+        webContents.off?.("render-process-gone", onRenderProcessGone);
+      }
+    } catch {
+      // WebContents may already be destroyed when `closed` fires.
+    }
+    try {
+      if (!win.isDestroyed()) {
+        win.off?.("closed", onClosed);
+      }
+    } catch {
+      // Window may already be destroyed when `closed` fires.
+    }
   };
 
-  win.webContents.on("render-process-gone", onRenderProcessGone);
+  webContents.on("render-process-gone", onRenderProcessGone);
   win.on("closed", onClosed);
 
   return { dispose };

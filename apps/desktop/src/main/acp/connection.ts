@@ -519,20 +519,6 @@ export class AcpStdioConnection {
         );
       }
 
-      const handles = yield* Effect.tryPromise({
-        try: () => self.ready,
-        catch: (err) => self.mapError(err, method),
-      });
-
-      if (!self.isAlive()) {
-        return yield* Effect.fail(
-          new AcpRpcError("ACP process is not running", {
-            code: "CONNECTION_CLOSED",
-            method,
-          }),
-        );
-      }
-
       const trackedId = self.nextTrackedId++;
       const timeoutDeferred = yield* Deferred.make<never, AcpRpcError>();
       const entry: TrackedPendingRequest = {
@@ -546,14 +532,27 @@ export class AcpStdioConnection {
       self.pending.set(trackedId, entry);
       self.armTimer(entry);
 
-      const rpcCall = handles.rpc
-        .request(method, params, { timeoutMs: Number.POSITIVE_INFINITY })
-        .pipe(Effect.mapError((err) => self.mapError(err, method)));
+      const readyAndRpc = Effect.gen(function* () {
+        const handles = yield* Effect.tryPromise({
+          try: () => self.ready,
+          catch: (err) => self.mapError(err, method),
+        });
 
-      const raced =
-        timeoutMs !== null && timeoutMs > 0
-          ? Effect.raceFirst(rpcCall, Deferred.await(timeoutDeferred))
-          : rpcCall;
+        if (!self.isAlive()) {
+          return yield* Effect.fail(
+            new AcpRpcError("ACP process is not running", {
+              code: "CONNECTION_CLOSED",
+              method,
+            }),
+          );
+        }
+
+        return yield* handles.rpc
+          .request(method, params, { timeoutMs: Number.POSITIVE_INFINITY })
+          .pipe(Effect.mapError((err) => self.mapError(err, method)));
+      });
+
+      const raced = Effect.raceFirst(readyAndRpc, Deferred.await(timeoutDeferred));
 
       const rawResult = yield* raced.pipe(
         Effect.ensuring(
@@ -616,8 +615,21 @@ export class AcpStdioConnection {
     this.disposed = true;
     this.closed = true;
 
+    const tail = this.getStderrTail();
     for (const entry of this.pending.values()) {
       this.interruptTimerFiber(entry);
+      if (!this.runtimeDisposed) {
+        this.runtime.runFork(
+          Deferred.fail(
+            entry.timeoutDeferred,
+            new AcpRpcError("ACP connection closed", {
+              code: "CONNECTION_CLOSED",
+              method: entry.method,
+              ...(tail ? { stderrTail: tail } : {}),
+            }),
+          ).pipe(Effect.asVoid),
+        );
+      }
     }
     this.pending.clear();
 

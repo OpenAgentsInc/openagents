@@ -255,6 +255,8 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
     return acpManager.saveHarnessConfig(patch);
   });
 
+  ipc.handle("oa:acp:listActiveRuns", async () => acpManager.getActiveRuns());
+
   ipc.handle("oa:agy:pickDirectory", async (_event, defaultPath: unknown) => {
     const win = getMainWindow();
     const res = await dialog.showOpenDialog(win ?? undefined!, {

@@ -4,6 +4,7 @@ import path from "node:path";
 import type {
   AcpAgentDescriptor,
   AcpHarnessConfigPatch,
+  ActiveAcpRunSnapshot,
   AgyQuestionAnswer,
   AgyQuestionRequest,
   AgyStreamEvent,
@@ -86,6 +87,11 @@ export const DEFAULT_PROMPT_IDLE_TIMEOUT_MS: number | null = null;
 const DEFAULT_CRASH_WINDOW_MS = 60_000;
 const DEFAULT_MAX_CRASHES_IN_WINDOW = 3;
 const DEFAULT_CANCEL_GRACE_MS = 5_000;
+const MAX_BUFFERED_EVENTS_PER_RUN = 256;
+const INIT_TIMEOUT_MS = 10_000;
+const SESSION_RESUME_TIMEOUT_MS = 8_000;
+const SESSION_LOAD_TIMEOUT_MS = 10_000;
+const SESSION_NEW_TIMEOUT_MS = 12_000;
 
 function extractConfirmedConfigOptionValue(
   response: Record<string, unknown>,
@@ -127,9 +133,15 @@ export interface DesktopAcpManagerOptions {
 }
 
 interface ActiveRunEntry {
-  session: WarmThreadSession;
+  readonly runId: string;
+  readonly threadId: string;
+  readonly agentId: string;
+  readonly startedAt: number;
+  conversationId?: string | undefined;
+  session: WarmThreadSession | null;
   cancelled: boolean;
   cancelTimer?: NodeJS.Timeout;
+  readonly bufferedEvents: AgyStreamEvent[];
 }
 
 export class DesktopAcpManager {
@@ -177,6 +189,88 @@ export class DesktopAcpManager {
 
   getCrashLoopRetryAfterMs(agentId: string): number {
     return this.crashGuard.getRetryAfterMs(agentId);
+  }
+
+  hasActiveRunForThread(threadId: string): boolean {
+    for (const entry of this.activeRuns.values()) {
+      if (entry.threadId === threadId && !entry.cancelled) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getActiveRuns(): readonly ActiveAcpRunSnapshot[] {
+    const snapshots: ActiveAcpRunSnapshot[] = [];
+    for (const entry of this.activeRuns.values()) {
+      if (entry.cancelled) continue;
+      snapshots.push({
+        runId: entry.runId,
+        threadId: entry.threadId,
+        conversationId: entry.conversationId ?? entry.session?.sessionId,
+        agentId: entry.agentId,
+        startedAt: entry.startedAt,
+        bufferedEvents: [...entry.bufferedEvents],
+      });
+    }
+    return snapshots;
+  }
+
+  private isConnectionOwnedByOtherRun(conn: AcpStdioConnection, currentRunId: string): boolean {
+    for (const entry of this.activeRuns.values()) {
+      if (entry.runId !== currentRunId && entry.session?.conn === conn) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private pushBufferedEvent(entry: ActiveRunEntry, event: AgyStreamEvent): void {
+    if (event.type === "init" && event.conversationId) {
+      entry.conversationId = event.conversationId;
+    } else if (event.type === "result" && event.conversationId) {
+      entry.conversationId = event.conversationId;
+    }
+    if (event.type === "done") return;
+
+    if (entry.bufferedEvents.length >= MAX_BUFFERED_EVENTS_PER_RUN) {
+      // Preserve initial `init` frame at index 0 when evicting oldest buffered events.
+      if (entry.bufferedEvents[0]?.type === "init" && entry.bufferedEvents.length > 1) {
+        entry.bufferedEvents.splice(1, 1);
+      } else {
+        entry.bufferedEvents.shift();
+      }
+    }
+    entry.bufferedEvents.push(event);
+  }
+
+  private cancelAndEvictBusyRunsForThread(threadId: string): void {
+    for (const [oldRunId, oldEntry] of this.activeRuns.entries()) {
+      if (oldEntry.threadId !== threadId) continue;
+      oldEntry.cancelled = true;
+      if (oldEntry.cancelTimer) {
+        clearTimeout(oldEntry.cancelTimer);
+        oldEntry.cancelTimer = undefined;
+      }
+      if (oldEntry.session) {
+        try {
+          oldEntry.session.conn.notify("session/cancel", {
+            sessionId: oldEntry.session.sessionId,
+          });
+        } catch {
+          // Ignore notify errors during forced eviction.
+        }
+        oldEntry.session.conn.dispose();
+        this.evictSessionIfMatches(threadId, oldEntry.session.conn);
+      }
+      this.clearPendingQuestionsForRun(oldRunId);
+    }
+
+    const existing = this.threadSessions.get(threadId);
+    if (existing && (!existing.conn.isAlive() || existing.conn.getPendingCount() > 0)) {
+      existing.conn.dispose();
+      this.threadSessions.delete(threadId);
+    }
   }
 
   private evictSessionIfMatches(threadId: string, conn: AcpStdioConnection): void {
@@ -279,30 +373,12 @@ export class DesktopAcpManager {
     return this.listAgents(true);
   }
 
-  private async ensureSession(
-    req: AgyTurnRequest,
+  private async spawnAndInitializeConnection(
+    threadId: string,
     spec: AcpAgentSpec,
     binaryPath: string,
     cwd: string,
-  ): Promise<{ readonly session: WarmThreadSession; readonly reused: boolean }> {
-    const existing = this.threadSessions.get(req.threadId);
-    if (existing && existing.agentId === spec.id && existing.cwd === cwd && existing.conn.isAlive()) {
-      return { session: existing, reused: true };
-    }
-    if (existing) {
-      existing.conn.dispose();
-      this.threadSessions.delete(req.threadId);
-    }
-
-    const retryAfterMs = this.getCrashLoopRetryAfterMs(spec.id);
-    if (retryAfterMs > 0) {
-      const waitSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
-      throw new AcpRpcError(
-        `ACP agent ${spec.name} crashed ${this.maxCrashesInWindow} times recently; pausing respawn for ${waitSeconds}s`,
-        { code: "CRASH_LOOP", method: "initialize" },
-      );
-    }
-
+  ): Promise<AcpStdioConnection> {
     const agentEnv = this.buildAgentEnv(spec);
     const launchTarget = resolveAcpLaunchTarget(spec, { binaryPath, env: agentEnv });
     if (!launchTarget) {
@@ -324,7 +400,7 @@ export class DesktopAcpManager {
       },
     );
     conn.setCloseHandler((info) => {
-      this.evictSessionIfMatches(req.threadId, conn);
+      this.evictSessionIfMatches(threadId, conn);
       if (!info.expected) {
         this.crashGuard.recordUnexpectedCrash(spec.id);
       }
@@ -338,33 +414,94 @@ export class DesktopAcpManager {
           clientCapabilities: {},
           clientInfo: { name: "openagents-desktop", version: "1.0.0" },
         },
-        10_000,
+        INIT_TIMEOUT_MS,
       );
+      return conn;
+    } catch (err) {
+      conn.dispose();
+      this.evictSessionIfMatches(threadId, conn);
+      throw err;
+    }
+  }
 
+  private async ensureSession(
+    req: AgyTurnRequest,
+    spec: AcpAgentSpec,
+    binaryPath: string,
+    cwd: string,
+    emitActivity?: (label: string) => void,
+  ): Promise<{ readonly session: WarmThreadSession; readonly reused: boolean }> {
+    const existing = this.threadSessions.get(req.threadId);
+    const canReuse =
+      existing !== undefined &&
+      existing.agentId === spec.id &&
+      existing.cwd === cwd &&
+      existing.conn.isAlive() &&
+      existing.conn.getPendingCount() === 0 &&
+      !this.isConnectionOwnedByOtherRun(existing.conn, req.runId);
+    if (canReuse) {
+      return { session: existing, reused: true };
+    }
+    if (existing) {
+      existing.conn.dispose();
+      this.threadSessions.delete(req.threadId);
+    }
+
+    const retryAfterMs = this.getCrashLoopRetryAfterMs(spec.id);
+    if (retryAfterMs > 0) {
+      const waitSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+      throw new AcpRpcError(
+        `ACP agent ${spec.name} crashed ${this.maxCrashesInWindow} times recently; pausing respawn for ${waitSeconds}s`,
+        { code: "CRASH_LOOP", method: "initialize" },
+      );
+    }
+
+    emitActivity?.("Connecting…");
+    let conn = await this.spawnAndInitializeConnection(req.threadId, spec, binaryPath, cwd);
+
+    try {
       let sessionId = "";
       let sessionRes: Record<string, unknown> = {};
 
       if (req.conversationId) {
-        const resumeMethods =
-          spec.id === "antigravity" ? ["session/resume", "session/load"] : ["session/load"];
-        for (const method of resumeMethods) {
+        emitActivity?.("Resuming session…");
+        const resumeMethods: readonly { readonly method: string; readonly timeoutMs: number }[] =
+          spec.id === "antigravity"
+            ? [
+                { method: "session/resume", timeoutMs: SESSION_RESUME_TIMEOUT_MS },
+                { method: "session/load", timeoutMs: SESSION_LOAD_TIMEOUT_MS },
+              ]
+            : [{ method: "session/load", timeoutMs: SESSION_LOAD_TIMEOUT_MS }];
+
+        for (const { method, timeoutMs } of resumeMethods) {
           try {
             sessionRes = await conn.request(
               method,
               { sessionId: req.conversationId, cwd, mcpServers: [] },
-              10_000,
+              timeoutMs,
             );
             sessionId =
               typeof sessionRes.sessionId === "string" ? sessionRes.sessionId : req.conversationId;
             if (sessionId) break;
-          } catch {
-            if (!conn.isAlive()) break;
+          } catch (err) {
+            const timedOut = err instanceof AcpRpcError && err.code === "TIMEOUT";
+            if (timedOut || !conn.isAlive()) {
+              // Evict wedged/dead connection and respawn clean before falling back to `session/new`.
+              conn.dispose();
+              this.evictSessionIfMatches(req.threadId, conn);
+              conn = await this.spawnAndInitializeConnection(req.threadId, spec, binaryPath, cwd);
+              break;
+            }
           }
         }
       }
 
       if (!sessionId) {
-        sessionRes = await conn.request("session/new", { cwd, mcpServers: [] }, 12_000);
+        sessionRes = await conn.request(
+          "session/new",
+          { cwd, mcpServers: [] },
+          SESSION_NEW_TIMEOUT_MS,
+        );
         sessionId = typeof sessionRes.sessionId === "string" ? sessionRes.sessionId : "";
         if (!sessionId) {
           throw new Error(`ACP agent ${spec.name} did not return a sessionId`);
@@ -471,15 +608,64 @@ export class DesktopAcpManager {
     if (!prompt) return { ok: false, error: "Prompt cannot be empty" };
     const cwd = req.cwd && fs.existsSync(req.cwd) ? req.cwd : this.resolveDefaultCwd();
 
+    // Never send a second `session/prompt` or `session/set_config_option` onto an already-busy
+    // stdio pipe for the same thread: cancel & evict any older active run / busy connection first.
+    this.cancelAndEvictBusyRunsForThread(req.threadId);
+
+    const startedMs = Date.now();
+    const runEntry: ActiveRunEntry = {
+      runId: req.runId,
+      threadId: req.threadId,
+      agentId: spec.id,
+      startedAt: startedMs,
+      conversationId: req.conversationId,
+      session: null,
+      cancelled: false,
+      bufferedEvents: [],
+    };
+    this.activeRuns.set(req.runId, runEntry);
+
+    const emitEvent = (event: AgyStreamEvent): void => {
+      this.pushBufferedEvent(runEntry, event);
+      onEvent(event);
+    };
+
+    const emitLifecycleActivity = (label: string): void => {
+      if (runEntry.cancelled) return;
+      emitEvent({
+        type: "activity",
+        runId: req.runId,
+        threadId: req.threadId,
+        stepType: "lifecycle",
+        state: "in_progress",
+        label,
+      });
+    };
+
     void (async () => {
-      const startedMs = Date.now();
-      let runEntry: ActiveRunEntry | null = null;
       let activeSession: WarmThreadSession | null = null;
       try {
-        let ensured = await this.ensureSession(req, spec, binaryPath, cwd);
+        let ensured = await this.ensureSession(
+          req,
+          spec,
+          binaryPath,
+          cwd,
+          emitLifecycleActivity,
+        );
         activeSession = ensured.session;
-        runEntry = { session: activeSession, cancelled: false };
-        this.activeRuns.set(req.runId, runEntry);
+        runEntry.session = activeSession;
+        runEntry.conversationId = activeSession.sessionId;
+
+        if (runEntry.cancelled) {
+          emitEvent({
+            type: "done",
+            runId: req.runId,
+            threadId: req.threadId,
+            exitCode: 0,
+            cancelled: true,
+          });
+          return;
+        }
 
         try {
           await this.configureSessionForTurn(activeSession, req);
@@ -487,17 +673,35 @@ export class DesktopAcpManager {
           if (ensured.reused && !activeSession.conn.isAlive() && !runEntry.cancelled) {
             activeSession.conn.dispose();
             this.evictSessionIfMatches(req.threadId, activeSession.conn);
-            ensured = await this.ensureSession(req, spec, binaryPath, cwd);
+            ensured = await this.ensureSession(
+              req,
+              spec,
+              binaryPath,
+              cwd,
+              emitLifecycleActivity,
+            );
             activeSession = ensured.session;
             runEntry.session = activeSession;
+            runEntry.conversationId = activeSession.sessionId;
             await this.configureSessionForTurn(activeSession, req);
           } else {
             throw err;
           }
         }
 
+        if (runEntry.cancelled) {
+          emitEvent({
+            type: "done",
+            runId: req.runId,
+            threadId: req.threadId,
+            exitCode: 0,
+            cancelled: true,
+          });
+          return;
+        }
+
         const session = activeSession;
-        onEvent({
+        emitEvent({
           type: "init",
           runId: req.runId,
           threadId: req.threadId,
@@ -531,11 +735,11 @@ export class DesktopAcpManager {
               threadId: req.threadId,
               conn: session.conn,
               question: parsed,
-              onEvent,
+              onEvent: emitEvent,
               respond,
             });
             session.conn.pauseActivityTimeouts();
-            onEvent({
+            emitEvent({
               type: "question",
               runId: req.runId,
               threadId: req.threadId,
@@ -558,7 +762,7 @@ export class DesktopAcpManager {
             onDeltaText: (chunk) => {
               fullText += chunk;
             },
-            onEvent,
+            onEvent: emitEvent,
           });
         });
 
@@ -580,7 +784,7 @@ export class DesktopAcpManager {
         }
 
         this.crashGuard.reset(spec.id);
-        onEvent({
+        emitEvent({
           type: "result",
           runId: req.runId,
           threadId: req.threadId,
@@ -589,7 +793,7 @@ export class DesktopAcpManager {
           response: fullText,
           durationSeconds: (Date.now() - startedMs) / 1000,
         });
-        onEvent({
+        emitEvent({
           type: "done",
           runId: req.runId,
           threadId: req.threadId,
@@ -597,23 +801,23 @@ export class DesktopAcpManager {
           cancelled: runEntry.cancelled,
         });
       } catch (err) {
-        if (!runEntry?.cancelled) {
-          onEvent({
+        if (!runEntry.cancelled) {
+          emitEvent({
             type: "error",
             runId: req.runId,
             threadId: req.threadId,
             message: err instanceof Error ? err.message : "ACP turn failed",
           });
         }
-        onEvent({
+        emitEvent({
           type: "done",
           runId: req.runId,
           threadId: req.threadId,
-          exitCode: runEntry?.cancelled ? 0 : 1,
-          cancelled: runEntry?.cancelled ?? false,
+          exitCode: runEntry.cancelled ? 0 : 1,
+          cancelled: runEntry.cancelled,
         });
       } finally {
-        if (runEntry?.cancelTimer) {
+        if (runEntry.cancelTimer) {
           clearTimeout(runEntry.cancelTimer);
           runEntry.cancelTimer = undefined;
         }
@@ -623,7 +827,9 @@ export class DesktopAcpManager {
           activeSession.conn.resumeActivityTimeouts();
         }
         this.clearPendingQuestionsForRun(req.runId);
-        this.activeRuns.delete(req.runId);
+        if (this.activeRuns.get(req.runId) === runEntry) {
+          this.activeRuns.delete(req.runId);
+        }
       }
     })();
 
@@ -655,19 +861,22 @@ export class DesktopAcpManager {
     const entry = this.activeRuns.get(runId);
     if (!entry) return false;
     entry.cancelled = true;
-    try {
-      entry.session.conn.notify("session/cancel", { sessionId: entry.session.sessionId });
-    } catch {
-      // Ignore notify errors.
-    }
-    if (this.cancelGraceMs > 0 && !entry.cancelTimer) {
-      entry.cancelTimer = setTimeout(() => {
-        entry.cancelTimer = undefined;
-        if (this.activeRuns.get(runId) === entry) {
-          entry.session.conn.dispose();
-        }
-      }, this.cancelGraceMs);
-      entry.cancelTimer.unref?.();
+    const session = entry.session;
+    if (session) {
+      try {
+        session.conn.notify("session/cancel", { sessionId: session.sessionId });
+      } catch {
+        // Ignore notify errors.
+      }
+      if (this.cancelGraceMs > 0 && !entry.cancelTimer) {
+        entry.cancelTimer = setTimeout(() => {
+          entry.cancelTimer = undefined;
+          if (this.activeRuns.get(runId) === entry && entry.session) {
+            entry.session.conn.dispose();
+          }
+        }, this.cancelGraceMs);
+        entry.cancelTimer.unref?.();
+      }
     }
     return true;
   }

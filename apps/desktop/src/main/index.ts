@@ -218,11 +218,15 @@ function createMainWindow(offsetForSecondary = false): BrowserWindow {
   });
 
   win.on("focus", () => {
-    win.webContents.send("oa:lifecycle:foreground");
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send("oa:lifecycle:foreground");
+    }
   });
 
   win.on("blur", () => {
-    win.webContents.send("oa:lifecycle:background");
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send("oa:lifecycle:background");
+    }
   });
 
   win.on("closed", () => {

@@ -459,4 +459,66 @@ describe("attachRendererCrashRecovery — BrowserWindow integration", () => {
     scheduled[0]!.fn();
     expect(mock.reloadIgnoringCache).not.toHaveBeenCalled();
   });
+
+  it("does not throw TypeError: Object has been destroyed when closed fires on an already-destroyed Electron window", () => {
+    const dir = makeTempDir();
+    const crashLog = new CrashLogStore({
+      logFilePath: path.join(dir, "crash.jsonl"),
+    });
+    const circuitBreaker = new RendererRecoveryCircuitBreaker();
+    const webContentsEmitter = new EventEmitter();
+    const winEmitter = new EventEmitter();
+    let destroyed = false;
+    const scheduled: Array<{ fn: () => void; cancelled: boolean }> = [];
+
+    const webContents: CrashRecoverableWebContents = {
+      id: 123,
+      isDestroyed: () => destroyed,
+      on: (event, listener) => webContentsEmitter.on(event, listener),
+      off: () => {
+        if (destroyed) {
+          throw new TypeError("Object has been destroyed");
+        }
+      },
+      reloadIgnoringCache: vi.fn(),
+    };
+
+    const win: CrashRecoverableWindow = {
+      get webContents(): CrashRecoverableWebContents {
+        if (destroyed) {
+          throw new TypeError("Object has been destroyed");
+        }
+        return webContents;
+      },
+      isDestroyed: () => destroyed,
+      on: (event, listener) => winEmitter.on(event, listener),
+      off: () => {
+        if (destroyed) {
+          throw new TypeError("Object has been destroyed");
+        }
+      },
+    };
+
+    attachRendererCrashRecovery(win, {
+      crashLog,
+      circuitBreaker,
+      scheduleTimeout: (fn) => {
+        const handle = { fn, cancelled: false };
+        scheduled.push(handle);
+        return handle as unknown as ReturnType<typeof setTimeout>;
+      },
+      cancelTimeout: (timer) => {
+        (timer as unknown as { cancelled: boolean }).cancelled = true;
+      },
+    });
+
+    webContentsEmitter.emit("render-process-gone", {}, { reason: "crashed", exitCode: 11 });
+    expect(scheduled).toHaveLength(1);
+
+    // Simulate Electron `Cmd+W`: window & webContents are already destroyed when `closed` fires.
+    destroyed = true;
+    expect(() => winEmitter.emit("closed")).not.toThrow();
+    expect(scheduled[0]?.cancelled).toBe(true);
+    expect(() => scheduled[0]!.fn()).not.toThrow();
+  });
 });

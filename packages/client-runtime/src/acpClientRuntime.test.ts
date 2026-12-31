@@ -25,8 +25,10 @@ import {
   loadSavedThreads,
   persistProjects,
   persistThreads,
+  prepareSilentResumeTurn,
   reconcileInterruptedThreads,
   removeThreadFromList,
+  replayActiveRunEvents,
 } from "./acpThreadState.ts";
 import { parseSseChunkBuffer } from "./acpTransport.ts";
 
@@ -453,5 +455,307 @@ describe("@openagentsinc/client-runtime", () => {
     expect(assistant.parts?.[0]?.kind === "work" ? assistant.parts[0].toolCalls[0]?.status : null).toBe(
       "failed",
     );
+  });
+
+  it("prepareSilentResumeTurn reopens interrupted assistant message in place without injecting a fake user message and preserves prior prose/work across delta + result + done", () => {
+    const base = createThread("/Users/dev/autopilot", "antigravity");
+    const preRestartMsg = {
+      id: "a-pre",
+      role: "assistant" as const,
+      text: "Window 1 complete.",
+      thought: "Inspecting workspace.",
+      runId: "run-old",
+      streaming: false,
+      startedAt: 1_700_000_000_000,
+      interrupted: true,
+      interruptedReason: "Interrupted when OpenAgents restarted",
+      interruptedLastStep: "Run schedule",
+      toolCalls: [
+        {
+          id: "tc-old",
+          name: "run_command",
+          kind: "execute" as const,
+          title: "git status",
+          status: "failed" as const,
+          outputPreview: "Interrupted when OpenAgents restarted",
+        },
+      ],
+      parts: [
+        {
+          kind: "work" as const,
+          id: "work-0",
+          startedAt: 1_700_000_000_000,
+          completedAt: 1_700_000_001_000,
+          thought: "Inspecting workspace.",
+          toolCalls: [
+            {
+              id: "tc-old",
+              name: "run_command",
+              kind: "execute" as const,
+              title: "git status",
+              status: "failed" as const,
+              outputPreview: "Interrupted when OpenAgents restarted",
+            },
+          ],
+        },
+        {
+          kind: "text" as const,
+          id: "text-1",
+          text: "Window 1 complete.",
+        },
+      ],
+      planSteps: [{ title: "Step 1", status: "completed" as const }],
+    };
+    const thread = {
+      ...base,
+      conversationId: "conv-1",
+      messages: [
+        { id: "u-1", role: "user" as const, text: "Run overnight loop" },
+        preRestartMsg,
+      ],
+    };
+
+    const resumedThreads = prepareSilentResumeTurn([thread], {
+      threadId: thread.id,
+      runId: "run-resumed",
+      modelLabel: "Autopilot",
+    });
+
+    // Zero new user messages injected!
+    expect(resumedThreads[0]!.messages).toHaveLength(2);
+    expect(resumedThreads[0]!.messages.filter((m) => m.role === "user")).toHaveLength(1);
+
+    const reopened = resumedThreads[0]!.messages[1]!;
+    expect(reopened.id).toBe("a-pre");
+    expect(reopened.runId).toBe("run-resumed");
+    expect(reopened.streaming).toBe(true);
+    expect(reopened.interrupted).toBe(false);
+    expect(reopened.interruptedAutoResumed).toBe(true);
+    expect(reopened.activity).toBe("Resuming…");
+    expect(reopened.text).toBe("Window 1 complete.");
+    expect(reopened.startedAt).toBe(1_700_000_000_000);
+    expect(reopened.planSteps).toEqual([{ title: "Step 1", status: "completed" }]);
+
+    // Subsequent events append chronologically and `result` does NOT wipe pre-restart prose.
+    let state = {
+      threads: resumedThreads,
+      activeRunByThread: { [thread.id]: "run-resumed" } as Readonly<Record<string, string>>,
+    };
+    state = applyAgyStreamEvent(state, {
+      type: "init",
+      runId: "run-resumed",
+      threadId: thread.id,
+      conversationId: "conv-1",
+    });
+    expect(state.threads[0]!.messages[1]!.activity).toBe("Thinking…");
+
+    state = applyAgyStreamEvent(state, {
+      type: "tool_call",
+      runId: "run-resumed",
+      threadId: thread.id,
+      toolCall: {
+        id: "tc-new",
+        name: "run_command",
+        kind: "execute",
+        title: "pnpm test",
+        status: "completed",
+        outputPreview: "pass",
+      },
+    });
+    state = applyAgyStreamEvent(state, {
+      type: "delta",
+      runId: "run-resumed",
+      threadId: thread.id,
+      text: "Window 2 complete.",
+    });
+    state = applyAgyStreamEvent(state, {
+      type: "result",
+      runId: "run-resumed",
+      threadId: thread.id,
+      conversationId: "conv-1",
+      status: "end_turn",
+      response: "Window 2 complete.",
+      durationSeconds: 4.2,
+    });
+    state = applyAgyStreamEvent(state, {
+      type: "done",
+      runId: "run-resumed",
+      threadId: thread.id,
+      exitCode: 0,
+    });
+
+    const finalMsg = state.threads[0]!.messages[1]!;
+    expect(finalMsg.streaming).toBe(false);
+    expect(finalMsg.text).toBe("Window 1 complete.\n\nWindow 2 complete.");
+    expect(finalMsg.toolCalls?.map((tc) => tc.id)).toEqual(["tc-old", "tc-new"]);
+    expect(finalMsg.parts?.map((p) => p.kind)).toEqual(["work", "text", "work", "text"]);
+    expect(finalMsg.parts?.[1]?.kind === "text" ? finalMsg.parts[1].text : "").toBe(
+      "Window 1 complete.",
+    );
+    expect(finalMsg.parts?.[3]?.kind === "text" ? finalMsg.parts[3].text : "").toBe(
+      "Window 2 complete.",
+    );
+    expect(state.activeRunByThread[thread.id]).toBeUndefined();
+
+    // Also verify non-delta `result.response` appends without wiping pre-restart text on a legacy message without `parts`.
+    const legacyThread = {
+      ...base,
+      id: "t-legacy",
+      messages: [
+        { id: "u-legacy", role: "user" as const, text: "continue" },
+        {
+          id: "a-legacy",
+          role: "assistant" as const,
+          text: "First half.",
+          interrupted: true,
+        },
+      ],
+    };
+    const legacyResumed = prepareSilentResumeTurn([legacyThread], {
+      threadId: "t-legacy",
+      runId: "run-legacy-2",
+    });
+    const legacyAfterResult = applyAgyStreamEvent(
+      { threads: legacyResumed, activeRunByThread: { "t-legacy": "run-legacy-2" } },
+      {
+        type: "result",
+        runId: "run-legacy-2",
+        threadId: "t-legacy",
+        status: "end_turn",
+        response: "Second half.",
+      },
+    );
+    const legacyFinal = legacyAfterResult.threads[0]!.messages[1]!;
+    expect(legacyFinal.text).toBe("First half.\n\nSecond half.");
+    expect(legacyFinal.parts?.map((p) => (p.kind === "text" ? p.text : ""))).toEqual([
+      "First half.",
+      "Second half.",
+    ]);
+  });
+
+  it("reconcileInterruptedThreads skips live main-process runs and replayActiveRunEvents catches up without duplicating persisted deltas", () => {
+    const now = 1_700_000_000_000;
+    const liveThread = {
+      ...createThread("/Users/dev/app", "antigravity"),
+      conversationId: "conv-live",
+      updatedAt: now - 5_000,
+      messages: [
+        { id: "u-1", role: "user" as const, text: "run checks" },
+        {
+          id: "a-1",
+          role: "assistant" as const,
+          text: "Hello ",
+          runId: "run-live-1",
+          streaming: true,
+          activity: "Thinking…",
+          parts: [{ kind: "text" as const, id: "text-run-live-1-0-1", text: "Hello " }],
+        },
+      ],
+    };
+    const deadThread = {
+      ...createThread("/Users/dev/other", "antigravity"),
+      conversationId: "conv-dead",
+      updatedAt: now - 10_000,
+      messages: [
+        { id: "u-2", role: "user" as const, text: "build" },
+        { id: "a-2", role: "assistant" as const, text: "", runId: "run-dead", streaming: true },
+      ],
+    };
+
+    // 1. Set form skips liveThread cleanly.
+    const resSet = reconcileInterruptedThreads(
+      [liveThread, deadThread],
+      now,
+      new Set([liveThread.id]),
+    );
+    expect(resSet.interruptedThreads.map((i) => i.threadId)).toEqual([deadThread.id]);
+    expect(resSet.threads[0]!.messages[1]!.streaming).toBe(true);
+    expect(resSet.threads[0]!.messages[1]!.interrupted).toBeUndefined();
+    expect(resSet.threads[1]!.messages[1]!.interrupted).toBe(true);
+
+    // 2. Map form + replayActiveRunEvents rebinds activeRunByThread and skips already-persisted deltas.
+    const liveSnapshot = {
+      runId: "run-live-1",
+      threadId: liveThread.id,
+      conversationId: "conv-live",
+      agentId: "antigravity",
+      startedAt: now - 5_000,
+      bufferedEvents: [
+        {
+          type: "init" as const,
+          runId: "run-live-1",
+          threadId: liveThread.id,
+          conversationId: "conv-live",
+        },
+        { type: "delta" as const, runId: "run-live-1", threadId: liveThread.id, text: "Hel" },
+        { type: "delta" as const, runId: "run-live-1", threadId: liveThread.id, text: "lo " },
+        { type: "delta" as const, runId: "run-live-1", threadId: liveThread.id, text: "world!" },
+      ],
+    };
+    const resMap = reconcileInterruptedThreads(
+      [liveThread, deadThread],
+      now,
+      new Map([[liveThread.id, liveSnapshot]]),
+    );
+    const reattached = replayActiveRunEvents(
+      { threads: resMap.threads, activeRunByThread: {} },
+      [liveSnapshot],
+    );
+
+    expect(reattached.activeRunByThread[liveThread.id]).toBe("run-live-1");
+    expect(reattached.threads[0]!.messages[1]!.streaming).toBe(true);
+    expect(reattached.threads[0]!.messages[1]!.text).toBe("Hello world!");
+  });
+
+  it("reconcileInterruptedThreads self-heals stuck legacy synthetic restart user/assistant pairs and flags preceding assistant message for silent resume", () => {
+    const now = 1_700_000_000_000;
+    const stuckThread = {
+      ...createThread("/Users/dev/app", "antigravity"),
+      conversationId: "conv-stuck",
+      updatedAt: now - 60_000,
+      messages: [
+        { id: "u-real", role: "user" as const, text: "Ship the release" },
+        {
+          id: "a-real",
+          role: "assistant" as const,
+          text: "Ran unit tests, starting build.",
+          streaming: false,
+          interrupted: false,
+          interruptedAutoResumed: true,
+        },
+        {
+          id: "u-fake-1",
+          role: "user" as const,
+          text: buildResumeInterruptedPrompt("pnpm run build"),
+        },
+        {
+          id: "a-fake-1",
+          role: "assistant" as const,
+          text: "",
+          streaming: true,
+          activity: "Starting turn…",
+        },
+      ],
+    };
+
+    const res = reconcileInterruptedThreads([stuckThread], now);
+    expect(res.interruptedThreads).toHaveLength(1);
+    expect(res.interruptedThreads[0]).toMatchObject({
+      threadId: stuckThread.id,
+      conversationId: "conv-stuck",
+      lastStep: "pnpm run build",
+      shouldAutoResume: true,
+    });
+
+    const healedMessages = res.threads[0]!.messages;
+    expect(healedMessages).toHaveLength(2);
+    expect(healedMessages[0]!.id).toBe("u-real");
+    expect(healedMessages[1]!).toMatchObject({
+      id: "a-real",
+      text: "Ran unit tests, starting build.",
+      interrupted: true,
+      interruptedAutoResumed: false,
+      interruptedLastStep: "pnpm run build",
+    });
   });
 });
