@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -6,6 +7,7 @@ import type {
   AgyTurnRequest,
   LocalBridgeInfo,
   MemoryRecord,
+  RoutineRecord,
 } from "@openagentsinc/app-contracts";
 import {
   app,
@@ -44,7 +46,12 @@ import { registerPlatformIpc } from "./ipc/platformIpc.ts";
 import { registerWorkspaceAndAcpIpc } from "./ipc/workspaceAndAcpIpc.ts";
 import { DesktopLocalBridgeServer } from "./localBridgeServer.ts";
 import { DesktopOpenTunnelManager } from "./openTunnelManager.ts";
-import { DesktopRoutineCoordinator, MORNING_BRIEF_ROUTINE_ID } from "./routineBridge.ts";
+import {
+  DesktopRoutineCoordinator,
+  MORNING_BRIEF_ROUTINE_ID,
+  normalizeRoutineHarnessId,
+} from "./routineBridge.ts";
+import type { RoutineExecutionOutcome } from "./routineRunner.ts";
 import { createLocalAesGcmCipher, DesktopSecureStore } from "./secureStore.ts";
 import { DesktopSessionDb } from "./sessionDb.ts";
 import { validateExternalUrl } from "./urlGuard.ts";
@@ -162,17 +169,204 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
 
   syncAutopilotWorkspaceContext();
 
-  const dispatchAutopilotPromptToRenderer = (prompt: string): boolean => {
-    const win = ctx.getMainWindow();
-    if (!win || win.isDestroyed()) return false;
+  const acpManager = new DesktopAcpManager({
+    configStore: new HarnessConfigStore(secureStore),
+  });
+
+  const startManagedTurn = async (
+    req: AgyTurnRequest,
+    onEvent: (streamEvent: AgyStreamEvent) => void,
+  ) => {
+    let effectiveReq: AgyTurnRequest = req;
+    const effectiveAgentId =
+      typeof req.agentId === "string" && req.agentId.trim()
+        ? req.agentId.trim().toLowerCase()
+        : "antigravity";
+
+    let autopilotContextHash: string | undefined;
+    if (req.threadId === AUTOPILOT_THREAD_ID) {
+      const autopilotDir = autopilotRuntime.getWorkspaceDir();
+      syncAutopilotWorkspaceContext();
+
+      const activeMemories = getActiveMemories();
+      const activePersonas = getActivePersonas();
+      autopilotContextHash = autopilotRuntime.computeContextHash(activeMemories, activePersonas);
+
+      const nextConversationId = autopilotRuntime.hasKnownSession(
+        req.conversationId,
+        effectiveAgentId,
+      )
+        ? req.conversationId
+        : undefined;
+      const isFirstAutopilotTurn = !nextConversationId;
+
+      effectiveReq = {
+        ...req,
+        agentId: effectiveAgentId,
+        cwd: autopilotDir,
+        conversationId: nextConversationId,
+        prompt: autopilotRuntime.buildWirePrompt(
+          req.prompt,
+          isFirstAutopilotTurn,
+          activeMemories,
+          activePersonas,
+          { agentId: effectiveAgentId, conversationId: nextConversationId },
+        ),
+      };
+    }
+
+    return acpManager.startTurn(effectiveReq, (streamEvent) => {
+      if (
+        req.threadId === AUTOPILOT_THREAD_ID &&
+        streamEvent.type === "init" &&
+        streamEvent.conversationId
+      ) {
+        autopilotRuntime.recordKnownSession(
+          streamEvent.conversationId,
+          effectiveAgentId,
+          autopilotContextHash,
+        );
+      }
+      onEvent(streamEvent);
+    });
+  };
+
+  let localBridgeRef: DesktopLocalBridgeServer | null = null;
+  let autopilotTurnQueue: Promise<void> = Promise.resolve();
+
+  const enqueueAutopilotTurn = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const run = autopilotTurnQueue.then(fn, fn);
+    autopilotTurnQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+
+  const executeRoutineTurnHeadless = async (
+    prompt: string,
+    routine: RoutineRecord,
+  ): Promise<RoutineExecutionOutcome> => {
     syncAutopilotWorkspaceContext();
-    win.webContents.send("oa:autopilot:runBrief", { prompt });
-    return true;
+    const requestedHarness =
+      routine.target.kind === "paired-desktop"
+        ? normalizeRoutineHarnessId(routine.target.harness)
+        : undefined;
+    const requestedCwd =
+      routine.target.kind === "paired-desktop" && routine.target.cwd
+        ? routine.target.cwd
+        : undefined;
+
+    const agents = await acpManager.listAgents().catch(() => []);
+    const chosenAgent =
+      (requestedHarness ? agents.find((a) => a.id === requestedHarness) : undefined) ??
+      agents.find((a) => a.id === "antigravity" && a.ready) ??
+      agents.find((a) => a.ready);
+    const agentId = requestedHarness ?? chosenAgent?.id ?? "antigravity";
+    const model =
+      chosenAgent?.defaultModel ??
+      chosenAgent?.models?.[0]?.id ??
+      (agentId === "antigravity" ? "gemini-4-neon-medium" : "");
+    const cwd = requestedCwd || autopilotRuntime.getWorkspaceDir();
+    const threadId = AUTOPILOT_THREAD_ID;
+
+    const runTurn = async (): Promise<RoutineExecutionOutcome> => {
+      const runId = `rtn_${crypto.randomBytes(6).toString("hex")}`;
+      localBridgeRef?.registerExternalTurn({
+        runId,
+        sessionId: threadId,
+        title: "Autopilot",
+        prompt,
+        cwd,
+        agentId,
+        model,
+      });
+
+      return new Promise((resolve) => {
+        let settled = false;
+        let textBuf = "";
+        let lastError = "";
+        const finish = (outcome: RoutineExecutionOutcome) => {
+          if (settled) return;
+          settled = true;
+          resolve(outcome);
+        };
+
+        void startManagedTurn(
+          {
+            runId,
+            threadId,
+            agentId,
+            prompt,
+            cwd,
+            model: model || undefined,
+            effort: "medium",
+          },
+          (ev) => {
+            localBridgeRef?.broadcastEvent(ev);
+            if (ev.type === "delta" && ev.text) {
+              textBuf += ev.text;
+            } else if (ev.type === "error" && ev.message) {
+              lastError = ev.message;
+            } else if (ev.type === "done") {
+              if (ev.cancelled) {
+                finish({
+                  status: "failed",
+                  threadId,
+                  summary: `Routine "${routine.title}" cancelled.`,
+                });
+              } else if (lastError && !textBuf.trim()) {
+                finish({
+                  status: "failed",
+                  threadId,
+                  summary: lastError.slice(0, 240),
+                });
+              } else {
+                const cleanSummary =
+                  textBuf.trim().replace(/\s+/g, " ").slice(0, 220) ||
+                  (routine.id === MORNING_BRIEF_ROUTINE_ID
+                    ? "Morning Brief completed."
+                    : `Routine "${routine.title}" completed.`);
+                finish({
+                  status: "succeeded",
+                  threadId,
+                  summary: cleanSummary,
+                });
+              }
+            }
+          },
+        ).then((startRes) => {
+          if (!startRes.ok) {
+            const errMsg = startRes.error || `Failed to start routine turn on ${agentId}.`;
+            localBridgeRef?.broadcastEvent({
+              type: "error",
+              runId,
+              threadId,
+              message: errMsg,
+            });
+            localBridgeRef?.broadcastEvent({
+              type: "done",
+              runId,
+              threadId,
+              exitCode: 1,
+              cancelled: false,
+            });
+            finish({
+              status: "failed",
+              threadId,
+              summary: errMsg.slice(0, 240),
+            });
+          }
+        });
+      });
+    };
+
+    return enqueueAutopilotTurn(runTurn);
   };
 
   const routineCoordinator = new DesktopRoutineCoordinator({
     db: sessionDb,
-    dispatchPrompt: (prompt) => dispatchAutopilotPromptToRenderer(prompt),
+    executeRoutineTurn: (prompt, routine) => executeRoutineTurnHeadless(prompt, routine),
     presenceEvaluator: () => autopilotRuntime.evaluatePresence(),
     notificationGate: autopilotNotificationGate,
     onNotification: (notification) => {
@@ -183,7 +377,7 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
         autopilotAuditLog.record({
           action: "morning_brief.dispatched",
           targetId: routine.id,
-          summary: run.summary ?? "Morning Brief dispatched to Autopilot.",
+          summary: run.summary ?? "Morning Brief completed.",
           status: "ok",
         });
       } else if (run.status === "skipped-gate") {
@@ -226,49 +420,6 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
     void routineCoordinator.handleSystemResume();
   };
   powerMonitor.on("resume", onPowerResume);
-  const acpManager = new DesktopAcpManager({
-    configStore: new HarnessConfigStore(secureStore),
-  });
-
-  const startManagedTurn = async (
-    req: AgyTurnRequest,
-    onEvent: (streamEvent: AgyStreamEvent) => void,
-  ) => {
-    let effectiveReq: AgyTurnRequest = req;
-
-    if (req.threadId === AUTOPILOT_THREAD_ID) {
-      const autopilotDir = autopilotRuntime.getWorkspaceDir();
-      syncAutopilotWorkspaceContext();
-
-      const nextConversationId = autopilotRuntime.hasKnownSession(req.conversationId)
-        ? req.conversationId
-        : undefined;
-      const isFirstAutopilotTurn = !nextConversationId;
-
-      effectiveReq = {
-        ...req,
-        cwd: autopilotDir,
-        conversationId: nextConversationId,
-        prompt: autopilotRuntime.buildWirePrompt(
-          req.prompt,
-          isFirstAutopilotTurn,
-          getActiveMemories(),
-          getActivePersonas(),
-        ),
-      };
-    }
-
-    return acpManager.startTurn(effectiveReq, (streamEvent) => {
-      if (
-        req.threadId === AUTOPILOT_THREAD_ID &&
-        streamEvent.type === "init" &&
-        streamEvent.conversationId
-      ) {
-        autopilotRuntime.recordKnownSession(streamEvent.conversationId);
-      }
-      onEvent(streamEvent);
-    });
-  };
 
   const localBridge = new DesktopLocalBridgeServer({
     appVersion: app.getVersion(),
@@ -306,6 +457,7 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
       }
     },
   });
+  localBridgeRef = localBridge;
   const openTunnelManager = new DesktopOpenTunnelManager({
     configPath: path.join(userData, "remote-tunnel.v1.json"),
     storageDir: path.join(userData, "opentunnel"),

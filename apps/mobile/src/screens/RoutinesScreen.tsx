@@ -34,6 +34,7 @@ import {
 export interface RoutinesScreenProps {
   readonly host: PairedHostRecord | null;
   readonly onBack: () => void;
+  readonly onOpenThread?: (sessionId: string) => void;
   readonly store?: AssistantSyncStore;
 }
 
@@ -51,6 +52,7 @@ export function RoutinesScreen(props: RoutinesScreenProps) {
   const [addingPresetId, setAddingPresetId] = useState<string | null>(null);
   const [deletingMemoryId, setDeletingMemoryId] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [statusThreadId, setStatusThreadId] = useState<string | null>(null);
 
   useEffect(() => {
     setSyncState(store.getState());
@@ -103,15 +105,21 @@ export function RoutinesScreen(props: RoutinesScreenProps) {
       triggerHaptic("medium");
       setRunningId(routineId);
       setStatusNote(null);
+      setStatusThreadId(null);
       const result = await store.runDesktopRoutineNow(routineId);
       setRunningId(null);
       if (result.ok) {
         setSyncError(null);
-        setStatusNote(
-          result.run?.status === "skipped-gate"
-            ? `${title} skipped — nothing pending.`
-            : `${title} ran.`,
-        );
+        const run = result.run;
+        if (run?.status === "skipped-gate") {
+          setStatusNote(`${title} skipped — nothing pending.`);
+        } else if (run?.status === "failed") {
+          setStatusNote(run.summary ? `${title} failed: ${run.summary}` : `${title} failed.`);
+          if (run.threadId) setStatusThreadId(run.threadId);
+        } else {
+          setStatusNote(run?.summary ? `${title}: ${run.summary}` : `${title} ran.`);
+          if (run?.threadId) setStatusThreadId(run.threadId);
+        }
       } else {
         setSyncError(result.error ?? null);
       }
@@ -211,15 +219,23 @@ export function RoutinesScreen(props: RoutinesScreenProps) {
           ) : null}
 
           {statusNote ? (
-            <Text
-              color={THEME.inkSecondary}
-              font={PSIONIC_FONTS.sans.regular}
-              fontSize={13}
-              lineHeight={19}
-              layout={{ paddingHorizontal: SCREEN_MARGIN.feed }}
-            >
-              {statusNote}
-            </Text>
+            <View layout={{ paddingHorizontal: SCREEN_MARGIN.feed, gap: SPACING.xs }}>
+              <Text
+                color={THEME.inkSecondary}
+                font={PSIONIC_FONTS.sans.regular}
+                fontSize={13}
+                lineHeight={19}
+              >
+                {statusNote}
+              </Text>
+              {statusThreadId && props.onOpenThread ? (
+                <TextAction
+                  label="Open Autopilot thread"
+                  accessibilityTitle="Open Autopilot thread"
+                  onPress={() => props.onOpenThread?.(statusThreadId)}
+                />
+              ) : null}
+            </View>
           ) : null}
 
           <SectionBlock

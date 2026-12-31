@@ -17,7 +17,7 @@ const PROJECTS_FILE = path.join(AUTOPILOT_DIR, "projects.json");
 const DEFAULT_CMD_TIMEOUT_MS = 8000;
 const GIT_CMD_TIMEOUT_MS = 3500;
 const GH_CMD_TIMEOUT_MS = 8000;
-const OSA_CMD_TIMEOUT_MS = 8000;
+const OSA_CMD_TIMEOUT_MS = 4000;
 const EMAIL_ADDR_RE = /^[^\\s@<>",;]+@[^\\s@<>",;]+\\.[^\\s@<>",;]+$/;
 
 const PROMPT_INJECTION_PATTERNS = [
@@ -390,12 +390,23 @@ export function getMailSummary(deps = {}) {
     const out = osa(\`
       tell application "Mail"
         set unreadCount to unread count of inbox
-        set msgs to messages 1 thru (if (count of messages of inbox) < 10 then (count of messages of inbox) else 10) of inbox
+        set msgCount to count of messages of inbox
+        if msgCount > 10 then
+          set msgCount to 10
+        end if
         set linesOut to {unreadCount as text}
-        repeat with m in msgs
-          set isRead to read status of m
-          set end of linesOut to (if isRead then "read" else "unread") & " | " & (sender of m as text) & " | " & (subject of m as text)
-        end repeat
+        if msgCount > 0 then
+          set msgs to messages 1 thru msgCount of inbox
+          repeat with m in msgs
+            set isRead to read status of m
+            if isRead then
+              set readLabel to "read"
+            else
+              set readLabel to "unread"
+            end if
+            set end of linesOut to readLabel & " | " & (sender of m as text) & " | " & (subject of m as text)
+          end repeat
+        end if
         set AppleScript's text item delimiters to linefeed
         return linesOut as text
       end tell

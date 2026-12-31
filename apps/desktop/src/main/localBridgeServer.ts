@@ -44,6 +44,7 @@ import {
   appendBridgeSessionEvent,
   loadPersistedBridgeSessions,
   mirrorAgyEventToBridgeSession,
+  resolveUnifiedBridgeSession,
   savePersistedBridgeSessions,
   toBridgeSessionSummary,
 } from "./bridge/sessionStore.ts";
@@ -210,6 +211,73 @@ export class DesktopLocalBridgeServer {
 
   setRemoteTunnelState(state: RemoteTunnelState): void {
     this.#remoteTunnelState = state;
+  }
+
+  /**
+   * Registers a main-process / headless turn (e.g., an Autopilot scheduled routine)
+   * on the bridge so subsequent `broadcastEvent(ev)` calls mirror into the session's
+   * persisted event log and stream live over SSE to paired Mobile clients.
+   */
+  registerExternalTurn(options: {
+    readonly runId: string;
+    readonly sessionId: string;
+    readonly title: string;
+    readonly prompt: string;
+    readonly cwd: string;
+    readonly agentId: string;
+    readonly model: string;
+  }): void {
+    const nowIso = new Date().toISOString();
+    let session = this.#sessions.get(options.sessionId);
+    if (!session) {
+      const unified = resolveUnifiedBridgeSession({
+        sessionId: options.sessionId,
+        sessions: this.#sessions,
+        sessionDb: this.#sessionDb,
+        defaultCwd: this.#defaultCwd,
+      });
+      if (unified) {
+        session = unified;
+        this.#sessions.set(options.sessionId, session);
+      }
+    }
+    if (!session) {
+      session = {
+        id: options.sessionId,
+        title: options.title,
+        cwd: options.cwd,
+        agentId: options.agentId,
+        model: options.model,
+        status: "running",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        turnCount: 0,
+        permissionMode: "bypassPermissions",
+        reasoningEffort: "medium",
+        nextSeq: 1,
+        events: [],
+      };
+      this.#sessions.set(options.sessionId, session);
+    }
+
+    this.#activeRuns.add(options.runId);
+    this.#totalTurns += 1;
+    session.status = "running";
+    session.activeRunId = options.runId;
+    session.turnCount += 1;
+    session.agentId = options.agentId;
+    if (options.model) session.model = options.model;
+    if (options.cwd) session.cwd = options.cwd;
+    this.#runToSession.set(options.runId, {
+      sessionId: options.sessionId,
+      turnNumber: session.turnCount,
+    });
+    appendBridgeSessionEvent(session, this.#sessionSseClients, {
+      type: "turn_start",
+      turnNumber: session.turnCount,
+      prompt: options.prompt,
+    });
+    this.#saveSessions();
   }
 
   async refreshTailscaleRoute(): Promise<string | null> {

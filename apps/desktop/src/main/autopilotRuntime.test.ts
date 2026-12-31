@@ -942,4 +942,57 @@ describe("DesktopAutopilotRuntime", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("isolates knownSessions per harness and refreshes Autopilot context when memories change or every 15 turns", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-autopilot-horizon-"));
+    try {
+      const runtime = new DesktopAutopilotRuntime(tmp);
+      const initialHash = runtime.computeContextHash([], []);
+      runtime.recordKnownSession("conv-1", "antigravity", initialHash);
+
+      // Same conversationId is recognized ONLY for antigravity, NOT maple or psionic!
+      expect(runtime.hasKnownSession("conv-1", "antigravity")).toBe(true);
+      expect(runtime.hasKnownSession("conv-1", "maple")).toBe(false);
+      expect(runtime.hasKnownSession("conv-1", "psionic")).toBe(false);
+
+      // Turn 2 with unchanged context emits bare prompt.
+      const turn2 = runtime.buildWirePrompt("quick check", false, [], [], {
+        agentId: "antigravity",
+        conversationId: "conv-1",
+      });
+      expect(turn2).toBe("quick check");
+
+      // Adding a new memory triggers compact <AUTOPILOT_CONTEXT_UPDATE> on the very next turn!
+      const addedMemory: MemoryRecord = {
+        id: "mem-horizon-1",
+        text: "Always prefer Maple DeepSeek V4.1 for quick status checks.",
+        category: "preference",
+        scope: "global",
+        source: "explicit",
+        updatedAt: 1000,
+      };
+      const turn3 = runtime.buildWirePrompt("check status", false, [addedMemory], [], {
+        agentId: "antigravity",
+        conversationId: "conv-1",
+      });
+      expect(turn3).toContain("<AUTOPILOT_CONTEXT_UPDATE>");
+      expect(turn3).toContain("Always prefer Maple DeepSeek V4.1");
+
+      // Subsequent unchanged turns stay compact until turn 15 triggers periodic compaction anchor.
+      let sawPeriodicRefresh = false;
+      for (let t = 4; t <= 16; t++) {
+        const wire = runtime.buildWirePrompt(`turn ${t}`, false, [addedMemory], [], {
+          agentId: "antigravity",
+          conversationId: "conv-1",
+        });
+        if (wire.includes("<AUTOPILOT_CONTEXT_UPDATE>")) {
+          sawPeriodicRefresh = true;
+          expect(t).toBe(15);
+        }
+      }
+      expect(sawPeriodicRefresh).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

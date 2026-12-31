@@ -35,6 +35,7 @@ import {
   refreshSavedCloudAccount,
   type CloudAccountSession,
 } from "./cloudAccount.ts";
+import { AssistantSyncStore } from "./assistantSync.ts";
 import {
   toggleDrawerRoutine,
   type DrawerRoutineItem,
@@ -248,11 +249,48 @@ function AppSessionProviderInner(props: {
     [triggerTogglePin],
   );
 
-  const toggleRoutine = useCallback(
-    (routineId: string, _nextEnabled: boolean) => {
-      setRoutines((prev) => toggleDrawerRoutine(routineId, prev, props.bridge));
+  const syncDrawerRoutinesFromHost = useCallback(
+    async (targetHost: PairedHostRecord | null) => {
+      if (!targetHost) return;
+      try {
+        const store = new AssistantSyncStore({ host: targetHost });
+        const synced = await store.sync();
+        if (!synced.ok) return;
+        const active = synced.state.routines.filter((r) => !r.deletedAt);
+        if (active.length === 0) return;
+        const mapped: DrawerRoutineItem[] = active.map((r) => ({
+          id: r.id,
+          title: r.title,
+          scheduleLabel: r.cronExpression,
+          nextRunLabel: r.nextRunAt
+            ? new Date(r.nextRunAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            : r.enabled
+              ? "Scheduled"
+              : "Paused",
+          enabled: r.enabled,
+          sessionId: "autopilot-main",
+          cronExpression: r.cronExpression,
+          gateCommand: r.gateCommand,
+        }));
+        setRoutines(mapped);
+      } catch {
+        // Non-fatal; keep cached Drawer routines.
+      }
     },
-    [props.bridge, setRoutines],
+    [setRoutines],
+  );
+
+  const toggleRoutine = useCallback(
+    (routineId: string, nextEnabled: boolean) => {
+      setRoutines((prev) => toggleDrawerRoutine(routineId, prev, props.bridge));
+      if (host) {
+        const store = new AssistantSyncStore({ host });
+        void store.toggleAndSyncRoutine(routineId, nextEnabled).then(() => {
+          void syncDrawerRoutinesFromHost(host);
+        });
+      }
+    },
+    [host, props.bridge, setRoutines, syncDrawerRoutinesFromHost],
   );
 
   const updatePrefs = useCallback(
@@ -297,6 +335,7 @@ function AppSessionProviderInner(props: {
         ]);
         setSessions(list);
         setCapabilities(caps);
+        void syncDrawerRoutinesFromHost(result.host);
       } else {
         setHost(null);
         setHealth(null);
@@ -324,6 +363,7 @@ function AppSessionProviderInner(props: {
       ]);
       setSessions(list);
       setCapabilities(caps);
+      void syncDrawerRoutinesFromHost(host);
       setStatusNote(`Live · ${nextHealth.rttMs} ms`);
     } else {
       setRefreshing(false);

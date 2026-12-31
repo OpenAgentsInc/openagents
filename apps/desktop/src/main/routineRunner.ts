@@ -34,6 +34,8 @@ export const DEFAULT_TICK_INTERVAL_MS = 30_000;
 export const DEFAULT_GATE_TIMEOUT_MS = 15_000;
 export const DEFAULT_GATE_MAX_BUFFER_BYTES = 256 * 1024;
 export const DEFAULT_CATCHUP_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_EXECUTION_TIMEOUT_MS = 10 * 60 * 1000;
+export const DEFAULT_MAX_CONCURRENT_ROUTINES = 3;
 
 export class CronParseError extends Data.TaggedError("CronParseError")<{
   readonly expression: string;
@@ -454,6 +456,8 @@ export interface DesktopRoutineRunnerOptions {
   readonly now?: () => number;
   readonly tickIntervalMs?: number;
   readonly gateTimeoutMs?: number;
+  readonly executionTimeoutMs?: number;
+  readonly maxConcurrentRoutines?: number;
   readonly catchUpWindowMs?: number;
   readonly onRunRecorded?: (run: RoutineRunRecord, routine: RoutineRecord) => void;
 }
@@ -482,6 +486,8 @@ export class DesktopRoutineRunner {
   readonly #now: () => number;
   readonly #tickIntervalMs: number;
   readonly #gateTimeoutMs: number;
+  readonly #executionTimeoutMs: number;
+  readonly #maxConcurrentRoutines: number;
   readonly #catchUpWindowMs: number;
   readonly #onRunRecorded?: DesktopRoutineRunnerOptions["onRunRecorded"];
   readonly #inFlight = new Set<string>();
@@ -512,6 +518,11 @@ export class DesktopRoutineRunner {
     this.#now = options.now ?? (() => Date.now());
     this.#tickIntervalMs = Math.max(10, options.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS);
     this.#gateTimeoutMs = options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS;
+    this.#executionTimeoutMs = Math.max(1, options.executionTimeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS);
+    this.#maxConcurrentRoutines = Math.max(
+      1,
+      Math.floor(options.maxConcurrentRoutines ?? DEFAULT_MAX_CONCURRENT_ROUTINES),
+    );
     this.#catchUpWindowMs = options.catchUpWindowMs ?? DEFAULT_CATCHUP_WINDOW_MS;
     this.#onRunRecorded = options.onRunRecorded;
   }
@@ -539,9 +550,14 @@ export class DesktopRoutineRunner {
 
   start(): void {
     if (this.#schedulerScope) return;
+    this.recoverInterruptedRuns();
     const scope = Scope.makeUnsafe();
     this.#schedulerScope = scope;
     this.#runtime.runFork(this.startEffect().pipe(Scope.provide(scope)));
+  }
+
+  recoverInterruptedRuns(nowOverrideMs?: number): readonly RoutineRunRecord[] {
+    return this.#db.recoverInterruptedRoutineRuns(nowOverrideMs ?? this.#now());
   }
 
   stop(): void {
@@ -672,12 +688,12 @@ export class DesktopRoutineRunner {
         }
       }
 
-      const runs: RoutineRunRecord[] = [];
-      for (const routine of due) {
-        const run = yield* self.#executeSingleEffect(routine, nowMs, reason, false);
-        if (run) runs.push(run);
-      }
-      return runs;
+      const settled = yield* Effect.forEach(
+        due,
+        (routine) => self.#executeSingleEffect(routine, nowMs, reason, false),
+        { concurrency: self.#maxConcurrentRoutines },
+      );
+      return settled.filter((run): run is RoutineRunRecord => run !== null);
     });
   }
 
@@ -720,14 +736,31 @@ export class DesktopRoutineRunner {
         gateOutput = gate.stdout;
       }
 
-      const outcome = yield* self.#executeRoutineEffect(routine, { triggerReason, gateOutput }).pipe(
-        Effect.catchTag("RoutineExecutionError", (err) =>
-          Effect.succeed<RoutineExecutionOutcome>({
-            status: "failed",
-            summary: err.reason || "Routine execution failed",
-          }),
-        ),
-      );
+      self.#db.recordInFlightRoutineRun(runId, routine.id, startedAt);
+      const outcome = yield* self
+        .#executeRoutineEffect(routine, { triggerReason, gateOutput })
+        .pipe(
+          Effect.timeoutOption(Duration.millis(self.#executionTimeoutMs)),
+          Effect.map((opt) =>
+            Option.isSome(opt)
+              ? opt.value
+              : {
+                  status: "failed" as const,
+                  summary: `Routine execution timed out after ${self.#executionTimeoutMs}ms.`,
+                },
+          ),
+          Effect.catchTag("RoutineExecutionError", (err) =>
+            Effect.succeed<RoutineExecutionOutcome>({
+              status: "failed",
+              summary: err.reason || "Routine execution failed",
+            }),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              self.#db.clearInFlightRoutineRun(runId);
+            }),
+          ),
+        );
 
       const finishedAt = self.#now();
       const completedRun: RoutineRunRecord = {

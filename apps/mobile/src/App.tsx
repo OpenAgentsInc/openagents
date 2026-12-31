@@ -415,7 +415,13 @@ function CreateAgentRouteScreen() {
 function RoutinesRouteScreen() {
   const navigation = useNavigation<StackNavigationProp<AppRoutes, "Routines">>();
   const app = useAppSessions();
-  return <RoutinesScreen host={app.host} onBack={() => navigation.goBack()} />;
+  return (
+    <RoutinesScreen
+      host={app.host}
+      onBack={() => navigation.goBack()}
+      onOpenThread={(sessionId) => navigation.navigate("Chat", { sessionId })}
+    />
+  );
 }
 
 function WalletRouteScreen() {

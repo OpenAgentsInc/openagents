@@ -17,6 +17,7 @@ import {
   DesktopRoutineRunner,
   parseCronExpression,
   type RoutineExecutionContext,
+  type RoutineExecutionOutcome,
   type runGateCommand,
 } from "./routineRunner.ts";
 import type { DesktopSessionDb } from "./sessionDb.ts";
@@ -24,7 +25,35 @@ import type { DesktopSessionDb } from "./sessionDb.ts";
 export const MORNING_BRIEF_ROUTINE_ID = "autopilot-morning-brief";
 
 const VALID_APPROVAL_POLICIES = new Set<RoutineApprovalPolicy>(["auto", "always", "once"]);
-const VALID_HARNESSES = new Set(["psionic-code", "antigravity", "opencode", "droid", "maple"]);
+const VALID_HARNESSES = new Set([
+  "psionic-code",
+  "psionic",
+  "antigravity",
+  "opencode",
+  "droid",
+  "maple",
+]);
+
+/**
+ * Normalizes a routine target harness identifier into the canonical Desktop ACP
+ * `agentId` (`"psionic-code"` -> `"psionic"`).
+ */
+export function normalizeRoutineHarnessId(
+  harness?: string,
+): "psionic" | "antigravity" | "opencode" | "droid" | "maple" | undefined {
+  if (typeof harness !== "string") return undefined;
+  const clean = harness.trim().toLowerCase();
+  if (clean === "psionic-code" || clean === "psionic") return "psionic";
+  if (
+    clean === "antigravity" ||
+    clean === "opencode" ||
+    clean === "droid" ||
+    clean === "maple"
+  ) {
+    return clean;
+  }
+  return undefined;
+}
 
 /**
  * Resolves the host's local IANA timezone with a safe UTC fallback.
@@ -118,10 +147,13 @@ function normalizeTarget(raw: unknown): RoutineExecutionTarget | null {
     };
   }
   if (t.kind === "paired-desktop") {
+    const rawHarness = typeof t.harness === "string" ? t.harness.trim().toLowerCase() : "";
     const harness =
-      typeof t.harness === "string" && VALID_HARNESSES.has(t.harness)
-        ? (t.harness as "psionic-code" | "antigravity" | "opencode" | "droid" | "maple")
-        : undefined;
+      rawHarness === "psionic"
+        ? "psionic-code"
+        : VALID_HARNESSES.has(rawHarness)
+          ? (rawHarness as "psionic-code" | "antigravity" | "opencode" | "droid" | "maple")
+          : undefined;
     return {
       kind: "paired-desktop",
       hostId: typeof t.hostId === "string" && t.hostId.trim() ? t.hostId.trim() : undefined,
@@ -245,7 +277,20 @@ export function buildRoutineDispatchPrompt(
 
 export interface DesktopRoutineCoordinatorOptions {
   readonly db: DesktopSessionDb;
-  readonly dispatchPrompt: (prompt: string, routine: RoutineRecord) => boolean;
+  /**
+   * Legacy fire-and-forget renderer prompt dispatcher (kept for tests & fallback).
+   * Prefer `executeRoutineTurn` so routines execute headlessly and await real completion.
+   */
+  readonly dispatchPrompt?: (prompt: string, routine: RoutineRecord) => boolean;
+  /**
+   * Awaitable main-process routine executor (works headlessly even when no window is open,
+   * honors `routine.target.harness` / `cwd`, and holds overlap locks for the full turn).
+   */
+  readonly executeRoutineTurn?: (
+    prompt: string,
+    routine: RoutineRecord,
+    context: RoutineExecutionContext,
+  ) => Promise<RoutineExecutionOutcome>;
   readonly onRunRecorded?: (run: RoutineRunRecord, routine: RoutineRecord) => void;
   readonly onNotification?: (
     notification: AutopilotNotification,
@@ -256,6 +301,7 @@ export interface DesktopRoutineCoordinatorOptions {
   readonly runGate?: typeof runGateCommand;
   readonly now?: () => number;
   readonly tickIntervalMs?: number;
+  readonly executionTimeoutMs?: number;
   readonly timezone?: string;
 }
 
@@ -288,6 +334,7 @@ export class DesktopRoutineCoordinator {
       runGate: options.runGate,
       now: this.#now,
       tickIntervalMs: options.tickIntervalMs,
+      executionTimeoutMs: options.executionTimeoutMs,
       onRunRecorded: (run, routine) => {
         options.onRunRecorded?.(run, routine);
         if (this.#onNotification && run.status !== "skipped-gate") {
@@ -296,7 +343,10 @@ export class DesktopRoutineCoordinator {
       },
       executeRoutine: async (routine, context) => {
         const prompt = buildRoutineDispatchPrompt(routine, context);
-        const dispatched = options.dispatchPrompt(prompt, routine);
+        if (options.executeRoutineTurn) {
+          return options.executeRoutineTurn(prompt, routine, context);
+        }
+        const dispatched = options.dispatchPrompt ? options.dispatchPrompt(prompt, routine) : false;
         if (!dispatched) {
           return {
             status: "failed",

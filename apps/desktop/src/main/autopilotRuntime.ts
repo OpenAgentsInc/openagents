@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -45,6 +46,12 @@ export {
 } from "./autopilot/scrubbing.ts";
 
 export const AUTOPILOT_THREAD_ID = "autopilot-main";
+export const AUTOPILOT_CONTEXT_REFRESH_INTERVAL = 15;
+
+interface AutopilotSessionContextState {
+  readonly contextHash: string;
+  readonly turnCount: number;
+}
 
 export const DEFAULT_AUTOPILOT_CHANNELS: readonly AutopilotChannelSetting[] = [
   {
@@ -99,6 +106,7 @@ export class DesktopAutopilotRuntime {
   private readonly configPath: string;
   private readonly projectsPath: string;
   private readonly sessionsPath: string;
+  private readonly contextStatePath: string;
   private readonly toolsPath: string;
   private readonly agentsMdPath: string;
   private readonly runtime = ManagedRuntime.make(Layer.empty);
@@ -113,23 +121,71 @@ export class DesktopAutopilotRuntime {
     this.configPath = path.join(this.dirPath, "config.json");
     this.projectsPath = path.join(this.dirPath, "projects.json");
     this.sessionsPath = path.join(this.dirPath, "sessions.json");
+    this.contextStatePath = path.join(this.dirPath, "context-state.json");
     this.toolsPath = path.join(this.dirPath, "tools", "autopilot-tools.mjs");
     this.agentsMdPath = path.join(this.dirPath, "AGENTS.md");
     this.ensureWorkspace();
   }
 
-  hasKnownSession(conversationId: string | undefined): boolean {
+  private static formatSessionKey(conversationId: string, agentId?: string): string {
+    const cleanAgent = (agentId ?? "antigravity").trim().toLowerCase() || "antigravity";
+    return `${cleanAgent}:${conversationId}`;
+  }
+
+  hasKnownSession(conversationId: string | undefined, agentId?: string): boolean {
     if (!conversationId) return false;
     try {
       const raw = fs.readFileSync(this.sessionsPath, "utf8");
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) && parsed.includes(conversationId);
+      if (!Array.isArray(parsed)) return false;
+      const scopedKey = DesktopAutopilotRuntime.formatSessionKey(conversationId, agentId);
+      if (parsed.includes(scopedKey)) return true;
+      // Backward compatibility for pre-scoping antigravity session IDs stored without prefix.
+      const cleanAgent = (agentId ?? "antigravity").trim().toLowerCase() || "antigravity";
+      return cleanAgent === "antigravity" && parsed.includes(conversationId);
     } catch {
       return false;
     }
   }
 
-  recordKnownSession(conversationId: string | undefined): void {
+  computeContextHash(
+    memories?: readonly MemoryRecord[],
+    personas?: readonly AgentPersonaRecord[],
+  ): string {
+    const config = this.getConfig();
+    const briefInstr =
+      config.instructionsByChannel["morning-brief"] ??
+      DEFAULT_AUTOPILOT_CHANNELS[0]!.instructions;
+    const inboxInstr =
+      config.instructionsByChannel["inbox"] ?? DEFAULT_AUTOPILOT_CHANNELS[1]!.instructions;
+    const codeInstr =
+      config.instructionsByChannel["code"] ?? DEFAULT_AUTOPILOT_CHANNELS[2]!.instructions;
+    const personaSection = formatAutopilotPersonaSection(
+      selectActiveAutopilotPersona(personas ?? this.lastPersonas),
+    );
+    const memorySection = formatAutopilotMemorySection(memories ?? this.lastMemories);
+    return crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify({
+          briefEnabled: config.briefEnabled,
+          briefTime: config.briefTime,
+          briefInstr,
+          inboxInstr,
+          codeInstr,
+          personaSection,
+          memorySection,
+        }),
+      )
+      .digest("hex")
+      .slice(0, 16);
+  }
+
+  recordKnownSession(
+    conversationId: string | undefined,
+    agentId?: string,
+    initialContextHash?: string,
+  ): void {
     if (!conversationId) return;
     try {
       let existing: string[] = [];
@@ -139,12 +195,43 @@ export class DesktopAutopilotRuntime {
           existing = parsed.filter((id): id is string => typeof id === "string");
         }
       }
-      if (!existing.includes(conversationId)) {
-        existing.push(conversationId);
-        fs.writeFileSync(this.sessionsPath, JSON.stringify(existing.slice(-20), null, 2), {
+      const scopedKey = DesktopAutopilotRuntime.formatSessionKey(conversationId, agentId);
+      if (!existing.includes(scopedKey)) {
+        existing.push(scopedKey);
+        fs.writeFileSync(this.sessionsPath, JSON.stringify(existing.slice(-40), null, 2), {
           mode: 0o600,
         });
       }
+      if (initialContextHash) {
+        const allStates = this.readContextState();
+        if (!allStates[scopedKey]) {
+          allStates[scopedKey] = { contextHash: initialContextHash, turnCount: 1 };
+          this.writeContextState(allStates);
+        }
+      }
+    } catch {
+      // Non-fatal.
+    }
+  }
+
+  private readContextState(): Record<string, AutopilotSessionContextState> {
+    try {
+      if (!fs.existsSync(this.contextStatePath)) return {};
+      const parsed = JSON.parse(fs.readFileSync(this.contextStatePath, "utf8"));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, AutopilotSessionContextState>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private writeContextState(state: Record<string, AutopilotSessionContextState>): void {
+    try {
+      const entries = Object.entries(state).slice(-40);
+      fs.writeFileSync(this.contextStatePath, JSON.stringify(Object.fromEntries(entries), null, 2), {
+        mode: 0o600,
+      });
     } catch {
       // Non-fatal.
     }
@@ -249,16 +336,17 @@ export class DesktopAutopilotRuntime {
 
   /**
    * Builds the hidden session-bootstrap context prepended on the first turn of
-   * an Autopilot conversation so the model ALWAYS identifies as OpenAgents Autopilot
-   * and knows its exact live tools and user instructions.
+   * an Autopilot conversation (and compact refresh deltas over long time horizons
+   * whenever memories, personas, or instructions change or every 15 turns to guard
+   * against context compaction) so the model ALWAYS identifies as OpenAgents Autopilot.
    */
   buildWirePrompt(
     userPrompt: string,
     isFirstTurnInSession: boolean,
     memories?: readonly MemoryRecord[],
     personas?: readonly AgentPersonaRecord[],
+    sessionScope?: { readonly agentId?: string; readonly conversationId?: string },
   ): string {
-    if (!isFirstTurnInSession) return userPrompt;
     const config = this.getConfig();
     const briefInstr =
       config.instructionsByChannel["morning-brief"] ??
@@ -271,6 +359,64 @@ export class DesktopAutopilotRuntime {
       selectActiveAutopilotPersona(personas ?? this.lastPersonas),
     );
     const memorySection = formatAutopilotMemorySection(memories ?? this.lastMemories);
+
+    const contextPayload = JSON.stringify({
+      briefEnabled: config.briefEnabled,
+      briefTime: config.briefTime,
+      briefInstr,
+      inboxInstr,
+      codeInstr,
+      personaSection,
+      memorySection,
+    });
+    const contextHash = crypto
+      .createHash("sha256")
+      .update(contextPayload)
+      .digest("hex")
+      .slice(0, 16);
+
+    const scopeKey = sessionScope?.conversationId
+      ? DesktopAutopilotRuntime.formatSessionKey(sessionScope.conversationId, sessionScope.agentId)
+      : null;
+
+    if (!isFirstTurnInSession) {
+      if (!scopeKey) return userPrompt;
+      const allStates = this.readContextState();
+      const prev = allStates[scopeKey];
+      const nextTurnCount = (prev?.turnCount ?? 1) + 1;
+      const contextChanged = prev !== undefined && prev.contextHash !== contextHash;
+      const periodicRefresh =
+        prev !== undefined && nextTurnCount % AUTOPILOT_CONTEXT_REFRESH_INTERVAL === 0;
+      allStates[scopeKey] = { contextHash, turnCount: nextTurnCount };
+      this.writeContextState(allStates);
+
+      if (!contextChanged && !periodicRefresh) {
+        return userPrompt;
+      }
+
+      const deltaLines = [
+        "<AUTOPILOT_CONTEXT_UPDATE>",
+        "Identity anchor: You are **Autopilot** (the user's always-on personal chief of staff inside OpenAgents). Always identify as Autopilot and never auto-send outbound emails or messages without explicit approval.",
+        `Morning Brief schedule: ${config.briefEnabled ? `Daily at ${config.briefTime}` : "Off"}.`,
+        `Morning Brief instructions: ${briefInstr}`,
+        `Inbox instructions: ${inboxInstr}`,
+        `Code instructions: ${codeInstr}`,
+      ];
+      if (personaSection) {
+        deltaLines.push("", "<AUTOPILOT_PERSONA>", personaSection, "</AUTOPILOT_PERSONA>");
+      }
+      if (memorySection) {
+        deltaLines.push("", "<AUTOPILOT_MEMORY>", memorySection, "</AUTOPILOT_MEMORY>");
+      }
+      deltaLines.push("</AUTOPILOT_CONTEXT_UPDATE>", "", userPrompt);
+      return deltaLines.join("\n");
+    }
+
+    if (scopeKey) {
+      const allStates = this.readContextState();
+      allStates[scopeKey] = { contextHash, turnCount: 1 };
+      this.writeContextState(allStates);
+    }
 
     const lines = [
       "<AUTOPILOT_IDENTITY>",

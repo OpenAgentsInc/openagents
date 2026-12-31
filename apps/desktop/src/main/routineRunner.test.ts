@@ -251,4 +251,57 @@ describe("DesktopRoutineRunner", () => {
     expect(runner.isRunning("rtn-morning")).toBe(false);
     db.close();
   });
+
+  it("enforces executionTimeoutMs so a wedged routine never deadlocks the scheduler and recovers interrupted runs on restart", async () => {
+    const db = createTempDb();
+    const nowMs = Date.UTC(2026, 11, 28, 13, 0, 0);
+    db.upsertRoutine(
+      makeRoutine({
+        id: "rtn-hung",
+        title: "Hung Routine",
+        nextRunAt: nowMs - 1000,
+      }),
+    );
+    db.upsertRoutine(
+      makeRoutine({
+        id: "rtn-fast",
+        title: "Fast Routine",
+        nextRunAt: nowMs - 1000,
+      }),
+    );
+
+    const runner = new DesktopRoutineRunner({
+      db,
+      executionTimeoutMs: 60,
+      maxConcurrentRoutines: 2,
+      now: () => nowMs,
+      executeRoutine: async (routine) => {
+        if (routine.id === "rtn-hung") {
+          return new Promise(() => {
+            // Never resolves — simulates hung network/harness.
+          });
+        }
+        return { status: "succeeded", summary: "Fast completed" };
+      },
+    });
+
+    const runs = await runner.tick(nowMs);
+    expect(runs).toHaveLength(2);
+    const byId = new Map(runs.map((r) => [r.routineId, r]));
+    expect(byId.get("rtn-fast")?.status).toBe("succeeded");
+    expect(byId.get("rtn-hung")?.status).toBe("failed");
+    expect(byId.get("rtn-hung")?.summary).toContain("timed out");
+
+    // Simulate a crash leaving an in-flight marker in SQLite and verify startup recovery.
+    db.recordInFlightRoutineRun("run_crashed_1", "rtn-fast", nowMs + 500);
+    const recovered = runner.recoverInterruptedRuns(nowMs + 1000);
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0]).toMatchObject({
+      id: "run_crashed_1",
+      routineId: "rtn-fast",
+      status: "failed",
+    });
+    expect(db.listRoutineRuns("rtn-fast")[0]?.id).toBe("run_crashed_1");
+    db.close();
+  });
 });

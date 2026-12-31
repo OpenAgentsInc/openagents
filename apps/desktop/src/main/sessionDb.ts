@@ -485,6 +485,62 @@ export class DesktopSessionDb {
     return out;
   }
 
+  #readInFlightRoutineRuns(): Record<string, { readonly routineId: string; readonly startedAt: number }> {
+    try {
+      const raw = this.getKv("routine_inflight_json");
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as unknown;
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, { readonly routineId: string; readonly startedAt: number }>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  recordInFlightRoutineRun(runId: string, routineId: string, startedAt: number): void {
+    const current = this.#readInFlightRoutineRuns();
+    current[runId] = { routineId, startedAt };
+    this.setKv("routine_inflight_json", JSON.stringify(current), startedAt);
+  }
+
+  clearInFlightRoutineRun(runId: string): void {
+    const current = this.#readInFlightRoutineRuns();
+    if (!(runId in current)) return;
+    delete current[runId];
+    this.setKv("routine_inflight_json", JSON.stringify(current), Date.now());
+  }
+
+  recoverInterruptedRoutineRuns(nowMs = Date.now()): readonly RoutineRunRecord[] {
+    const current = this.#readInFlightRoutineRuns();
+    const entries = Object.entries(current);
+    if (entries.length === 0) return [];
+    const recovered: RoutineRunRecord[] = [];
+    for (const [runId, meta] of entries) {
+      const run: RoutineRunRecord = {
+        id: runId,
+        routineId: meta.routineId,
+        startedAt: meta.startedAt,
+        finishedAt: nowMs,
+        status: "failed",
+        summary: "Interrupted by Desktop restart before completion.",
+      };
+      this.recordRoutineRun(run);
+      const routine = this.getRoutine(meta.routineId);
+      if (routine && !routine.deletedAt) {
+        this.upsertRoutine({
+          ...routine,
+          lastRunAt: nowMs,
+          lastRunStatus: "failed",
+          updatedAt: nowMs,
+        });
+      }
+      recovered.push(run);
+    }
+    this.setKv("routine_inflight_json", "{}", nowMs);
+    return recovered;
+  }
+
   listMemoryItems(options?: {
     readonly includeDeleted?: boolean;
     readonly since?: number;
