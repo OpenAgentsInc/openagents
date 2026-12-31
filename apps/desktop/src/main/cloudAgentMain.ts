@@ -16,7 +16,28 @@ import * as Schema from "effect/Schema";
 import { type DesktopSecureStore, SecureStorageUnavailableError } from "./secureStore.ts";
 
 const CLOUD_CONFIG_VAULT_KEY = "openagents.cloud_agent_config.v1";
+const RETIRED_CLOUD_AGENT_HOSTS = new Set(["cloud.openagents.com"]);
+const LEGACY_TEST_POLLUTED_TOKEN = "oa_tok_valid_999";
 export const DEFAULT_CLOUD_AGENT_FETCH_TIMEOUT_MS = 20_000;
+
+export interface DesktopCloudAgentConfigOptions {
+  /** Override the fallback config file path; pass `null` to disable fallback file I/O. */
+  readonly fallbackConfigPath?: string | null | undefined;
+}
+
+export function normalizeDesktopCloudAgentUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return DEFAULT_CLOUD_AGENT_URL;
+  try {
+    const parsed = new URL(trimmed);
+    if (RETIRED_CLOUD_AGENT_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return DEFAULT_CLOUD_AGENT_URL;
+    }
+  } catch {
+    // Keep non-URL override intact if invalid.
+  }
+  return trimmed;
+}
 
 const BEARER_TOKEN_RE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{4,}/gi;
 
@@ -84,7 +105,14 @@ export function sanitizeCloudAgentError(input: unknown, fallback: string): strin
   return cleaned || fallback;
 }
 
-function localConfigFilePath(): string {
+function resolveFallbackConfigFilePath(options?: DesktopCloudAgentConfigOptions): string | null {
+  if (options && "fallbackConfigPath" in options) {
+    return options.fallbackConfigPath ?? null;
+  }
+  // Never touch the developer's real ~/.config/openagents/cloud-agent.json during unit tests.
+  if (process.env.VITEST === "true" || process.env.NODE_ENV === "test") {
+    return null;
+  }
   return path.join(os.homedir(), ".config", "openagents", "cloud-agent.json");
 }
 
@@ -98,20 +126,34 @@ function parsePartialConfigJson(raw: string): Partial<CloudAgentConfig> | null {
   }
 }
 
-function readFallbackConfigFile(): Partial<CloudAgentConfig> | null {
+function readFallbackConfigFile(
+  options?: DesktopCloudAgentConfigOptions,
+): Partial<CloudAgentConfig> | null {
+  const filePath = resolveFallbackConfigFilePath(options);
+  if (!filePath) return null;
   try {
-    const raw = fs.readFileSync(localConfigFilePath(), "utf8");
-    return parsePartialConfigJson(raw);
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = parsePartialConfigJson(raw);
+    if (!parsed) return null;
+    // Self-heal files previously polluted by legacy unit tests writing oa_tok_valid_999.
+    if (parsed.token?.trim() === LEGACY_TEST_POLLUTED_TOKEN) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
 }
 
-function writeFallbackConfigFile(config: CloudAgentConfig): void {
+function writeFallbackConfigFile(
+  config: CloudAgentConfig,
+  options?: DesktopCloudAgentConfigOptions,
+): void {
+  const filePath = resolveFallbackConfigFilePath(options);
+  if (!filePath) return;
   try {
-    const p = localConfigFilePath();
-    fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(p, JSON.stringify(config, null, 2), { mode: 0o600 });
+    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(filePath, JSON.stringify(config, null, 2), { mode: 0o600 });
   } catch {
     // Non-fatal if home config dir is read-only.
   }
@@ -120,6 +162,7 @@ function writeFallbackConfigFile(config: CloudAgentConfig): void {
 export function getDesktopCloudAgentConfig(
   secureStore: DesktopSecureStore,
   accountAccessToken?: string | null,
+  options?: DesktopCloudAgentConfigOptions,
 ): CloudAgentConfig {
   let storedUrl = "";
   let storedToken = "";
@@ -128,7 +171,7 @@ export function getDesktopCloudAgentConfig(
     if (raw) {
       const parsed = parsePartialConfigJson(raw);
       if (parsed?.url && parsed.url.trim()) {
-        storedUrl = parsed.url.trim().replace(/\/+$/, "");
+        storedUrl = normalizeDesktopCloudAgentUrl(parsed.url);
       }
       if (parsed?.token && parsed.token.trim()) {
         storedToken = parsed.token.trim();
@@ -138,11 +181,11 @@ export function getDesktopCloudAgentConfig(
     // Fall through to local config file.
   }
 
-  const fileCfg = readFallbackConfigFile();
+  const fileCfg = readFallbackConfigFile(options);
   const url =
     storedUrl ||
     (fileCfg?.url && fileCfg.url.trim()
-      ? fileCfg.url.trim().replace(/\/+$/, "")
+      ? normalizeDesktopCloudAgentUrl(fileCfg.url)
       : DEFAULT_CLOUD_AGENT_URL);
 
   const accountToken = typeof accountAccessToken === "string" ? accountAccessToken.trim() : "";
@@ -157,9 +200,10 @@ export function getDesktopCloudAgentConfig(
 export function setDesktopCloudAgentConfig(
   secureStore: DesktopSecureStore,
   input: CloudAgentConfig,
+  options?: DesktopCloudAgentConfigOptions,
 ): CloudAgentConfigSaveResult {
   const normalized: CloudAgentConfig = {
-    url: input.url.trim().replace(/\/+$/, "") || DEFAULT_CLOUD_AGENT_URL,
+    url: normalizeDesktopCloudAgentUrl(input.url),
     token: input.token.trim(),
   };
   try {
@@ -179,7 +223,7 @@ export function setDesktopCloudAgentConfig(
       error: sanitizeCloudAgentError(err, "Failed to save Cloud Agent configuration."),
     };
   }
-  writeFallbackConfigFile(normalized);
+  writeFallbackConfigFile(normalized, options);
   return { ...normalized, ok: true };
 }
 

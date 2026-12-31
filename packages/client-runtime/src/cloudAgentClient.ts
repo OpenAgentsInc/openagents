@@ -22,9 +22,38 @@ export const CLOUD_AGENT_MODELS: ReadonlyArray<{ readonly id: string; readonly l
   { id: "gemini-3.8-flash-low", label: "Gemini 3.8 Flash Fast" },
 ];
 
+const RETIRED_CLOUD_AGENT_HOSTS = new Set(["cloud.openagents.com"]);
+const DEFAULT_CLOUD_AGENT_MODEL_ID = CLOUD_AGENT_MODELS[0]!.id;
+
 export function normalizeCloudAgentUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
-  return trimmed || DEFAULT_CLOUD_AGENT_URL;
+  if (!trimmed) return DEFAULT_CLOUD_AGENT_URL;
+  try {
+    const parsed = new URL(trimmed);
+    if (RETIRED_CLOUD_AGENT_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return DEFAULT_CLOUD_AGENT_URL;
+    }
+  } catch {
+    // Preserve non-URL strings verbatim if caller passed a relative path.
+  }
+  return trimmed;
+}
+
+/**
+ * Ensures the model sent to the Vercel Sandbox Cloud Agent (`agy --model ...`)
+ * is a Cloud-supported Gemini model rather than a local-only ACP harness model
+ * (e.g. Maple's `deepseek-v4-1-flash-1214`).
+ */
+export function resolveCloudAgentModel(candidate?: string | null): string {
+  const trimmed = typeof candidate === "string" ? candidate.trim() : "";
+  if (!trimmed) return DEFAULT_CLOUD_AGENT_MODEL_ID;
+  if (CLOUD_AGENT_MODELS.some((m) => m.id === trimmed)) {
+    return trimmed;
+  }
+  if (/^gemini-/i.test(trimmed)) {
+    return trimmed;
+  }
+  return DEFAULT_CLOUD_AGENT_MODEL_ID;
 }
 
 export function loadStoredCloudAgentConfig(): CloudAgentConfig {
@@ -71,14 +100,20 @@ async function cloudFetchJson<T>(
     throw new Error("Cloud Agent API token is not configured.");
   }
   const fetchImpl = resolveRuntimeFetch(fetchOverride);
-  const res = await fetchImpl(`${baseUrl}${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetchImpl(`${baseUrl}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Could not reach Cloud Agent server (${baseUrl}): ${msg}`);
+  }
   const text = await res.text();
   let parsed: unknown = null;
   if (text.trim()) {

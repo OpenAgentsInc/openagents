@@ -1,8 +1,11 @@
+import { DEFAULT_CLOUD_AGENT_URL } from "@openagentsinc/app-contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   createCloudAgent,
   getCloudAuthStatus,
   listCloudAgents,
+  normalizeCloudAgentUrl,
+  resolveCloudAgentModel,
   steerCloudAgent,
 } from "./cloudAgentClient.ts";
 
@@ -109,5 +112,30 @@ describe("cloudAgentClient", () => {
 
     expect(calls.every((c) => c.auth === "Bearer oa_test_token")).toBe(true);
     expect(calls[0]?.url).toBe("https://openagents-cloud-agent.vercel.app/api/auth/status");
+  });
+
+  it("migrates retired cloud.openagents.com URL, maps non-Cloud models to default Cloud model, and wraps network errors", async () => {
+    expect(normalizeCloudAgentUrl("https://cloud.openagents.com/")).toBe(DEFAULT_CLOUD_AGENT_URL);
+    expect(normalizeCloudAgentUrl("https://custom-cloud.example.com///")).toBe(
+      "https://custom-cloud.example.com",
+    );
+
+    expect(resolveCloudAgentModel("deepseek-v4-1-flash-1214")).toBe("gemini-4-neon-medium");
+    expect(resolveCloudAgentModel("glm-5-3")).toBe("gemini-4-neon-medium");
+    expect(resolveCloudAgentModel("")).toBe("gemini-4-neon-medium");
+    expect(resolveCloudAgentModel("gemini-4-carbon-high")).toBe("gemini-4-carbon-high");
+
+    const failingFetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(
+      createCloudAgent(
+        { url: "https://cloud.openagents.com", token: "oa_test_token" },
+        { prompt: "hi" },
+        failingFetch as unknown as typeof fetch,
+      ),
+    ).rejects.toThrow(
+      `Could not reach Cloud Agent server (${DEFAULT_CLOUD_AGENT_URL}): Failed to fetch`,
+    );
   });
 });

@@ -39,6 +39,7 @@ import {
   reconcileInterruptedThreads,
   removeThreadFromList,
   replayActiveRunEvents,
+  resolveCloudAgentModel,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
   sidebarCollapsedAtom,
@@ -1124,7 +1125,19 @@ export function DesktopApp({
     (mode: WorkspaceEnvMode) => {
       if (!activeThread || envLocked) return;
       setThreads((prev) =>
-        prev.map((t) => (t.id === activeThread.id ? { ...t, envMode: mode } : t)),
+        prev.map((t) => {
+          if (t.id !== activeThread.id) return t;
+          if (mode === "cloud" && t.agentId !== "antigravity") {
+            return {
+              ...t,
+              envMode: mode,
+              agentId: "antigravity",
+              model: DEFAULT_AGY_MODEL_ID,
+              effort: DEFAULT_AGY_EFFORT,
+            };
+          }
+          return { ...t, envMode: mode };
+        }),
       );
     },
     [activeThread, envLocked, setThreads],
@@ -1173,7 +1186,15 @@ export function DesktopApp({
       setThreads((prev) =>
         prev.map((t) =>
           t.id === activeThread.id
-            ? { ...t, agentId, model: defaultModel, effort: DEFAULT_AGY_EFFORT }
+            ? {
+                ...t,
+                agentId,
+                model: defaultModel,
+                effort: DEFAULT_AGY_EFFORT,
+                ...(t.envMode === "cloud" && agentId !== "antigravity"
+                  ? { envMode: "local" as const }
+                  : {}),
+              }
             : t,
         ),
       );
@@ -1397,7 +1418,7 @@ export function DesktopApp({
           const payload = {
             prompt: finalPrompt,
             repoUrl,
-            model: resolvedSelection.model,
+            model: resolveCloudAgentModel(resolvedSelection.model),
           };
 
           let created;

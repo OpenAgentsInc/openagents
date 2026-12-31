@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_CLOUD_AGENT_URL } from "@openagentsinc/app-contracts";
 import { describe, expect, it } from "vitest";
 import {
   getDesktopCloudAgentConfig,
   liftLocalAgyAuthToCloud,
+  normalizeDesktopCloudAgentUrl,
   setDesktopCloudAgentConfig,
 } from "./cloudAgentMain.ts";
 import {
@@ -67,38 +69,77 @@ describe("cloudAgentMain", () => {
         createUnavailableCipher(),
       );
 
-      const res = setDesktopCloudAgentConfig(store, {
-        url: "https://cloud.openagents.com/",
-        token: "oa_tok_secret_123456",
-      });
+      const res = setDesktopCloudAgentConfig(
+        store,
+        {
+          url: "https://cloud-test.example.com/",
+          token: "oa_tok_secret_123456",
+        },
+        { fallbackConfigPath: path.join(tmpDir, "cloud-agent.json") },
+      );
 
       expect(res.ok).toBe(false);
       expect(res.error).toMatch(/encrypted credential storage is unavailable/i);
-      expect(res.url).toBe("https://cloud.openagents.com");
+      expect(res.url).toBe("https://cloud-test.example.com");
       expect(store.get("openagents.cloud_agent_config.v1")).toBeUndefined();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it("saves encrypted config cleanly when secure storage is available", () => {
+  it("saves encrypted config cleanly when secure storage is available without polluting user home", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-cloud-agent-"));
     try {
       const store = new DesktopSecureStore(
         path.join(tmpDir, "secure-store.v1.json"),
         createLocalAesGcmCipher(path.join(tmpDir, "local-vault.key")),
       );
+      const fallbackPath = path.join(tmpDir, "cloud-agent.json");
 
-      const saved = setDesktopCloudAgentConfig(store, {
-        url: "https://cloud.openagents.com///",
-        token: "oa_tok_valid_999",
-      });
+      const saved = setDesktopCloudAgentConfig(
+        store,
+        {
+          url: "https://cloud-test.example.com///",
+          token: "oa_tok_custom_123",
+        },
+        { fallbackConfigPath: fallbackPath },
+      );
 
       expect(saved.ok).toBe(true);
       expect(saved.error).toBeUndefined();
-      expect(getDesktopCloudAgentConfig(store)).toEqual({
-        url: "https://cloud.openagents.com",
-        token: "oa_tok_valid_999",
+      expect(getDesktopCloudAgentConfig(store, null, { fallbackConfigPath: fallbackPath })).toEqual({
+        url: "https://cloud-test.example.com",
+        token: "oa_tok_custom_123",
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("self-heals retired cloud.openagents.com URLs and ignores legacy test-polluted fallback files", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-cloud-agent-heal-"));
+    try {
+      const store = new DesktopSecureStore(
+        path.join(tmpDir, "secure-store.v1.json"),
+        createLocalAesGcmCipher(path.join(tmpDir, "local-vault.key")),
+      );
+      const fallbackPath = path.join(tmpDir, "cloud-agent.json");
+      fs.writeFileSync(
+        fallbackPath,
+        JSON.stringify({ url: "https://cloud.openagents.com", token: "oa_tok_valid_999" }),
+        "utf8",
+      );
+
+      expect(normalizeDesktopCloudAgentUrl("https://cloud.openagents.com/")).toBe(
+        DEFAULT_CLOUD_AGENT_URL,
+      );
+      expect(getDesktopCloudAgentConfig(store, "oa_live_token", { fallbackConfigPath: fallbackPath })).toEqual({
+        url: DEFAULT_CLOUD_AGENT_URL,
+        token: "oa_live_token",
+      });
+      expect(getDesktopCloudAgentConfig(store, null, { fallbackConfigPath: fallbackPath })).toEqual({
+        url: DEFAULT_CLOUD_AGENT_URL,
+        token: "",
       });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
