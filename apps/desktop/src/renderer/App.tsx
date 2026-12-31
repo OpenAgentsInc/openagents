@@ -96,6 +96,7 @@ import {
 } from "./FileEditorPanel.tsx";
 import { FindBar } from "./FindBar.tsx";
 import { ImportAntigravityModal } from "./ImportAntigravityModal.tsx";
+import { findReusableBlankThread, resolveNewThreadProjectCwd } from "./newThreadSelection.ts";
 import { noirHighContrastTheme, noirSurfaces } from "./noirThemes.ts";
 import { SettingsPageView, SettingsSidebar, type SettingsTab } from "./SettingsPages.tsx";
 import { SignInSplash } from "./SignInSplash.tsx";
@@ -760,15 +761,18 @@ export function DesktopApp({
 
   const handleNewThreadInProject = useCallback(
     (projectCwd?: string, initialEnvMode?: WorkspaceEnvMode) => {
-      const cwd = projectCwd || activeThread?.projectCwd || agyStatus?.defaultCwd || "";
-      // Reuse an existing empty draft in this project so clicking New Conversation never creates duplicate blank entries.
-      const existingBlank = threadsRef.current.find(
-        (t) =>
-          !t.archived &&
-          t.messages.length === 0 &&
-          !t.conversationId &&
-          t.projectCwd === cwd,
-      );
+      const cwd = resolveNewThreadProjectCwd({
+        requestedCwd: projectCwd,
+        activeThread,
+        autopilotThreadId: AUTOPILOT_THREAD_ID,
+        fallbackProjectCwd: projectsRef.current[0]?.cwd,
+        defaultCwd: agyStatus?.defaultCwd,
+      });
+      setSettingsOpen(false);
+      setActiveCloudAgentId(null);
+      // Reuse an existing empty project draft (never Autopilot) so Cmd+N / + New Conversation
+      // stays in the active project without creating duplicate blank entries.
+      const existingBlank = findReusableBlankThread(threadsRef.current, cwd, AUTOPILOT_THREAD_ID);
       if (existingBlank) {
         if (initialEnvMode && existingBlank.envMode !== initialEnvMode) {
           setThreads((prev) =>
@@ -792,7 +796,14 @@ export function DesktopApp({
       setActiveThreadId(next.id);
       setTimeout(() => composerRef.current?.focus(), 20);
     },
-    [activeThread, agyStatus?.defaultCwd, ensureProjectListed, setThreads, setActiveThreadId],
+    [
+      activeThread,
+      agyStatus?.defaultCwd,
+      ensureProjectListed,
+      setThreads,
+      setActiveThreadId,
+      setActiveCloudAgentId,
+    ],
   );
 
   const handleDeleteThread = useCallback(
@@ -986,7 +997,7 @@ export function DesktopApp({
         setCommandPaletteOpen((v) => !v);
       } else if (key === "n" && !e.shiftKey) {
         e.preventDefault();
-        handleNewThreadInProject(activeThread?.projectCwd || agyStatus?.defaultCwd || "");
+        handleNewThreadInProject();
       } else if (key === "w" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         if (!e.repeat) {
@@ -1044,8 +1055,7 @@ export function DesktopApp({
     return desktopApi.onMenuCommand((cmd) => {
       switch (cmd) {
         case "new-chat":
-          setSettingsOpen(false);
-          handleNewThreadInProject(activeThread?.projectCwd || agyStatus?.defaultCwd || "");
+          handleNewThreadInProject();
           return;
         case "close-active":
           handleCloseActiveRef.current();
