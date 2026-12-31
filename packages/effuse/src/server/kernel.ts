@@ -38,7 +38,6 @@ import {
   renderErrorOutput
 } from "./errorRenderer.js"
 import { type EventDefinition, Events } from "./events.js"
-import { Localization, type LocalizationConfig, negotiateLocale } from "./lang.js"
 import {
   type AppKeyRing,
   AppSigningKey,
@@ -126,7 +125,6 @@ export interface HttpKernelOptions {
   readonly viteManifest?: Readonly<Record<string, ViteManifestChunk>> | undefined
   readonly errorHandler?: CustomErrorHandler<RequestContext, EffuseResponse> | undefined
   readonly rateLimiters?: ReadonlyMap<string, NamedRateLimiter<RequestContext>> | undefined
-  readonly localizationConfig?: LocalizationConfig | undefined
   readonly authStore: AuthStateStore
   readonly runtimeLayer: Layer.Layer<never, never, never>
   readonly isDraining: () => boolean
@@ -1245,20 +1243,6 @@ export function createHttpKernel(options: HttpKernelOptions): HttpKernel {
       const fullMiddleware = [...globalMw, ...routeMw]
       const middlewareLabels = fullMiddleware.map((m) => m.name)
 
-      const negotiatedLocale = options.localizationConfig
-        ? negotiateLocale({
-            routeLocale: initialParams["locale"],
-            cookieLocale: Option.getOrUndefined(readDecryptedCookie(LOCALE_COOKIE_NAME)),
-            acceptLanguage: rawRequest.headers.get("accept-language") ?? undefined,
-            supportedLocales:
-              options.localizationConfig.supportedLocales ?? [
-                options.localizationConfig.defaultLocale,
-                ...options.localizationConfig.catalogs.map((c) => c.locale)
-              ],
-            defaultLocale: options.localizationConfig.defaultLocale
-          })
-        : "en"
-
       const bindingStepMiddleware: MiddlewareDefinition<unknown, unknown> = {
         _kind: "EffuseMiddleware",
         name: "scopedModelBinding",
@@ -1309,14 +1293,8 @@ export function createHttpKernel(options: HttpKernelOptions): HttpKernel {
         )
       }
 
-      const requestLocLayer = options.localizationConfig
-        ? Localization.layer(options.localizationConfig, negotiatedLocale)
-        : Localization.layer(undefined, "en")
-
       const pipelineExit = yield* Effect.exit(
-        (invokePipeline(0, baseCtx) as Effect.Effect<EffuseResponse, unknown, never>).pipe(
-          Effect.provide(requestLocLayer)
-        )
+        invokePipeline(0, baseCtx) as Effect.Effect<EffuseResponse, unknown, never>
       )
 
       let effuseResponse: EffuseResponse

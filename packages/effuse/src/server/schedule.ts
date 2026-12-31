@@ -3,12 +3,11 @@
  *
  * Supports standard 5-field UTC cron expressions, fluent cadence helpers,
  * `withoutOverlapping` lease mutexes, and `isolated: true` (`--isolated`)
- * distributed single-replica per-minute slot claims across `memory`, `database`, and `redis`.
+ * distributed single-replica per-minute slot claims across `memory` and `database`.
  */
 import { randomUUID } from "node:crypto"
 import { Clock, Duration, Effect, Exit, Option, Schema } from "effect"
 import type { Db, DbError } from "./db.js"
-import type { RedisWireClient, RedisWireError } from "./drivers/redisWire.js"
 import { type JobDefinition, Queue, type QueueError } from "./queue.js"
 
 export class ScheduleError extends Schema.TaggedError<ScheduleError>()(
@@ -181,27 +180,6 @@ export function createMemoryScheduleLockStore(): ScheduleLockStore {
           leases.delete(key)
         }
       })
-  }
-}
-
-export function createRedisScheduleLockStore(
-  redis: RedisWireClient,
-  keyPrefix = "effuse"
-): ScheduleLockStore {
-  return {
-    tryAcquire: (key, ownerToken, ttlMs) =>
-      redis.setNxPx(`${keyPrefix}:${key}`, ownerToken, ttlMs).pipe(
-        Effect.mapError(
-          (cause: RedisWireError) =>
-            new ScheduleError({
-              code: "lock_store_error",
-              message: `Redis schedule lock failed: ${cause.message}`,
-              cause
-            })
-        )
-      ),
-    releaseIfOwner: (key, ownerToken) =>
-      Effect.asVoid(Effect.ignore(redis.releaseLockIfOwner(`${keyPrefix}:${key}`, ownerToken)))
   }
 }
 
@@ -492,6 +470,5 @@ export const Schedule = {
   parseCronExpression,
   isCronDueUtc,
   createMemoryScheduleLockStore,
-  createRedisScheduleLockStore,
   createDatabaseScheduleLockStore
 } as const

@@ -50,7 +50,6 @@ import {
   DbError,
   DEFAULT_PG_NOTIFY_SAFE_PAYLOAD_BYTES,
   DEFAULT_SIGNED_UPLOAD_PATH,
-  deriveSigV4SigningKey,
   EffuseApp,
   EffuseResponse,
   LiveQuery,
@@ -58,8 +57,6 @@ import {
   normalizePgConfig,
   PG_NOTIFY_MAX_PAYLOAD_BYTES,
   PgWireClient,
-  rfc3986Encode,
-  sha256Hex,
   Storage,
   type PreUpgradeMiddleware
 } from "../src/server/index.js"
@@ -1500,6 +1497,22 @@ describe("5. Gap G4 — StorageDisk.temporaryUploadUrl S3/GCS SigV4 PUT & Local/
     const secretAccessKey = "example_gcs_interop_secret_key_42"
     const region = "auto"
     const s3Objects = new Map<string, { readonly bytes: Buffer; readonly contentType: string }>()
+
+    const rfc3986Encode = (s: string): string =>
+      encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+    const sha256Hex = (data: string): string =>
+      crypto.createHash("sha256").update(data, "utf8").digest("hex")
+    const deriveSigV4SigningKey = (
+      secret: string,
+      dateStamp: string,
+      reg: string,
+      service: string
+    ): Buffer => {
+      const kDate = crypto.createHmac("sha256", `AWS4${secret}`).update(dateStamp, "utf8").digest()
+      const kRegion = crypto.createHmac("sha256", kDate).update(reg, "utf8").digest()
+      const kService = crypto.createHmac("sha256", kRegion).update(service, "utf8").digest()
+      return crypto.createHmac("sha256", kService).update("aws4_request", "utf8").digest()
+    }
 
     const verifyPresignedSigV4Request = (req: http.IncomingMessage): boolean => {
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`)

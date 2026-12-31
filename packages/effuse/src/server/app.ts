@@ -42,7 +42,6 @@ import {
   createHttpKernel,
   isKnownMiddlewareReference
 } from "./kernel.js"
-import { type LocalizationConfig } from "./lang.js"
 import {
   type AnyLiveQueryDefinition,
   createLiveQueryEngine,
@@ -114,7 +113,6 @@ export interface EffuseAppConfig {
   readonly fonts?: ReadonlyArray<string> | Readonly<Record<string, string>> | undefined
   readonly pageProtocol?: EffusePageProtocolSettings | undefined
   readonly storage?: StorageConfig | undefined
-  readonly localization?: LocalizationConfig | undefined
   readonly errorHandler?: CustomErrorHandler<RequestContext, EffuseResponse> | undefined
   readonly rateLimiters?: ReadonlyArray<NamedRateLimiter<RequestContext>> | undefined
   readonly listeners?: ReadonlyArray<AnyListenerDefinition> | undefined
@@ -755,7 +753,6 @@ function buildEffuseAppInstance<TChannels = EffuseAppChannelSurface>(
     viteManifest: options.config?.viteManifest,
     errorHandler: options.config?.errorHandler,
     rateLimiters: rateLimiterMap,
-    localizationConfig: options.config?.localization,
     authStore,
     runtimeLayer: composedRuntimeLayer,
     isDraining: () => draining,

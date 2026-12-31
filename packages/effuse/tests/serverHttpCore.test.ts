@@ -27,7 +27,6 @@ import {
   backRedirect,
   buildTestAuthenticatorData,
   Cache,
-  Catalog,
   CurrentDeviceLogout,
   decryptCookieValue,
   EffuseApp,
@@ -38,7 +37,6 @@ import {
   Events,
   Guard,
   Listener,
-  Localization,
   LoginFailed,
   Logout,
   Mail,
@@ -995,7 +993,7 @@ describe("7. Unified Auth (PAT, Custom Guard, Session, Passkey PRF), IPv6 /64 Ra
     expect(prfRes.newSignCount).toBe(6)
     expect(prfRes.prfOutputFirst?.byteLength).toBe(32)
 
-    // Cache, Events afterCommit, Mail, Notifications, Localization & Policy
+    // Cache, Events afterCommit, Mail, Notifications & Policy
     const TopUpEvent = Event.define("credits.topped_up", {
       schema: Schema.Struct({ cents: Schema.Number })
     })
@@ -1008,9 +1006,6 @@ describe("7. Unified Auth (PAT, Custom Guard, Session, Passkey PRF), IPv6 /64 Ra
           committedDispatches += 1
         })
     })
-    const enCat = Catalog.defineSource("en", {
-      "auth.log_in": "Log in"
-    })
 
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -1018,10 +1013,6 @@ describe("7. Unified Auth (PAT, Custom Guard, Session, Passkey PRF), IPv6 /64 Ra
         const events = yield* Events
         const mail = yield* Mail
         const notifications = yield* Notifications
-        const i18n = yield* Localization
-
-        expect(i18n.formatUsdCents(1_000)).toBe("$10.00")
-        expect(i18n.t(enCat, "auth.log_in")).toBe("Log in")
 
         const v1 = yield* cache
           .tags(["acct:1"])
@@ -1083,8 +1074,7 @@ describe("7. Unified Auth (PAT, Custom Guard, Session, Passkey PRF), IPv6 /64 Ra
             Cache.memoryLayer(),
             Events.layer({ listeners: [topUpListener] }),
             Mail.memoryLayer(),
-            Notifications.layer(),
-            Localization.layer({ defaultLocale: "en", catalogs: [enCat] })
+            Notifications.layer()
           )
         )
       )

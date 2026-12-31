@@ -5,7 +5,7 @@
  * Supports optional `protocol?: { scriptId?: string; headerPrefix?: string; defaultTheme?: EffuseColorTheme }`
  * so Layer 2 (`CoalescePage`) can reuse `EffusePage.define` / `renderEffusePageResponse` without duplication.
  */
-import { Effect, Option, Result, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import type { View } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import {
@@ -13,7 +13,6 @@ import {
   escapeHtmlText,
   isAdmittedColorTheme
 } from "./errorRenderer.js"
-import { Localization } from "./lang.js"
 import {
   type EffusePageProtocolSettings,
   EffuseResponse,
@@ -365,9 +364,8 @@ export function renderEffusePageResponse<S extends Schema.Constraint, Msg = neve
     })
 
     const ssrRendered = yield* HtmlServer.renderToHtml(RootComponent, {})
-    const i18nOpt = yield* Effect.serviceOption(Localization)
-    const htmlLang = Option.isSome(i18nOpt) ? i18nOpt.value.locale : "en"
-    const htmlDir = Option.isSome(i18nOpt) ? i18nOpt.value.direction : undefined
+    const htmlLang = "en"
+    const htmlDir: string | undefined = undefined
     const pageTitle =
       typeof options.title === "function"
         ? options.title(validatedBaseProps)

@@ -4,7 +4,6 @@
  * Drivers:
  *   - `sqlite` (`node:sqlite` `DatabaseSync` — enforces `BEGIN IMMEDIATE` on writable transactions)
  *   - `postgres` (`PgWireClient` — SCRAM-SHA-256 + Extended Query + `pgvector`)
- *   - `mysql` (`MySqlWireClient` — `caching_sha2_password` RSA OAEP + `ANSI_QUOTES`)
  *
  * Core Invariants:
  *   - `IDLE_PING_THRESHOLD_MS = 1_000`: idle connections older than threshold execute a lightweight ping on checkout.
@@ -20,7 +19,6 @@ import * as path from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { Clock, Context, Duration, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from "effect"
 import { CurrentTransactionBuffer, type TransactionCommitBuffer } from "./events.js"
-import { MySqlWireClient, MySqlWireError } from "./drivers/mysqlWire.js"
 import { PgWireClient, PgWireError } from "./drivers/pgWire.js"
 
 export const IDLE_PING_THRESHOLD_MS = 1_000 as const
@@ -560,21 +558,6 @@ function mapPgError(err: PgWireError): DbError {
   })
 }
 
-function mapMySqlError(err: MySqlWireError): DbError {
-  return new DbError({
-    code:
-      err.code === "connection_lost" || err.code === "timeout"
-        ? "connection_lost"
-        : err.code === "connect_failed" || err.code === "auth_failed"
-          ? "connect_failed"
-          : "query_error",
-    dialect: "mysql",
-    ...(err.sqlState !== undefined ? { sqlState: err.sqlState } : {}),
-    message: err.message,
-    cause: err
-  })
-}
-
 function createPgDriverConnection(
   url: string,
   role: "write" | "read",
@@ -622,67 +605,6 @@ function createPgDriverConnection(
           Effect.mapError((e) => {
             conn.healthy = false
             return mapPgError(e)
-          })
-        ),
-      close: () => {
-        conn.healthy = false
-        return client.close()
-      }
-    }
-    return conn
-  })
-}
-
-function createMySqlDriverConnection(
-  url: string,
-  role: "write" | "read",
-  passwordOverride: string | undefined,
-  nowMs: number
-): Effect.Effect<RawDriverConnection, DbError> {
-  return Effect.gen(function* () {
-    const client = yield* MySqlWireClient.connect({
-      url,
-      ...(passwordOverride !== undefined ? { password: passwordOverride } : {})
-    }).pipe(Effect.mapError(mapMySqlError))
-
-    const conn: RawDriverConnection = {
-      dialect: "mysql",
-      role,
-      lastUsedAtMs: nowMs,
-      healthy: true,
-      backendPid: client.threadId,
-      query: <Row = Record<string, unknown>>(sql: string, params: ReadonlyArray<unknown>) =>
-        Effect.gen(function* () {
-          const norm = normalizeSqlPlaceholders(sql, params, "mysql")
-          const res = yield* client.query<Row>(norm.sql, norm.params).pipe(
-            Effect.mapError((e) => {
-              const mapped = mapMySqlError(e)
-              if (mapped.code === "connection_lost") conn.healthy = false
-              return mapped
-            })
-          )
-          return res.rows
-        }),
-      exec: (sql: string, params: ReadonlyArray<unknown>) =>
-        Effect.gen(function* () {
-          const norm = normalizeSqlPlaceholders(sql, params, "mysql")
-          const res = yield* client.query(norm.sql, norm.params).pipe(
-            Effect.mapError((e) => {
-              const mapped = mapMySqlError(e)
-              if (mapped.code === "connection_lost") conn.healthy = false
-              return mapped
-            })
-          )
-          return {
-            rowCount: res.affectedRows,
-            ...(res.insertId > 0 ? { insertId: res.insertId } : {})
-          }
-        }),
-      ping: () =>
-        client.ping().pipe(
-          Effect.mapError((e) => {
-            conn.healthy = false
-            return mapMySqlError(e)
           })
         ),
       close: () => {
@@ -849,7 +771,12 @@ export function makeDbService(
         } else if (dialect === "postgres") {
           conn = yield* createPgDriverConnection(url, role, pwd, nowMs)
         } else {
-          conn = yield* createMySqlDriverConnection(url, role, pwd, nowMs)
+          return yield* new DbError({
+            code: "connect_failed",
+            dialect: "mysql",
+            message:
+              "Effuse MySQL wire driver was retired in Phase 2; use PostgreSQL 17 or node:sqlite."
+          })
         }
         allKnownConnections.add(conn)
         return conn

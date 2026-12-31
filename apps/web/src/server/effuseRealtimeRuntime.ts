@@ -8,7 +8,7 @@ import {
   attachEffuseWebSocketServer, type AttachedEffuseWebSocketServer, Broadcast,
   type BroadcastBackplane, type BroadcastHub, createBroadcastHub, createChannelRegistry,
   createInMemoryClusterBackplane, createLiveQueryEngine, createLiveQueryInvalidator,
-  createLiveQueryRegistry, createPostgresListenNotifyBackplane, createRedisPubSubBackplane,
+  createLiveQueryRegistry, createPostgresListenNotifyBackplane,
   Db, type DbApi, DbError, type DefinedSchedule, type DiskDriverConfig,
   ensureLiveQueryInternalChannelRegistered, inferDialectFromUrl, type LiveQueryEngine,
   LiveQueryInvalidator, type LiveQueryInvalidatorApi, type LiveQueryRegistry,
@@ -216,9 +216,7 @@ export function createEffuseWebSyncRuntime(options?: {
     const backplane: BroadcastBackplane =
       dialect === "postgres" && cfg.backplaneMode === "postgres"
         ? createPostgresListenNotifyBackplane({ postgres: { url: resolvedUrl } })
-        : cfg.redisUrl
-          ? createRedisPubSubBackplane({ redis: { url: cfg.redisUrl } })
-          : createInMemoryClusterBackplane()
+        : createInMemoryClusterBackplane()
     const channelRegistry = createChannelRegistry()
     registerD2D3RealtimeChannels(channelRegistry, { db: builtDb.api })
     const broadcastHub = createBroadcastHub({ registry: channelRegistry, backplane })

@@ -76,20 +76,24 @@ npx --prefer-online psionic-code@rc
 
 ---
 
-## 2. OpenAgents Web & Effuse Cloud Run Backend (`apps/web` + `~/work/openagents.com`)
+## 2. OpenAgents Web & Unified 100% Vercel Backend (`apps/web` + `~/work/openagents.com`)
 
-**Effuse migrate-before-deploy lockstep (ZERO schema/function drift):** `apps/web` runs entirely on `@openagentsinc/effuse` + PostgreSQL 17 (`khala-sync-pg` in production/staging, `sqlite://` in local/self-hosted dev) with `/_effuse/ws` live queries and `/api/sync/*` RPCs (`#15139`). Whenever a change touches `apps/web/src/server/db/` or `apps/web/database/` and is bumped into `~/work/openagents.com`:
+**100% Vercel Unified Backend (Option A — Cloud Run `OpenAgentsWebBackend` retired):** `apps/web` deploys as the single unified Vercel web & API backend using **Vercel Fluid Compute** (`maxDuration: 300` for HTTP/SSE & Cloud Agent control-plane routes), **pooled PostgreSQL 17** (`khala-sync-pg` behind a serverless pooler in production/staging, `node:sqlite` in local/self-hosted dev), **`@vercel/blob`** (encrypted auth vault & Cloud Agent state/events), and **`@vercel/sandbox`** (persistent async Cloud Agent sandboxes under `/api/cloud-agents/*` via `apps/web/api/cloud-agent.ts` and `apps/web/vercel.json`).
+
+**Boutique Effect `4.2.0` Core:** All new and consolidated endpoints (including `apps/web/src/server/cloudAgentVercel/`) are built directly on standard Effect `4.2.0` (`effect/http` `HttpRouter`/`HttpServer`, `effect/Schema`, and `@effect/sql-{pg,sqlite-node}`). `@openagentsinc/effuse` remains strictly as a slimmed Phase 2 transitional compatibility shim scheduled for full deletion in Phase 4.
+
+**Migrate-before-deploy lockstep (ZERO schema drift):** Whenever a change touches `apps/web/src/server/db/` or `apps/web/database/` and is bumped into `~/work/openagents.com`, run forward-only PostgreSQL migrations against staging/production before promoting the Vercel deployment:
 
 ```sh
 # Inside a worktree of ~/work/openagents.com AFTER bumping vendor/openagents:
 pnpm install --prefer-offline
 CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm effuse:migrate:staging -- --json
-CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm deploy:web-backend:staging
 CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm effuse:migrate:production -- --json
-CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm deploy:web-backend:production
 ```
 
-Only push `openagents.com` to `origin/main` (triggering Vercel edge/static deploy) **after** production `effuse migrate --json` on `khala-sync-pg` and Cloud Run `OpenAgentsWebBackend` rollout succeed, then verify `https://openagents.com` end-to-end.
+Only push `openagents.com` to `origin/main` (triggering the unified Vercel edge + Fluid Compute Functions deploy) **after** production PostgreSQL 17 migrations succeed, then verify `https://openagents.com` and `GET https://openagents.com/api/cloud-agents/health` end-to-end.
+
+*(Required Vercel project env vars for Cloud Agent Fluid Compute Functions: `BLOB_READ_WRITE_TOKEN`, `CLOUD_AGENT_API_TOKEN`, `CLOUD_AGENT_VAULT_KEY`, `CLOUD_AGENT_OWNER_EMAIL`, `OPENAGENTS_AUTH_ORIGIN`, and `DATABASE_URL`.)*
 
 ---
 

@@ -1,8 +1,7 @@
 /**
  * Multi-Node `BroadcastBackplane` Drivers (`@openagentsinc/effuse/server/broadcastBackplane`, `#15110`).
  *
- * Zero external npm dependencies — built directly on Effuse's pure `node:net`/`node:tls`
- * `RedisWireClient` + `RedisPubSubSubscriber` and `PgWireClient` (`LISTEN` / `pg_notify`).
+ * Built directly on Effuse's pure `node:net`/`node:tls` `PgWireClient` (`LISTEN` / `pg_notify`).
  */
 import { Effect, Schema } from "effect"
 import {
@@ -11,13 +10,7 @@ import {
   type BroadcastBackplaneEnvelope
 } from "./broadcast.js"
 import { PgWireClient, type PgConnectionOptions } from "./drivers/pgWire.js"
-import {
-  RedisPubSubSubscriber,
-  RedisWireClient,
-  type RedisConnectionOptions
-} from "./drivers/redisWire.js"
 
-export const DEFAULT_REDIS_BROADCAST_CHANNEL = "effuse:broadcast" as const
 export const DEFAULT_PG_BROADCAST_CHANNEL = "effuse_broadcast" as const
 export const PG_NOTIFY_MAX_PAYLOAD_BYTES = 8_000 as const
 export const DEFAULT_PG_NOTIFY_SAFE_PAYLOAD_BYTES = 7_900 as const
@@ -83,112 +76,6 @@ function decodeBackplaneEnvelopeJson(raw: string): BroadcastBackplaneEnvelope | 
     }
   } catch {
     return null
-  }
-}
-
-export interface RedisBroadcastBackplaneOptions {
-  readonly redis: RedisConnectionOptions
-  readonly channel?: string | undefined
-}
-
-/**
- * Multi-node Redis RESP2 Pub/Sub backplane using a dedicated publisher connection
- * and dedicated `RedisPubSubSubscriber` connection.
- */
-export function createRedisPubSubBackplane(
-  options: RedisBroadcastBackplaneOptions
-): BroadcastBackplane {
-  const redisChannel = options.channel?.trim() || DEFAULT_REDIS_BROADCAST_CHANNEL
-  let pubClient: RedisWireClient | null = null
-  let subClient: RedisPubSubSubscriber | null = null
-
-  const ensurePubClient = (): Effect.Effect<RedisWireClient, BroadcastError> =>
-    Effect.gen(function* () {
-      if (pubClient !== null) return pubClient
-      pubClient = yield* RedisWireClient.connect(options.redis).pipe(
-        Effect.mapError(
-          (err) =>
-            new BroadcastError({
-              code: "sink_delivery_failed",
-              status: 503,
-              channel: redisChannel,
-              message: `Redis backplane publisher connect failed: ${err.message}`,
-              cause: err
-            })
-        )
-      )
-      return pubClient
-    })
-
-  const ensureSubClient = (): Effect.Effect<RedisPubSubSubscriber, BroadcastError> =>
-    Effect.gen(function* () {
-      if (subClient !== null) return subClient
-      subClient = yield* RedisPubSubSubscriber.connect(options.redis).pipe(
-        Effect.mapError(
-          (err) =>
-            new BroadcastError({
-              code: "sink_delivery_failed",
-              status: 503,
-              channel: redisChannel,
-              message: `Redis backplane subscriber connect failed: ${err.message}`,
-              cause: err
-            })
-        )
-      )
-      return subClient
-    })
-
-  return {
-    name: `redis:${redisChannel}`,
-    publish: (msg) =>
-      Effect.gen(function* () {
-        const client = yield* ensurePubClient()
-        const serialized = JSON.stringify(msg)
-        yield* client.publish(redisChannel, serialized).pipe(
-          Effect.mapError(
-            (err) =>
-              new BroadcastError({
-                code: "sink_delivery_failed",
-                status: 502,
-                channel: msg.envelope.channel,
-                message: `Redis backplane PUBLISH failed: ${err.message}`,
-                cause: err
-              })
-          )
-        )
-      }),
-    subscribe: (onMessage) =>
-      Effect.gen(function* () {
-        const sub = yield* ensureSubClient()
-        return yield* sub
-          .subscribe(redisChannel, (rawMsg) => {
-            const decoded = decodeBackplaneEnvelopeJson(rawMsg.message)
-            if (decoded !== null) {
-              onMessage(decoded)
-            }
-          })
-          .pipe(
-            Effect.mapError(
-              (err) =>
-                new BroadcastError({
-                  code: "sink_delivery_failed",
-                  status: 503,
-                  channel: redisChannel,
-                  message: `Redis backplane SUBSCRIBE failed: ${err.message}`,
-                  cause: err
-                })
-            )
-          )
-      }),
-    close: () =>
-      Effect.gen(function* () {
-        const p = pubClient
-        const s = subClient
-        pubClient = null
-        subClient = null
-        if (s !== null) yield* Effect.ignore(s.close())
-        if (p !== null) yield* Effect.ignore(p.close())
-      })
   }
 }
 

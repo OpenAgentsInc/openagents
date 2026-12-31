@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/cloud-agent.ts": {
+      "maxDuration": 300
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/cloud-agents/(.*)",
+      "destination": "/api/cloud-agent"
+    }
+  ]
+}

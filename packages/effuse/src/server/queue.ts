@@ -1,5 +1,5 @@
 /**
- * Schema-Validated `Queue` Service (`sync`, `database`, `redis`, `sqs`),
+ * Schema-Validated `Queue` Service (`sync`, `database`),
  * Delayed Jobs, Retries/Backoffs, `afterCommit`, Chains, Batches, Atomic
  * `unique` / `uniqueFor` -> `Option<JobId>`, and Graceful Worker Drain
  * (`@openagentsinc/effuse/server/queue`).
@@ -7,12 +7,6 @@
 import { randomUUID } from "node:crypto"
 import { Clock, Context, Deferred, Duration, Effect, Exit, Layer, Option, Schema } from "effect"
 import { Db, type DbError } from "./db.js"
-import {
-  type AwsCredentialsProvider,
-  type AwsSigV4Error,
-  SqsSigV4Client
-} from "./drivers/awsSigV4.js"
-import type { RedisWireClient, RedisWireError } from "./drivers/redisWire.js"
 
 export type JobId = string
 
@@ -143,7 +137,7 @@ export interface QueueWorkerHandle {
 }
 
 export interface QueueApi {
-  readonly driver: "sync" | "database" | "redis" | "sqs"
+  readonly driver: "sync" | "database"
   readonly registerJob: (job: JobDefinition<any, any, any>) => void
   readonly dispatch: <Payload>(
     job: JobDefinition<Payload, any, any>,
@@ -279,20 +273,6 @@ export function createQueueDatabaseTables(db: Db["Service"]): Effect.Effect<void
 export type QueueDriverConfig =
   | { readonly driver: "sync" }
   | { readonly driver: "database" }
-  | {
-      readonly driver: "redis"
-      readonly redis: RedisWireClient
-      readonly keyPrefix?: string | undefined
-    }
-  | {
-      readonly driver: "sqs"
-      readonly endpoint: string
-      readonly queueName?: string | undefined
-      readonly queueUrl?: string | undefined
-      readonly region?: string | undefined
-      readonly credentials: AwsCredentialsProvider
-      readonly fetchImpl?: typeof fetch | undefined
-    }
 
 export interface MakeQueueLayerOptions {
   readonly config: QueueDriverConfig
@@ -327,24 +307,6 @@ export function makeQueueService(
       yield* createQueueDatabaseTables(db)
     }
 
-    const sqsState =
-      options.config.driver === "sqs"
-        ? {
-            client: new SqsSigV4Client({
-              endpoint: options.config.endpoint,
-              region: options.config.region,
-              credentials: options.config.credentials,
-              fetchImpl: options.config.fetchImpl
-            }),
-            queueName: options.config.queueName ?? "effuse-default",
-            resolvedQueueUrls: new Map<string, string>(
-              options.config.queueUrl
-                ? [[options.config.queueName ?? "default", options.config.queueUrl]]
-                : []
-            )
-          }
-        : null
-
     const registry = new Map<string, JobDefinition<any, any, any>>()
     for (const j of options.jobs ?? []) {
       registry.set(j.name, j)
@@ -357,7 +319,7 @@ export function makeQueueService(
     >()
     const batchRecords = new Map<string, BatchCallbackRecord>()
 
-    const mapDriverErr = (cause: DbError | RedisWireError | AwsSigV4Error | unknown): QueueError =>
+    const mapDriverErr = (cause: DbError | unknown): QueueError =>
       cause instanceof QueueError
         ? cause
         : new QueueError({
@@ -374,12 +336,6 @@ export function makeQueueService(
     ): Effect.Effect<boolean, QueueError> =>
       Effect.gen(function* () {
         const expiresAtMs = nowMs + Math.max(1, ttlMs)
-        if (options.config.driver === "redis") {
-          const prefix = options.config.keyPrefix ?? "effuse"
-          return yield* options.config.redis
-            .setNxPx(`${prefix}:unique:${lockKey}`, jobId, ttlMs)
-            .pipe(Effect.mapError(mapDriverErr))
-        }
         if (options.config.driver === "database" && db) {
           const q = db.quoteIdent
           const tbl = q("effuse_job_unique_locks")
@@ -407,13 +363,6 @@ export function makeQueueService(
 
     const releaseUniqueLock = (lockKey: string, jobId: string): Effect.Effect<void> =>
       Effect.gen(function* () {
-        if (options.config.driver === "redis") {
-          const prefix = options.config.keyPrefix ?? "effuse"
-          yield* Effect.ignore(
-            options.config.redis.releaseLockIfOwner(`${prefix}:unique:${lockKey}`, jobId)
-          )
-          return
-        }
         if (options.config.driver === "database" && db) {
           const q = db.quoteIdent
           yield* Effect.ignore(
@@ -428,25 +377,8 @@ export function makeQueueService(
         memoryUniqueLocks.delete(lockKey)
       })
 
-    const resolveSqsQueueUrl = (queueName: string): Effect.Effect<string, QueueError> =>
-      Effect.gen(function* () {
-        if (!sqsState) {
-          return yield* new QueueError({ code: "driver_error", message: "SQS driver not configured." })
-        }
-        const cached = sqsState.resolvedQueueUrls.get(queueName)
-        if (cached) return cached
-        const physicalName =
-          queueName === "default" ? sqsState.queueName : `${sqsState.queueName}-${queueName}`
-        const createdUrl = yield* sqsState.client
-          .createQueue(physicalName)
-          .pipe(Effect.mapError(mapDriverErr))
-        sqsState.resolvedQueueUrls.set(queueName, createdUrl)
-        return createdUrl
-      })
-
     const persistEnvelopeToDriver = (envelope: StoredJobEnvelope): Effect.Effect<void, QueueError> =>
       Effect.gen(function* () {
-        const nowMs = yield* Clock.currentTimeMillis
         const serialized = JSON.stringify(envelope)
 
         if (options.config.driver === "sync") {
@@ -472,32 +404,6 @@ export function makeQueueService(
             )
             .pipe(Effect.mapError(mapDriverErr))
           return
-        }
-
-        if (options.config.driver === "redis") {
-          const prefix = options.config.keyPrefix ?? "effuse"
-          if (envelope.availableAtMs > nowMs) {
-            yield* options.config.redis
-              .zadd(
-                `${prefix}:queue:${envelope.queue}:delayed`,
-                envelope.availableAtMs,
-                serialized
-              )
-              .pipe(Effect.mapError(mapDriverErr))
-          } else {
-            yield* options.config.redis
-              .rpush(`${prefix}:queue:${envelope.queue}:ready`, serialized)
-              .pipe(Effect.mapError(mapDriverErr))
-          }
-          return
-        }
-
-        if (options.config.driver === "sqs" && sqsState) {
-          const qUrl = yield* resolveSqsQueueUrl(envelope.queue)
-          const delaySec = Math.max(0, Math.ceil((envelope.availableAtMs - nowMs) / 1_000))
-          yield* sqsState.client
-            .sendMessage(qUrl, serialized, delaySec > 0 ? { delaySeconds: delaySec } : undefined)
-            .pipe(Effect.mapError(mapDriverErr))
         }
       })
 
@@ -804,32 +710,6 @@ export function makeQueueService(
           .pipe(Effect.mapError(mapDriverErr))
       })
 
-    const claimNextRedisEnvelope = (
-      queueName: string,
-      nowMs: number
-    ): Effect.Effect<StoredJobEnvelope | null, QueueError> =>
-      Effect.gen(function* () {
-        if (options.config.driver !== "redis") return null
-        const redis = options.config.redis
-        const prefix = options.config.keyPrefix ?? "effuse"
-        const delayedKey = `${prefix}:queue:${queueName}:delayed`
-        const readyKey = `${prefix}:queue:${queueName}:ready`
-
-        const dueDelayed = yield* redis
-          .zrangebyscore(delayedKey, "-inf", nowMs, { offset: 0, count: 25 })
-          .pipe(Effect.mapError(mapDriverErr))
-        for (const member of dueDelayed) {
-          const removed = yield* redis.zrem(delayedKey, member).pipe(Effect.mapError(mapDriverErr))
-          if (removed > 0) {
-            yield* redis.rpush(readyKey, member).pipe(Effect.mapError(mapDriverErr))
-          }
-        }
-
-        const raw = yield* redis.lpop(readyKey).pipe(Effect.mapError(mapDriverErr))
-        if (raw === null) return null
-        return JSON.parse(raw) as StoredJobEnvelope
-      })
-
     const api: QueueApi = {
       driver: options.config.driver,
       registerJob(job) {
@@ -1049,28 +929,6 @@ export function makeQueueService(
           if (!claimed) return { processed: false }
           yield* executeEnvelopeWithRetries(claimed)
           return { processed: true, jobId: claimed.id }
-        }
-
-        if (options.config.driver === "redis") {
-          const claimed = yield* claimNextRedisEnvelope(queueName, nowMs)
-          if (!claimed) return { processed: false }
-          yield* executeEnvelopeWithRetries(claimed)
-          return { processed: true, jobId: claimed.id }
-        }
-
-        if (options.config.driver === "sqs" && sqsState) {
-          const qUrl = yield* resolveSqsQueueUrl(queueName)
-          const msgs = yield* sqsState.client
-            .receiveMessages(qUrl, { maxMessages: 1, waitTimeSeconds: 0 })
-            .pipe(Effect.mapError(mapDriverErr))
-          const msg = msgs[0]
-          if (!msg) return { processed: false }
-          const envelope = JSON.parse(msg.body) as StoredJobEnvelope
-          yield* sqsState.client
-            .deleteMessage(qUrl, msg.receiptHandle)
-            .pipe(Effect.mapError(mapDriverErr))
-          yield* executeEnvelopeWithRetries(envelope)
-          return { processed: true, jobId: envelope.id }
         }
 
         return { processed: false }

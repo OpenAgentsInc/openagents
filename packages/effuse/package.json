@@ -1,7 +1,7 @@
 {
   "name": "@openagentsinc/effuse",
   "version": "0.1.0",
-  "description": "Effuse — Batteries-included full-stack web, data, durable-workflow, and AI framework for Effect v4 (zero React, zero Coax/Psionic/native dependencies).",
+  "description": "[DEPRECATED Phase 2 transitional compatibility shim — slated for Phase 4 retirement onto standard Effect 4.2.0 effect/http + @effect/sql-{pg,sqlite-node}].",
   "license": "MIT",
   "type": "module",
   "repository": {

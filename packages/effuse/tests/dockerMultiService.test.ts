@@ -5,25 +5,18 @@
  * when `EFFUSE_DOCKER_CI=1` (or `COALESCE_DOCKER_CI=1`), exercises real wire drivers against live
  * PostgreSQL 18 + `pgvector`, MySQL 8.4, Redis 7, MinIO S3, and ElasticMQ SQS containers.
  */
-import { Duration, Effect, Exit, Layer, Option, Schema } from "effect"
+import { Duration, Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import {
   Db,
   type DefinedModel,
   inferDialectFromUrl,
-  Job,
   makeDbLayer,
-  makeQueueLayer,
   makeWorkflowLayer,
   Migration,
   Migrations,
   Model,
-  MySqlWireClient,
   PgWireClient,
-  Queue,
-  RedisWireClient,
-  S3SigV4Client,
-  Schedule,
   Workflow
 } from "../src/server/index.js"
 import { VirtualClock, VirtualClockLayer } from "../src/testing/index.js"
@@ -34,34 +27,12 @@ const isLiveDockerCi =
 const PG_URL =
   process.env.EFFUSE_PG_URL ??
   "postgres://effuse:effuse_pg_secret@127.0.0.1:15432/effuse_test"
-const MYSQL_URL =
-  process.env.EFFUSE_MYSQL_URL ??
-  "mysql://effuse:effuse_mysql_secret@127.0.0.1:13306/effuse_test"
-const REDIS_URL = process.env.EFFUSE_REDIS_URL ?? "redis://127.0.0.1:16379/0"
-const MINIO_ENDPOINT = process.env.EFFUSE_MINIO_ENDPOINT ?? "http://127.0.0.1:19000"
-const MINIO_ACCESS_KEY = process.env.EFFUSE_MINIO_ACCESS_KEY ?? "effuse_minio"
-const MINIO_SECRET_KEY = process.env.EFFUSE_MINIO_SECRET_KEY ?? "effuse_minio_secret"
-const SQS_ENDPOINT = process.env.EFFUSE_SQS_ENDPOINT ?? "http://127.0.0.1:19324"
 
-describe("Effuse Multi-Service Wire Drivers & Dialect Presigning", () => {
-  it("infers SQL dialects and generates deterministic S3 SigV4 presigned URLs offline", async () => {
+describe("Effuse Multi-Service Wire Drivers & Dialect Inference", () => {
+  it("infers SQL dialects offline", () => {
     expect(inferDialectFromUrl("sqlite::memory:")).toBe("sqlite")
     expect(inferDialectFromUrl("postgres://localhost:5432/app")).toBe("postgres")
     expect(inferDialectFromUrl("mysql://localhost:3306/app")).toBe("mysql")
-
-    const s3 = new S3SigV4Client({
-      endpoint: "https://s3.us-east-1.amazonaws.com",
-      region: "us-east-1",
-      credentials: () => ({
-        accessKeyId: "AKIAIOSFODNN7EXAMPLE",
-        secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
-      })
-    })
-    const presigned = await Effect.runPromise(
-      s3.presignGetObject("effuse-bucket", "exports/report.json", { expiresInSeconds: 600 })
-    )
-    expect(presigned).toContain("X-Amz-Algorithm=AWS4-HMAC-SHA256")
-    expect(presigned).toContain("X-Amz-Signature=")
   })
 })
 
@@ -184,10 +155,8 @@ const LiveDockerWorkflow = Workflow.define({
 })
 
 describe.runIf(isLiveDockerCi)("Live Docker Multi-Service E2E Suite", () => {
-  it("PostgreSQL 18 + pgvector, MySQL 8.4, Redis 7, MinIO S3 & ElasticMQ SQS E2E", async () => {
+  it("PostgreSQL 18 + pgvector & Durable Workflow E2E", async () => {
     expect(typeof PgWireClient.connect).toBe("function")
-    expect(typeof MySqlWireClient.connect).toBe("function")
-    expect(typeof RedisWireClient.connect).toBe("function")
 
     const clockLayer = VirtualClockLayer("2026-12-25T08:00:00.000Z")
     const pgDbLayer = makeDbLayer({
@@ -235,63 +204,5 @@ describe.runIf(isLiveDockerCi)("Live Docker Multi-Service E2E Suite", () => {
         expect((yield* wf.advanceRun(started.runId)).status).toBe("completed")
       }).pipe(Effect.provide(Layer.mergeAll(clockLayer, pgDbLayer, pgWfLayer)))
     )
-
-    const redis = await RedisWireClient.connectPromise({ url: REDIS_URL })
-    try {
-      const RedisJob = Job.define({
-        name: "redis.task",
-        uniqueKey: (p: { readonly slug: string }) => p.slug,
-        uniqueFor: Duration.minutes(5),
-        schema: Schema.Struct({ slug: Schema.String }),
-        handle: () => Effect.void
-      })
-      const qLayer = makeQueueLayer({
-        config: { driver: "redis", redis, keyPrefix: "effuse_ci" },
-        jobs: [RedisJob]
-      })
-      await Effect.runPromise(
-        Effect.gen(function* () {
-          yield* redis.flushDb()
-          const queue = yield* Queue
-          const u1 = yield* queue.dispatchUnique(RedisJob, { slug: "once" })
-          expect(Option.isSome(u1)).toBe(true)
-          const redisLocks = Schedule.createRedisScheduleLockStore(redis, "effuse_sched")
-          expect(redisLocks).toBeDefined()
-        }).pipe(Effect.provide(qLayer))
-      )
-    } finally {
-      await redis.closePromise()
-    }
-
-    const s3 = new S3SigV4Client({
-      endpoint: MINIO_ENDPOINT,
-      region: "us-east-1",
-      credentials: async () => ({
-        accessKeyId: MINIO_ACCESS_KEY,
-        secretAccessKey: MINIO_SECRET_KEY
-      })
-    })
-    const sqsLayer = makeQueueLayer({
-      config: {
-        driver: "sqs",
-        endpoint: SQS_ENDPOINT,
-        queueName: "effuse-ci-audit",
-        region: "us-east-1",
-        credentials: () =>
-          Effect.succeed({
-            accessKeyId: "isolated_role_akid",
-            secretAccessKey: "isolated_role_secret"
-          })
-      },
-      jobs: []
-    })
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        yield* s3.createBucket("effuse-artifacts")
-        const missingExit = yield* Effect.exit(s3.getObject("effuse-artifacts", "missing.txt"))
-        expect(Exit.isSuccess(missingExit)).toBe(true)
-      }).pipe(Effect.provide(sqsLayer))
-    )
-    void MYSQL_URL
   })
 })

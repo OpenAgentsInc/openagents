@@ -23,6 +23,8 @@ export const SCAN_ROOTS = [
   "apps/desktop",
   "apps/mobile",
   "apps/storybook",
+  "apps/web/api",
+  "apps/web/src/server/cloudAgentVercel",
   "packages/design-tokens",
   "packages/ui-kit",
   "packages/app-contracts",
