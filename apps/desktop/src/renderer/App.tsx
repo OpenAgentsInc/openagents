@@ -1702,6 +1702,14 @@ export function DesktopApp({
     }
   }, [pendingDrainThreadId, handleSend, setQueuedByThread]);
 
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   // Reconcile interrupted turns on startup: check on-disk Antigravity transcript first
   // (for standard non-scheduled threads), and seamlessly auto-resume any interrupted turn
   // within AUTO_RESUME_WINDOW_MS (24h) silently in place with staggered launches.
@@ -1711,11 +1719,10 @@ export function DesktopApp({
     const batch = pendingInterrupted;
     setPendingInterrupted([]);
 
-    let cancelled = false;
     void (async () => {
       let launchedCount = 0;
       for (const info of batch) {
-        if (cancelled) return;
+        if (!isMountedRef.current) return;
         const localThread = threadsRef.current.find((t) => t.id === info.threadId);
         if (!localThread) continue;
         if (activeRunsRef.current[info.threadId]) continue;
@@ -1729,6 +1736,7 @@ export function DesktopApp({
         if (desktopApi && info.conversationId && !isScheduledOrAutopilot) {
           try {
             const imported = await desktopApi.importAntigravityConversation(info.conversationId);
+            if (!isMountedRef.current) return;
             const lastDiskMsg = imported.ok
               ? [...imported.messages].reverse().find((m) => m.role === "assistant")
               : undefined;
@@ -1782,7 +1790,7 @@ export function DesktopApp({
         // 2. Seamlessly auto-resume interrupted runs silently in place (staggered so multiple
         // threads never stampede cold `agy acp` spawns).
         if (
-          !cancelled &&
+          isMountedRef.current &&
           !reconciledFromDisk &&
           info.shouldAutoResume &&
           !activeRunsRef.current[info.threadId]
@@ -1790,15 +1798,12 @@ export function DesktopApp({
           if (launchedCount > 0) {
             await new Promise((resolve) => setTimeout(resolve, 250));
           }
-          if (cancelled || activeRunsRef.current[info.threadId]) continue;
+          if (!isMountedRef.current || activeRunsRef.current[info.threadId]) continue;
           launchedCount += 1;
           await handleResumeInterruptedTurn(info.threadId, info.lastStep);
         }
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [pendingInterrupted, transport, desktopApi, authSession, handleResumeInterruptedTurn, setThreads]);
 
   const handleAnswerQuestion = useCallback(
