@@ -50,9 +50,24 @@ export interface PublicBridgeRouteContext {
   readonly getInfo: () => LocalBridgeInfo;
 }
 
+function isLoopbackOrTailscaleAddress(rawAddr: string | undefined): boolean {
+  if (!rawAddr) return false;
+  const addr = rawAddr.trim().toLowerCase().replace(/^::ffff:/, "");
+  if (addr === "127.0.0.1" || addr === "::1" || addr === "localhost") return true;
+  // Tailscale CGNAT range: 100.64.0.0/10 (100.64.0.0 - 100.127.255.255)
+  const parts = addr.split(".");
+  if (parts.length === 4) {
+    const a = Number.parseInt(parts[0] ?? "", 10);
+    const b = Number.parseInt(parts[1] ?? "", 10);
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
 /**
- * Handles unauthenticated preflight (`GET /health`, `/api/health`, `/api/info`) and
- * pairing code redemption (`POST /api/pair/redeem`).
+ * Handles unauthenticated preflight (`GET /health`, `/api/health`, `/api/info`),
+ * loopback/Tailscale discovery & auto-pair (`/auth/tailnet-status`, `/auth/tailnet-pair`),
+ * and pairing code redemption (`POST /api/pair/redeem`).
  */
 export async function handlePublicBridgeRoutes(
   req: IncomingMessage,
@@ -87,6 +102,67 @@ export async function handlePublicBridgeRoutes(
       "X-Psionic-Server-Id": ctx.serverId,
       "X-Psionic-Host-Key": ctx.hostPublicKey,
       "X-Psionic-Host-Proof": proof,
+    });
+    return true;
+  }
+
+  if (req.method === "GET" && pathname === "/auth/tailnet-status") {
+    const info = ctx.getInfo();
+    const admitted = isLoopbackOrTailscaleAddress(req.socket?.remoteAddress);
+    const tailnetUrls = info.candidateUrls
+      .filter((c) => c.kind === "tailscale")
+      .map((c) => c.url);
+    sendJson(res, 200, {
+      ok: true,
+      hostId: info.serverId,
+      hostName: info.hostName,
+      version: info.version,
+      candidateUrls: info.candidateUrls,
+      tailnetUrls,
+      tailnetAdmitted: admitted,
+      ...(admitted ? {} : { refused: "Pairing code required outside loopback/Tailscale." }),
+    });
+    return true;
+  }
+
+  if (req.method === "POST" && pathname === "/auth/tailnet-pair") {
+    if (!isLoopbackOrTailscaleAddress(req.socket?.remoteAddress)) {
+      sendJson(res, 403, {
+        ok: false,
+        message: "Tailnet auto-pair is restricted to loopback or Tailscale connections.",
+      });
+      return true;
+    }
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      deviceName?: string;
+    };
+    const deviceId = `dev_${crypto.randomBytes(8).toString("hex")}`;
+    const sessionToken = `oa_pair_${crypto.randomBytes(24).toString("hex")}`;
+    const expiresAtMs = Date.now() + SESSION_TTL_MS;
+    const deviceName =
+      typeof body?.deviceName === "string" && body.deviceName.trim()
+        ? body.deviceName.trim().slice(0, 80)
+        : "OpenAgents Mobile";
+
+    ctx.addPairedToken({
+      deviceId,
+      deviceName,
+      token: sessionToken,
+      expiresAtMs,
+    });
+
+    const info = ctx.getInfo();
+    sendJson(res, 200, {
+      ok: true,
+      serverId: info.serverId,
+      hostName: info.hostName,
+      version: info.version,
+      deviceId,
+      sessionToken,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      hostPublicKey: info.hostPublicKey,
+      fingerprint: info.fingerprint,
+      candidateUrls: info.candidateUrls,
     });
     return true;
   }

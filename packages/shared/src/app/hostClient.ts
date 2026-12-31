@@ -561,6 +561,9 @@ export async function tryTailnetAutoPair(baseUrl: string): Promise<PairedHostRec
       4000,
     );
     if (status === 200 && data?.ok && data.sessionToken && data.serverId) {
+      if (data.hostPublicKey) {
+        pinHostPublicKey(data.serverId, data.hostPublicKey);
+      }
       const record: PairedHostRecord = {
         serverId: data.serverId,
         hostName: data.hostName ?? "Mac",

@@ -973,6 +973,7 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
       expect(sseBody).toContain("Remove the duplicate label");
       expect(sseBody).toContain("Removed the redundant model label and pushed.");
     } finally {
+      await new Promise((r) => setTimeout(r, 30));
       if (server) {
         await server.stop();
         server = null;
@@ -1270,11 +1271,82 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
       });
       expect(missingRes.status).toBe(404);
     } finally {
+      await new Promise((r) => setTimeout(r, 30));
       if (server) {
         await server.stop();
         server = null;
       }
       db.close();
     }
+  });
+
+  it("supports loopback /auth/tailnet-status discovery and /auth/tailnet-pair auto-pairing with Ed25519 host key", async () => {
+    server = new DesktopLocalBridgeServer({
+      bindHost: "127.0.0.1",
+      preferredPort: 0,
+      hostName: "Loopback-Mac",
+      handlers: {
+        getAgyStatus: async () => ({
+          installed: true,
+          binaryPath: "/usr/local/bin/agy",
+          version: "1.6.7",
+          defaultCwd: "/tmp",
+          models: [],
+        }),
+        listAcpAgents: async () => [],
+        startAgyTurn: async () => ({ ok: true }),
+        cancelAgyTurn: () => true,
+        inspectWorkspace: async (cwd) => ({
+          cwd,
+          isGitRepo: false,
+          repoRoot: null,
+          branch: null,
+          branches: [],
+          dirtyCount: 0,
+          isWorktree: false,
+        }),
+        switchGitBranch: async () => ({ ok: true }),
+        createGitWorktree: async () => ({ ok: true }),
+      },
+    });
+
+    const info = await server.start();
+    const statusRes = await fetch(`${info.loopbackUrl}/auth/tailnet-status`);
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as {
+      ok: boolean;
+      hostId: string;
+      hostName: string;
+      tailnetAdmitted: boolean;
+    };
+    expect(statusJson).toMatchObject({
+      ok: true,
+      hostId: info.serverId,
+      hostName: "Loopback-Mac",
+      tailnetAdmitted: true,
+    });
+
+    const pairRes = await fetch(`${info.loopbackUrl}/auth/tailnet-pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceName: "iOS Simulator" }),
+    });
+    expect(pairRes.status).toBe(200);
+    const pairJson = (await pairRes.json()) as {
+      ok: boolean;
+      serverId: string;
+      sessionToken: string;
+      hostPublicKey: string;
+    };
+    expect(pairJson.ok).toBe(true);
+    expect(pairJson.serverId).toBe(info.serverId);
+    expect(pairJson.sessionToken.startsWith("oa_pair_")).toBe(true);
+    expect(pairJson.hostPublicKey).toBe(info.hostPublicKey);
+
+    // Token works immediately on authenticated /api/capabilities.
+    const capRes = await fetch(`${info.loopbackUrl}/api/capabilities`, {
+      headers: { Authorization: `Bearer ${pairJson.sessionToken}` },
+    });
+    expect(capRes.status).toBe(200);
   });
 });
