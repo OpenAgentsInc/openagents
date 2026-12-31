@@ -12,6 +12,7 @@ import type {
   ImportedAntigravityConversation,
   ImportedAntigravityMessage,
 } from "@openagentsinc/app-contracts";
+import { resolveRelativeToolTarget } from "./acp/parsing.ts";
 
 const VALID_CONVERSATION_ID_RE = /^[a-zA-Z0-9._-]{4,128}$/;
 const MAX_IMPORTED_MESSAGES = 200;
@@ -309,7 +310,7 @@ function parseImportedPlanSteps(raw: unknown): readonly AgyPlanStep[] | undefine
 /**
  * Parses an Antigravity JSONL transcript string into clean OpenAgents `ImportedAntigravityMessage` turns.
  */
-export function parseAntigravityTranscriptJsonl(jsonl: string): {
+export function parseAntigravityTranscriptJsonl(jsonl: string, cwd = ""): {
   readonly messages: readonly ImportedAntigravityMessage[];
   readonly lastModel?: string;
   readonly lastEffort?: AgyEffortLevel;
@@ -410,7 +411,8 @@ export function parseAntigravityTranscriptJsonl(jsonl: string): {
           }
           if (!name || IGNORED_INTERNAL_TOOLS.has(name)) continue;
           const kind = mapToolNameToKind(name);
-          const targetPath = unquoteArg(args.Path ?? args.path ?? args.DirectoryPath ?? args.query);
+          const rawTargetPath = unquoteArg(args.Path ?? args.path ?? args.DirectoryPath ?? args.query);
+          const targetPath = rawTargetPath ? resolveRelativeToolTarget(rawTargetPath, cwd) : undefined;
           const command = unquoteArg(args.CommandLine ?? args.command);
           const summary = unquoteArg(args.toolSummary);
           const shortTarget = targetPath ? path.basename(targetPath) : "";
@@ -521,7 +523,7 @@ export function importAntigravityConversation(
 
   try {
     const raw = fs.readFileSync(transcriptPath, "utf8");
-    const parsed = parseAntigravityTranscriptJsonl(raw);
+    const parsed = parseAntigravityTranscriptJsonl(raw, cwd);
     return {
       ok: true,
       conversationId: cleanId,

@@ -2704,6 +2704,7 @@ export function DesktopApp({
                       key={msg.id}
                       message={msg}
                       conversationId={activeThread.conversationId}
+                      workspaceCwd={activeThread.projectCwd || activeThread.worktreePath || undefined}
                       highlighted={msg.id === activeFindMessageId}
                       onAnswerQuestion={handleAnswerQuestion}
                       onStreamReveal={scrollToBottomIfPinned}

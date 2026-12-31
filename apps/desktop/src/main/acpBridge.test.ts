@@ -16,6 +16,7 @@ import {
   extractAntigravityFocus,
   isAntigravityChildToolCall,
   parseAcpElicitationRequest,
+  resolveRelativeToolTarget,
   selectAllowAllPermissionOption,
 } from "./acpBridge.ts";
 
@@ -73,6 +74,51 @@ describe("extractAcpModelsFromSessionResult", () => {
       target: "package.json",
       outputPreview: "{\"name\":\"@openagentsinc/app\"}",
     });
+  });
+
+  it("strips sibling git worktree and branch roots from tool targets", () => {
+    const siblingTool = extractAcpToolCall(
+      {
+        toolCallId: "call_wt_1",
+        name: "read_file",
+        kind: "read",
+        status: "completed",
+        rawInput: {
+          Path: "/Users/christopherdavid/work/oa-create-branch/packages/ui-kit/src/dom/ComposerContextStrip.tsx",
+        },
+      },
+      "/Users/christopherdavid/work/openagents",
+    );
+    expect(siblingTool?.target).toBe("packages/ui-kit/src/dom/ComposerContextStrip.tsx");
+
+    expect(
+      resolveRelativeToolTarget(
+        "/Users/alice/.openagents/worktrees/openagents/20261231-ab12/apps/desktop/src/renderer/App.tsx",
+        "/Users/alice/work/openagents",
+      ),
+    ).toBe("apps/desktop/src/renderer/App.tsx");
+
+    expect(
+      resolveRelativeToolTarget(
+        "/Users/alice/work/openagents/.worktrees/fix-paths/packages/ui-kit/src/models/timelineLogic.ts",
+        "/Users/alice/work/openagents",
+      ),
+    ).toBe("packages/ui-kit/src/models/timelineLogic.ts");
+
+    // Real git worktree on disk (outside cwd parent)
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "oa-wt-rel-"));
+    try {
+      const wtDir = path.join(tmpRoot, "custom-branch-wt");
+      const filePath = path.join(wtDir, "apps", "desktop", "src", "index.ts");
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(path.join(wtDir, ".git"), "gitdir: /tmp/main/.git/worktrees/custom\n");
+      fs.writeFileSync(filePath, "export {};\n");
+      expect(resolveRelativeToolTarget(filePath, "/Users/other/repo")).toBe(
+        "apps/desktop/src/index.ts",
+      );
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it("filters stale cursor/* proxy entries on OpenCode and picks a healthy default", () => {

@@ -868,6 +868,7 @@ export interface TimelineMessage {
 export interface TimelineMessagesProps {
   readonly messages: readonly TimelineMessage[];
   readonly conversationId?: string | undefined;
+  readonly workspaceCwd?: string | undefined;
   readonly highlightedMessageId?: string | null | undefined;
   readonly emptyTitle?: string | undefined;
   readonly emptySubtitle?: string | undefined;

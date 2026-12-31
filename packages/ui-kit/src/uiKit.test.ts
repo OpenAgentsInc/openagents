@@ -69,6 +69,8 @@ import {
   formatPersonaSummary,
   formatRoutineStatus,
   formatTodoProgressSummary,
+  formatToolSubject,
+  formatToolTargetPath,
   formatToolVerb,
   isPointInSafeCorridor,
   isSwitchDragGesture,
@@ -502,6 +504,51 @@ describe("@openagentsinc/ui-kit pure models", () => {
     expect(stabilizeStreamingMarkdown("**bold text")).toBe("**bold text**");
     expect(formatToolVerb("execute", "in_progress")).toBe("Running");
     expect(formatToolVerb("edit", "completed")).toBe("Edited");
+    expect(
+      formatToolTargetPath(
+        "/Users/christopherdavid/work/oa-create-branch/packages/ui-kit/src/dom/ComposerContextStrip.tsx",
+        "/Users/christopherdavid/work/openagents",
+      ),
+    ).toBe("packages/ui-kit/src/dom/ComposerContextStrip.tsx");
+    expect(
+      formatToolTargetPath(
+        "/Users/christopherdavid/work/openagents/.agents/rules/git-and-prepush.md",
+        "/Users/christopherdavid/work/openagents",
+      ),
+    ).toBe(".agents/rules/git-and-prepush.md");
+    expect(
+      formatToolTargetPath(
+        "/Users/alice/.openagents/worktrees/openagents/20261231-ab12/apps/desktop/src/renderer/App.tsx",
+      ),
+    ).toBe("apps/desktop/src/renderer/App.tsx");
+    expect(
+      formatToolTargetPath(
+        "/Users/alice/work/openagents/.worktrees/feat-branch/packages/ui-kit/src/dom/TimelineMessages.tsx",
+        "/Users/alice/work/openagents",
+      ),
+    ).toBe("packages/ui-kit/src/dom/TimelineMessages.tsx");
+    expect(formatToolTargetPath("https://openagents.com/docs", "/Users/alice/work/openagents")).toBe(
+      "https://openagents.com/docs",
+    );
+    expect(
+      formatToolSubject(
+        {
+          target:
+            "/Users/christopherdavid/work/oa-create-branch/apps/desktop/src/preload/index.ts",
+          title: "read_file",
+        },
+        "/Users/christopherdavid/work/openagents",
+      ),
+    ).toBe("apps/desktop/src/preload/index.ts");
+    expect(
+      formatToolSubject(
+        {
+          command: "git worktree add ../oa-create-branch origin/main",
+          title: "run_command",
+        },
+        "/Users/christopherdavid/work/openagents",
+      ),
+    ).toBe("git worktree add ../oa-create-branch origin/main");
     expect(formatElapsedSeconds(75)).toBe("1m 15s");
     expect(
       formatTodoProgressSummary([

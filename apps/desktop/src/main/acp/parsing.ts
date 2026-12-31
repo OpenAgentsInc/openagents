@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type {
   AgyModelInfo,
   AgyPlanStep,
@@ -310,6 +312,107 @@ function extractToolTextOutput(rawOutput: unknown, content: unknown): string | u
   return undefined;
 }
 
+const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const WINDOWS_ABS_RE = /^[a-z]:\//i;
+const RELATIVE_WORKTREE_PREFIX_RE =
+  /^(?:(?:\.git|\.coder)\/)?\.?worktrees\/[^/]+\/(.+)$/;
+const OPENAGENTS_REPO_WORKTREE_RE =
+  /\/\.openagents\/worktrees\/[^/]+\/[^/]+\/(.+)$/;
+const OPENAGENTS_PSIONIC_WORKTREE_RE =
+  /\/\.openagents\/psionic-code\/worktrees\/[^/]+\/(.+)$/;
+const ABSOLUTE_WORKTREE_RE =
+  /\/(?:(?:\.git|\.coder)\/)?\.?worktrees\/[^/]+\/(.+)$/;
+
+function stripRelativeWorktreePrefix(relPath: string): string {
+  const match = RELATIVE_WORKTREE_PREFIX_RE.exec(relPath);
+  return match?.[1] ? match[1] : relPath;
+}
+
+function findEnclosingGitRoot(absPath: string): string | null {
+  try {
+    let dir = path.dirname(absPath);
+    for (let depth = 0; depth < 16; depth += 1) {
+      if (fs.existsSync(path.join(dir, ".git"))) {
+        return dir;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch {
+    // Ignore permission or invalid path errors.
+  }
+  return null;
+}
+
+/**
+ * Normalizes a tool target path to a relative path within the workspace or enclosing
+ * git worktree/branch checkout (e.g. stripping `/Users/dev/work/oa-<branch>/`).
+ */
+export function resolveRelativeToolTarget(rawTarget: string, cwd: string): string {
+  const trimmed = rawTarget.trim();
+  if (!trimmed) return trimmed;
+  if (URL_SCHEME_RE.test(trimmed) && !/^file:\/\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+
+  const withoutScheme = /^file:\/\/\//i.test(trimmed)
+    ? trimmed.replace(/^file:\/\//i, "")
+    : trimmed;
+  const normalized = withoutScheme.replace(/\\/g, "/");
+  const isAbs = normalized.startsWith("/") || WINDOWS_ABS_RE.test(normalized);
+
+  if (!isAbs) {
+    return stripRelativeWorktreePrefix(normalized);
+  }
+
+  const oaRepoWt = OPENAGENTS_REPO_WORKTREE_RE.exec(normalized);
+  if (oaRepoWt?.[1]) return oaRepoWt[1];
+
+  const oaPsionicWt = OPENAGENTS_PSIONIC_WORKTREE_RE.exec(normalized);
+  if (oaPsionicWt?.[1]) return oaPsionicWt[1];
+
+  const absWt = ABSOLUTE_WORKTREE_RE.exec(normalized);
+  if (absWt?.[1]) return absWt[1];
+
+  const cleanCwd = cwd ? cwd.trim().replace(/\\/g, "/").replace(/\/+$/, "") : "";
+  if (cleanCwd) {
+    if (normalized === cleanCwd) return ".";
+    if (normalized.startsWith(`${cleanCwd}/`)) {
+      return stripRelativeWorktreePrefix(normalized.slice(cleanCwd.length + 1));
+    }
+
+    const lastSlash = cleanCwd.lastIndexOf("/");
+    if (lastSlash > 0) {
+      const parent = cleanCwd.slice(0, lastSlash);
+      const parentSegments = parent.split("/").filter(Boolean);
+      if (parentSegments.length >= 2 && normalized.startsWith(`${parent}/`)) {
+        const afterParent = normalized.slice(parent.length + 1);
+        const branchSlash = afterParent.indexOf("/");
+        if (branchSlash > 0 && branchSlash < afterParent.length - 1) {
+          return stripRelativeWorktreePrefix(afterParent.slice(branchSlash + 1));
+        }
+      }
+    }
+  }
+
+  const gitRoot = findEnclosingGitRoot(withoutScheme);
+  if (gitRoot) {
+    const normalizedGitRoot = gitRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+    const isAncestorOfCwd =
+      Boolean(cleanCwd) &&
+      (cleanCwd === normalizedGitRoot || cleanCwd.startsWith(`${normalizedGitRoot}/`));
+    if (!isAncestorOfCwd) {
+      const rel = path.relative(gitRoot, withoutScheme).replace(/\\/g, "/");
+      if (rel && !rel.startsWith("../") && rel !== "..") {
+        return stripRelativeWorktreePrefix(rel);
+      }
+    }
+  }
+
+  return trimmed;
+}
+
 export function extractAcpToolCall(
   update: Record<string, unknown>,
   cwd: string,
@@ -350,8 +453,8 @@ export function extractAcpToolCall(
       rawTarget = candidate.trim();
     }
   }
-  if (rawTarget && cwd && rawTarget.startsWith(`${cwd}/`)) {
-    rawTarget = rawTarget.slice(cwd.length + 1);
+  if (rawTarget) {
+    rawTarget = resolveRelativeToolTarget(rawTarget, cwd);
   }
 
   const title =

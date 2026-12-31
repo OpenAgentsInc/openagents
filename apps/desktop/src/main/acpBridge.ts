@@ -48,6 +48,7 @@ export {
   extractAntigravityFocus,
   isAntigravityChildToolCall,
   parseAcpElicitationRequest,
+  resolveRelativeToolTarget,
   selectAllowAllPermissionOption,
 } from "./acp/parsing.ts";
 export {

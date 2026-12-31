@@ -28,6 +28,7 @@ import type {
 import {
   formatElapsedSeconds,
   formatTodoProgressSummary,
+  formatToolSubject,
   formatToolVerb,
   resolveAssistantErrorState,
 } from "../models/timelineLogic.ts";
@@ -919,11 +920,17 @@ function ShellCommandBlock({
   );
 }
 
-function WorkToolCallRow({ tool }: { readonly tool: AgyToolCallInfo }) {
+function WorkToolCallRow({
+  tool,
+  workspaceCwd,
+}: {
+  readonly tool: AgyToolCallInfo;
+  readonly workspaceCwd?: string | undefined;
+}) {
   const [expanded, setExpanded] = useState(false);
   const hasDetail = Boolean(tool.command || tool.inputPreview || tool.outputPreview);
   const verb = formatToolVerb(tool.kind, tool.status);
-  const subject = tool.command || tool.target || tool.title;
+  const subject = formatToolSubject(tool, workspaceCwd);
   const isRunning = tool.status === "pending" || tool.status === "in_progress";
   const isFailed = tool.status === "failed";
 
@@ -1123,6 +1130,7 @@ export function WorkLogGroup({
   toolCalls,
   durationSeconds,
   hasPlanSteps,
+  workspaceCwd,
   onOpenFileLink,
 }: {
   readonly streaming: boolean;
@@ -1133,6 +1141,7 @@ export function WorkLogGroup({
   readonly toolCalls: readonly AgyToolCallInfo[];
   readonly durationSeconds?: number | undefined;
   readonly hasPlanSteps: boolean;
+  readonly workspaceCwd?: string | undefined;
   readonly onOpenFileLink?: ((target: ChatFileLinkTarget) => void) | undefined;
 }) {
   const [groupOpen, setGroupOpen] = useState(false);
@@ -1221,7 +1230,7 @@ export function WorkLogGroup({
   const headerLabel = streaming
     ? focus ||
       (runningTool
-        ? `${formatToolVerb(runningTool.kind, runningTool.status)} ${runningTool.target || runningTool.command || runningTool.title}`
+        ? `${formatToolVerb(runningTool.kind, runningTool.status)} ${formatToolSubject(runningTool, workspaceCwd)}`
         : activity || "Working…")
     : durationSeconds !== undefined
       ? `Worked for ${durationSeconds.toFixed(1)}s`
@@ -1299,7 +1308,7 @@ export function WorkLogGroup({
           )}
 
           {toolCalls.map((tool) => (
-            <WorkToolCallRow key={tool.id} tool={tool} />
+            <WorkToolCallRow key={tool.id} tool={tool} workspaceCwd={workspaceCwd} />
           ))}
         </div>
       )}
@@ -1560,6 +1569,7 @@ function InterleavedProseBlock({
 export function AssistantTimelineRow({
   message,
   conversationId,
+  workspaceCwd,
   highlighted,
   onAnswerQuestion,
   onRetry,
@@ -1573,6 +1583,7 @@ export function AssistantTimelineRow({
 }: {
   readonly message: TimelineMessage;
   readonly conversationId?: string | undefined;
+  readonly workspaceCwd?: string | undefined;
   readonly highlighted?: boolean | undefined;
   readonly onAnswerQuestion?: ((answer: AgyQuestionAnswer) => void) | undefined;
   readonly onRetry?: (() => void) | undefined;
@@ -1631,6 +1642,7 @@ export function AssistantTimelineRow({
                 toolCalls={part.toolCalls}
                 durationSeconds={isPartActive ? undefined : partDuration}
                 hasPlanSteps={planSteps.length > 0}
+                workspaceCwd={workspaceCwd}
                 onOpenFileLink={onOpenFileLink}
               />
             );
@@ -1658,6 +1670,7 @@ export function AssistantTimelineRow({
             toolCalls={toolCalls}
             durationSeconds={message.durationSeconds}
             hasPlanSteps={planSteps.length > 0}
+            workspaceCwd={workspaceCwd}
             onOpenFileLink={onOpenFileLink}
           />
 
@@ -1748,6 +1761,7 @@ export interface TimelineMessagesDomProps extends TimelineMessagesProps {
 export function TimelineMessages({
   messages,
   conversationId,
+  workspaceCwd,
   highlightedMessageId,
   emptyTitle = "Start a conversation",
   emptySubtitle = "Ask anything about your workspace, attach files, or launch a task.",
@@ -1798,6 +1812,7 @@ export function TimelineMessages({
             key={msg.id}
             message={msg}
             conversationId={conversationId}
+            workspaceCwd={workspaceCwd}
             highlighted={msg.id === highlightedMessageId}
             onAnswerQuestion={onAnswerQuestion}
             onStreamReveal={onStreamReveal}
