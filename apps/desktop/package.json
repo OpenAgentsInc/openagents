@@ -38,6 +38,7 @@
     "@openagentsinc/client-runtime": "workspace:*",
     "@openagentsinc/design-tokens": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
+    "@openagentsinc/ui-kit": "workspace:*",
     "@openagentsinc/wallet": "workspace:*",
     "@opentunnel/client": "0.7.0",
     "@stylexjs/stylex": "catalog:",

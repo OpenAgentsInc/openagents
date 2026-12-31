@@ -6,6 +6,7 @@ packages:
   - 'apps/web'
   - 'apps/psionic-code'
   - 'apps/desktop'
+  - 'apps/storybook'
   - 'apps/psionic-mobile'
   - 'apps/psionic-mobile-nitro'
   - 'apps/psionic-mobile-nitro/Modules/*'

@@ -227,6 +227,36 @@ export function verifyAcpPromptTimeoutPolicy(source, relPath = "apps/desktop/src
   return violations;
 }
 
+/**
+ * Returns true when a `.tsx` file is a pure re-export shim pointing at `@openagentsinc/ui-kit/dom`
+ * (containing zero local JSX elements, delegating StyleX compliance to `verify:ui-kit`).
+ */
+export function isUiKitDomReExportShim(source, relPath) {
+  const sf = parseTsx(source, relPath);
+  let hasUiKitDomExport = false;
+  let hasLocalJsx = false;
+
+  function visit(node) {
+    if (
+      ts.isJsxElement(node) ||
+      ts.isJsxSelfClosingElement(node) ||
+      ts.isJsxFragment(node)
+    ) {
+      hasLocalJsx = true;
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.moduleSpecifier.text === "@openagentsinc/ui-kit/dom"
+    ) {
+      hasUiKitDomExport = true;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sf);
+  return hasUiKitDomExport && !hasLocalJsx;
+}
+
 export function runDesignAudit(repoRoot = DEFAULT_REPO_ROOT) {
   const violations = [];
 
@@ -241,7 +271,7 @@ export function runDesignAudit(repoRoot = DEFAULT_REPO_ROOT) {
     const rel = path.relative(repoRoot, full).split(path.sep).join("/");
     const src = fs.readFileSync(full, "utf8");
 
-    if (!LEGACY_NON_STYLEX_DESKTOP_FILES.has(name)) {
+    if (!LEGACY_NON_STYLEX_DESKTOP_FILES.has(name) && !isUiKitDomReExportShim(src, rel)) {
       if (!src.includes("@stylexjs/stylex") || !src.includes("stylex.props(")) {
         violations.push(
           `${rel}: Desktop renderer component must use @stylexjs/stylex (stylex.create + stylex.props).`,

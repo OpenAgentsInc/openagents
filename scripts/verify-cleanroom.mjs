@@ -22,7 +22,9 @@ export const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 export const SCAN_ROOTS = [
   "apps/desktop",
   "apps/mobile",
+  "apps/storybook",
   "packages/design-tokens",
+  "packages/ui-kit",
   "packages/app-contracts",
   "packages/client-runtime",
   "packages/shared/src/app",
@@ -56,6 +58,7 @@ export const SKIP_DIR_NAMES = new Set([
   ".tear-failures",
   ".electron-runtime",
   "release",
+  "storybook-static",
 ]);
 
 export const SKIP_REL_PATHS = new Set([

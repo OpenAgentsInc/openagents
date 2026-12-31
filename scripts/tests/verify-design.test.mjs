@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   findStylexOverrideViolations,
   findUiJargonViolations,
+  isUiKitDomReExportShim,
   runDesignAudit,
   verifyAcpPromptTimeoutPolicy,
 } from "../verify-design.mjs";
@@ -34,6 +35,20 @@ test("verify-design flags JSX elements mixing stylex.props(...) with separate cl
   assert.equal(findStylexOverrideViolations(bad, "Bad.tsx").length, 1);
   assert.equal(findStylexOverrideViolations(badStyle, "Bad2.tsx").length, 1);
   assert.deepEqual(findStylexOverrideViolations(good, "Good.tsx"), []);
+  assert.equal(
+    isUiKitDomReExportShim(
+      `export { MemoryPanel } from "@openagentsinc/ui-kit/dom";\n`,
+      "MemoryPanel.tsx",
+    ),
+    true,
+  );
+  assert.equal(
+    isUiKitDomReExportShim(
+      `export { MemoryPanel } from "@openagentsinc/ui-kit/dom";\nexport function Local() { return <div />; }\n`,
+      "Mixed.tsx",
+    ),
+    false,
+  );
 });
 
 test("verify-design catches banned internal jargon in visible UI copy while ignoring code identifiers", () => {

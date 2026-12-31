@@ -1,0 +1,75 @@
+@layer reset, base;
+
+@font-face {
+  font-family: "Psionic Sans";
+  src: url("@oa-fonts/PsionicSans-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Psionic Sans";
+  src: url("@oa-fonts/PsionicSans-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Psionic Sans";
+  src: url("@oa-fonts/PsionicSans-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Psionic Sans";
+  src: url("@oa-fonts/PsionicSans-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Psionic Mono";
+  src: url("@oa-fonts/PsionicMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Psionic Mono";
+  src: url("@oa-fonts/PsionicMono-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Psionic Mono";
+  src: url("@oa-fonts/PsionicMono-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #storybook-root {
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    background: #000000;
+    color: #ededed;
+    font-family: "Psionic Sans", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+    color: inherit;
+  }
+
+  code,
+  pre {
+    font-family: "Psionic Mono", monospace;
+  }
+}

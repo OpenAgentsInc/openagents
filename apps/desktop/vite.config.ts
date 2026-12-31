@@ -22,7 +22,7 @@ export default defineConfig({
       aliases: {
         "@openagentsinc/design-tokens/tokens.stylex": [tokensStylexPath],
       },
-      externalPackages: ["@openagentsinc/design-tokens"],
+      externalPackages: ["@openagentsinc/design-tokens", "@openagentsinc/ui-kit"],
       unstable_moduleResolution: {
         type: "commonJS",
         rootDir: repoRoot,
