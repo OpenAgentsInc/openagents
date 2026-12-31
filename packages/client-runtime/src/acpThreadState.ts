@@ -28,7 +28,6 @@ export interface SidebarCustomizePrefs {
   readonly archivedOnly: boolean;
   readonly workingSection: boolean;
   readonly autoPin: boolean;
-  readonly peekOnHover: boolean;
 }
 
 export const DEFAULT_SIDEBAR_CUSTOMIZE_PREFS: SidebarCustomizePrefs = {
@@ -38,7 +37,6 @@ export const DEFAULT_SIDEBAR_CUSTOMIZE_PREFS: SidebarCustomizePrefs = {
   archivedOnly: false,
   workingSection: true,
   autoPin: false,
-  peekOnHover: false,
 };
 
 export type TimelineMessagePart =
@@ -400,7 +398,6 @@ export function loadSidebarPrefs(): SidebarPrefs {
           archivedOnly: Boolean(c.archivedOnly),
           workingSection: c.workingSection !== undefined ? Boolean(c.workingSection) : true,
           autoPin: Boolean(c.autoPin),
-          peekOnHover: Boolean(c.peekOnHover),
         },
         highContrast: Boolean(parsed.highContrast),
       };

@@ -251,7 +251,6 @@ function SidebarThreadRow({
   jumpNum,
   modifierHeld,
   customizeOpen,
-  peeking,
   onSetRenameDraft,
   onCommitRenameThread,
   onCancelRenameThread,
@@ -260,7 +259,6 @@ function SidebarThreadRow({
   onFocusRow,
   onBlurRow,
   onSelectThread,
-  onSetPeeking,
   onArchiveThread,
   onUnarchiveThread,
   onThreadContextMenu,
@@ -276,7 +274,6 @@ function SidebarThreadRow({
   readonly jumpNum: number | undefined;
   readonly modifierHeld: boolean;
   readonly customizeOpen: boolean;
-  readonly peeking: boolean;
   readonly onSetRenameDraft: (next: string) => void;
   readonly onCommitRenameThread?: ((threadId: string, nextTitle: string) => void) | undefined;
   readonly onCancelRenameThread?: (() => void) | undefined;
@@ -285,7 +282,6 @@ function SidebarThreadRow({
   readonly onFocusRow: (threadId: string) => void;
   readonly onBlurRow: (threadId: string) => void;
   readonly onSelectThread: (threadId: string) => void;
-  readonly onSetPeeking: (next: boolean) => void;
   readonly onArchiveThread: (threadId: string) => void;
   readonly onUnarchiveThread: (threadId: string) => void;
   readonly onThreadContextMenu: (
@@ -328,7 +324,6 @@ function SidebarThreadRow({
         onClick={() => {
           onClearHoverCard();
           onSelectThread(thread.id);
-          if (peeking) onSetPeeking(false);
         }}
       >
         <span className="oa-sb-row-title-wrap">
@@ -486,14 +481,12 @@ export function DesktopSidebar({
   activeThreadId,
   activeProjectCwd,
   collapsed,
-  peeking,
   customize,
   canGoBack,
   canGoForward,
   runtimeInfo,
   authSession,
   onToggleCollapse,
-  onSetPeeking,
   onUpdateCustomize,
   onGoBack,
   onGoForward,
@@ -522,14 +515,12 @@ export function DesktopSidebar({
   readonly activeThreadId: string;
   readonly activeProjectCwd: string;
   readonly collapsed: boolean;
-  readonly peeking: boolean;
   readonly customize: SidebarCustomizePrefs;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
   readonly runtimeInfo: DesktopRuntimeInfo | null;
   readonly authSession?: DesktopAuthSession | null;
   readonly onToggleCollapse: () => void;
-  readonly onSetPeeking: (next: boolean) => void;
   readonly onUpdateCustomize: (patch: Partial<SidebarCustomizePrefs>) => void;
   readonly onGoBack: () => void;
   readonly onGoForward: () => void;
@@ -575,11 +566,6 @@ export function DesktopSidebar({
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modifierTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Opt-in 4-state hover-peek engine timers (`200ms` dwell w/ `>6px` reset, `300ms` leave grace)
-  const peekDwellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const peekLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const peekAnchorPointRef = useRef<{ x: number; y: number } | null>(null);
-
   const clearHoverCard = useCallback(() => {
     if (hoverTimerRef.current) {
       clearTimeout(hoverTimerRef.current);
@@ -605,8 +591,6 @@ export function DesktopSidebar({
     return () => {
       if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
       if (modifierTimerRef.current) clearTimeout(modifierTimerRef.current);
-      if (peekDwellTimerRef.current) clearTimeout(peekDwellTimerRef.current);
-      if (peekLeaveTimerRef.current) clearTimeout(peekLeaveTimerRef.current);
     };
   }, []);
 
@@ -629,16 +613,6 @@ export function DesktopSidebar({
     };
   }, [customizeOpen]);
 
-  // Escape closes hover-peek immediately
-  useEffect(() => {
-    if (!peeking) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onSetPeeking(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [peeking, onSetPeeking]);
-
   useEffect(() => {
     if (!renamingThreadId) return;
     const match = threads.find((t) => t.id === renamingThreadId);
@@ -660,7 +634,7 @@ export function DesktopSidebar({
     const ro = new ResizeObserver(syncScrollEdges);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [syncScrollEdges, threads.length, collapsed, peeking, customize]);
+  }, [syncScrollEdges, threads.length, collapsed, customize]);
 
   // Filter & sort conversations according to Customize Sidebar preferences
   const sortThreads = useCallback(
@@ -882,7 +856,6 @@ export function DesktopSidebar({
         jumpNum={jumpNum}
         modifierHeld={modifierHeld}
         customizeOpen={customizeOpen}
-        peeking={peeking}
         onSetRenameDraft={setRenameDraft}
         onCommitRenameThread={onCommitRenameThread}
         onCancelRenameThread={onCancelRenameThread}
@@ -891,7 +864,6 @@ export function DesktopSidebar({
         onFocusRow={(id) => setFocusedRowId(id)}
         onBlurRow={(id) => setFocusedRowId((prev) => (prev === id ? null : prev))}
         onSelectThread={onSelectThread}
-        onSetPeeking={onSetPeeking}
         onArchiveThread={onArchiveThread}
         onUnarchiveThread={onUnarchiveThread}
         onThreadContextMenu={onThreadContextMenu}
@@ -912,62 +884,13 @@ export function DesktopSidebar({
     ].filter((b) => b.items.length > 0);
   }, [bodyThreads, customize.groupBy]);
 
-  // Opt-in Hover-Peek handlers (only wired when `customize.peekOnHover` is explicitly enabled)
-  const handleHotzoneEnter = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!collapsed || !customize.peekOnHover) return;
-    peekAnchorPointRef.current = { x: e.clientX, y: e.clientY };
-    if (peekDwellTimerRef.current) clearTimeout(peekDwellTimerRef.current);
-    peekDwellTimerRef.current = setTimeout(() => {
-      onSetPeeking(true);
-    }, 200);
-  };
-
-  const handleHotzoneMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!peekAnchorPointRef.current || !peekDwellTimerRef.current) return;
-    const dx = Math.abs(e.clientX - peekAnchorPointRef.current.x);
-    const dy = Math.abs(e.clientY - peekAnchorPointRef.current.y);
-    if (dx > 6 || dy > 6) {
-      peekAnchorPointRef.current = { x: e.clientX, y: e.clientY };
-      clearTimeout(peekDwellTimerRef.current);
-      peekDwellTimerRef.current = setTimeout(() => {
-        onSetPeeking(true);
-      }, 200);
-    }
-  };
-
-  const handleHotzoneLeave = () => {
-    if (peekDwellTimerRef.current) {
-      clearTimeout(peekDwellTimerRef.current);
-      peekDwellTimerRef.current = null;
-    }
-    peekAnchorPointRef.current = null;
-  };
-
-  const handleSidebarMouseEnter = () => {
-    if (peekLeaveTimerRef.current) {
-      clearTimeout(peekLeaveTimerRef.current);
-      peekLeaveTimerRef.current = null;
-    }
-  };
-
-  const handleSidebarMouseLeave = (e: React.MouseEvent<HTMLElement>) => {
-    clearHoverCard();
-    if (!peeking) return;
-    // Pin open if Customize popover is open or cursor exited OS left edge (`clientX <= 0`)
-    if (customizeOpen || e.clientX <= 0) return;
-    if (peekLeaveTimerRef.current) clearTimeout(peekLeaveTimerRef.current);
-    peekLeaveTimerRef.current = setTimeout(() => {
-      onSetPeeking(false);
-    }, 300);
-  };
-
   const accountLabel =
     authSession?.displayName ||
     authSession?.email ||
     runtimeInfo?.hostname?.replace(/\.local$/i, "") ||
     "Settings";
 
-  const showSidebarContent = !collapsed || peeking;
+  const showSidebarContent = !collapsed;
   const railSx = stylex.props(noirSurfaces.sidebarRail);
   const newBtnSx = stylex.props(noirSurfaces.sidebarNewBtn);
   const navRowSx = stylex.props(noirSurfaces.navRow);
@@ -975,28 +898,16 @@ export function DesktopSidebar({
 
   return (
     <>
-      {/* Opt-in 8px Left Hot-Zone (ONLY mounted when Hover Peek is enabled in Customize) */}
-      {collapsed && customize.peekOnHover && !peeking && (
-        <div
-          className="oa-sb-peek-hotzone"
-          onMouseEnter={handleHotzoneEnter}
-          onMouseMove={handleHotzoneMove}
-          onMouseLeave={handleHotzoneLeave}
-        />
-      )}
-
       <aside
         className={`oa-sb-rail ${railSx.className ?? ""}`}
         style={railSx.style}
         aria-label="Sidebar navigation"
         data-print-hide="true"
-        data-peeking={peeking ? "true" : undefined}
         data-sidebar-modifier-held={modifierHeld ? "true" : undefined}
-        onMouseEnter={handleSidebarMouseEnter}
-        onMouseLeave={handleSidebarMouseLeave}
+        onMouseLeave={clearHoverCard}
       >
         {/* Top 40px Strip: Traffic Lights | Flush-Left Nav Controls | Empty Drag Spacer */}
-        {!peeking && !collapsed && (
+        {!collapsed && (
           <div className="oa-sb-top-strip">
             <div className="oa-traffic-light-spacer" aria-hidden="true" />
             <WindowTopControls
@@ -1022,7 +933,6 @@ export function DesktopSidebar({
                 style={newBtnSx.style}
                 onClick={() => {
                   onNewThread(activeProjectCwd);
-                  if (peeking) onSetPeeking(false);
                 }}
               >
                 <PlusIcon />
@@ -1038,7 +948,6 @@ export function DesktopSidebar({
                   data-active={autopilotOpen ? "true" : undefined}
                   onClick={() => {
                     onOpenAutopilot();
-                    if (peeking) onSetPeeking(false);
                   }}
                 >
                   <AutopilotIcon />
@@ -1108,7 +1017,6 @@ export function DesktopSidebar({
                               onClick={() => {
                                 clearHoverCard();
                                 onSelectCloudAgent?.(agent.id);
-                                if (peeking) onSetPeeking(false);
                               }}
                             >
                               <span
@@ -1286,7 +1194,6 @@ export function DesktopSidebar({
                                 aria-label={`New conversation in ${project.name}`}
                                 onClick={() => {
                                   onNewThread(project.cwd);
-                                  if (peeking) onSetPeeking(false);
                                 }}
                               >
                                 +
@@ -1349,7 +1256,6 @@ export function DesktopSidebar({
                 style={navRowSx.style}
                 onClick={() => {
                   (onOpenSettings ?? onOpenConnectApps)();
-                  if (peeking) onSetPeeking(false);
                 }}
                 title={`Settings (${accountLabel})`}
               >
@@ -1362,7 +1268,6 @@ export function DesktopSidebar({
                 style={navRowSx.style}
                 onClick={() => {
                   onOpenConnectApps();
-                  if (peeking) onSetPeeking(false);
                 }}
                 title="Connect apps & MCP"
                 aria-label="Connect apps"
@@ -1466,17 +1371,6 @@ export function DesktopSidebar({
               checked={customize.archivedOnly}
               label="Archived Only"
               onToggle={() => onUpdateCustomize({ archivedOnly: !customize.archivedOnly })}
-            />
-          </div>
-
-          <div className="oa-customize-divider" />
-
-          <div className="oa-customize-row">
-            <span>Hover Peek</span>
-            <ToggleSwitch
-              checked={customize.peekOnHover}
-              label="Hover Peek when collapsed"
-              onToggle={() => onUpdateCustomize({ peekOnHover: !customize.peekOnHover })}
             />
           </div>
         </div>

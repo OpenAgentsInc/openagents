@@ -348,7 +348,6 @@
   .oa-side-panel-sash,
   .oa-side-panel-card,
   .oa-undo-toast,
-  .oa-sb-peek-hotzone,
   .oa-customize-popover,
   .oa-sb-hover-card {
     display: none !important;
@@ -448,7 +447,6 @@
 [data-document-print-active="true"] .oa-side-panel-sash,
 [data-document-print-active="true"] .oa-side-panel-card,
 [data-document-print-active="true"] .oa-undo-toast,
-[data-document-print-active="true"] .oa-sb-peek-hotzone,
 [data-document-print-active="true"] .oa-customize-popover,
 [data-document-print-active="true"] .oa-sb-hover-card {
   display: none !important;

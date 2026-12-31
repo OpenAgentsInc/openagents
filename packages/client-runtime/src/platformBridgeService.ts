@@ -178,8 +178,7 @@ function parseSidebarPrefsJson(raw: string | undefined): SidebarPrefs {
           sortBy,
           archivedOnly: Boolean(c.archivedOnly),
           workingSection: c.workingSection !== undefined ? Boolean(c.workingSection) : true,
-          autoPin: Boolean(c.autoPin),
-          peekOnHover: Boolean(c.peekOnHover)
+          autoPin: Boolean(c.autoPin)
         },
         highContrast: Boolean(parsed.highContrast)
       }

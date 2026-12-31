@@ -159,7 +159,6 @@ export function DesktopApp({
 
   // View-local ephemeral UI state
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
-  const [sidebarPeeking, setSidebarPeeking] = useState(false);
   const [sidePanelWidth, setSidePanelWidth] = useState(400);
   const [isResizingSidePanel, setIsResizingSidePanel] = useState(false);
   const [navHistory, setNavHistory] = useState<{
@@ -444,20 +443,9 @@ export function DesktopApp({
     });
   }, [sidebarWidth, sidebarCollapsed, sidebarCustomize, highContrast]);
 
-  // Clear peeking whenever sidebar is expanded
-  useEffect(() => {
-    if (!sidebarCollapsed && sidebarPeeking) {
-      setSidebarPeeking(false);
-    }
-  }, [sidebarCollapsed, sidebarPeeking]);
-
   const handleUpdateCustomize = useCallback(
     (patch: Partial<SidebarCustomizePrefs>) => {
-      setSidebarCustomize((prev) => {
-        const next = { ...prev, ...patch };
-        if (!next.peekOnHover) setSidebarPeeking(false);
-        return next;
-      });
+      setSidebarCustomize((prev) => ({ ...prev, ...patch }));
     },
     [setSidebarCustomize],
   );
@@ -2307,7 +2295,6 @@ export function DesktopApp({
     <div
       className={`oa-shell-root ${shellSx.className ?? ""}`}
       data-sidebar-closed={sidebarCollapsed ? "true" : undefined}
-      data-sidebar-peeking={sidebarPeeking ? "true" : undefined}
       data-side-panel-docked={sidePanelDocked ? "true" : undefined}
       data-side-panel-maximized={sidePanelDocked && sidePanelMaximized ? "true" : undefined}
       data-resizing={isResizingSidebar || isResizingSidePanel ? "true" : undefined}
@@ -2349,14 +2336,12 @@ export function DesktopApp({
             activeThreadId={isAutopilotThread ? "" : (activeThread?.id ?? "")}
             activeProjectCwd={activeThread?.projectCwd || agyStatus?.defaultCwd || ""}
             collapsed={sidebarCollapsed}
-            peeking={sidebarPeeking}
             customize={sidebarCustomize}
             canGoBack={canGoBack}
             canGoForward={canGoForward}
             runtimeInfo={runtimeInfo}
             authSession={authSession}
             onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
-            onSetPeeking={setSidebarPeeking}
             onUpdateCustomize={handleUpdateCustomize}
             onGoBack={handleGoBack}
             onGoForward={handleGoForward}

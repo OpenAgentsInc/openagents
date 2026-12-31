@@ -117,37 +117,6 @@ html.electron-disable-drag * {
   overflow: hidden;
 }
 
-/* Opt-in Hover-Peek Floating Sidebar Overlay */
-.oa-sb-peek-hotzone {
-  position: fixed;
-  top: var(--oa-titlebar-h);
-  bottom: 0;
-  left: 0;
-  width: 8px;
-  z-index: 55;
-}
-
-.oa-sb-rail[data-peeking="true"] {
-  position: fixed;
-  top: var(--oa-titlebar-h);
-  bottom: var(--oa-card-gap);
-  left: var(--oa-card-gap);
-  width: var(--oa-sidebar-width) !important;
-  height: auto;
-  border-radius: var(--oa-card-radius);
-  background: #0e0e0e;
-  pointer-events: auto !important;
-  overflow: hidden !important;
-  z-index: 65;
-  box-shadow:
-    inset 0 0 0 0.5px var(--oa-card-edge-strong),
-    0 16px 48px rgba(0, 0, 0, 0.72),
-    0 4px 16px rgba(0, 0, 0, 0.45);
-  transition:
-    transform 200ms var(--ease-expo-out),
-    opacity 160ms ease;
-}
-
 /* Top-Left Window Controls Strip (Traffic Lights | Flush-Left Controls | Drag Spacer)
  * IMPORTANT: Never put `-webkit-app-region: drag` on a container overlapping buttons;
  * only empty `.oa-traffic-light-spacer` and `.oa-drag-spacer` are draggable so macOS
@@ -520,7 +489,6 @@ html.electron-disable-drag * {
   color: var(--oa-sb-ink-2);
   transition: background-color 150ms var(--ease-fast-out), color 150ms var(--ease-fast-out), box-shadow 150ms var(--ease-fast-out);
 }
-.oa-sb-rail[data-peeking="true"] .oa-sb-row { --row-bg: #0e0e0e; }
 @media (any-hover: hover) and (any-pointer: fine) {
   .oa-sb-row:hover { --row-bg: #141414; background-color: var(--row-bg); color: var(--oa-sb-ink); transition-duration: 0s; }
 }
@@ -739,7 +707,7 @@ html.electron-disable-drag * {
   background: var(--oa-sb-err);
 }
 
-.oa-shell-root[data-sidebar-closed="true"]:not([data-sidebar-peeking="true"]) .oa-agent-dot {
+.oa-shell-root[data-sidebar-closed="true"] .oa-agent-dot {
   animation-play-state: paused;
 }
 
