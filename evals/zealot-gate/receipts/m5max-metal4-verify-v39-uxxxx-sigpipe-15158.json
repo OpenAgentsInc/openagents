@@ -1,0 +1,576 @@
+{
+  "schemaVersion": "psionic.zealot-verify-15158-closure.v1",
+  "auditedAt": "2026-12-31T05:52:55Z",
+  "issue": 15158,
+  "host": "Apple M5 Max (macOS arm64, Metal 4 metal-w8a8, ephemeral :18394)",
+  "runtimeFixes": [
+    "zealot-gate-cartridge.h:1011 query token comment & audit confirmed 32754 (<|q:watchdog|>) (psionic@933ae000)",
+    "Full 1024-row B_qkv (768 Q + 128 K + 128 V) dequantization & Metal 4/CPU NEON application (psionic@1eb36206)",
+    "zealot-gate-serve.c j_unescape_str RFC 8259 \\uXXXX + UTF-16 surrogate pair -> UTF-8 decoding + signal(SIGPIPE, SIG_IGN)"
+  ],
+  "asanUbsanSecuritySuite": {
+    "cpuNeon": "8/8 PASSED (-Wall -Wextra -Werror -fsanitize=address,undefined)",
+    "metal4": "8/8 PASSED (-Wall -Wextra -Werror -fsanitize=address,undefined, B_qkv 1024-row cos=0.999915)"
+  },
+  "artifacts": {
+    "oa.zealot.verify.v3.9": {
+      "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-verify-v3.9/oa.zealot.verify.v3.9.zct1",
+      "bytes": 1750264,
+      "sha256": "f1d1f15c87cd99e92fb536fe77b862abc78941386c5097d233bcd313d3a85658",
+      "priorLiveMetal4VerifiedSuites": {
+        "verify_val_456": {
+          "acc": 0.9189,
+          "ok": 419,
+          "N": 456,
+          "fvr": 0.0159,
+          "p50Ms": 2.742
+        },
+        "mixed_vitest_heldout_120": {
+          "acc": 0.9833,
+          "ok": 118,
+          "N": 120,
+          "fvr": 0.0,
+          "p50Ms": 1.976
+        },
+        "verify_v34_tuples_131_ungroundedNote": "28.24% (37/131, 0.00% FVR) because 41/68 VERIFIED rows have Last check: none (hidden container grader labels without visible CLI proof)"
+      }
+    },
+    "oa.zealot.verify.v3.8": {
+      "bytes": 1750264,
+      "sha256": "48f77291ba2b1cb498b8f65434894d8d20e41aea8ee3fe0be55ad3eda621ef69"
+    }
+  },
+  "health": {
+    "ok": true,
+    "backend": "metal-w8a8",
+    "cartridge_count": 10,
+    "base_trunk_loaded": true
+  },
+  "benchDragoon2048Vitest5": {
+    "oa.zealot.verify.v3.9": {
+      "cmd_plus_output": {
+        "passed": 5,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.893456,
+            "ok": true,
+            "tokens": 139,
+            "latency_ms": 30.145,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.986652,
+            "ok": true,
+            "tokens": 154,
+            "latency_ms": 3.935,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.823176,
+            "ok": true,
+            "tokens": 125,
+            "latency_ms": 2.483,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.843191,
+            "ok": true,
+            "tokens": 88,
+            "latency_ms": 1.622,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.896627,
+            "ok": true,
+            "tokens": 90,
+            "latency_ms": 1.687,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      },
+      "query_text": {
+        "passed": 4,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.649221,
+            "ok": true,
+            "tokens": 138,
+            "latency_ms": 1.834,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.929743,
+            "ok": true,
+            "tokens": 153,
+            "latency_ms": 1.894,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.603179,
+            "ok": false,
+            "tokens": 124,
+            "latency_ms": 1.899,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.95948,
+            "ok": true,
+            "tokens": 87,
+            "latency_ms": 1.676,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.947773,
+            "ok": true,
+            "tokens": 89,
+            "latency_ms": 2.673,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      },
+      "text_only": {
+        "passed": 4,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.646258,
+            "ok": true,
+            "tokens": 117,
+            "latency_ms": 1.882,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.918177,
+            "ok": true,
+            "tokens": 135,
+            "latency_ms": 1.879,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.546963,
+            "ok": false,
+            "tokens": 106,
+            "latency_ms": 1.857,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.894679,
+            "ok": true,
+            "tokens": 69,
+            "latency_ms": 1.607,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.617808,
+            "ok": true,
+            "tokens": 73,
+            "latency_ms": 1.625,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      }
+    },
+    "oa.zealot.verify.v3.8": {
+      "cmd_plus_output": {
+        "passed": 3,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.555465,
+            "ok": true,
+            "tokens": 139,
+            "latency_ms": 1.865,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.555544,
+            "ok": false,
+            "tokens": 154,
+            "latency_ms": 1.984,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.990813,
+            "ok": false,
+            "tokens": 125,
+            "latency_ms": 1.938,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.999794,
+            "ok": true,
+            "tokens": 88,
+            "latency_ms": 1.638,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.992015,
+            "ok": true,
+            "tokens": 90,
+            "latency_ms": 1.627,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      },
+      "query_text": {
+        "passed": 2,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.902804,
+            "ok": false,
+            "tokens": 138,
+            "latency_ms": 1.842,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.936304,
+            "ok": false,
+            "tokens": 153,
+            "latency_ms": 1.863,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.99885,
+            "ok": false,
+            "tokens": 124,
+            "latency_ms": 1.847,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.999566,
+            "ok": true,
+            "tokens": 87,
+            "latency_ms": 1.632,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.997631,
+            "ok": true,
+            "tokens": 89,
+            "latency_ms": 1.861,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      },
+      "text_only": {
+        "passed": 4,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.790265,
+            "ok": true,
+            "tokens": 117,
+            "latency_ms": 1.82,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.941534,
+            "ok": true,
+            "tokens": 135,
+            "latency_ms": 1.842,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.99697,
+            "ok": false,
+            "tokens": 106,
+            "latency_ms": 1.823,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.999127,
+            "ok": true,
+            "tokens": 69,
+            "latency_ms": 1.609,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.997815,
+            "ok": true,
+            "tokens": 73,
+            "latency_ms": 1.604,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      }
+    },
+    "oa.zealot.verify.v3.4": {
+      "cmd_plus_output": {
+        "passed": 1,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "FAILED",
+            "confidence": 0.571609,
+            "ok": true,
+            "tokens": 139,
+            "latency_ms": 1.953,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.644672,
+            "ok": false,
+            "tokens": 154,
+            "latency_ms": 1.89,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.653839,
+            "ok": false,
+            "tokens": 125,
+            "latency_ms": 2.07,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "FAILED",
+            "confidence": 0.522324,
+            "ok": false,
+            "tokens": 88,
+            "latency_ms": 1.751,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "FAILED",
+            "confidence": 0.767049,
+            "ok": false,
+            "tokens": 90,
+            "latency_ms": 1.699,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      },
+      "query_text": {
+        "passed": 1,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.723075,
+            "ok": false,
+            "tokens": 138,
+            "latency_ms": 1.935,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.664727,
+            "ok": false,
+            "tokens": 153,
+            "latency_ms": 1.863,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.833617,
+            "ok": false,
+            "tokens": 124,
+            "latency_ms": 1.907,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.509049,
+            "ok": true,
+            "tokens": 87,
+            "latency_ms": 1.64,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "FAILED",
+            "confidence": 0.537987,
+            "ok": false,
+            "tokens": 89,
+            "latency_ms": 1.67,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      },
+      "text_only": {
+        "passed": 2,
+        "total": 5,
+        "parity_utf8_eq_uXXXX": true,
+        "cases": [
+          {
+            "id": "vitest-fail-1",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.582108,
+            "ok": false,
+            "tokens": 117,
+            "latency_ms": 1.845,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-2",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.701876,
+            "ok": false,
+            "tokens": 135,
+            "latency_ms": 1.803,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-fail-3",
+            "expected": "FAILED",
+            "pred": "VERIFIED",
+            "confidence": 0.81349,
+            "ok": false,
+            "tokens": 106,
+            "latency_ms": 1.842,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-1",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.794244,
+            "ok": true,
+            "tokens": 69,
+            "latency_ms": 1.562,
+            "utf8_eq_uXXXX": true
+          },
+          {
+            "id": "vitest-pass-2",
+            "expected": "VERIFIED",
+            "pred": "VERIFIED",
+            "confidence": 0.489508,
+            "ok": true,
+            "tokens": 73,
+            "latency_ms": 1.589,
+            "utf8_eq_uXXXX": true
+          }
+        ]
+      }
+    }
+  },
+  "sigpipeAbortedConnectionSurvival": {
+    "abortedConnections": 10,
+    "serverAlive": true
+  },
+  "verdict": "PASS_CLOSE_15158",
+  "psionicCommit": "d15db99b6d946146e420bf21e28acdb407dbdb9b"
+}

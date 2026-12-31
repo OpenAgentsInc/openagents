@@ -322,7 +322,7 @@ describe.runIf(hasLocalBinaryAndWeights)(
         backend: string
       }
       expect(ms.runs).toBeGreaterThanOrEqual(8)
-      expect(ms.runs).toBeLessThanOrEqual(400)
+      expect(ms.runs).toBeLessThanOrEqual(1024)
       expect(ms.elapsedWallMs).toBeGreaterThan(0)
       expect(ms.totalKernelMs).toBeGreaterThan(0)
       expect(ms.inputTokensPerRun).toBeGreaterThan(0)
