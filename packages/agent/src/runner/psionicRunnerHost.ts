@@ -343,7 +343,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   void Effect.runPromise(
     runPsionicRunnerServiceHost({ stateRootDir, version }).pipe(
       Effect.flatMap((host) => host.awaitExitGateEffect),
-      Effect.tap(() => Effect.sync(() => process.exit(0)))
+      Effect.tap(() =>
+        Effect.sync((): void => {
+          process.exit(0)
+        })
+      )
     )
   )
 }

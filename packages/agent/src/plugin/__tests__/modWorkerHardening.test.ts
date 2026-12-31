@@ -1620,7 +1620,7 @@ describe("PLG-03 (#14930) — Out-of-Thread modWorker, vmHardening, SAB Blame, O
                 catch: String
               }),
             compensate: () =>
-              Effect.sync(() => {
+              Effect.sync((): void => {
                 unwindOrder.push("comp2-threw")
                 throw new Error("compensator #2 exploded")
               })

@@ -4,6 +4,7 @@ appId: com.openagentsinc.desktop
 productName: OpenAgents
 copyright: Copyright © 2026 OpenAgents, Inc.
 asar: true
+afterPack: scripts/afterPackFuses.cjs
 directories:
   output: release
   buildResources: resources
