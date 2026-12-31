@@ -526,25 +526,24 @@ export function SettingsSidebar({
       className={`oa-sb-rail ${railSx.className ?? ""}`}
       style={railSx.style}
       aria-label="Settings navigation"
+      aria-hidden={collapsed || undefined}
+      inert={collapsed || undefined}
     >
-      {!collapsed && (
-        <div className="oa-sb-top-strip">
-          <div className="oa-traffic-light-spacer" aria-hidden="true" />
-          <WindowTopControls
-            collapsed={false}
-            canGoBack={canGoBack}
-            canGoForward={canGoForward}
-            onToggleCollapse={onToggleCollapse}
-            onGoBack={onGoBack}
-            onGoForward={onGoForward}
-            onOpenSearch={onOpenSearch}
-          />
-          <div className="oa-drag-spacer" aria-hidden="true" />
-        </div>
-      )}
+      <div className="oa-sb-top-strip">
+        <div className="oa-traffic-light-spacer" aria-hidden="true" />
+        <WindowTopControls
+          collapsed={false}
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          onToggleCollapse={onToggleCollapse}
+          onGoBack={onGoBack}
+          onGoForward={onGoForward}
+          onOpenSearch={onOpenSearch}
+        />
+        <div className="oa-drag-spacer" aria-hidden="true" />
+      </div>
 
-      {!collapsed && (
-        <div className="oa-sb-body">
+      <div className="oa-sb-body">
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", paddingTop: 4 }}>
             <div {...stylex.props(sx.sidebarHeader)}>Settings</div>
             <ul {...stylex.props(sx.navList)} role="tablist" aria-orientation="vertical">
@@ -580,7 +579,6 @@ export function SettingsSidebar({
             </button>
           </div>
         </div>
-      )}
     </aside>
   );
 }

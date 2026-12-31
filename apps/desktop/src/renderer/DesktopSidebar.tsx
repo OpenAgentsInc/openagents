@@ -890,7 +890,6 @@ export function DesktopSidebar({
     runtimeInfo?.hostname?.replace(/\.local$/i, "") ||
     "Settings";
 
-  const showSidebarContent = !collapsed;
   const railSx = stylex.props(noirSurfaces.sidebarRail);
   const newBtnSx = stylex.props(noirSurfaces.sidebarNewBtn);
   const navRowSx = stylex.props(noirSurfaces.navRow);
@@ -902,29 +901,28 @@ export function DesktopSidebar({
         className={`oa-sb-rail ${railSx.className ?? ""}`}
         style={railSx.style}
         aria-label="Sidebar navigation"
+        aria-hidden={collapsed || undefined}
+        inert={collapsed || undefined}
         data-print-hide="true"
         data-sidebar-modifier-held={modifierHeld ? "true" : undefined}
         onMouseLeave={clearHoverCard}
       >
         {/* Top 40px Strip: Traffic Lights | Flush-Left Nav Controls | Empty Drag Spacer */}
-        {!collapsed && (
-          <div className="oa-sb-top-strip">
-            <div className="oa-traffic-light-spacer" aria-hidden="true" />
-            <WindowTopControls
-              collapsed={false}
-              canGoBack={canGoBack}
-              canGoForward={canGoForward}
-              onToggleCollapse={onToggleCollapse}
-              onGoBack={onGoBack}
-              onGoForward={onGoForward}
-              onOpenSearch={onOpenSearch}
-            />
-            <div className="oa-drag-spacer" aria-hidden="true" />
-          </div>
-        )}
+        <div className="oa-sb-top-strip">
+          <div className="oa-traffic-light-spacer" aria-hidden="true" />
+          <WindowTopControls
+            collapsed={false}
+            canGoBack={canGoBack}
+            canGoForward={canGoForward}
+            onToggleCollapse={onToggleCollapse}
+            onGoBack={onGoBack}
+            onGoForward={onGoForward}
+            onOpenSearch={onOpenSearch}
+          />
+          <div className="oa-drag-spacer" aria-hidden="true" />
+        </div>
 
-        {showSidebarContent && (
-          <div className="oa-sb-body">
+        <div className="oa-sb-body">
             {/* Fixed Top Nav: Bordered + New Conversation + Autopilot */}
             <div className="oa-sb-fixed-nav">
               <button
@@ -1276,7 +1274,6 @@ export function DesktopSidebar({
               </button>
             </div>
           </div>
-        )}
       </aside>
 
       {/* Customize Sidebar Popover (`w-60` / `248px`) */}

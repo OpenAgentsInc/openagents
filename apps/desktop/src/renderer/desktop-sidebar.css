@@ -102,19 +102,32 @@ html.electron-disable-drag * {
   flex-direction: column;
   background: var(--oa-shell-canvas);
   user-select: none;
-  overflow: visible;
+  overflow: hidden;
+  opacity: 1;
+  visibility: visible;
   z-index: 25;
   container-name: sidebar-button;
   container-type: inline-size;
   transition:
     width 320ms var(--ease-expo-out),
-    opacity 180ms ease;
+    opacity 180ms ease,
+    visibility 0s linear 0s;
 }
 
 .oa-shell-root[data-sidebar-closed="true"] .oa-sb-rail {
   width: 0px;
+  opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   overflow: hidden;
+  transition:
+    width 320ms var(--ease-expo-out),
+    opacity 160ms ease,
+    visibility 0s linear 320ms;
+}
+
+.oa-shell-root[data-sidebar-closed="true"] .oa-sb-rail * {
+  -webkit-app-region: no-drag;
 }
 
 /* Top-Left Window Controls Strip (Traffic Lights | Flush-Left Controls | Drag Spacer)
@@ -122,6 +135,9 @@ html.electron-disable-drag * {
  * only empty `.oa-traffic-light-spacer` and `.oa-drag-spacer` are draggable so macOS
  * Electron's native hit-tester can NEVER swallow clicks on the sidebar toggle button. */
 .oa-sb-top-strip {
+  width: var(--oa-sidebar-width);
+  min-width: var(--oa-sidebar-width);
+  box-sizing: border-box;
   height: var(--oa-titlebar-h);
   flex-shrink: 0;
   display: flex;
@@ -219,6 +235,9 @@ html.electron-disable-drag * {
 }
 
 .oa-sb-body {
+  width: var(--oa-sidebar-width);
+  min-width: var(--oa-sidebar-width);
+  box-sizing: border-box;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -247,11 +266,21 @@ html.electron-disable-drag * {
   color: var(--oa-sb-ink);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: var(--oa-cursor-control, default);
   transition: background 150ms var(--ease-fast-out), border-color 150ms var(--ease-fast-out);
+}
+.oa-sb-new-btn > svg {
+  flex-shrink: 0;
+}
+.oa-sb-new-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (any-hover: hover) and (any-pointer: fine) {
   .oa-sb-new-btn:hover { background: rgba(255, 255, 255, 0.065); border-color: var(--oa-card-edge-strong); transition-duration: 0s; }
@@ -268,12 +297,22 @@ html.electron-disable-drag * {
   color: var(--oa-sb-ink-2);
   font-size: 13px;
   font-weight: 450;
+  white-space: nowrap;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: var(--oa-cursor-control, default);
   text-align: left;
   transition: background 150ms var(--ease-fast-out), color 150ms var(--ease-fast-out);
+}
+.oa-sb-nav-item > svg {
+  flex-shrink: 0;
+}
+.oa-sb-nav-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (any-hover: hover) and (any-pointer: fine) {
   .oa-sb-nav-item:hover { background: var(--oa-onyx-row-hover); color: var(--oa-sb-ink); transition-duration: 0s; }
@@ -784,11 +823,21 @@ html.electron-disable-drag * {
   color: var(--oa-sb-ink-2);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: var(--oa-cursor-control, default);
   transition: background 150ms var(--ease-fast-out), color 150ms var(--ease-fast-out);
+}
+.oa-sb-settings-btn > svg {
+  flex-shrink: 0;
+}
+.oa-sb-settings-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (any-hover: hover) and (any-pointer: fine) {
   .oa-sb-settings-btn:hover { background: var(--oa-onyx-row-hover); color: var(--oa-sb-ink); transition-duration: 0s; }
