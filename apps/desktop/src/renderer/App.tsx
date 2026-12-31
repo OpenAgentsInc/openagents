@@ -76,6 +76,11 @@ import { ChatComposer } from "@openagentsinc/ui-kit/dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DesktopWindowChromeApi } from "../main/windowChromeMath.ts";
 import { ChangesDrawer } from "./ChangesDrawer.tsx";
+import {
+  type ActivePaneRegion,
+  detectFocusedPaneRegion,
+  resolveCloseActiveAction,
+} from "./closeActiveTarget.ts";
 import { CloudAgentView } from "./CloudAgentView.tsx";
 import { CommandPalette } from "./CommandPalette.tsx";
 import { HeaderProjectPicker, HeaderWorkspaceControls } from "./ComposerContextStrip.tsx";
@@ -267,6 +272,8 @@ export function DesktopApp({
   const messagesContainerRef = useRef<HTMLElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const lastActivePaneRef = useRef<ActivePaneRegion>("thread");
+  const handleCloseActiveRef = useRef<() => void>(() => {});
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const threadsRef = useRef(threads);
   const activeThreadIdRef = useRef(activeThreadId);
@@ -822,15 +829,82 @@ export function DesktopApp({
 
   const handleArchiveThread = useCallback(
     (threadId: string) => {
+      const remaining = threadsRef.current.filter(
+        (t) => t.id !== threadId && t.id !== AUTOPILOT_THREAD_ID && !t.archived,
+      );
+      if (activeThreadId === threadId && remaining.length === 0) {
+        const target = threadsRef.current.find((t) => t.id === threadId);
+        const fallbackCwd = target?.projectCwd || agyStatus?.defaultCwd || "";
+        const fresh = createThread(fallbackCwd);
+        setThreads((prev) => [
+          fresh,
+          ...prev.map((t) => (t.id === threadId ? { ...t, archived: true } : t)),
+        ]);
+        setActiveThreadId(fresh.id);
+        return;
+      }
       setThreads((prev) =>
         prev.map((t) => (t.id === threadId ? { ...t, archived: true } : t)),
       );
-      if (activeThreadId === threadId) {
-        const remaining = threadsRef.current.filter((t) => t.id !== threadId && !t.archived);
-        if (remaining[0]) handleSelectThread(remaining[0].id);
+      if (activeThreadId === threadId && remaining[0]) {
+        handleSelectThread(remaining[0].id);
       }
     },
-    [activeThreadId, setThreads, handleSelectThread],
+    [activeThreadId, agyStatus?.defaultCwd, setThreads, setActiveThreadId, handleSelectThread],
+  );
+
+  const handleCloseThread = useCallback(
+    (threadId: string) => {
+      const currentThreads = threadsRef.current;
+      const target = currentThreads.find((t) => t.id === threadId);
+      if (!target) return;
+
+      const fallbackCwd = target.projectCwd || agyStatus?.defaultCwd || "";
+      const nextRemaining = currentThreads.filter(
+        (t) => t.id !== threadId && t.id !== AUTOPILOT_THREAD_ID && !t.archived,
+      );
+
+      if (threadId === AUTOPILOT_THREAD_ID) {
+        if (nextRemaining[0]) {
+          handleSelectThread(nextRemaining[0].id);
+        } else {
+          const fresh = createThread(fallbackCwd);
+          setThreads((prev) => [fresh, ...prev]);
+          setActiveThreadId(fresh.id);
+        }
+        return;
+      }
+
+      const isEmptyDraft = target.messages.length === 0 && !target.conversationId;
+      if (isEmptyDraft) {
+        if (nextRemaining.length === 0) return;
+        setThreads((prev) => prev.filter((t) => t.id !== threadId));
+        if (activeThreadIdRef.current === threadId) {
+          handleSelectThread(nextRemaining[0]!.id);
+        }
+        return;
+      }
+
+      if (activeThreadIdRef.current === threadId && nextRemaining.length === 0) {
+        const fresh = createThread(fallbackCwd);
+        setThreads((prev) => [
+          fresh,
+          ...prev.map((t) => (t.id === threadId ? { ...t, archived: true } : t)),
+        ]);
+        setActiveThreadId(fresh.id);
+        return;
+      }
+
+      if (!target.archived) {
+        setThreads((prev) =>
+          prev.map((t) => (t.id === threadId ? { ...t, archived: true } : t)),
+        );
+      }
+      if (activeThreadIdRef.current === threadId && nextRemaining[0]) {
+        handleSelectThread(nextRemaining[0].id);
+      }
+    },
+    [agyStatus?.defaultCwd, handleSelectThread, setThreads, setActiveThreadId],
   );
 
   const handleUnarchiveThread = useCallback(
@@ -877,7 +951,7 @@ export function DesktopApp({
     setThreads,
   ]);
 
-  // Keyboard shortcuts: ⌘K, ⌘N, ⌘\, ⌘[ / ⌘] (History), ⌘⇧D (Changes), ⌘F (Find), ⌘, (Settings).
+  // Keyboard shortcuts: ⌘K, ⌘N, ⌘W, ⌘\, ⌘[ / ⌘] (History), ⌘⇧D (Changes), ⌘F (Find), ⌘, (Settings).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
@@ -888,6 +962,11 @@ export function DesktopApp({
       } else if (key === "n" && !e.shiftKey) {
         e.preventDefault();
         handleNewThreadInProject(activeThread?.projectCwd || agyStatus?.defaultCwd || "");
+      } else if (key === "w" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat) {
+          handleCloseActiveRef.current();
+        }
       } else if (e.key === "\\") {
         e.preventDefault();
         setSidebarCollapsed((v) => !v);
@@ -901,7 +980,11 @@ export function DesktopApp({
         e.preventDefault();
         setEditorOpen(false);
         setSidePanelMaximized(false);
-        setChangesOpen((v) => !v);
+        setChangesOpen((v) => {
+          const next = !v;
+          lastActivePaneRef.current = next ? "side-panel" : "thread";
+          return next;
+        });
       } else if (key === "f") {
         // Let CodeMirror's built-in in-file find/replace handle ⌘F when the editor has focus.
         if (e.target instanceof HTMLElement && e.target.closest(".cm-editor")) {
@@ -939,6 +1022,9 @@ export function DesktopApp({
           setSettingsOpen(false);
           handleNewThreadInProject(activeThread?.projectCwd || agyStatus?.defaultCwd || "");
           return;
+        case "close-active":
+          handleCloseActiveRef.current();
+          return;
         case "open-settings":
           setSettingsTab("general");
           setSidebarCollapsed(false);
@@ -953,7 +1039,13 @@ export function DesktopApp({
           setSidebarCollapsed((v) => !v);
           return;
         case "toggle-changes":
-          setChangesOpen((v) => !v);
+          setEditorOpen(false);
+          setSidePanelMaximized(false);
+          setChangesOpen((v) => {
+            const next = !v;
+            lastActivePaneRef.current = next ? "side-panel" : "thread";
+            return next;
+          });
           return;
         case "find-in-thread":
           setFindOpen(true);
@@ -2002,6 +2094,7 @@ export function DesktopApp({
         setActiveEditorPath(existing.path);
         setChangesOpen(false);
         setEditorOpen(true);
+        lastActivePaneRef.current = "side-panel";
         return;
       }
 
@@ -2029,6 +2122,7 @@ export function DesktopApp({
         setActiveEditorPath(resolvedPath);
         setChangesOpen(false);
         setEditorOpen(true);
+        lastActivePaneRef.current = "side-panel";
         return;
       }
 
@@ -2060,6 +2154,7 @@ export function DesktopApp({
       setActiveEditorPath(resolvedPath);
       setChangesOpen(false);
       setEditorOpen(true);
+      lastActivePaneRef.current = "side-panel";
     },
     [
       desktopApi,
@@ -2153,12 +2248,64 @@ export function DesktopApp({
         setActiveEditorPath(null);
         setEditorOpen(false);
         setSidePanelMaximized(false);
+        lastActivePaneRef.current = "thread";
       } else {
         setActiveEditorPath((cur) => (cur === filePath ? (next[next.length - 1]?.path ?? null) : cur));
       }
       return next;
     });
   }, []);
+
+  handleCloseActiveRef.current = () => {
+    const editorVisible =
+      !settingsOpen && !activeCloudAgentId && editorOpen && editorTabs.length > 0;
+    const action = resolveCloseActiveAction({
+      commandPaletteOpen,
+      showImportModal,
+      settingsOpen,
+      activeCloudAgentId,
+      editorPanelVisible: editorVisible,
+      activeEditorPath,
+      firstEditorTabPath: editorTabs[0]?.path ?? null,
+      changesOpen,
+      sidePanelMaximized,
+      focusedRegion: detectFocusedPaneRegion(document.activeElement),
+      lastActiveRegion: lastActivePaneRef.current,
+      activeThreadId: activeThread?.id ?? null,
+    });
+    switch (action.kind) {
+      case "close-command-palette":
+        setCommandPaletteOpen(false);
+        return;
+      case "close-import-modal":
+        setShowImportModal(false);
+        return;
+      case "close-settings":
+        setSettingsOpen(false);
+        return;
+      case "close-cloud-agent":
+        setActiveCloudAgentId(null);
+        return;
+      case "close-editor-tab":
+        handleCloseEditorTab(action.path);
+        return;
+      case "close-editor-panel":
+        setEditorOpen(false);
+        setSidePanelMaximized(false);
+        lastActivePaneRef.current = "thread";
+        return;
+      case "close-changes-panel":
+        setChangesOpen(false);
+        setSidePanelMaximized(false);
+        lastActivePaneRef.current = "thread";
+        return;
+      case "close-thread":
+        handleCloseThread(action.threadId);
+        return;
+      case "noop":
+        return;
+    }
+  };
 
   const handleOpenAutopilot = useCallback(() => {
     setSettingsOpen(false);
@@ -2672,7 +2819,11 @@ export function DesktopApp({
                   onClick={() => {
                     setEditorOpen(false);
                     setSidePanelMaximized(false);
-                    setChangesOpen((v) => !v);
+                    setChangesOpen((v) => {
+                      const next = !v;
+                      lastActivePaneRef.current = next ? "side-panel" : "thread";
+                      return next;
+                    });
                   }}
                 >
                   <ChangesPanelIcon />
@@ -2694,6 +2845,12 @@ export function DesktopApp({
             data-empty={isEmptyThread ? "true" : undefined}
             data-slide-over-behind={commandPaletteOpen || showImportModal ? "true" : "false"}
             data-occluded-ancestor={sidePanelDocked && sidePanelMaximized ? "true" : undefined}
+            onMouseDownCapture={() => {
+              lastActivePaneRef.current = "thread";
+            }}
+            onFocusCapture={() => {
+              lastActivePaneRef.current = "thread";
+            }}
           >
             <FindBar
               open={findOpen}
@@ -2993,6 +3150,12 @@ export function DesktopApp({
                 style={sidePanelSx.style}
                 data-side-panel-body="true"
                 data-print-hide="true"
+                onMouseDownCapture={() => {
+                  lastActivePaneRef.current = "side-panel";
+                }}
+                onFocusCapture={() => {
+                  lastActivePaneRef.current = "side-panel";
+                }}
               >
                 <ErrorBoundary
                   scope="Workspace"
@@ -3011,6 +3174,7 @@ export function DesktopApp({
                       onClosePanel={() => {
                         setEditorOpen(false);
                         setSidePanelMaximized(false);
+                        lastActivePaneRef.current = "thread";
                       }}
                       onToggleMaximize={() => setSidePanelMaximized((v) => !v)}
                       onChangeContent={(filePath, nextContent) => {
@@ -3032,6 +3196,7 @@ export function DesktopApp({
                       onClose={() => {
                         setChangesOpen(false);
                         setSidePanelMaximized(false);
+                        lastActivePaneRef.current = "thread";
                       }}
                       onGitMutated={() => void refreshGitInfo(activeEffectiveCwd)}
                       onOpenFile={(filePath) => void handleOpenEditorFile({ path: filePath })}

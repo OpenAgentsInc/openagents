@@ -400,6 +400,7 @@ export interface DesktopAuthResult {
 
 export type DesktopMenuCommand =
   | "new-chat"
+  | "close-active"
   | "open-settings"
   | "toggle-sidebar"
   | "toggle-changes"

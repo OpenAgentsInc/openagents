@@ -865,7 +865,7 @@ export function SettingsPageView({
                     <div>
                       <div {...stylex.props(sx.rowLabel)}>Keyboard shortcuts</div>
                       <div {...stylex.props(sx.rowDesc)}>
-                        ⌘K Search · ⌘N New Chat · ⌘\ Sidebar · ⌘[ / ⌘] Back/Forward · ⌘⇧D Changes · ⌘F Find · ⌘, Settings
+                        ⌘K Search · ⌘N New Chat · ⌘W Close · ⌘\ Sidebar · ⌘[ / ⌘] Back/Forward · ⌘⇧D Changes · ⌘F Find · ⌘, Settings
                       </div>
                     </div>
                   </div>
