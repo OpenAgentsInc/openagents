@@ -173,12 +173,18 @@ catalogs:
     '@cloudflare/oxlint-config':
       specifier: 0.2.0
       version: 0.2.0
+    '@stylexjs/stylex':
+      specifier: 0.19.2
+      version: 0.19.2
     '@tailwindcss/vite':
       specifier: ^4.1.0
       version: 4.3.5
     '@types/node':
       specifier: ^24.0.0
       version: 24.19.4
+    remend:
+      specifier: ^1.5.3
+      version: 1.5.3
     tailwindcss:
       specifier: ^4.1.0
       version: 4.3.5
@@ -787,6 +793,50 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
+  packages/app-contracts:
+    dependencies:
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
+  packages/client-runtime:
+    dependencies:
+      '@openagentsinc/app-contracts':
+        specifier: workspace:*
+        version: link:../app-contracts
+      '@openagentsinc/shared':
+        specifier: workspace:*
+        version: link:../shared
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@anomaly/tear':
+        specifier: 'catalog:'
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@effect/vitest':
+        specifier: catalog:effect
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
   packages/coalesce:
     dependencies:
       '@openagentsinc/effuse':
@@ -844,6 +894,22 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/coalesce-zeron-gpu: {}
+
+  packages/design-tokens:
+    dependencies:
+      '@stylexjs/stylex':
+        specifier: 'catalog:'
+        version: 0.19.2
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/effect-acp:
     devDependencies:
@@ -931,9 +997,15 @@ importers:
 
   packages/shared:
     dependencies:
+      '@openagentsinc/app-contracts':
+        specifier: workspace:*
+        version: link:../app-contracts
       effect:
         specifier: 4.2.0
         version: 4.2.0
+      remend:
+        specifier: 'catalog:'
+        version: 1.5.3
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
@@ -2196,6 +2268,9 @@ packages:
   '@shikijs/vscode-textmate@10.1.0':
     resolution: {integrity: sha512-cVBuhDQjBZaNMTwBquYfPydrUP+E3hE6oYGasx8h6ZrODIM7/r+gxLDXdd66oszbrggZHEntdE6j+5gYIVyMWQ==}
 
+  '@stylexjs/stylex@0.19.2':
+    resolution: {integrity: sha512-l0fRhOBZ4rFiZ0GntYSlp4lYO5dPT11F3mLb7O4ShK6eE1WOjHtv9GHGQZuzHJbQkjcEaRjPSpBn6itI7yXc3Q==}
+
   '@tailwindcss/node@4.3.5':
     resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
 
@@ -3096,6 +3171,9 @@ packages:
   regex@6.1.0:
     resolution: {integrity: sha512-6VwtthbV4o/7+OaAF9I5L5V3llLEsoPyq9P1JVXkedTP33c7MfCG0/5NOPcSJn0TzXcG9YUrR0gQSWioew3LDg==}
 
+  remend@1.5.3:
+    resolution: {integrity: sha512-xoheGGccgQeXCZ9QxMOtew2R9SvYylVAbCQwSrWeNJrMpZ7FViSE/HPqZceDrVqXGs/NyBxTjLyyzCMpx/1oTw==}
+
   rolldown@1.3.4:
     resolution: {integrity: sha512-p2rq4bfBmF0M6yaR8+A89fbkBQynZI2fxUW4G07eq9kpctAkpo7q5BZ4X4Mo4XZ7HHROu33cX9PeopUFN6u+2Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -3144,6 +3222,9 @@ packages:
   strip-ansi@7.2.0:
     resolution: {integrity: sha512-yDPMNjp4WyfYBkHnjIRLfca1i6KMyGCtsVgoKe/z1+6vukgaENdgGBZt+ZmKPc4gavvEZ5OgHfHdrazhgNyG7w==}
     engines: {node: '>=12'}
+
+  styleq@0.2.1:
+    resolution: {integrity: sha512-L0TR0NQb+X4/ktDEKmjWyp27gla+LUYi/by5k5SjKXf6/pvZP7wbwEB5J+tqxdFVPgzbsuz+d4RTScO/QZquBw==}
 
   tailwindcss@4.3.5:
     resolution: {integrity: sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ==}
@@ -4033,6 +4114,10 @@ snapshots:
 
   '@shikijs/vscode-textmate@10.1.0': {}
 
+  '@stylexjs/stylex@0.19.2':
+    dependencies:
+      styleq: 0.2.1
+
   '@tailwindcss/node@4.3.5':
     dependencies:
       '@jridgewell/remapping': 2.3.5
@@ -4899,6 +4984,8 @@ snapshots:
     dependencies:
       regex-utilities: 2.3.0
 
+  remend@1.5.3: {}
+
   rolldown@1.3.4:
     dependencies:
       '@oxc-project/types': 0.160.0
@@ -4969,6 +5056,8 @@ snapshots:
   strip-ansi@7.2.0:
     dependencies:
       ansi-regex: 6.6.0
+
+  styleq@0.2.1: {}
 
   tailwindcss@4.3.5: {}
 

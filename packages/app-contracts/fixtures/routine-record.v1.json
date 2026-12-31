@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "openagents.sync.v1",
+  "record": {
+    "id": "rtn-morning-pr-triage",
+    "title": "Morning PR Triage",
+    "personaId": "persona-autopilot-eng",
+    "target": {
+      "kind": "paired-desktop",
+      "hostId": "srv-mac-studio-01",
+      "harness": "psionic-code",
+      "cwd": "/Users/dev/openagents"
+    },
+    "cronExpression": "0 8 * * 1-5",
+    "timezone": "America/Los_Angeles",
+    "prompt": "Summarize open pull requests and highlight failing CI checks.",
+    "gateCommand": "git status --porcelain",
+    "enabled": true,
+    "approvalPolicy": "auto",
+    "nextRunAt": 1767200400000,
+    "lastRunAt": 1767114000000,
+    "lastRunStatus": "succeeded",
+    "updatedAt": 1767114050000
+  }
+}

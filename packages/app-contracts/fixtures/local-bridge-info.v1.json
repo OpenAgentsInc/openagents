@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "openagents.desktop.bridge.v1",
+  "record": {
+    "running": true,
+    "serverId": "srv-mac-studio-01",
+    "hostName": "Mac Studio",
+    "version": "1.0.0",
+    "loopbackUrl": "http://127.0.0.1:47891",
+    "lanUrl": "http://192.168.1.42:47891",
+    "tailscaleUrl": "http://100.64.0.12:47891",
+    "tunnelUrl": null,
+    "remoteTunnel": {
+      "enabled": false,
+      "status": "disabled",
+      "publicUrl": null,
+      "routeLabel": null
+    },
+    "port": 47891,
+    "loopbackToken": "oa_local_0123456789abcdef0123456789abcdef",
+    "hostPublicKey": "MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "pairingCode": "482-910",
+    "pairingCodeExpiresAt": "2026-12-31T16:00:00.000Z",
+    "pairingUri": "openagents://pair?host=192.168.1.42:47891&code=482910",
+    "candidateUrls": [
+      { "kind": "loopback", "url": "http://127.0.0.1:47891" },
+      { "kind": "lan", "url": "http://192.168.1.42:47891" },
+      { "kind": "tailscale", "url": "http://100.64.0.12:47891" }
+    ],
+    "pairedDeviceCount": 2
+  }
+}

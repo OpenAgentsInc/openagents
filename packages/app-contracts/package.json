@@ -1,0 +1,27 @@
+{
+  "name": "@openagentsinc/app-contracts",
+  "version": "0.1.0",
+  "description": "Unified wire, IPC, persistence, and platform bridge contracts + Effect 4.2.0 Schemas for OpenAgents Desktop and Mobile.",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contracts": "./src/contracts.ts",
+    "./contracts.ts": "./src/contracts.ts",
+    "./schemas": "./src/schemas.ts",
+    "./schemas.ts": "./src/schemas.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  }
+}

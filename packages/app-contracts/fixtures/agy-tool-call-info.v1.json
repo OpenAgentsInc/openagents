@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "openagents.session.v1",
+  "record": {
+    "id": "tc-exec-001",
+    "name": "run_command",
+    "kind": "execute",
+    "title": "Run pnpm test:packages",
+    "status": "completed",
+    "target": "packages/app-contracts",
+    "command": "pnpm --dir packages/app-contracts test",
+    "inputPreview": "{\"command\":\"pnpm --dir packages/app-contracts test\"}",
+    "outputPreview": "Test Files  1 passed (1)",
+    "exitCode": 0
+  }
+}

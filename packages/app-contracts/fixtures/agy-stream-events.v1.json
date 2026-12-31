@@ -1,0 +1,120 @@
+{
+  "schemaVersion": "openagents.session.v1",
+  "events": [
+    {
+      "type": "init",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "conversationId": "conv-abc-123",
+      "cwd": "/Users/dev/openagents",
+      "permissionMode": "bypassPermissions"
+    },
+    {
+      "type": "thought",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "text": "Inspecting package manifests and Effect schemas."
+    },
+    {
+      "type": "tool_call",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "toolCall": {
+        "id": "tc-read-01",
+        "name": "read_file",
+        "kind": "read",
+        "title": "Read package.json",
+        "status": "completed",
+        "target": "package.json",
+        "outputPreview": "{\"name\":\"openagents-monorepo\"}"
+      }
+    },
+    {
+      "type": "plan",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "steps": [
+        {
+          "title": "Verify golden fixtures",
+          "status": "in_progress",
+          "priority": "high"
+        },
+        {
+          "title": "Run Tear suites",
+          "status": "pending"
+        }
+      ]
+    },
+    {
+      "type": "question",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "question": {
+        "requestId": "req-q-1",
+        "runId": "run-101",
+        "threadId": "thr-001",
+        "title": "Target branch",
+        "questions": [
+          {
+            "id": "q-branch",
+            "prompt": "Which branch should receive the release tag?",
+            "options": [
+              { "id": "opt-main", "label": "main", "description": "Primary release branch" },
+              { "id": "opt-next", "label": "next" }
+            ],
+            "multiSelect": false,
+            "allowOther": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "question_resolved",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "requestId": "req-q-1"
+    },
+    {
+      "type": "title",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "title": "Unify shared packages"
+    },
+    {
+      "type": "activity",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "stepType": "focus",
+      "state": "running",
+      "label": "Running package checks"
+    },
+    {
+      "type": "delta",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "text": "All golden v1 contract fixtures decoded cleanly."
+    },
+    {
+      "type": "result",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "conversationId": "conv-abc-123",
+      "status": "completed",
+      "response": "All golden v1 contract fixtures decoded cleanly.",
+      "durationSeconds": 4.2
+    },
+    {
+      "type": "error",
+      "runId": "run-102",
+      "threadId": "thr-001",
+      "message": "Simulated transient transport disconnect"
+    },
+    {
+      "type": "done",
+      "runId": "run-101",
+      "threadId": "thr-001",
+      "exitCode": 0,
+      "cancelled": false
+    }
+  ]
+}

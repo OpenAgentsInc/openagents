@@ -1,0 +1,29 @@
+{
+  "name": "@openagentsinc/client-runtime",
+  "version": "0.1.0",
+  "description": "Headless Effect 4.2.0 Atom state machines, ACP stream reducers, LWW sync client, and PlatformBridge Effect Service/Layer shared by OpenAgents Desktop and Mobile.",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@openagentsinc/app-contracts": "workspace:*",
+    "@openagentsinc/shared": "workspace:*",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "catalog:",
+    "@effect/vitest": "catalog:effect",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  }
+}

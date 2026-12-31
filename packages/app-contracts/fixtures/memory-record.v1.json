@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "openagents.sync.v1",
+  "records": [
+    {
+      "id": "mem-global-pref-1",
+      "text": "Prefer concise diffs and StyleX tokens over global CSS.",
+      "category": "preference",
+      "scope": "global",
+      "source": "desktop-settings",
+      "updatedAt": 1767114100000
+    },
+    {
+      "id": "mem-project-fact-2",
+      "text": "Workspace monorepo uses pnpm 12 with Effect 4.2.0 catalog pins.",
+      "category": "project",
+      "scope": "project:openagents",
+      "source": "autopilot-turn",
+      "updatedAt": 1767114200000
+    },
+    {
+      "id": "mem-agent-tombstone-3",
+      "text": "Legacy reminder removed by user.",
+      "category": "fact",
+      "scope": "agent:autopilot",
+      "updatedAt": 1767114300000,
+      "deletedAt": 1767114300000
+    }
+  ]
+}

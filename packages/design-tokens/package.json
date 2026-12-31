@@ -1,0 +1,28 @@
+{
+  "name": "@openagentsinc/design-tokens",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme": "./src/theme.ts",
+    "./theme.ts": "./src/theme.ts",
+    "./spacing": "./src/spacing.ts",
+    "./spacing.ts": "./src/spacing.ts",
+    "./tokens.stylex": "./src/tokens.stylex.ts",
+    "./tokens.stylex.ts": "./src/tokens.stylex.ts"
+  },
+  "dependencies": {
+    "@stylexjs/stylex": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  }
+}

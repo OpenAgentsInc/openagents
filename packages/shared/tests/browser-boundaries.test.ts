@@ -85,7 +85,9 @@ describe("@openagentsinc/shared isomorphic browser & package boundaries", () => 
         file !== nodeSubdir &&
         !file.startsWith(`${nodeSubdir}${path.sep}`) &&
         file !== testingSubdir &&
-        !file.startsWith(`${testingSubdir}${path.sep}`)
+        !file.startsWith(`${testingSubdir}${path.sep}`) &&
+        !file.endsWith(".test.ts") &&
+        !file.endsWith(".tear.ts")
     )
     expect(browserFiles.length).toBeGreaterThan(70)
 
@@ -148,14 +150,18 @@ describe("@openagentsinc/shared isomorphic browser & package boundaries", () => 
   })
 
   it("enforces zero upward imports to apps or higher-layer workspace packages", () => {
+    const allowedLowerLayerPackages = new Set(["@openagentsinc/app-contracts"])
     const allFiles = collectTsFiles(srcRoot)
     const violations: Array<string> = []
     for (const file of allFiles) {
       const rel = path.relative(pkgRoot, file).replaceAll(path.sep, "/")
       const source = fs.readFileSync(file, "utf8")
       for (const spec of extractModuleSpecifiers(source)) {
+        const pkgBase = spec.startsWith("@openagentsinc/")
+          ? spec.split("/").slice(0, 2).join("/")
+          : null
         if (
-          spec.startsWith("@openagentsinc/") ||
+          (pkgBase !== null && !allowedLowerLayerPackages.has(pkgBase)) ||
           spec.includes("/apps/") ||
           spec.includes("/packages/")
         ) {

@@ -15,8 +15,10 @@ catalog:
   "@anomaly/tear": 0.4.0
   "@anomaly/tear-browser": 0.4.0
   "@cloudflare/oxlint-config": 0.2.0
+  "@stylexjs/stylex": 0.19.2
   "@tailwindcss/vite": ^4.1.0
   "@types/node": ^24.0.0
+  remend: ^1.5.3
   tailwindcss: ^4.1.0
   typescript: ^5.9.0
   vite: npm:@voidzero-dev/vite-plus-core@8.4.2000

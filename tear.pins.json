@@ -4,6 +4,14 @@
   "outDir": "tests/tear-regressions",
   "pins": [
     {
+      "id": "acp-done-settles-in-progress-tools",
+      "kind": "property",
+      "file": "packages/client-runtime/src/acpThreadState.tear.ts",
+      "token": "tpbt1_VFBCVAEBAxkeFdZKI4UDAAABAAAAAAABCQAAAAAABwkAAAAASPQWMQ",
+      "test": "acp-timeline-interleaving-and-recovery",
+      "out": "packages/client-runtime/src/acpThreadState.dst.ts"
+    },
+    {
       "id": "agent-session-host-concurrent-create",
       "kind": "property",
       "file": "packages/agent/tests/psionicEngineLifecycle.tear.ts",

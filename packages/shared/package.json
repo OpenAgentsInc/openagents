@@ -6,6 +6,29 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./app": "./src/app/index.ts",
+    "./app/*.ts": "./src/app/*.ts",
+    "./app/*": "./src/app/*.ts",
+    "./agyModels": "./src/app/agyModels.ts",
+    "./agyModels.ts": "./src/app/agyModels.ts",
+    "./secretMasking": "./src/app/secretMasking.ts",
+    "./secretMasking.ts": "./src/app/secretMasking.ts",
+    "./streamingMarkdown": "./src/app/streamingMarkdown.ts",
+    "./streamingMarkdown.ts": "./src/app/streamingMarkdown.ts",
+    "./routinePresets": "./src/app/routinePresets.ts",
+    "./routinePresets.ts": "./src/app/routinePresets.ts",
+    "./routineOffer": "./src/app/routineOffer.ts",
+    "./routineOffer.ts": "./src/app/routineOffer.ts",
+    "./secretRequest": "./src/app/secretRequest.ts",
+    "./secretRequest.ts": "./src/app/secretRequest.ts",
+    "./richMarkdown": "./src/app/richMarkdown.ts",
+    "./richMarkdown.ts": "./src/app/richMarkdown.ts",
+    "./transcriptParser": "./src/app/transcriptParser.ts",
+    "./transcriptParser.ts": "./src/app/transcriptParser.ts",
+    "./agentCards": "./src/app/agentCards.ts",
+    "./agentCards.ts": "./src/app/agentCards.ts",
+    "./qrMatrix": "./src/app/qrMatrix.ts",
+    "./qrMatrix.ts": "./src/app/qrMatrix.ts",
     "./node/*.ts": "./src/node/*.ts",
     "./node/*": "./src/node/*.ts",
     "./effect": "./src/effect/index.ts",
@@ -24,7 +47,9 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "effect": "catalog:effect"
+    "@openagentsinc/app-contracts": "workspace:*",
+    "effect": "catalog:effect",
+    "remend": "catalog:"
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
