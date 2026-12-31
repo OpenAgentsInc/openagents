@@ -44,7 +44,7 @@ Start with [**`docs/master-plan/`**](docs/master-plan/README.md) for the complet
 | Surface | Path | Description |
 | --- | --- | --- |
 | **Psionic Code CLI & Daemon** | [`apps/psionic-code/`](apps/psionic-code/README.md) | Core product (`psi` / `psionic-code`): Effect `4.2.0` + `@opentui/core` terminal coding agent & ACP/HTTP/SSE daemon supporting `Zeratul`, Mode-1 `--local` zero-cloud-bytes purity, OpenAgents Cloud, `/goal` & `/persistent` loops, MCP, and Earn Mode. |
-| **Psionic Code Desktop (Pure-GPU)** | [`apps/psionic-desktop/`](apps/psionic-desktop/README.md) | **Coalesce Tier-3 Pure-GPU** native desktop client for **macOS (Metal + CoreText)** and **Linux (SDL3 + OpenGL 3.3 + FreeType2)** — `0` Electron, `0` WebKit/JSC, `0.0%` idle CPU/GPU, `#authority` Coax C11 UI/3D kernel, instant zero-loader boot. |
+| **OpenAgents Desktop** | `apps/desktop/` | Electron + React 19 + StyleX Coder Noir desktop app with Autopilot, Routines, Memory, Personas, hardened preload/fuse security gates, and local/paired Mobile bridge consuming `apps/psionic-code` headless/ACP. |
 | **Psionic Code Mobile** | `apps/psionic-mobile/` ([spec](docs/mobile/psionic-code-mobile-spec.md)) | **Coalesce** iOS (`18+`) & Android (`10+`) app with dual-plane typed RPC + zero-copy `psionic://shm/` bridge, 3-tier `PsionicService` (`LocalOnDevice` / `PairedHost` / `CloudGateway`), Fenix `OARP1` offline repo sandbox, and `120 Hz` on-device voice ([TestFlight](https://testflight.apple.com/join/dvQdns5B)). |
 | **Web & Control Plane** | [`apps/web/`](apps/web/README.md) | React-free `CoalescePage` / `@effect/ui` web app, Effect MCP 2026 server, public `/explorer`, remote GPU `DesktopHostHub`, and open sandbox runtime (`Dockerfile.sandbox`). |
 | **Framework Sites** | `apps/effuse-site/`, `apps/coalesce-site/` | Docs & showcase portals for [Effuse](https://effuse.openagents.com/) and [Coalesce](https://coalesce.openagents.com/). |
@@ -104,10 +104,9 @@ pnpm dev:psionic-code
 psi --local
 psi --agent zeratul
 
-# Build & launch Pure-GPU Psionic Code Desktop (macOS Metal or Linux SDL3/OpenGL):
-git submodule update --init vendor/coax vendor/psionic
-vendor/coax/coax/build.sh
-pnpm --dir apps/psionic-desktop build
+# Build & launch OpenAgents Desktop (Electron + StyleX):
+pnpm run desktop:build
+pnpm run desktop:start
 
 # Run local web app (with WorkOS auth on :5179 — see AGENTS.md for staging env):
 pnpm dev:web
@@ -128,8 +127,9 @@ pnpm --dir apps/psionic-code check
 pnpm --dir apps/psionic-code test:local && pnpm --dir apps/psionic-code test:cloud
 pnpm --dir apps/psionic-code verify:purity
 
-# Pure-GPU Desktop, Web & Contributor Suite:
-pnpm --dir apps/psionic-desktop self-test && pnpm --dir apps/psionic-desktop test
+# Desktop, Web & Contributor Suite:
+pnpm run verify:design && pnpm run verify:cleanroom
+pnpm run desktop:check && pnpm run desktop:test && pnpm run desktop:build
 pnpm --dir apps/web verify
 scripts/proto.sh check && scripts/check-books.sh --check
 scripts/check.sh

@@ -3467,8 +3467,6 @@
       "step": "new",
       "files": [
         "apps/psionic-code/src/tui/chatApp/typesAndEnvSetup.ts",
-        "apps/psionic-desktop/linux/src/SdlGlHost.cpp",
-        "apps/psionic-desktop/macos/Sources/MetalAppHost.swift",
         "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PureGpuMobilePerfBench.kt",
         "apps/psionic-mobile/ios/Sources/PureGpuMobilePerfBench.swift",
         "scripts/psionic-perf-guard.mjs"
@@ -3476,9 +3474,6 @@
       "tests": [
         "protocols/proto/coder/psionic-perf-receipt-v1.json",
         "apps/psionic-code/src/tui/chatApp/typesAndEnvSetup.ts",
-        "apps/psionic-desktop/linux/src/SdlGlHost.cpp",
-        "apps/psionic-desktop/macos/Sources/MetalAppHost.swift",
-        "apps/psionic-desktop/tests/pureGpuDesktop.test.ts",
         "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PureGpuMobilePerfBench.kt",
         "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/ZeratulPureGpuTest.kt",
         "apps/psionic-mobile/ios/Sources/PureGpuMobilePerfBench.swift",
@@ -3539,9 +3534,7 @@
       "files": [
         "packages/shared/src/core-plugin-catalog.ts",
         "apps/psionic-code/src/server/pluginRoutes.ts",
-        "runtime/local/ui/ui3d/daemon_wire.coax",
-        "apps/psionic-desktop/macos/Sources/HttpBytePipe.swift",
-        "apps/psionic-desktop/linux/src/CurlBytePipe.cpp"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "tests": [
         "protocols/proto/coder/desktop-plugins-v1.json",
@@ -3561,8 +3554,7 @@
       "step": "new",
       "files": [
         "apps/psionic-code/src/server/commandRoutes.ts",
-        "runtime/local/ui/ui3d/daemon_wire.coax",
-        "apps/psionic-desktop/macos/Sources/HttpBytePipe.swift"
+        "runtime/local/ui/ui3d/daemon_wire.coax"
       ],
       "tests": [
         "protocols/proto/coder/desktop-commands-v1.json",
@@ -3652,12 +3644,10 @@
       "step": "new",
       "files": [
         "runtime/local/mobile/coalesce-ui3d-demo.coax",
-        "runtime/local/ui/ui3d/coalesce-ui3d-app.coax",
-        "apps/psionic-desktop/macos/coalesce-ui3d-bridge.c"
+        "runtime/local/ui/ui3d/coalesce-ui3d-app.coax"
       ],
       "tests": [
-        "protocols/proto/coder/openagents-desktop-setup-state-v1.json",
-        "apps/psionic-desktop/tests/pureGpuDesktop.test.ts"
+        "protocols/proto/coder/openagents-desktop-setup-state-v1.json"
       ],
       "note": "Zero-flash local setup-readiness state persisted by Psionic Code Desktop (#15122)."
     },

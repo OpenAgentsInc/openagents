@@ -1,0 +1,462 @@
+import type {
+  AcpAgentDescriptor,
+  AgentPersonaRecord,
+  AgyQuestionAnswer,
+  AgyStatus,
+  AgyStreamEvent,
+  AgyTurnRequest,
+  AntigravityConversationSummary,
+  AutopilotAuditEntry,
+  AutopilotConfig,
+  AutopilotPresenceStatus,
+  CloudAgentAuthStatus,
+  CloudAgentConfig,
+  ContextMenuItemDescriptor,
+  CreateWorktreeResult,
+  DesktopAuthResult,
+  DesktopAuthSession,
+  DesktopBridgeApi,
+  DesktopMenuCommand,
+  DesktopRuntimeInfo,
+  DesktopUpdateStatus,
+  GitDiffSnapshot,
+  GitWorktreeEntry,
+  ImportedAntigravityConversation,
+  LocalBridgeInfo,
+  LocalServiceStatus,
+  MemoryRecord,
+  PairedDeviceSummary,
+  PlatformBridge,
+  RoutineRecord,
+  RoutineRunRecord,
+  WorkspaceFileReadResult,
+  WorkspaceFileWriteResult,
+  WorkspaceGitInfo,
+} from "@openagentsinc/app-contracts";
+import { contextBridge, ipcRenderer } from "electron";
+
+let onForegroundCallback: (() => void) | undefined;
+let onBackgroundCallback: (() => void) | undefined;
+
+ipcRenderer.on("oa:lifecycle:foreground", () => {
+  onForegroundCallback?.();
+});
+
+ipcRenderer.on("oa:lifecycle:background", () => {
+  onBackgroundCallback?.();
+});
+
+const bridge: PlatformBridge = {
+  deviceName(): string {
+    return String(ipcRenderer.sendSync("oa:bridge:deviceName") ?? "OpenAgents Desktop");
+  },
+  getSecureItem(key: string): string | undefined {
+    const val = ipcRenderer.sendSync("oa:bridge:getSecureItem", key);
+    return typeof val === "string" ? val : undefined;
+  },
+  setSecureItem(key: string, value: string): void {
+    ipcRenderer.sendSync("oa:bridge:setSecureItem", key, value);
+  },
+  deleteSecureItem(key: string): void {
+    ipcRenderer.sendSync("oa:bridge:deleteSecureItem", key);
+  },
+  discoverLanHosts(timeoutMs: number): Promise<string> {
+    return ipcRenderer.invoke("oa:bridge:discoverLanHosts", timeoutMs) as Promise<string>;
+  },
+  resolveReverseDns(ip: string): Promise<string> {
+    return ipcRenderer.invoke("oa:bridge:resolveReverseDns", ip) as Promise<string>;
+  },
+  copyToClipboard(text: string): void {
+    ipcRenderer.send("oa:bridge:copyToClipboard", text);
+  },
+  haptic(_kind: string): void {
+    // Desktop no-op.
+  },
+  openUrl(url: string): void {
+    ipcRenderer.send("oa:bridge:openUrl", url);
+  },
+  openInAppBrowser(url: string): void {
+    ipcRenderer.send("oa:bridge:openUrl", url);
+  },
+  setOnForeground(callback: (() => void) | undefined): void {
+    onForegroundCallback = callback;
+  },
+  setOnBackground(callback: (() => void) | undefined): void {
+    onBackgroundCallback = callback;
+  },
+  pickImage(): Promise<string> {
+    return ipcRenderer.invoke("oa:bridge:pickImage") as Promise<string>;
+  },
+  scanQrCode(): Promise<string> {
+    // Desktop hosts display QR codes for mobile rather than scanning via camera.
+    return Promise.resolve("");
+  },
+  readDocumentFileSync(relPath: string): string | undefined {
+    const val = ipcRenderer.sendSync("oa:bridge:readDocumentFileSync", relPath);
+    return typeof val === "string" ? val : undefined;
+  },
+  writeDocumentFile(relPath: string, content: string): void {
+    ipcRenderer.sendSync("oa:bridge:writeDocumentFile", relPath, content);
+  },
+};
+
+const api: DesktopBridgeApi = {
+  bridge,
+  getSecureItem(key: string): string | undefined {
+    const val = ipcRenderer.sendSync("oa:bridge:getSecureItem", key);
+    return typeof val === "string" ? val : undefined;
+  },
+  setSecureItem(key: string, value: string): boolean {
+    return ipcRenderer.sendSync("oa:bridge:setSecureItem", key, value) === true;
+  },
+  deleteSecureItem(key: string): boolean {
+    return ipcRenderer.sendSync("oa:bridge:deleteSecureItem", key) === true;
+  },
+  getRuntimeInfo(): Promise<DesktopRuntimeInfo> {
+    return ipcRenderer.invoke("oa:desktop:getRuntimeInfo") as Promise<DesktopRuntimeInfo>;
+  },
+  probeLocalServices(): Promise<readonly LocalServiceStatus[]> {
+    return ipcRenderer.invoke("oa:desktop:probeLocalServices") as Promise<
+      readonly LocalServiceStatus[]
+    >;
+  },
+  getLocalBridgeInfo(): Promise<LocalBridgeInfo> {
+    return ipcRenderer.invoke("oa:desktop:getLocalBridgeInfo") as Promise<LocalBridgeInfo>;
+  },
+  rotateBridgePairingCode(): Promise<LocalBridgeInfo> {
+    return ipcRenderer.invoke("oa:desktop:rotateBridgePairingCode") as Promise<LocalBridgeInfo>;
+  },
+  setRemoteTunnelEnabled(enabled: boolean): Promise<LocalBridgeInfo> {
+    return ipcRenderer.invoke("oa:desktop:setRemoteTunnelEnabled", enabled) as Promise<LocalBridgeInfo>;
+  },
+  showContextMenu(
+    items: readonly ContextMenuItemDescriptor[],
+    position?: { readonly x: number; readonly y: number },
+  ): Promise<string | null> {
+    return ipcRenderer.invoke("oa:desktop:showContextMenu", items, position) as Promise<
+      string | null
+    >;
+  },
+  revealPathInFileManager(targetPath: string): Promise<boolean> {
+    return ipcRenderer.invoke("oa:desktop:revealPath", targetPath) as Promise<boolean>;
+  },
+  openPathInTerminal(targetPath: string): Promise<boolean> {
+    return ipcRenderer.invoke("oa:desktop:openInTerminal", targetPath) as Promise<boolean>;
+  },
+  resolveConversationPath(threadId: string, conversationId?: string): Promise<string | null> {
+    return ipcRenderer.invoke(
+      "oa:desktop:resolveConversationPath",
+      threadId,
+      conversationId,
+    ) as Promise<string | null>;
+  },
+  readWorkspaceFile(targetPath: string, baseCwd?: string): Promise<WorkspaceFileReadResult> {
+    return ipcRenderer.invoke(
+      "oa:desktop:readWorkspaceFile",
+      targetPath,
+      baseCwd,
+    ) as Promise<WorkspaceFileReadResult>;
+  },
+  writeWorkspaceFile(
+    targetPath: string,
+    content: string,
+    options?: { readonly expectedMtimeMs?: number; readonly force?: boolean },
+  ): Promise<WorkspaceFileWriteResult> {
+    return ipcRenderer.invoke(
+      "oa:desktop:writeWorkspaceFile",
+      targetPath,
+      content,
+      options,
+    ) as Promise<WorkspaceFileWriteResult>;
+  },
+  minimizeWindow(): void {
+    ipcRenderer.send("oa:desktop:windowControl", "minimize");
+  },
+  maximizeWindow(): void {
+    ipcRenderer.send("oa:desktop:windowControl", "maximize");
+  },
+  closeWindow(): void {
+    ipcRenderer.send("oa:desktop:windowControl", "close");
+  },
+  getAgyStatus(): Promise<AgyStatus> {
+    return ipcRenderer.invoke("oa:agy:status") as Promise<AgyStatus>;
+  },
+  listAcpAgents(): Promise<readonly AcpAgentDescriptor[]> {
+    return ipcRenderer.invoke("oa:acp:listAgents") as Promise<readonly AcpAgentDescriptor[]>;
+  },
+  pickDirectory(defaultPath?: string): Promise<string | null> {
+    return ipcRenderer.invoke("oa:agy:pickDirectory", defaultPath) as Promise<string | null>;
+  },
+  inspectWorkspace(cwd: string): Promise<WorkspaceGitInfo> {
+    return ipcRenderer.invoke("oa:workspace:inspect", cwd) as Promise<WorkspaceGitInfo>;
+  },
+  switchGitBranch(
+    cwd: string,
+    branch: string,
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke("oa:workspace:switchBranch", cwd, branch) as Promise<{
+      readonly ok: boolean;
+      readonly error?: string;
+    }>;
+  },
+  createGitWorktree(cwd: string, baseBranch?: string): Promise<CreateWorktreeResult> {
+    return ipcRenderer.invoke(
+      "oa:workspace:createWorktree",
+      cwd,
+      baseBranch,
+    ) as Promise<CreateWorktreeResult>;
+  },
+  startAgyTurn(req: AgyTurnRequest): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke("oa:agy:startTurn", req) as Promise<{
+      readonly ok: boolean;
+      readonly error?: string;
+    }>;
+  },
+  cancelAgyTurn(runId: string): Promise<boolean> {
+    return ipcRenderer.invoke("oa:agy:cancelTurn", runId) as Promise<boolean>;
+  },
+  onAgyEvent(listener: (event: AgyStreamEvent) => void): () => void {
+    const handler = (_ipcEvent: Electron.IpcRendererEvent, payload: AgyStreamEvent) => {
+      listener(payload);
+    };
+    ipcRenderer.on("oa:agy:event", handler);
+    return () => {
+      ipcRenderer.removeListener("oa:agy:event", handler);
+    };
+  },
+  listAntigravityConversations(options?: {
+    readonly query?: string;
+    readonly limit?: number;
+  }): Promise<readonly AntigravityConversationSummary[]> {
+    return ipcRenderer.invoke("oa:antigravity:listConversations", options) as Promise<
+      readonly AntigravityConversationSummary[]
+    >;
+  },
+  importAntigravityConversation(conversationId: string): Promise<ImportedAntigravityConversation> {
+    return ipcRenderer.invoke(
+      "oa:antigravity:importConversation",
+      conversationId,
+    ) as Promise<ImportedAntigravityConversation>;
+  },
+  respondToAcpQuestion(
+    answer: AgyQuestionAnswer,
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke("oa:acp:respondQuestion", answer) as Promise<{
+      readonly ok: boolean;
+      readonly error?: string;
+    }>;
+  },
+  listWorkspaceFiles(cwd: string, query?: string, limit?: number): Promise<readonly string[]> {
+    return ipcRenderer.invoke("oa:workspace:listFiles", cwd, query, limit) as Promise<
+      readonly string[]
+    >;
+  },
+  getGitDiffSnapshot(cwd: string): Promise<GitDiffSnapshot> {
+    return ipcRenderer.invoke("oa:workspace:getDiffSnapshot", cwd) as Promise<GitDiffSnapshot>;
+  },
+  stageGitFile(
+    cwd: string,
+    filePath: string,
+    unstage?: boolean,
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke("oa:workspace:stageFile", cwd, filePath, unstage) as Promise<{
+      readonly ok: boolean;
+      readonly error?: string;
+    }>;
+  },
+  discardGitFile(
+    cwd: string,
+    filePath: string,
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke("oa:workspace:discardFile", cwd, filePath) as Promise<{
+      readonly ok: boolean;
+      readonly error?: string;
+    }>;
+  },
+  commitGitChanges(
+    cwd: string,
+    message: string,
+    stageAll?: boolean,
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke("oa:workspace:commit", cwd, message, stageAll) as Promise<{
+      readonly ok: boolean;
+      readonly error?: string;
+    }>;
+  },
+  pushGitBranch(cwd: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke("oa:workspace:push", cwd) as Promise<{
+      readonly ok: boolean;
+      readonly error?: string;
+    }>;
+  },
+  listGitWorktrees(cwd: string): Promise<readonly GitWorktreeEntry[]> {
+    return ipcRenderer.invoke("oa:workspace:listWorktrees", cwd) as Promise<
+      readonly GitWorktreeEntry[]
+    >;
+  },
+  removeGitWorktree(
+    cwd: string,
+    worktreePath: string,
+    force?: boolean,
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke(
+      "oa:workspace:removeWorktree",
+      cwd,
+      worktreePath,
+      force,
+    ) as Promise<{ readonly ok: boolean; readonly error?: string }>;
+  },
+  listPairedDevices(): Promise<readonly PairedDeviceSummary[]> {
+    return ipcRenderer.invoke("oa:desktop:listPairedDevices") as Promise<
+      readonly PairedDeviceSummary[]
+    >;
+  },
+  revokePairedDevice(deviceId: string): Promise<boolean> {
+    return ipcRenderer.invoke("oa:desktop:revokePairedDevice", deviceId) as Promise<boolean>;
+  },
+  notifyTurnCompleted(payload: {
+    readonly title: string;
+    readonly body: string;
+    readonly threadId?: string;
+  }): void {
+    ipcRenderer.send("oa:desktop:notifyTurnCompleted", payload);
+  },
+  checkForUpdates(): Promise<DesktopUpdateStatus> {
+    return ipcRenderer.invoke("oa:desktop:checkForUpdates") as Promise<DesktopUpdateStatus>;
+  },
+  openNewWindow(): void {
+    ipcRenderer.send("oa:desktop:openNewWindow");
+  },
+  onMenuCommand(listener: (command: DesktopMenuCommand) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, cmd: DesktopMenuCommand) => listener(cmd);
+    ipcRenderer.on("oa:menu:command", handler);
+    return () => ipcRenderer.removeListener("oa:menu:command", handler);
+  },
+  loadSqliteWorkspaceState(): Promise<{
+    readonly threadsJson: string | null;
+    readonly projectsJson: string | null;
+  }> {
+    return ipcRenderer.invoke("oa:sqlite:loadWorkspaceState") as Promise<{
+      readonly threadsJson: string | null;
+      readonly projectsJson: string | null;
+    }>;
+  },
+  saveSqliteWorkspaceState(threadsJson: string, projectsJson: string): Promise<boolean> {
+    return ipcRenderer.invoke(
+      "oa:sqlite:saveWorkspaceState",
+      threadsJson,
+      projectsJson,
+    ) as Promise<boolean>;
+  },
+  getAuthSession(): Promise<DesktopAuthSession | null> {
+    return ipcRenderer.invoke("oa:auth:getSession") as Promise<DesktopAuthSession | null>;
+  },
+  startBrowserSignIn(): Promise<DesktopAuthResult> {
+    return ipcRenderer.invoke("oa:auth:startBrowserSignIn") as Promise<DesktopAuthResult>;
+  },
+  cancelBrowserSignIn(): Promise<boolean> {
+    return ipcRenderer.invoke("oa:auth:cancelBrowserSignIn") as Promise<boolean>;
+  },
+  signOut(): Promise<boolean> {
+    return ipcRenderer.invoke("oa:auth:signOut") as Promise<boolean>;
+  },
+  getCloudAgentConfig(): Promise<CloudAgentConfig> {
+    return ipcRenderer.invoke("oa:cloudAgent:getConfig") as Promise<CloudAgentConfig>;
+  },
+  setCloudAgentConfig(config: CloudAgentConfig): Promise<CloudAgentConfig> {
+    return ipcRenderer.invoke("oa:cloudAgent:setConfig", config) as Promise<CloudAgentConfig>;
+  },
+  liftAgyAuthToCloud(
+    override?: Partial<CloudAgentConfig>,
+  ): Promise<CloudAgentAuthStatus & { readonly ok: boolean; readonly error?: string }> {
+    return ipcRenderer.invoke("oa:cloudAgent:liftAuth", override) as Promise<
+      CloudAgentAuthStatus & { readonly ok: boolean; readonly error?: string }
+    >;
+  },
+  getAutopilotConfig(): Promise<AutopilotConfig> {
+    return ipcRenderer.invoke("oa:autopilot:getConfig") as Promise<AutopilotConfig>;
+  },
+  setAutopilotConfig(patch: Partial<AutopilotConfig>): Promise<AutopilotConfig> {
+    return ipcRenderer.invoke("oa:autopilot:setConfig", patch) as Promise<AutopilotConfig>;
+  },
+  getAutopilotPresence(): Promise<AutopilotPresenceStatus> {
+    return ipcRenderer.invoke("oa:autopilot:getPresence") as Promise<AutopilotPresenceStatus>;
+  },
+  getAutopilotAuditLog(limit?: number): Promise<AutopilotAuditEntry[]> {
+    return ipcRenderer.invoke("oa:autopilot:getAuditLog", limit) as Promise<
+      AutopilotAuditEntry[]
+    >;
+  },
+  triggerAutopilotBrief(): Promise<boolean> {
+    return ipcRenderer.invoke("oa:autopilot:triggerBrief") as Promise<boolean>;
+  },
+  onAutopilotBriefTrigger(listener: (payload: { readonly prompt: string }) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, payload: { readonly prompt: string }) =>
+      listener(payload);
+    ipcRenderer.on("oa:autopilot:runBrief", handler);
+    return () => ipcRenderer.removeListener("oa:autopilot:runBrief", handler);
+  },
+  listRoutines(): Promise<readonly RoutineRecord[]> {
+    return ipcRenderer.invoke("oa:routines:list") as Promise<readonly RoutineRecord[]>;
+  },
+  upsertRoutine(routine: RoutineRecord): Promise<RoutineRecord | null> {
+    return ipcRenderer.invoke("oa:routines:upsert", routine) as Promise<RoutineRecord | null>;
+  },
+  deleteRoutine(id: string): Promise<boolean> {
+    return ipcRenderer.invoke("oa:routines:delete", id) as Promise<boolean>;
+  },
+  listRoutineRuns(routineId: string, limit?: number): Promise<readonly RoutineRunRecord[]> {
+    return ipcRenderer.invoke("oa:routines:listRuns", routineId, limit) as Promise<
+      readonly RoutineRunRecord[]
+    >;
+  },
+  runRoutineNow(
+    id: string,
+    options?: { readonly bypassGate?: boolean },
+  ): Promise<RoutineRunRecord | null> {
+    return ipcRenderer.invoke("oa:routines:runNow", id, options) as Promise<RoutineRunRecord | null>;
+  },
+  onRoutineRunRecorded(
+    listener: (payload: {
+      readonly run: RoutineRunRecord;
+      readonly routine: RoutineRecord;
+    }) => void,
+  ): () => void {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      payload: { readonly run: RoutineRunRecord; readonly routine: RoutineRecord },
+    ) => listener(payload);
+    ipcRenderer.on("oa:routines:runRecorded", handler);
+    return () => ipcRenderer.removeListener("oa:routines:runRecorded", handler);
+  },
+  listMemory(options?: {
+    readonly includeDeleted?: boolean;
+    readonly since?: number;
+  }): Promise<readonly MemoryRecord[]> {
+    return ipcRenderer.invoke("oa:memory:list", options) as Promise<readonly MemoryRecord[]>;
+  },
+  upsertMemory(item: MemoryRecord): Promise<MemoryRecord | null> {
+    return ipcRenderer.invoke("oa:memory:upsert", item) as Promise<MemoryRecord | null>;
+  },
+  deleteMemory(id: string): Promise<boolean> {
+    return ipcRenderer.invoke("oa:memory:delete", id) as Promise<boolean>;
+  },
+  listPersonas(options?: {
+    readonly includeDeleted?: boolean;
+    readonly since?: number;
+  }): Promise<readonly AgentPersonaRecord[]> {
+    return ipcRenderer.invoke("oa:personas:list", options) as Promise<
+      readonly AgentPersonaRecord[]
+    >;
+  },
+  upsertPersona(persona: AgentPersonaRecord): Promise<AgentPersonaRecord | null> {
+    return ipcRenderer.invoke("oa:personas:upsert", persona) as Promise<
+      AgentPersonaRecord | null
+    >;
+  },
+  deletePersona(id: string): Promise<boolean> {
+    return ipcRenderer.invoke("oa:personas:delete", id) as Promise<boolean>;
+  },
+};
+
+contextBridge.exposeInMainWorld("openAgentsDesktop", api);

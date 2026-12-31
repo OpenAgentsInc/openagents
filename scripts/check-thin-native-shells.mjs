@@ -3,11 +3,10 @@
  * Thin Native OS Shell Monotonic LOC Ratchet & Anti-Regression Guard (#15148 / TD-0 #15149).
  *
  * Enforces OpenAgents' Cross-Platform Coalesce & Coax-First Stack Law (`f14f24521d`):
- *   - Measures non-generated LOC across all 4 native OS shells:
- *       1. desktop_macos  (`apps/psionic-desktop/macos/Sources/*.swift`)
- *       2. desktop_linux  (`apps/psionic-desktop/linux/src/*.{c,cpp,h,hpp}`)
- *       3. mobile_ios     (`apps/psionic-mobile/ios/Sources/*.swift`)
- *       4. mobile_android (`apps/psionic-mobile/android/app/src/main/**\/*.kt`)
+ *   - Measures non-generated LOC across the active native mobile OS shells:
+ *       1. mobile_ios     (`apps/psionic-mobile/ios/Sources/*.swift`)
+ *       2. mobile_android (`apps/psionic-mobile/android/app/src/main/**\/*.kt`)
+ *     (Legacy `apps/psionic-desktop` was retired in favor of Electron `apps/desktop`.)
  *   - `--check`   Fails closed if any OS shell exceeds its recorded monotonic ceiling in
  *                 `docs/audits/native-shell-loc-baseline.json`, OR if net-new native additions
  *                 introduce forbidden business logic (hardcoded plugin catalogs, slash-command
@@ -29,22 +28,6 @@ export const REPO_ROOT = path.resolve(SCRIPT_DIR, "..")
 export const DEFAULT_BASELINE_PATH = path.join(REPO_ROOT, "docs", "audits", "native-shell-loc-baseline.json")
 
 export const NATIVE_SHELL_SPECS = Object.freeze([
-  {
-    id: "desktop_macos",
-    label: "Psionic Desktop (macOS Swift)",
-    relDir: "apps/psionic-desktop/macos/Sources",
-    extensions: [".swift"],
-    recursive: true,
-    targetCeilingLoc: 2500
-  },
-  {
-    id: "desktop_linux",
-    label: "Psionic Desktop (Linux C/C++)",
-    relDir: "apps/psionic-desktop/linux/src",
-    extensions: [".c", ".cpp", ".h", ".hpp"],
-    recursive: true,
-    targetCeilingLoc: 2000
-  },
   {
     id: "mobile_ios",
     label: "Psionic Mobile (iOS Swift)",
@@ -86,13 +69,6 @@ export const FORBIDDEN_NATIVE_PATTERNS = Object.freeze([
     regex:
       /\b(?:computeBudgetBand|budgetBandFor|BUDGET_BAND_|BUDGET_WARN_THRESHOLD|BUDGET_ALERT_THRESHOLD|budgetWarnRatio|budgetAlertRatio|escalationCostThreshold|struct\s+RunBudgetLedger|class\s+RunBudgetLedger)\b/,
     remediation: "Compute budget bands and escalation thresholds strictly in Effect (`RunBudgetLedger`) or Coax `#authority`."
-  },
-  {
-    id: "forbidden-webkit-or-electron",
-    label: "Forbidden WebKit/JavaScriptCore/Electron import in native desktop shell",
-    shells: ["desktop_macos", "desktop_linux"],
-    regex: /\b(?:import\s+WebKit|import\s+JavaScriptCore|WKWebView|WebKitGTK|webkit2gtk)\b/,
-    remediation: "Desktop must remain Pure-GPU Coalesce Tier-3 with zero WebKit/JSC/Electron linkage."
   }
 ])
 

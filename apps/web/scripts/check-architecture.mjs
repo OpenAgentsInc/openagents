@@ -1106,7 +1106,7 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
       if (
         GENERATED_STANDALONE_BUNDLES.has(rel) ||
         rel.startsWith("apps/psionic-code/") ||
-        rel.startsWith("apps/psionic-desktop/") ||
+        rel.startsWith("apps/desktop/") ||
         rel.startsWith("apps/psionic-mobile/") ||
         rel.startsWith("apps/effuse-site/") ||
         rel.startsWith("apps/coalesce-site/") ||

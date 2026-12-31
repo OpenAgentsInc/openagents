@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "fuseVersion": "V1",
+  "description": "Canonical Electron security fuses policy for OpenAgents Desktop (docs/desktop-spec.md §5.1).",
+  "fuses": {
+    "RunAsNode": false,
+    "EnableCookieEncryption": true,
+    "EnableNodeOptionsEnvironmentVariable": false,
+    "EnableNodeCliInspectArguments": false,
+    "EnableEmbeddedAsarIntegrityValidation": true,
+    "OnlyLoadAppFromAsar": true,
+    "LoadBrowserProcessSpecificV8Snapshot": false,
+    "GrantFileProtocolExtraPrivileges": false
+  }
+}

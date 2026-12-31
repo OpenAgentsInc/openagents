@@ -1,0 +1,35 @@
+# OpenAgents Desktop macOS packaging configuration
+# Build signed/notarized arm64 DMG via: pnpm --filter @openagentsinc/desktop run build:dmg
+appId: com.openagentsinc.desktop
+productName: OpenAgents
+copyright: Copyright © 2026 OpenAgents, Inc.
+asar: true
+directories:
+  output: release
+  buildResources: resources
+files:
+  - dist/**/*
+  - resources/**/*
+  - package.json
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.icns
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+dmg:
+  title: OpenAgents
+  icon: resources/icon.icns
+  window:
+    width: 540
+    height: 380
+publish:
+  provider: github
+  owner: OpenAgentsInc
+  repo: openagents

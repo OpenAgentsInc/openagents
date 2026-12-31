@@ -1206,6 +1206,12 @@ export function runAudit(rootDir = DEFAULT_ROOT, options = {}) {
     allRaw.push(...extractFromTypeScript(f.full, f.rel, surface, "ui"))
   }
 
+  // 5. OpenAgents Desktop Native Shell (`apps/desktop/src/main/**` menus, auth & dialogs)
+  const desktopMainFiles = walkFiles(path.join(rootDir, "apps/desktop/src/main"), rootDir, new Set([".ts"]))
+  for (const f of desktopMainFiles) {
+    allRaw.push(...extractFromTypeScript(f.full, f.rel, "desktop-native", "desktop-native"))
+  }
+
   const scoredAll = allRaw.map(scoreString)
   const filtered = options.surface
     ? scoredAll.filter((r) =>

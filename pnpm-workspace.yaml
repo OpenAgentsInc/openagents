@@ -5,7 +5,7 @@ packages:
   - 'apps/zeratul-site'
   - 'apps/web'
   - 'apps/psionic-code'
-  - 'apps/psionic-desktop'
+  - 'apps/desktop'
   - 'apps/psionic-mobile'
   - 'apps/psionic-mobile-nitro'
   - 'apps/psionic-mobile-nitro/Modules/*'
@@ -38,6 +38,7 @@ catalogs:
     "@effect/vitest": ^4.2.0
 
 allowBuilds:
+  electron: true
   esbuild: true
   "@parcel/watcher": false
   better-sqlite3: false

@@ -681,6 +681,15 @@ function newestMtimeMs(dirOrFile) {
 }
 
 function ensureDesktopBinaryReady(forceBuild) {
+  if (!fs.existsSync(DESKTOP_APP_DIR)) {
+    return {
+      ready: false,
+      retired: true,
+      binaryPath: "",
+      clockEnv: "",
+      reason: "apps/psionic-desktop retired (consumed via OpenAgents Desktop apps/desktop)"
+    }
+  }
   if (process.platform === "linux") {
     let needsBuild = forceBuild || !fs.existsSync(DESKTOP_LINUX_BINARY)
     if (!needsBuild) {
@@ -1244,7 +1253,7 @@ function main() {
   if (runDesktop) {
     const prep = ensureDesktopBinaryReady(opts.build)
     if (!prep.ready) {
-      if (process.platform !== "darwin" && process.platform !== "linux") {
+      if (prep.retired || (process.platform !== "darwin" && process.platform !== "linux")) {
         if (!opts.json) console.log(`psionic-perf-guard: skipping desktop bench (${prep.reason})`)
       } else {
         console.error(`psionic-perf-guard: ERROR: ${prep.reason}`)

@@ -20,6 +20,9 @@ mc-bridge/target/
 # Local release packaging output
 /dist/
 /apps/psionic-code/dist/
+/apps/desktop/dist/
+/apps/desktop/.electron-runtime/
+/apps/desktop/release/
 
 # Firebase configuration for an opt-in push build; never committed.
 bins/coder-android/host/app/google-services.json

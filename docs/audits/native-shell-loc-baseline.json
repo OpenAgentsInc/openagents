@@ -3,43 +3,6 @@
   "epic": "#15148",
   "updatedAt": "2026-12-28T18:02:40.409Z",
   "shells": {
-    "desktop_macos": {
-      "label": "Psionic Desktop (macOS Swift)",
-      "relDir": "apps/psionic-desktop/macos/Sources",
-      "extensions": [
-        ".swift"
-      ],
-      "baselineLoc": 1635,
-      "maxAllowedLoc": 1635,
-      "targetCeilingLoc": 2500,
-      "fileCount": 4,
-      "files": {
-        "apps/psionic-desktop/macos/Sources/Cui3dGlyphAtlas.swift": 302,
-        "apps/psionic-desktop/macos/Sources/HttpBytePipe.swift": 197,
-        "apps/psionic-desktop/macos/Sources/MetalAppHost.swift": 829,
-        "apps/psionic-desktop/macos/Sources/NativeAirlockAndEffects.swift": 307
-      }
-    },
-    "desktop_linux": {
-      "label": "Psionic Desktop (Linux C/C++)",
-      "relDir": "apps/psionic-desktop/linux/src",
-      "extensions": [
-        ".c",
-        ".cpp",
-        ".h",
-        ".hpp"
-      ],
-      "baselineLoc": 1610,
-      "maxAllowedLoc": 1610,
-      "targetCeilingLoc": 2000,
-      "fileCount": 4,
-      "files": {
-        "apps/psionic-desktop/linux/src/CurlBytePipe.cpp": 271,
-        "apps/psionic-desktop/linux/src/GlyphAtlas.cpp": 348,
-        "apps/psionic-desktop/linux/src/LinuxEffects.cpp": 190,
-        "apps/psionic-desktop/linux/src/SdlGlHost.cpp": 801
-      }
-    },
     "mobile_ios": {
       "label": "Psionic Mobile (iOS Swift)",
       "relDir": "apps/psionic-mobile/ios/Sources",
