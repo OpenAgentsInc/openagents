@@ -231,12 +231,15 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
     inspectWorkspace(typeof cwd === "string" ? cwd : ""),
   );
 
-  ipc.handle("oa:workspace:switchBranch", async (_event, cwd: unknown, branch: unknown) => {
-    if (typeof cwd !== "string" || typeof branch !== "string") {
-      return { ok: false, error: "Invalid arguments" };
-    }
-    return switchGitBranch(cwd, branch);
-  });
+  ipc.handle(
+    "oa:workspace:switchBranch",
+    async (_event, cwd: unknown, branch: unknown, create?: unknown) => {
+      if (typeof cwd !== "string" || typeof branch !== "string") {
+        return { ok: false, error: "Invalid arguments" };
+      }
+      return switchGitBranch(cwd, branch, create === true);
+    },
+  );
 
   ipc.handle("oa:workspace:createWorktree", async (_event, cwd: unknown, baseBranch: unknown) => {
     if (typeof cwd !== "string") {

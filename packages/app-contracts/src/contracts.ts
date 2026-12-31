@@ -599,6 +599,7 @@ export interface DesktopBridgeApi {
   switchGitBranch(
     cwd: string,
     branch: string,
+    create?: boolean,
   ): Promise<{ readonly ok: boolean; readonly error?: string | undefined }>;
   createGitWorktree(cwd: string, baseBranch?: string): Promise<CreateWorktreeResult>;
   startAgyTurn(

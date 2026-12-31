@@ -122,20 +122,27 @@ export async function inspectWorkspace(cwd: string): Promise<WorkspaceGitInfo> {
 export async function switchGitBranch(
   cwd: string,
   branch: string,
+  create = false,
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
   if (!cwd || !fs.existsSync(cwd)) {
     return { ok: false, error: "Working directory does not exist" };
   }
-  if (!isValidGitRefName(branch)) {
+  const trimmed = branch.trim();
+  if (!isValidGitRefName(trimmed)) {
     return { ok: false, error: "Invalid git branch name" };
   }
   try {
-    await runGit(cwd, ["checkout", branch.trim()], 8000);
+    await runGit(cwd, create ? ["checkout", "-b", trimmed] : ["checkout", trimmed], 8000);
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Failed to switch git branch",
+      error:
+        err instanceof Error
+          ? err.message
+          : create
+            ? "Failed to create git branch"
+            : "Failed to switch git branch",
     };
   }
 }

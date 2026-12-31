@@ -279,7 +279,7 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
       startAgyTurn: startManagedTurn,
       cancelAgyTurn: (runId) => acpManager.cancelTurn(runId) || agyManager.cancelTurn(runId),
       inspectWorkspace: (cwd) => inspectWorkspace(cwd),
-      switchGitBranch: (cwd, branch) => switchGitBranch(cwd, branch),
+      switchGitBranch: (cwd, branch, create) => switchGitBranch(cwd, branch, create),
       createGitWorktree: (cwd, baseBranch) => createGitWorktree(cwd, baseBranch),
       listAntigravityConversations: (opts) => listAntigravityConversations(opts),
       importAntigravityConversation: (id) => importAntigravityConversation(id),

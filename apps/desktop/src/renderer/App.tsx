@@ -1005,6 +1005,21 @@ export function DesktopApp({
     [activeThread, transport, activeEffectiveCwd, refreshGitInfo, setThreads],
   );
 
+  const handleCreateBranch = useCallback(
+    async (branch: string) => {
+      if (!activeThread || !transport) return;
+      setBranchError(null);
+      setBranchBusy(true);
+      const res = await transport.switchGitBranch(activeEffectiveCwd, branch, true);
+      setBranchBusy(false);
+      if (!res.ok) {
+        setBranchError(res.error ?? "Could not create git branch");
+      }
+      await refreshGitInfo(activeEffectiveCwd);
+    },
+    [activeThread, transport, activeEffectiveCwd, refreshGitInfo],
+  );
+
   const handleSelectAgent = useCallback(
     (agentId: string) => {
       if (!activeThread || envLocked) return;
@@ -2563,6 +2578,7 @@ export function DesktopApp({
                   branchBusy={branchBusy}
                   onChangeEnvMode={handleChangeEnvMode}
                   onSelectBranch={(branch) => void handleSelectBranch(branch)}
+                  onCreateBranch={(branch) => void handleCreateBranch(branch)}
                 />
                 <button
                   type="button"
@@ -2993,6 +3009,7 @@ export function DesktopApp({
           onOpenImport={() => setShowImportModal(true)}
           onSelectAgent={handleSelectAgent}
           onSelectBranch={(branch) => void handleSelectBranch(branch)}
+          onCreateBranch={(branch) => void handleCreateBranch(branch)}
           onCopyPath={(p) => getPlatformBridge()?.copyToClipboard(p)}
           onRunMorningBrief={() => {
             setSettingsOpen(false);

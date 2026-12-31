@@ -78,6 +78,7 @@ export interface LocalBridgeHandlers {
   readonly switchGitBranch: (
     cwd: string,
     branch: string,
+    create?: boolean,
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
   readonly createGitWorktree: (cwd: string, baseBranch?: string) => Promise<CreateWorktreeResult>;
   readonly listAntigravityConversations?: (options?: {

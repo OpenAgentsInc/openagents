@@ -1,9 +1,14 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   getGitDiffSnapshot,
   inspectWorkspace,
   isValidGitRefName,
   listWorkspaceFiles,
+  switchGitBranch,
 } from "./workspaceGit.ts";
 
 describe("isValidGitRefName", () => {
@@ -37,5 +42,37 @@ describe("inspectWorkspace", () => {
     const snap = await getGitDiffSnapshot(process.cwd());
     expect(snap.isGitRepo).toBe(true);
     expect(snap.branch).toBeTruthy();
+  });
+});
+
+describe("switchGitBranch", () => {
+  it("creates and checks out a new branch when create=true, and switches back", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-branch-test-"));
+    try {
+      execFileSync("git", ["init", "-b", "main"], { cwd: tmpDir, stdio: "ignore" });
+      execFileSync("git", ["config", "user.email", "test@openagents.com"], { cwd: tmpDir });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: tmpDir });
+      fs.writeFileSync(path.join(tmpDir, "README.md"), "hello\n");
+      execFileSync("git", ["add", "README.md"], { cwd: tmpDir });
+      execFileSync("git", ["commit", "-m", "init"], { cwd: tmpDir, stdio: "ignore" });
+
+      const missingRes = await switchGitBranch(tmpDir, "bobo");
+      expect(missingRes.ok).toBe(false);
+
+      const createRes = await switchGitBranch(tmpDir, "bobo", true);
+      expect(createRes.ok).toBe(true);
+
+      const infoAfterCreate = await inspectWorkspace(tmpDir);
+      expect(infoAfterCreate.branch).toBe("bobo");
+      expect(infoAfterCreate.branches).toContain("bobo");
+      expect(infoAfterCreate.branches).toContain("main");
+
+      const switchBackRes = await switchGitBranch(tmpDir, "main");
+      expect(switchBackRes.ok).toBe(true);
+      const infoAfterSwitch = await inspectWorkspace(tmpDir);
+      expect(infoAfterSwitch.branch).toBe("main");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

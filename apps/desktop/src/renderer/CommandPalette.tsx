@@ -294,6 +294,7 @@ export function CommandPalette({
   onOpenImport,
   onSelectAgent,
   onSelectBranch,
+  onCreateBranch,
   onCopyPath,
   onRunMorningBrief,
   onOpenAutopilotSettings,
@@ -319,6 +320,7 @@ export function CommandPalette({
   readonly onOpenImport: () => void;
   readonly onSelectAgent: (agentId: string) => void;
   readonly onSelectBranch: (branch: string) => void;
+  readonly onCreateBranch?: ((branch: string) => void) | undefined;
   readonly onCopyPath: (path: string) => void;
   readonly onRunMorningBrief: () => void;
   readonly onOpenAutopilotSettings: () => void;
@@ -400,7 +402,7 @@ export function CommandPalette({
 
     if (subview === "switch-branch") {
       const branches = gitInfo?.branches ?? [];
-      return branches
+      const matched: PaletteItem[] = branches
         .filter((b) => !q || scoreSearchTerms([b], q) > 0)
         .map((branch) => ({
           id: `branch:${branch}`,
@@ -414,6 +416,34 @@ export function CommandPalette({
             onClose();
           },
         }));
+      const trimmed = query.trim();
+      const canCreate =
+        Boolean(onCreateBranch) &&
+        trimmed.length > 0 &&
+        !trimmed.startsWith("-") &&
+        !trimmed.startsWith("/") &&
+        !trimmed.endsWith("/") &&
+        !trimmed.endsWith(".") &&
+        !trimmed.endsWith(".lock") &&
+        !trimmed.includes("..") &&
+        !trimmed.includes("//") &&
+        !trimmed.includes("@{") &&
+        /^[a-zA-Z0-9._/@-]+$/.test(trimmed) &&
+        !branches.includes(trimmed);
+      if (canCreate && onCreateBranch) {
+        matched.push({
+          id: `branch-create:${trimmed}`,
+          group: "Git branches",
+          title: `Create branch ${trimmed}`,
+          trailing: "Enter",
+          icon: <BranchGlyph />,
+          run: () => {
+            onCreateBranch(trimmed);
+            onClose();
+          },
+        });
+      }
+      return matched;
     }
 
     // Root palette view: Registry Commands (Actions + Autopilot) + Ranked Threads + Projects
@@ -564,6 +594,7 @@ export function CommandPalette({
     onOpenImport,
     onSelectAgent,
     onSelectBranch,
+    onCreateBranch,
     onCopyPath,
     onRunMorningBrief,
     onOpenAutopilotSettings,

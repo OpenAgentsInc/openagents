@@ -238,8 +238,14 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
   switchGitBranch(
     cwd: string,
     branch: string,
+    create?: boolean,
   ): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return ipcRenderer.invoke("oa:workspace:switchBranch", cwd, branch) as Promise<{
+    return ipcRenderer.invoke(
+      "oa:workspace:switchBranch",
+      cwd,
+      branch,
+      create === true,
+    ) as Promise<{
       readonly ok: boolean;
       readonly error?: string;
     }>;

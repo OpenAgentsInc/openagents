@@ -27,6 +27,7 @@ export interface AcpTransport {
   switchGitBranch(
     cwd: string,
     branch: string,
+    create?: boolean,
   ): Promise<{ readonly ok: boolean; readonly error?: string | undefined }>;
   createGitWorktree(cwd: string, baseBranch?: string): Promise<CreateWorktreeResult>;
 }
@@ -40,7 +41,7 @@ export function createDesktopIpcTransport(api: DesktopBridgeApi): AcpTransport {
     cancelAgyTurn: (runId) => api.cancelAgyTurn(runId),
     onAgyEvent: (listener) => api.onAgyEvent(listener),
     inspectWorkspace: (cwd) => api.inspectWorkspace(cwd),
-    switchGitBranch: (cwd, branch) => api.switchGitBranch(cwd, branch),
+    switchGitBranch: (cwd, branch, create) => api.switchGitBranch(cwd, branch, create),
     createGitWorktree: (cwd, baseBranch) => api.createGitWorktree(cwd, baseBranch),
   };
 }
@@ -166,11 +167,11 @@ export function createHttpBridgeTransport(options: HttpBridgeTransportOptions): 
     },
     inspectWorkspace: (cwd) =>
       requestJson<WorkspaceGitInfo>("POST", "/api/workspace/inspect", { cwd }),
-    switchGitBranch: (cwd, branch) =>
+    switchGitBranch: (cwd, branch, create) =>
       requestJson<{ readonly ok: boolean; readonly error?: string }>(
         "POST",
         "/api/workspace/switch-branch",
-        { cwd, branch },
+        { cwd, branch, ...(create ? { create: true } : {}) },
       ),
     createGitWorktree: (cwd, baseBranch) =>
       requestJson<CreateWorktreeResult>("POST", "/api/workspace/create-worktree", {

@@ -50,6 +50,7 @@ import * as nativeUi from "./native/index.ts";
 import { UI_KIT_FIXTURES } from "./fixtures/index.ts";
 import {
   advanceStreamCursor,
+  canCreateBranchCandidate,
   canSubmitComposer,
   classifyAvatarInitials,
   computeIsCrampedRow,
@@ -71,6 +72,7 @@ import {
   formatToolVerb,
   isPointInSafeCorridor,
   isSwitchDragGesture,
+  isValidBranchName,
   isWithinMenuOpenDeadzone,
   resolveAssistantErrorState,
   resolveAvatarDiameterPx,
@@ -515,6 +517,17 @@ describe("@openagentsinc/ui-kit pure models", () => {
     ).toEqual({ legacyBodyText: "Done part", errorBannerText: "Boom" });
     expect(shortenDisplayPath("/Users/alice/work/openagents")).toBe("~/work/openagents");
     expect(filterBranchNames(["main", "feat/chat", "fix/a11y"], "chat")).toEqual(["feat/chat"]);
+    expect(isValidBranchName("bobo")).toBe(true);
+    expect(isValidBranchName("feat/new-branch")).toBe(true);
+    expect(isValidBranchName("--force")).toBe(false);
+    expect(isValidBranchName("bad branch")).toBe(false);
+    expect(isValidBranchName("a..b")).toBe(false);
+    expect(isValidBranchName("foo.lock")).toBe(false);
+    expect(canCreateBranchCandidate(["main", "feat/chat"], "bobo")).toBe("bobo");
+    expect(canCreateBranchCandidate(["main", "feat/chat"], "  feat/new  ")).toBe("feat/new");
+    expect(canCreateBranchCandidate(["main", "feat/chat"], "main")).toBeNull();
+    expect(canCreateBranchCandidate(["main", "feat/chat"], "")).toBeNull();
+    expect(canCreateBranchCandidate(["main", "feat/chat"], "--bad")).toBeNull();
     expect(
       filterModelFamilies(UI_KIT_FIXTURES["composer-model-effort-picker"].default.families, "sonnet")
         .length,

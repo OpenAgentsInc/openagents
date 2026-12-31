@@ -29,6 +29,35 @@ export function filterBranchNames(
   return branches.filter((b) => b.toLowerCase().includes(q));
 }
 
+export function isValidBranchName(name: string): boolean {
+  const trimmed = name.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("-") ||
+    trimmed.startsWith("/") ||
+    trimmed.endsWith("/") ||
+    trimmed.endsWith(".") ||
+    trimmed.endsWith(".lock") ||
+    trimmed.includes("..") ||
+    trimmed.includes("//") ||
+    trimmed.includes("@{") ||
+    trimmed.includes("\0")
+  ) {
+    return false;
+  }
+  return /^[a-zA-Z0-9._/@-]+$/.test(trimmed);
+}
+
+export function canCreateBranchCandidate(
+  branches: readonly string[],
+  query: string,
+): string | null {
+  const trimmed = query.trim();
+  if (!isValidBranchName(trimmed)) return null;
+  if (branches.some((b) => b === trimmed)) return null;
+  return trimmed;
+}
+
 export function canSubmitComposer(
   value: string,
   attachmentCount: number,

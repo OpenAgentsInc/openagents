@@ -935,6 +935,7 @@ export interface HeaderWorkspaceControlsProps {
   readonly branchBusy?: boolean | undefined;
   readonly onChangeEnvMode: (mode: WorkspaceEnvMode) => void;
   readonly onSelectBranch: (branch: string) => void;
+  readonly onCreateBranch?: ((branch: string) => void) | undefined;
 }
 
 export interface ComposerModelEffortPickerProps {

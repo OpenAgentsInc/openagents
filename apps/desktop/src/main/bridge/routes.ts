@@ -287,12 +287,20 @@ export async function handleAcpAndWorkspaceRoutes(
   }
 
   if (req.method === "POST" && pathname === "/api/workspace/switch-branch") {
-    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as { cwd?: string; branch?: string };
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      cwd?: string;
+      branch?: string;
+      create?: boolean;
+    };
     if (typeof body.cwd !== "string" || typeof body.branch !== "string") {
       sendJson(res, 400, { ok: false, error: "Invalid arguments" });
       return true;
     }
-    sendJson(res, 200, await ctx.handlers.switchGitBranch(body.cwd, body.branch));
+    sendJson(
+      res,
+      200,
+      await ctx.handlers.switchGitBranch(body.cwd, body.branch, body.create === true),
+    );
     return true;
   }
 

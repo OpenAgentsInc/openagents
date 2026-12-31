@@ -9,7 +9,7 @@ import {
   noirType,
   noirZIndex,
 } from "@openagentsinc/design-tokens/tokens.stylex";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ComposerContextChip,
   ComposerContextStripProps,
@@ -18,7 +18,11 @@ import type {
   ProjectEntry,
   QueuedPromptEntry,
 } from "../contracts/index.ts";
-import { filterBranchNames, shortenDisplayPath } from "../models/composerLogic.ts";
+import {
+  canCreateBranchCandidate,
+  filterBranchNames,
+  shortenDisplayPath,
+} from "../models/composerLogic.ts";
 
 export type {
   ComposerContextChip,
@@ -420,6 +424,22 @@ const sx = stylex.create({
     color: noirColors.accent,
     flexShrink: 0,
   },
+  enterHint: {
+    fontSize: noirType.xs,
+    color: noirColors.inkSecondary,
+    flexShrink: 0,
+  },
+  createRowLabel: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    minWidth: 0,
+    overflow: "hidden",
+  },
+  createRowPrefix: {
+    color: noirColors.inkSecondary,
+    flexShrink: 0,
+  },
   emptyMsg: {
     paddingBlock: "10px",
     paddingInline: "8px",
@@ -755,9 +775,11 @@ export function HeaderWorkspaceControls({
   branchBusy,
   onChangeEnvMode,
   onSelectBranch,
+  onCreateBranch,
 }: HeaderWorkspaceControlsProps) {
   const [openMenu, setOpenMenu] = useState<"mode" | "branch" | null>(null);
   const [branchSearch, setBranchSearch] = useState("");
+  const [activeBranchIndex, setActiveBranchIndex] = useState(0);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const branchSearchRef = useRef<HTMLInputElement | null>(null);
 
@@ -765,6 +787,7 @@ export function HeaderWorkspaceControls({
     if (!openMenu) return;
     if (openMenu === "branch") {
       setBranchSearch("");
+      setActiveBranchIndex(0);
       setTimeout(() => branchSearchRef.current?.focus(), 10);
     }
     const onMouseDown = (e: MouseEvent) => {
@@ -796,6 +819,49 @@ export function HeaderWorkspaceControls({
     () => filterBranchNames(gitInfo?.branches ?? [], branchSearch),
     [gitInfo?.branches, branchSearch],
   );
+
+  const canCreateBranch = Boolean(onCreateBranch) && !(envMode === "worktree" && !worktreePath);
+  const createBranchCandidate = useMemo(
+    () =>
+      canCreateBranch
+        ? canCreateBranchCandidate(gitInfo?.branches ?? [], branchSearch)
+        : null,
+    [canCreateBranch, gitInfo?.branches, branchSearch],
+  );
+
+  const totalBranchRows = filteredBranches.length + (createBranchCandidate ? 1 : 0);
+  const clampedActiveBranchIndex =
+    totalBranchRows === 0 ? 0 : Math.min(activeBranchIndex, totalBranchRows - 1);
+
+  const handleBranchSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (totalBranchRows > 0) {
+        setActiveBranchIndex((i) => (i + 1) % totalBranchRows);
+      }
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (totalBranchRows > 0) {
+        setActiveBranchIndex((i) => (i - 1 + totalBranchRows) % totalBranchRows);
+      }
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (clampedActiveBranchIndex < filteredBranches.length) {
+        const branch = filteredBranches[clampedActiveBranchIndex];
+        if (branch) {
+          onSelectBranch(branch);
+          setOpenMenu(null);
+        }
+      } else if (createBranchCandidate && onCreateBranch) {
+        onCreateBranch(createBranchCandidate);
+        setOpenMenu(null);
+      }
+    }
+  };
 
   const envLabel =
     envMode === "cloud" ? "Cloud" : envMode === "worktree" ? "Worktree" : "Local";
@@ -926,18 +992,23 @@ export function HeaderWorkspaceControls({
                   type="search"
                   value={branchSearch}
                   aria-label="Filter git branches"
-                  onChange={(e) => setBranchSearch(e.target.value)}
+                  onChange={(e) => {
+                    setBranchSearch(e.target.value);
+                    setActiveBranchIndex(0);
+                  }}
+                  onKeyDown={handleBranchSearchKeyDown}
                   placeholder={
                     envMode === "worktree" && !worktreePath
                       ? "Base branch…"
-                      : "Switch branch…"
+                      : "Switch or create branch…"
                   }
                   {...stylex.props(sx.popoverSearch)}
                 />
               </div>
               <div {...stylex.props(sx.popoverList)} role="listbox" aria-label="Git branches">
-                {filteredBranches.map((branch) => {
+                {filteredBranches.map((branch, idx) => {
                   const selected = branch === displayedBranch;
+                  const highlighted = idx === clampedActiveBranchIndex;
                   return (
                     <button
                       key={branch}
@@ -946,8 +1017,12 @@ export function HeaderWorkspaceControls({
                       aria-selected={selected}
                       data-list-row="true"
                       data-selected={selected ? "true" : undefined}
-                      data-active={selected ? "true" : undefined}
-                      {...stylex.props(sx.menuRow, selected && sx.menuRowSelected)}
+                      data-active={highlighted ? "true" : undefined}
+                      {...stylex.props(
+                        sx.menuRow,
+                        (selected || highlighted) && sx.menuRowSelected,
+                      )}
+                      onMouseEnter={() => setActiveBranchIndex(idx)}
                       onClick={() => {
                         onSelectBranch(branch);
                         setOpenMenu(null);
@@ -958,7 +1033,40 @@ export function HeaderWorkspaceControls({
                     </button>
                   );
                 })}
-                {filteredBranches.length === 0 && (
+                {createBranchCandidate && onCreateBranch && (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    data-list-row="true"
+                    data-create-branch="true"
+                    data-active={
+                      clampedActiveBranchIndex === filteredBranches.length ? "true" : undefined
+                    }
+                    {...stylex.props(
+                      sx.menuRow,
+                      clampedActiveBranchIndex === filteredBranches.length && sx.menuRowSelected,
+                    )}
+                    onMouseEnter={() => setActiveBranchIndex(filteredBranches.length)}
+                    onClick={() => {
+                      onCreateBranch(createBranchCandidate);
+                      setOpenMenu(null);
+                    }}
+                  >
+                    <span {...stylex.props(sx.createRowLabel)}>
+                      <span {...stylex.props(sx.createRowPrefix)}>+ Create branch</span>
+                      <span {...stylex.props(sx.menuRowLabel, sx.menuRowMono)}>
+                        {createBranchCandidate}
+                      </span>
+                    </span>
+                    {clampedActiveBranchIndex === filteredBranches.length && (
+                      <span {...stylex.props(sx.enterHint)} aria-hidden="true">
+                        ↵
+                      </span>
+                    )}
+                  </button>
+                )}
+                {filteredBranches.length === 0 && !createBranchCandidate && (
                   <div {...stylex.props(sx.emptyMsg)}>No matching branches</div>
                 )}
               </div>
