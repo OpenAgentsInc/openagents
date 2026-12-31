@@ -1,7 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import {
+  noirBorder,
   noirColors,
-  noirMotion,
   noirRadii,
   noirSpace,
   noirType,
@@ -13,6 +13,8 @@ import type {
   SecretStoreWriter,
 } from "../contracts/index.ts";
 import { saveSecretToKeychain } from "../models/secretRequestLogic.ts";
+import { Button } from "./Button.tsx";
+import { Input } from "./Input.tsx";
 
 export { saveSecretToKeychain };
 export type { SaveSecretResult, SecretRequestCardProps, SecretStoreWriter };
@@ -25,9 +27,9 @@ const sx = stylex.create({
     padding: noirSpace.lg,
     marginBlock: noirSpace.xs,
     borderRadius: noirRadii.lg,
-    borderWidth: "1px",
+    borderWidth: noirBorder.thinPixel,
     borderStyle: "solid",
-    borderColor: noirColors.border,
+    borderColor: noirBorder.borderThin,
     backgroundColor: noirColors.shell,
   },
   head: {
@@ -65,66 +67,9 @@ const sx = stylex.create({
     alignItems: "center",
     gap: noirSpace.sm,
   },
-  inputWrap: {
+  inputCell: {
     flex: 1,
     minWidth: 0,
-    display: "flex",
-    alignItems: "center",
-    borderRadius: noirRadii.sm,
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: {
-      default: noirColors.border,
-      ":focus-within": noirColors.borderStrong,
-    },
-    backgroundColor: noirColors.bg,
-    paddingLeft: noirSpace.md,
-    paddingRight: noirSpace.sm,
-    transitionProperty: "border-color",
-    transitionDuration: noirMotion.fast,
-  },
-  input: {
-    flex: 1,
-    minWidth: 0,
-    height: "36px",
-    backgroundColor: "transparent",
-    borderWidth: 0,
-    outline: "none",
-    fontSize: noirType.md,
-    fontFamily: noirType.mono,
-    color: noirColors.ink,
-  },
-  toggleBtn: {
-    backgroundColor: "transparent",
-    borderWidth: 0,
-    paddingBlock: noirSpace.xs,
-    paddingInline: noirSpace.sm,
-    fontSize: noirType.sm,
-    color: {
-      default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
-    },
-    cursor: "pointer",
-    transitionProperty: "color",
-    transitionDuration: noirMotion.fast,
-  },
-  submitBtn: {
-    height: "36px",
-    paddingInline: noirSpace.lg,
-    borderRadius: noirRadii.pill,
-    borderWidth: 0,
-    backgroundColor: {
-      default: noirColors.accent,
-      ":hover": noirColors.accentHover,
-      ":active": noirColors.accentActive,
-    },
-    color: noirColors.onAccent,
-    fontSize: noirType.sm,
-    fontWeight: 600,
-    cursor: "pointer",
-    flexShrink: 0,
-    transitionProperty: "background-color, opacity",
-    transitionDuration: noirMotion.fast,
   },
   error: {
     fontSize: noirType.sm,
@@ -202,35 +147,40 @@ export function SecretRequestCard({
       ) : (
         <form {...stylex.props(sx.form)} onSubmit={handleSubmit}>
           <div {...stylex.props(sx.row)}>
-            <div {...stylex.props(sx.inputWrap)}>
-              <input
+            <div {...stylex.props(sx.inputCell)}>
+              <Input
                 type={revealed ? "text" : "password"}
-                {...stylex.props(sx.input)}
+                size="normal"
+                monospace
                 value={value}
-                onChange={(e) => {
-                  setValue(e.target.value);
+                onChangeValue={(next) => {
+                  setValue(next);
                   if (error) setError(null);
                 }}
                 placeholder={directive.placeholder ?? "Enter secret…"}
-                aria-label={directive.label}
+                ariaLabel={directive.label}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
+                invalid={Boolean(error)}
+                trailingAdornment={
+                  <Button
+                    type="button"
+                    kind="borderless"
+                    size="small"
+                    ariaLabel={revealed ? "Hide secret" : "Show secret"}
+                    ariaPressed={revealed}
+                    onClick={() => setRevealed((prev) => !prev)}
+                  >
+                    {revealed ? "Hide" : "Show"}
+                  </Button>
+                }
               />
-              <button
-                type="button"
-                {...stylex.props(sx.toggleBtn)}
-                aria-label={revealed ? "Hide secret" : "Show secret"}
-                aria-pressed={revealed}
-                onClick={() => setRevealed((prev) => !prev)}
-              >
-                {revealed ? "Hide" : "Show"}
-              </button>
             </div>
-            <button type="submit" {...stylex.props(sx.submitBtn)}>
+            <Button type="submit" kind="primary" size="normal">
               Save to Keychain
-            </button>
+            </Button>
           </div>
           {error && (
             <div {...stylex.props(sx.error)} role="alert">

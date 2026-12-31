@@ -30,6 +30,16 @@ export type UiKitCategory = "primitives" | "agent" | "autopilot" | "chat";
 export type UiKitPlatform = "dom" | "native";
 
 export type UiKitComponentId =
+  | "button"
+  | "input"
+  | "textarea"
+  | "menu"
+  | "dialog"
+  | "tooltip"
+  | "badge"
+  | "checkbox"
+  | "avatar"
+  | "toast"
   | "switch"
   | "hairline-row"
   | "section-header"
@@ -63,6 +73,87 @@ export interface UiKitRegistryEntry {
  * `src/fixtures/index.ts`, and `apps/storybook` stories.
  */
 export const UI_KIT_REGISTRY: readonly UiKitRegistryEntry[] = [
+  // Foundational StyleX DOM primitives
+  {
+    id: "button",
+    name: "Button",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "Nine-kind foundational button with 4 desktop/touch sizes, optical -2px icon padding trim, noInvisiblePadding, ButtonGroup, and IconButton.",
+  },
+  {
+    id: "input",
+    name: "Input",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "Single-line Coder Noir input across 5 sizes with thinPixel hairline border, inset focus outline, and disabled ligatures.",
+  },
+  {
+    id: "textarea",
+    name: "Textarea",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "Auto-growing multiline textarea with field-sizing: content, invisible grid sizer fallback, 3lh–30lh bounds, and disabled ligatures.",
+  },
+  {
+    id: "menu",
+    name: "Menu",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "Dialog-aware floating Menu, Popover, and Select with monotonic ResizeObserver width stabilization, 500ms/5px open deadzone, and trigger lock.",
+  },
+  {
+    id: "dialog",
+    name: "Dialog",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "Portal-mounted focus-trapped modal dialog with 3 padding tiers and DialogLayerContext elevation for nested menus and toasts.",
+  },
+  {
+    id: "tooltip",
+    name: "Tooltip",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "Portal-mounted tooltip at noirZIndex.tooltip with 50ms-throttled dynamic safe-corridor hit geometry and 150ms grace timer.",
+  },
+  {
+    id: "badge",
+    name: "Badge",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "Semantic status and neutral Badge with thinPixel alpha borders plus inline mention/file and filter Chip primitive.",
+  },
+  {
+    id: "checkbox",
+    name: "Checkbox",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "14px/12px accessible checkbox supporting checked, unchecked, aria-checked=\"mixed\" indeterminate, and disabled states.",
+  },
+  {
+    id: "avatar",
+    name: "Avatar",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "7-size user and agent avatar with touch diameter bump and 4-column optical initial kerning.",
+  },
+  {
+    id: "toast",
+    name: "Toast",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "384px notification toast with 16px status icon, 24px negative-margin close button, and dialog-aware z-index elevation.",
+  },
   // Core primitives
   {
     id: "switch",
@@ -203,6 +294,250 @@ export const UI_KIT_REGISTRY: readonly UiKitRegistryEntry[] = [
 // ---------------------------------------------------------------------------
 // Primitive contracts (100% platform-neutral)
 // ---------------------------------------------------------------------------
+
+export type ButtonSize = "small" | "medium" | "normal" | "large";
+
+export type ButtonKind =
+  | "primary"
+  | "secondary"
+  | "ghost"
+  | "borderless"
+  | "muted"
+  | "danger"
+  | "danger-borderless"
+  | "tab"
+  | "circle";
+
+export interface ButtonContractProps {
+  readonly label?: string | undefined;
+  readonly kind?: ButtonKind | undefined;
+  readonly size?: ButtonSize | undefined;
+  readonly touch?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly active?: boolean | undefined;
+  readonly menuOpen?: boolean | undefined;
+  readonly noInvisiblePadding?: boolean | undefined;
+  readonly external?: boolean | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly ariaPressed?: boolean | undefined;
+  readonly ariaExpanded?: boolean | undefined;
+  readonly ariaHaspopup?: "menu" | "listbox" | "dialog" | "true" | "false" | undefined;
+  readonly title?: string | undefined;
+  readonly type?: "button" | "submit" | "reset" | undefined;
+  readonly id?: string | undefined;
+  readonly onPress?: (() => void) | undefined;
+}
+
+export interface IconButtonContractProps
+  extends Omit<ButtonContractProps, "label" | "ariaLabel"> {
+  readonly ariaLabel: string;
+}
+
+export interface ButtonGroupContractProps {
+  readonly ariaLabel?: string | undefined;
+}
+
+export type InputSize = "small" | "medium" | "normal" | "large" | "xlarge";
+
+export interface InputContractProps {
+  readonly value?: string | undefined;
+  readonly defaultValue?: string | undefined;
+  readonly onChangeValue?: ((value: string) => void) | undefined;
+  readonly placeholder?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly size?: InputSize | undefined;
+  readonly touch?: boolean | undefined;
+  readonly monospace?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly invalid?: boolean | undefined;
+  readonly type?: "text" | "password" | "search" | "email" | "url" | "number" | "time" | undefined;
+  readonly name?: string | undefined;
+  readonly id?: string | undefined;
+  readonly autoComplete?: string | undefined;
+  readonly maxLength?: number | undefined;
+}
+
+export interface TextareaContractProps {
+  readonly value?: string | undefined;
+  readonly defaultValue?: string | undefined;
+  readonly onChangeValue?: ((value: string) => void) | undefined;
+  readonly placeholder?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly autoGrow?: boolean | undefined;
+  readonly monospace?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly invalid?: boolean | undefined;
+  readonly rows?: number | undefined;
+  readonly maxLength?: number | undefined;
+  readonly name?: string | undefined;
+  readonly id?: string | undefined;
+}
+
+export interface MenuItemOption {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string | undefined;
+  readonly shortcut?: string | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly danger?: boolean | undefined;
+  readonly selected?: boolean | undefined;
+  readonly separatorBefore?: boolean | undefined;
+}
+
+export interface MenuContractProps {
+  readonly items: readonly MenuItemOption[];
+  readonly triggerLabel?: string | undefined;
+  readonly triggerKind?: ButtonKind | undefined;
+  readonly triggerSize?: ButtonSize | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly open?: boolean | undefined;
+  readonly defaultOpen?: boolean | undefined;
+  readonly align?: "start" | "end" | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
+  readonly onSelect?: ((id: string) => void) | undefined;
+}
+
+export interface PopoverContractProps {
+  readonly triggerLabel?: string | undefined;
+  readonly triggerKind?: ButtonKind | undefined;
+  readonly triggerSize?: ButtonSize | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly open?: boolean | undefined;
+  readonly defaultOpen?: boolean | undefined;
+  readonly align?: "start" | "end" | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
+}
+
+export interface SelectOption<T extends string = string> {
+  readonly value: T;
+  readonly label: string;
+  readonly description?: string | undefined;
+  readonly disabled?: boolean | undefined;
+}
+
+export interface SelectContractProps<T extends string = string> {
+  readonly options: readonly SelectOption<T>[];
+  readonly value: T;
+  readonly onChange?: ((value: T) => void) | undefined;
+  readonly placeholder?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly size?: ButtonSize | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly defaultOpen?: boolean | undefined;
+}
+
+export type DialogPaddingTier = "standard" | "reduced" | "compact";
+
+export interface DialogContractProps {
+  readonly open: boolean;
+  readonly title: string;
+  readonly description?: string | undefined;
+  readonly paddingTier?: DialogPaddingTier | undefined;
+  readonly closeOnEscape?: boolean | undefined;
+  readonly closeOnBackdropClick?: boolean | undefined;
+  readonly closeAriaLabel?: string | undefined;
+  readonly bodyText?: string | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
+}
+
+export type TooltipPlacement = "top" | "bottom" | "left" | "right";
+
+export interface TooltipContractProps {
+  readonly content: string;
+  readonly triggerLabel?: string | undefined;
+  readonly placement?: TooltipPlacement | undefined;
+  readonly open?: boolean | undefined;
+  readonly defaultOpen?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly interactive?: boolean | undefined;
+  readonly id?: string | undefined;
+}
+
+export type BadgeTone =
+  | "neutral"
+  | "accent"
+  | "success"
+  | "warning"
+  | "danger"
+  | "info";
+
+export type BadgeSize = "small" | "normal";
+
+export interface BadgeContractProps {
+  readonly label?: string | undefined;
+  readonly tone?: BadgeTone | undefined;
+  readonly size?: BadgeSize | undefined;
+  readonly dot?: boolean | undefined;
+  readonly title?: string | undefined;
+  readonly dataStatus?: string | undefined;
+}
+
+export type ChipVariant = "inline" | "filter";
+
+export interface ChipContractProps {
+  readonly label: string;
+  readonly detail?: string | undefined;
+  readonly variant?: ChipVariant | undefined;
+  readonly active?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly removable?: boolean | undefined;
+  readonly removeAriaLabel?: string | undefined;
+  readonly onPress?: (() => void) | undefined;
+  readonly onRemove?: (() => void) | undefined;
+}
+
+export type CheckboxSize = "small" | "normal";
+
+export interface CheckboxContractProps {
+  readonly checked: boolean;
+  readonly indeterminate?: boolean | undefined;
+  readonly onCheckedChange?: ((checked: boolean) => void) | undefined;
+  readonly label?: string | undefined;
+  readonly description?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly size?: CheckboxSize | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly id?: string | undefined;
+}
+
+export type AvatarSize =
+  | "micro"
+  | "tiny"
+  | "small"
+  | "regular"
+  | "large"
+  | "xlarge"
+  | "huge";
+
+export type AvatarShape = "circle" | "rounded";
+export type AvatarStatus = "online" | "busy" | "away" | "offline";
+
+export interface AvatarContractProps {
+  readonly name: string;
+  readonly initials?: string | undefined;
+  readonly src?: string | undefined;
+  readonly alt?: string | undefined;
+  readonly size?: AvatarSize | undefined;
+  readonly touch?: boolean | undefined;
+  readonly shape?: AvatarShape | undefined;
+  readonly status?: AvatarStatus | undefined;
+}
+
+export type ToastTone = "neutral" | "info" | "success" | "warning" | "danger";
+
+export interface ToastContractProps {
+  readonly title: string;
+  readonly description?: string | undefined;
+  readonly tone?: ToastTone | undefined;
+  readonly actionLabel?: string | undefined;
+  readonly onAction?: (() => void) | undefined;
+  readonly dismissible?: boolean | undefined;
+  readonly closeAriaLabel?: string | undefined;
+  readonly onClose?: (() => void) | undefined;
+  readonly aboveDialog?: boolean | undefined;
+}
 
 export interface SwitchProps {
   readonly checked: boolean;

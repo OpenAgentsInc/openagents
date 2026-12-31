@@ -51,6 +51,9 @@ import { UI_KIT_FIXTURES } from "./fixtures/index.ts";
 import {
   advanceStreamCursor,
   canSubmitComposer,
+  classifyAvatarInitials,
+  computeMonotonicMenuWidth,
+  extractAvatarInitials,
   filterAuditEntries,
   filterBranchNames,
   filterMemoryRecords,
@@ -63,10 +66,18 @@ import {
   formatRoutineStatus,
   formatTodoProgressSummary,
   formatToolVerb,
+  isPointInSafeCorridor,
+  isWithinMenuOpenDeadzone,
   resolveAssistantErrorState,
+  resolveAvatarDiameterPx,
+  resolveAvatarInitialFontSize,
+  resolveButtonHeightPx,
+  resolveButtonPaddingPx,
+  resolveMenuZIndex,
   resolveRevealLength,
   saveSecretToKeychain,
   shortenDisplayPath,
+  shouldAcceptCorridorSample,
   stabilizeStreamingMarkdown,
   validateNewMemoryForm,
   validateNewPersonaForm,
@@ -74,12 +85,12 @@ import {
 } from "./models/index.ts";
 
 describe("@openagentsinc/ui-kit registry & fixtures", () => {
-  it("contains all 18 canonical components with unique ids and names", () => {
-    expect(UI_KIT_REGISTRY.length).toBe(18);
+  it("contains all 28 canonical components with unique ids and names", () => {
+    expect(UI_KIT_REGISTRY.length).toBe(28);
     const ids = new Set(UI_KIT_REGISTRY.map((entry) => entry.id));
     const names = new Set(UI_KIT_REGISTRY.map((entry) => entry.name));
-    expect(ids.size).toBe(18);
-    expect(names.size).toBe(18);
+    expect(ids.size).toBe(28);
+    expect(names.size).toBe(28);
   });
 
   it("exports matching DOM & Native components and fixture entries for every registry item", () => {
@@ -176,7 +187,111 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
     ).toContain("Queued");
   });
 
-  it("renders all 18 DOM components cleanly from their default fixtures via SSR", () => {
+  it("renders all 28 DOM components cleanly from their default fixtures via SSR", () => {
+    // Foundational StyleX DOM primitives
+    const buttonHtml = renderToStaticMarkup(
+      createElement(dom.Button, UI_KIT_FIXTURES["button"].default),
+    );
+    expect(buttonHtml).toContain("Create routine");
+    expect(
+      renderToStaticMarkup(createElement(dom.Button, UI_KIT_FIXTURES["button"].disabled)),
+    ).toContain('data-disabled="true"');
+    expect(
+      renderToStaticMarkup(createElement(dom.Button, UI_KIT_FIXTURES["button"].tab)),
+    ).toContain('data-active="true"');
+    expect(
+      renderToStaticMarkup(createElement(dom.Button, UI_KIT_FIXTURES["button"].menuOpen)),
+    ).toContain('data-menu-open="true"');
+    expect(
+      renderToStaticMarkup(
+        createElement(
+          dom.ButtonGroup,
+          { ariaLabel: "Split actions" },
+          createElement(dom.Button, { label: "Run" }),
+          createElement(dom.IconButton, { ariaLabel: "More", icon: "▾", menuOpen: true }),
+        ),
+      ),
+    ).toContain('role="group"');
+
+    const inputHtml = renderToStaticMarkup(
+      createElement(dom.Input, UI_KIT_FIXTURES["input"].default),
+    );
+    expect(inputHtml).toContain('aria-label="Workspace name"');
+
+    const textareaHtml = renderToStaticMarkup(
+      createElement(dom.Textarea, UI_KIT_FIXTURES["textarea"].filled),
+    );
+    expect(textareaHtml).toContain('data-field-sizing="content"');
+    expect(textareaHtml).toContain('data-textarea-sizer="true"');
+
+    const menuHtml = renderToStaticMarkup(
+      createElement(dom.Menu, UI_KIT_FIXTURES["menu"].withDescriptions),
+    );
+    expect(menuHtml).toContain('role="menu"');
+    expect(menuHtml).toContain('data-menu-open="true"');
+    expect(menuHtml).toContain('data-list-row="true"');
+    expect(
+      renderToStaticMarkup(
+        createElement(dom.Select, {
+          ...UI_KIT_FIXTURES["menu"].selectDefault,
+          defaultOpen: true,
+        }),
+      ),
+    ).toContain('role="listbox"');
+    expect(
+      renderToStaticMarkup(
+        createElement(dom.Popover, { triggerLabel: "Info", defaultOpen: true }, "Popover body"),
+      ),
+    ).toContain("Popover body");
+
+    const dialogHtml = renderToStaticMarkup(
+      createElement(
+        dom.Dialog,
+        UI_KIT_FIXTURES["dialog"].default,
+        createElement(dom.Menu, UI_KIT_FIXTURES["menu"].default),
+        createElement(dom.Toast, UI_KIT_FIXTURES["toast"].default),
+      ),
+    );
+    expect(dialogHtml).toContain('role="dialog"');
+    expect(dialogHtml).toContain('aria-modal="true"');
+    expect(dialogHtml).toContain('data-in-dialog="true"');
+    expect(dialogHtml).toContain('data-above-dialog="true"');
+
+    const tooltipHtml = renderToStaticMarkup(
+      createElement(dom.Tooltip, UI_KIT_FIXTURES["tooltip"].default),
+    );
+    expect(tooltipHtml).toContain('role="tooltip"');
+    expect(tooltipHtml).toContain("Runs a local check");
+
+    const badgeHtml = renderToStaticMarkup(
+      createElement(dom.Badge, UI_KIT_FIXTURES["badge"].success),
+    );
+    expect(badgeHtml).toContain("Completed");
+    expect(
+      renderToStaticMarkup(createElement(dom.Chip, UI_KIT_FIXTURES["badge"].inlineChip)),
+    ).toContain("@ChatComposer.tsx");
+
+    const checkboxMixedHtml = renderToStaticMarkup(
+      createElement(dom.Checkbox, UI_KIT_FIXTURES["checkbox"].indeterminate),
+    );
+    expect(checkboxMixedHtml).toContain('role="checkbox"');
+    expect(checkboxMixedHtml).toContain('aria-checked="mixed"');
+    expect(
+      renderToStaticMarkup(createElement(dom.Checkbox, UI_KIT_FIXTURES["checkbox"].disabled)),
+    ).toContain('data-disabled="true"');
+
+    const avatarHtml = renderToStaticMarkup(
+      createElement(dom.Avatar, UI_KIT_FIXTURES["avatar"].wideInitials),
+    );
+    expect(avatarHtml).toContain("WW");
+    expect(avatarHtml).toContain('data-avatar-diameter="32"');
+
+    const toastHtml = renderToStaticMarkup(
+      createElement(dom.Toast, UI_KIT_FIXTURES["toast"].danger),
+    );
+    expect(toastHtml).toContain('role="alert"');
+    expect(toastHtml).toContain("Routine run failed");
+
     expect(renderToStaticMarkup(createElement(dom.Switch, UI_KIT_FIXTURES["switch"].checked))).toContain(
       'role="switch"',
     );
@@ -353,5 +468,101 @@ describe("@openagentsinc/ui-kit pure models", () => {
     expect(canSubmitComposer("  ", 0)).toBe(false);
     expect(canSubmitComposer("  ", 1)).toBe(true);
     expect(canSubmitComposer("hi", 0, true)).toBe(false);
+  });
+
+  it("computes button desktop/touch heights and -2px optical icon padding trim", () => {
+    expect(resolveButtonHeightPx("small", false)).toBe(24);
+    expect(resolveButtonHeightPx("small", true)).toBe(28);
+    expect(resolveButtonHeightPx("medium", false)).toBe(28);
+    expect(resolveButtonHeightPx("medium", true)).toBe(32);
+    expect(resolveButtonHeightPx("normal", false)).toBe(32);
+    expect(resolveButtonHeightPx("normal", true)).toBe(36);
+    expect(resolveButtonHeightPx("large", false)).toBe(44);
+    expect(resolveButtonHeightPx("large", true)).toBe(44);
+
+    expect(resolveButtonPaddingPx("normal")).toEqual({ left: 12, right: 12 });
+    expect(resolveButtonPaddingPx("normal", { hasLeadingIcon: true })).toEqual({
+      left: 10,
+      right: 12,
+    });
+    expect(resolveButtonPaddingPx("normal", { hasTrailingIcon: true })).toEqual({
+      left: 12,
+      right: 10,
+    });
+    expect(resolveButtonPaddingPx("small", { hasLeadingIcon: true, hasTrailingIcon: true })).toEqual({
+      left: 6,
+      right: 6,
+    });
+  });
+
+  it("enforces menu 500ms/5px open deadzone, monotonic width, and dialog z-layering", () => {
+    const opened = { openedAtMs: 1_000, origin: { x: 100, y: 100 } };
+    expect(isWithinMenuOpenDeadzone(opened, { x: 102, y: 102 }, 1_200)).toBe(true);
+    expect(isWithinMenuOpenDeadzone(opened, { x: 105, y: 100 }, 1_200)).toBe(false);
+    expect(isWithinMenuOpenDeadzone(opened, { x: 100, y: 100 }, 1_500)).toBe(false);
+    expect(isWithinMenuOpenDeadzone(null, { x: 100, y: 100 }, 1_200)).toBe(false);
+
+    const w1 = computeMonotonicMenuWidth(0, [{ rectWidth: 210, scrollWidth: 230 }]);
+    expect(w1).toBe(242);
+    // Monotonic: narrower rows after scrolling never shrink width
+    const w2 = computeMonotonicMenuWidth(w1, [{ rectWidth: 160, scrollWidth: 160 }]);
+    expect(w2).toBe(242);
+    // Descriptions enforce 320px minimum floor
+    const wDesc = computeMonotonicMenuWidth(0, [{ rectWidth: 180, scrollWidth: 180 }], {
+      hasDescriptions: true,
+    });
+    expect(wDesc).toBe(320);
+    // Clamped to 400px max
+    const wMax = computeMonotonicMenuWidth(wDesc, [{ rectWidth: 520, scrollWidth: 540 }], {
+      hasDescriptions: true,
+    });
+    expect(wMax).toBe(400);
+
+    expect(resolveMenuZIndex(false)).toBe(500);
+    expect(resolveMenuZIndex(true)).toBe(706);
+  });
+
+  it("evaluates tooltip 50ms throttle and diagonal safe-corridor hit geometry", () => {
+    expect(shouldAcceptCorridorSample(1_000, 1_049)).toBe(false);
+    expect(shouldAcceptCorridorSample(1_000, 1_050)).toBe(true);
+
+    const anchor = { x: 100, y: 100 };
+    const tooltipRect = { left: 60, top: 20, right: 160, bottom: 50 };
+    // Inside tooltip rect
+    expect(isPointInSafeCorridor({ x: 110, y: 35 }, anchor, tooltipRect)).toBe(true);
+    // Moving diagonally from trigger up into tooltip corridor
+    expect(isPointInSafeCorridor({ x: 120, y: 70 }, anchor, tooltipRect)).toBe(true);
+    // Far outside corridor to the right
+    expect(isPointInSafeCorridor({ x: 240, y: 80 }, anchor, tooltipRect)).toBe(false);
+    // Moving away below anchor
+    expect(isPointInSafeCorridor({ x: 100, y: 140 }, anchor, tooltipRect)).toBe(false);
+  });
+
+  it("computes 7-size avatar diameters and 4-column optical initial kerning", () => {
+    expect(resolveAvatarDiameterPx("micro", false)).toBe(14);
+    expect(resolveAvatarDiameterPx("micro", true)).toBe(18);
+    expect(resolveAvatarDiameterPx("tiny", false)).toBe(16);
+    expect(resolveAvatarDiameterPx("tiny", true)).toBe(20);
+    expect(resolveAvatarDiameterPx("small", false)).toBe(18);
+    expect(resolveAvatarDiameterPx("regular", false)).toBe(24);
+    expect(resolveAvatarDiameterPx("large", false)).toBe(32);
+    expect(resolveAvatarDiameterPx("xlarge", false)).toBe(44);
+    expect(resolveAvatarDiameterPx("huge", false)).toBe(54);
+
+    expect(extractAvatarInitials("Christopher David")).toBe("CD");
+    expect(classifyAvatarInitials("A")).toBe("one");
+    expect(classifyAvatarInitials("CD")).toBe("two");
+    expect(classifyAvatarInitials("WW")).toBe("twoWide");
+    expect(classifyAvatarInitials("OPS")).toBe("threePlus");
+
+    for (const size of ["micro", "tiny", "small", "regular", "large", "xlarge", "huge"] as const) {
+      const f1 = resolveAvatarInitialFontSize(size, "A");
+      const f2 = resolveAvatarInitialFontSize(size, "CD");
+      const fWide = resolveAvatarInitialFontSize(size, "WW");
+      const f3 = resolveAvatarInitialFontSize(size, "OPS");
+      expect(f1).toBeGreaterThan(f2);
+      expect(f2).toBeGreaterThan(fWide);
+      expect(fWide).toBeGreaterThan(f3);
+    }
   });
 });

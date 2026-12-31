@@ -18,7 +18,12 @@ import {
   validateNewPersonaForm,
 } from "../models/personasPanelLogic.ts";
 import { panelSx } from "./autopilotPanelStyles.ts";
+import { Badge } from "./Badge.tsx";
+import { Button } from "./Button.tsx";
+import { Checkbox } from "./Checkbox.tsx";
+import { Input } from "./Input.tsx";
 import { SectionHeader } from "./SectionHeader.tsx";
+import { Textarea } from "./Textarea.tsx";
 
 export * from "../models/personasPanelLogic.ts";
 export type { PersonasPanelProps };
@@ -33,7 +38,7 @@ const EMPTY_FORM: NewPersonaFormInput = {
 const sx = stylex.create({
   titleLine: {
     display: "flex",
-    alignItems: "baseline",
+    alignItems: "center",
     gap: noirSpace.sm,
     minWidth: 0,
   },
@@ -45,26 +50,11 @@ const sx = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-  defaultTag: {
-    fontSize: noirType.xs,
-    fontWeight: 500,
-    color: noirColors.inkSecondary,
-    flexShrink: 0,
-  },
   summary: {
     fontSize: noirType.sm,
     lineHeight: 1.45,
     color: noirColors.inkSecondary,
     wordBreak: "break-word",
-  },
-  toggle: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: noirSpace.sm,
-    fontSize: noirType.sm,
-    color: noirColors.inkSecondary,
-    cursor: "pointer",
-    userSelect: "none",
   },
 });
 
@@ -148,61 +138,61 @@ export function PersonasPanel({ desktopApi, initialItems }: PersonasPanelProps) 
       {showForm && (
         <form {...stylex.props(panelSx.form)} onSubmit={(e) => void handleCreate(e)}>
           <div {...stylex.props(panelSx.formGrid)}>
-            <input
+            <Input
               type="text"
-              {...stylex.props(panelSx.input)}
+              size="normal"
               placeholder="Name (e.g. Code Reviewer)"
-              aria-label="Persona name"
+              ariaLabel="Persona name"
               maxLength={MAX_PERSONA_NAME_LENGTH}
               value={form.name}
-              onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+              onChangeValue={(name) => setForm((prev) => ({ ...prev, name }))}
             />
-            <input
+            <Input
               type="text"
-              {...stylex.props(panelSx.input)}
+              size="normal"
               placeholder="Role or summary (optional)"
-              aria-label="Persona role"
+              ariaLabel="Persona role"
               maxLength={MAX_PERSONA_ROLE_LENGTH}
               value={form.role}
-              onChange={(e) => setForm((prev) => ({ ...prev, role: e.target.value }))}
+              onChangeValue={(role) => setForm((prev) => ({ ...prev, role }))}
             />
           </div>
-          <textarea
-            {...stylex.props(panelSx.textarea)}
+          <Textarea
             placeholder="Instructions for how Autopilot should behave…"
-            aria-label="Persona instructions"
+            ariaLabel="Persona instructions"
             rows={3}
             maxLength={MAX_PERSONA_INSTRUCTIONS_LENGTH}
             value={form.instructions}
-            onChange={(e) => setForm((prev) => ({ ...prev, instructions: e.target.value }))}
+            onChangeValue={(instructions) =>
+              setForm((prev) => ({ ...prev, instructions }))
+            }
           />
-          <label {...stylex.props(sx.toggle)}>
-            <input
-              type="checkbox"
-              checked={Boolean(form.pinned)}
-              onChange={(e) => setForm((prev) => ({ ...prev, pinned: e.target.checked }))}
-            />
-            <span>Set as default persona</span>
-          </label>
+          <Checkbox
+            checked={Boolean(form.pinned)}
+            label="Set as default persona"
+            onCheckedChange={(pinned) => setForm((prev) => ({ ...prev, pinned }))}
+          />
           <div {...stylex.props(panelSx.formFooter)}>
             <span {...stylex.props(panelSx.error)} role={formError ? "alert" : undefined}>
               {formError ?? ""}
             </span>
             <div {...stylex.props(panelSx.actions)}>
-              <button
+              <Button
                 type="button"
-                {...stylex.props(panelSx.textBtn)}
+                kind="borderless"
+                size="normal"
                 onClick={() => { setShowForm(false); setFormError(null); }}
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
-                {...stylex.props(panelSx.primaryBtn, saving && panelSx.btnDisabled)}
+                kind="primary"
+                size="normal"
                 disabled={saving}
               >
                 {saving ? "Saving…" : "Save persona"}
-              </button>
+              </Button>
             </div>
           </div>
         </form>
@@ -219,23 +209,20 @@ export function PersonasPanel({ desktopApi, initialItems }: PersonasPanelProps) 
                 <div {...stylex.props(panelSx.rowMain)}>
                   <div {...stylex.props(sx.titleLine)}>
                     <span {...stylex.props(sx.name)}>{item.name}</span>
-                    {item.pinned && <span {...stylex.props(sx.defaultTag)}>Default</span>}
+                    {item.pinned && <Badge size="small" tone="accent" label="Default" />}
                   </div>
                   <div {...stylex.props(sx.summary)}>{formatPersonaSummary(item)}</div>
                 </div>
-                <button
+                <Button
                   type="button"
-                  aria-label={`Delete persona ${item.name}`}
-                  {...stylex.props(
-                    panelSx.textBtn,
-                    panelSx.textBtnDanger,
-                    isDeleting && panelSx.btnDisabled,
-                  )}
+                  kind="danger-borderless"
+                  size="small"
+                  ariaLabel={`Delete persona ${item.name}`}
                   disabled={isDeleting}
                   onClick={() => void handleDelete(item.id)}
                 >
                   {isDeleting ? "Deleting…" : "Delete"}
-                </button>
+                </Button>
               </div>
             );
           })}

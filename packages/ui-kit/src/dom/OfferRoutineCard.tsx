@@ -1,7 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import {
+  noirBorder,
   noirColors,
-  noirMotion,
   noirRadii,
   noirSpace,
   noirType,
@@ -16,6 +16,8 @@ import {
   enableRoutineFromOffer,
   formatOfferScheduleLabel,
 } from "../models/offerRoutineLogic.ts";
+import { Badge } from "./Badge.tsx";
+import { Button } from "./Button.tsx";
 
 export { enableRoutineFromOffer, formatOfferScheduleLabel };
 export type { EnableRoutineOfferResult, OfferRoutineCardProps, RoutineUpsertWriter };
@@ -28,9 +30,9 @@ const sx = stylex.create({
     padding: noirSpace.lg,
     marginBlock: noirSpace.xs,
     borderRadius: noirRadii.lg,
-    borderWidth: "1px",
+    borderWidth: noirBorder.thinPixel,
     borderStyle: "solid",
-    borderColor: noirColors.border,
+    borderColor: noirBorder.borderThin,
     backgroundColor: noirColors.shell,
   },
   head: {
@@ -57,16 +59,6 @@ const sx = stylex.create({
     fontFamily: noirType.mono,
     color: noirColors.inkSecondary,
   },
-  localCheck: {
-    fontSize: noirType.xs,
-    color: noirColors.inkSecondary,
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: noirColors.border,
-    borderRadius: noirRadii.pill,
-    paddingBlock: "1px",
-    paddingInline: noirSpace.sm,
-  },
   desc: {
     margin: 0,
     fontSize: noirType.sm,
@@ -82,48 +74,6 @@ const sx = stylex.create({
     display: "flex",
     alignItems: "center",
     gap: noirSpace.sm,
-  },
-  primaryBtn: {
-    height: "32px",
-    paddingInline: noirSpace.lg,
-    borderRadius: noirRadii.pill,
-    borderWidth: 0,
-    backgroundColor: {
-      default: noirColors.accent,
-      ":hover": noirColors.accentHover,
-      ":active": noirColors.accentActive,
-    },
-    color: noirColors.onAccent,
-    fontSize: noirType.sm,
-    fontWeight: 600,
-    cursor: "pointer",
-    transitionProperty: "background-color, opacity",
-    transitionDuration: noirMotion.fast,
-  },
-  primaryDisabled: {
-    opacity: 0.45,
-    cursor: "not-allowed",
-  },
-  secondaryBtn: {
-    height: "32px",
-    paddingInline: noirSpace.md,
-    borderRadius: noirRadii.pill,
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: {
-      default: noirColors.border,
-      ":hover": noirColors.borderStrong,
-    },
-    backgroundColor: "transparent",
-    color: {
-      default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
-    },
-    fontSize: noirType.sm,
-    fontWeight: 500,
-    cursor: "pointer",
-    transitionProperty: "border-color, color",
-    transitionDuration: noirMotion.fast,
   },
   error: {
     fontSize: noirType.sm,
@@ -199,12 +149,12 @@ export function OfferRoutineCard({
         <div {...stylex.props(sx.meta)}>
           <span {...stylex.props(sx.schedule)}>{scheduleLabel}</span>
           {offer.gateCommand && (
-            <span
-              {...stylex.props(sx.localCheck)}
+            <Badge
+              size="small"
+              tone="neutral"
               title="Runs a local check before waking Autopilot"
-            >
-              Local check
-            </span>
+              label="Local check"
+            />
           )}
         </div>
       </div>
@@ -223,22 +173,24 @@ export function OfferRoutineCard({
       ) : (
         <div {...stylex.props(sx.footer)}>
           <div {...stylex.props(sx.actions)}>
-            <button
+            <Button
               type="button"
-              {...stylex.props(sx.primaryBtn, status === "saving" && sx.primaryDisabled)}
+              kind="primary"
+              size="normal"
               disabled={status === "saving"}
               onClick={() => void handleEnable()}
             >
               {status === "saving" ? "Enabling…" : "Enable routine"}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              {...stylex.props(sx.secondaryBtn)}
+              kind="secondary"
+              size="normal"
               disabled={status === "saving"}
               onClick={handleDismiss}
             >
               Not now
-            </button>
+            </Button>
           </div>
           {error && (
             <div {...stylex.props(sx.error)} role="alert">

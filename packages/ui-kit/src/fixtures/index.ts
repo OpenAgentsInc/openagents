@@ -10,17 +10,25 @@ import type {
 import type { AgyModelFamily } from "@openagentsinc/shared/app";
 import type {
   AuditLogPanelProps,
+  AvatarContractProps,
+  BadgeContractProps,
+  ButtonContractProps,
   ChatComposerContractProps,
   ChatMarkdownProps,
+  CheckboxContractProps,
+  ChipContractProps,
   ComposerContextChip,
   ComposerContextStripProps,
   ComposerModelEffortPickerProps,
   ComposerSlashCommand,
+  DialogContractProps,
   EmptyStateProps,
   ErrorBoundaryContractProps,
   FilterTabsProps,
   HairlineRowContractProps,
+  InputContractProps,
   MemoryPanelProps,
+  MenuContractProps,
   OfferRoutineCardProps,
   PersonasPanelProps,
   QueuedPromptEntry,
@@ -28,9 +36,13 @@ import type {
   SearchInputProps,
   SecretRequestCardProps,
   SectionHeaderProps,
+  SelectContractProps,
   SwitchProps,
+  TextareaContractProps,
   TimelineMessage,
   TimelineMessagesProps,
+  ToastContractProps,
+  TooltipContractProps,
   UiKitComponentId,
 } from "../contracts/index.ts";
 import { MEMORY_FILTER_TABS } from "../models/memoryPanelLogic.ts";
@@ -752,6 +764,88 @@ export interface ErrorBoundaryFixture extends ErrorBoundaryContractProps {
 }
 
 export interface UiKitFixturesCatalog {
+  readonly "button": {
+    readonly default: ButtonContractProps;
+    readonly secondary: ButtonContractProps;
+    readonly ghost: ButtonContractProps;
+    readonly borderless: ButtonContractProps;
+    readonly muted: ButtonContractProps;
+    readonly danger: ButtonContractProps;
+    readonly dangerBorderless: ButtonContractProps;
+    readonly tab: ButtonContractProps;
+    readonly circle: ButtonContractProps;
+    readonly disabled: ButtonContractProps;
+    readonly menuOpen: ButtonContractProps;
+  };
+  readonly "input": {
+    readonly default: InputContractProps;
+    readonly small: InputContractProps;
+    readonly medium: InputContractProps;
+    readonly large: InputContractProps;
+    readonly xlarge: InputContractProps;
+    readonly monospace: InputContractProps;
+    readonly invalid: InputContractProps;
+    readonly disabled: InputContractProps;
+  };
+  readonly "textarea": {
+    readonly default: TextareaContractProps;
+    readonly filled: TextareaContractProps;
+    readonly monospace: TextareaContractProps;
+    readonly invalid: TextareaContractProps;
+    readonly disabled: TextareaContractProps;
+  };
+  readonly "menu": {
+    readonly default: MenuContractProps;
+    readonly withDescriptions: MenuContractProps;
+    readonly selectDefault: SelectContractProps;
+  };
+  readonly "dialog": {
+    readonly default: DialogContractProps;
+    readonly reduced: DialogContractProps;
+    readonly compact: DialogContractProps;
+    readonly closed: DialogContractProps;
+  };
+  readonly "tooltip": {
+    readonly default: TooltipContractProps;
+    readonly bottom: TooltipContractProps;
+    readonly right: TooltipContractProps;
+  };
+  readonly "badge": {
+    readonly default: BadgeContractProps;
+    readonly success: BadgeContractProps;
+    readonly warning: BadgeContractProps;
+    readonly danger: BadgeContractProps;
+    readonly info: BadgeContractProps;
+    readonly accent: BadgeContractProps;
+    readonly inlineChip: ChipContractProps;
+    readonly filterChip: ChipContractProps;
+  };
+  readonly "checkbox": {
+    readonly default: CheckboxContractProps;
+    readonly checked: CheckboxContractProps;
+    readonly indeterminate: CheckboxContractProps;
+    readonly small: CheckboxContractProps;
+    readonly disabled: CheckboxContractProps;
+  };
+  readonly "avatar": {
+    readonly default: AvatarContractProps;
+    readonly micro: AvatarContractProps;
+    readonly tiny: AvatarContractProps;
+    readonly small: AvatarContractProps;
+    readonly large: AvatarContractProps;
+    readonly xlarge: AvatarContractProps;
+    readonly huge: AvatarContractProps;
+    readonly wideInitials: AvatarContractProps;
+    readonly threeChars: AvatarContractProps;
+    readonly withImage: AvatarContractProps;
+  };
+  readonly "toast": {
+    readonly default: ToastContractProps;
+    readonly success: ToastContractProps;
+    readonly warning: ToastContractProps;
+    readonly danger: ToastContractProps;
+    readonly aboveDialog: ToastContractProps;
+  };
   readonly "switch": {
     readonly default: SwitchProps;
     readonly checked: SwitchProps;
@@ -865,6 +959,429 @@ export interface UiKitFixturesCatalog {
  * Zero runtime side effects — safe for Storybook 9 (`dom`), Vitest, and Mobile Nitro UI (`native`).
  */
 export const UI_KIT_FIXTURES: UiKitFixturesCatalog = {
+  "button": {
+    default: {
+      label: "Create routine",
+      kind: "primary",
+      size: "normal",
+    },
+    secondary: {
+      label: "Inspect workspace",
+      kind: "secondary",
+      size: "normal",
+    },
+    ghost: {
+      label: "Add condition",
+      kind: "ghost",
+      size: "normal",
+    },
+    borderless: {
+      label: "Cancel",
+      kind: "borderless",
+      size: "normal",
+    },
+    muted: {
+      label: "Secondary action",
+      kind: "muted",
+      size: "normal",
+    },
+    danger: {
+      label: "Delete thread",
+      kind: "danger",
+      size: "normal",
+    },
+    dangerBorderless: {
+      label: "Remove",
+      kind: "danger-borderless",
+      size: "normal",
+    },
+    tab: {
+      label: "Changes",
+      kind: "tab",
+      size: "medium",
+      active: true,
+    },
+    circle: {
+      kind: "circle",
+      size: "normal",
+      ariaLabel: "Send message",
+      label: "↑",
+      active: true,
+    },
+    disabled: {
+      label: "Saving…",
+      kind: "primary",
+      size: "normal",
+      disabled: true,
+    },
+    menuOpen: {
+      label: "Workspace",
+      kind: "secondary",
+      size: "normal",
+      menuOpen: true,
+    },
+  },
+  "input": {
+    default: {
+      value: "",
+      placeholder: "Enter workspace name…",
+      ariaLabel: "Workspace name",
+      size: "normal",
+    },
+    small: {
+      value: "main",
+      placeholder: "Branch",
+      ariaLabel: "Branch name",
+      size: "small",
+    },
+    medium: {
+      value: "openagents",
+      placeholder: "Repository",
+      ariaLabel: "Repository name",
+      size: "medium",
+    },
+    large: {
+      value: "",
+      placeholder: "Search files, threads, or commands…",
+      ariaLabel: "Search workspace",
+      size: "large",
+    },
+    xlarge: {
+      value: "",
+      placeholder: "Name your project…",
+      ariaLabel: "Project title",
+      size: "xlarge",
+    },
+    monospace: {
+      value: "0 9 * * 1-5",
+      placeholder: "Cron schedule",
+      ariaLabel: "Cron schedule",
+      size: "normal",
+      monospace: true,
+    },
+    invalid: {
+      value: "invalid cron",
+      placeholder: "Cron schedule",
+      ariaLabel: "Invalid cron schedule",
+      size: "normal",
+      invalid: true,
+    },
+    disabled: {
+      value: "/Users/openagents/workspace",
+      ariaLabel: "Locked workspace path",
+      size: "normal",
+      disabled: true,
+    },
+  },
+  "textarea": {
+    default: {
+      value: "",
+      placeholder: "Describe what Autopilot should check on schedule…",
+      ariaLabel: "Routine prompt",
+      autoGrow: true,
+    },
+    filled: {
+      value:
+        "Review open pull requests awaiting my feedback.\nGroup urgent build failures first and keep the summary under six bullets.",
+      ariaLabel: "Routine prompt",
+      autoGrow: true,
+    },
+    monospace: {
+      value: "git status --porcelain\ngit diff --stat origin/main",
+      ariaLabel: "Local check script",
+      autoGrow: true,
+      monospace: true,
+    },
+    invalid: {
+      value: "",
+      placeholder: "Prompt is required…",
+      ariaLabel: "Required prompt",
+      autoGrow: true,
+      invalid: true,
+    },
+    disabled: {
+      value: "Read-only instructions locked by workspace policy.",
+      ariaLabel: "Locked instructions",
+      autoGrow: true,
+      disabled: true,
+    },
+  },
+  "menu": {
+    default: {
+      triggerLabel: "Actions",
+      ariaLabel: "Thread actions",
+      defaultOpen: true,
+      items: [
+        { id: "rename", label: "Rename thread", shortcut: "⌘R" },
+        { id: "duplicate", label: "Duplicate thread", shortcut: "⌘D" },
+        { id: "pin", label: "Pin to sidebar", selected: true },
+        { id: "archive", label: "Archive", disabled: true },
+        { id: "delete", label: "Delete thread", danger: true, separatorBefore: true },
+      ],
+    },
+    withDescriptions: {
+      triggerLabel: "Execution target",
+      ariaLabel: "Execution target menu",
+      defaultOpen: true,
+      items: [
+        {
+          id: "auto-hybrid",
+          label: "Auto (local + cloud)",
+          description: "Runs locally when your Mac is awake, falling back to cloud.",
+          selected: true,
+        },
+        {
+          id: "paired-desktop",
+          label: "Local Mac",
+          description: "Executes strictly inside your local workspace and keychain.",
+        },
+        {
+          id: "cloud-eve",
+          label: "Cloud runner",
+          description: "Runs on schedule even when your laptop is asleep.",
+        },
+      ],
+    },
+    selectDefault: {
+      ariaLabel: "Execution target",
+      value: "auto-hybrid",
+      options: [
+        {
+          value: "auto-hybrid",
+          label: "Auto (local + cloud)",
+          description: "Prefers local Mac, falls back to cloud.",
+        },
+        {
+          value: "paired-desktop",
+          label: "Local Mac",
+          description: "Runs strictly on your desktop.",
+        },
+        {
+          value: "cloud-eve",
+          label: "Cloud",
+          description: "Runs on schedule in the cloud.",
+        },
+      ],
+    },
+  },
+  "dialog": {
+    default: {
+      open: true,
+      title: "Delete scheduled routine",
+      description:
+        "This stops future runs and removes the schedule from Autopilot. Past activity entries remain in the audit log.",
+      paddingTier: "standard",
+      bodyText: "Morning Brief (0 8 * * 1-5 · America/Chicago) will no longer run automatically.",
+    },
+    reduced: {
+      open: true,
+      title: "Workspace permissions",
+      description: "Review active workspace boundaries before continuing.",
+      paddingTier: "reduced",
+      bodyText: "Local filesystem and keychain credentials remain scoped to this repository.",
+    },
+    compact: {
+      open: true,
+      title: "Rename thread",
+      description: "Choose a concise label for the sidebar.",
+      paddingTier: "compact",
+      bodyText: "Changes sync immediately across connected clients.",
+    },
+    closed: {
+      open: false,
+      title: "Closed dialog",
+      description: "Not rendered when closed.",
+      paddingTier: "standard",
+    },
+  },
+  "tooltip": {
+    default: {
+      content: "Runs a local check before waking Autopilot.",
+      triggerLabel: "Local check",
+      placement: "top",
+      defaultOpen: true,
+      interactive: true,
+    },
+    bottom: {
+      content: "Press Enter to send or Shift+Enter for a newline.",
+      triggerLabel: "Send shortcut",
+      placement: "bottom",
+      defaultOpen: true,
+    },
+    right: {
+      content: "Synced locally in WAL SQLite.",
+      triggerLabel: "Storage status",
+      placement: "right",
+      defaultOpen: true,
+    },
+  },
+  "badge": {
+    default: {
+      label: "Local check",
+      tone: "neutral",
+    },
+    success: {
+      label: "Completed",
+      tone: "success",
+      dot: true,
+    },
+    warning: {
+      label: "Quiet hours",
+      tone: "warning",
+      dot: true,
+    },
+    danger: {
+      label: "Failed",
+      tone: "danger",
+      dot: true,
+    },
+    info: {
+      label: "Cloud",
+      tone: "info",
+    },
+    accent: {
+      label: "Default",
+      tone: "accent",
+    },
+    inlineChip: {
+      label: "@ChatComposer.tsx",
+      variant: "inline",
+    },
+    filterChip: {
+      label: "Branch",
+      detail: "main",
+      variant: "filter",
+      active: true,
+      removable: true,
+      onRemove: NOOP,
+    },
+  },
+  "checkbox": {
+    default: {
+      checked: false,
+      label: "Set as default persona",
+      description: "Used automatically when starting new Autopilot conversations.",
+    },
+    checked: {
+      checked: true,
+      label: "Include local check command",
+    },
+    indeterminate: {
+      checked: false,
+      indeterminate: true,
+      label: "Select all workspace repositories",
+      description: "2 of 4 repositories currently selected.",
+    },
+    small: {
+      checked: true,
+      size: "small",
+      label: "Compact density",
+    },
+    disabled: {
+      checked: true,
+      disabled: true,
+      label: "Managed by workspace policy",
+    },
+  },
+  "avatar": {
+    default: {
+      name: "Christopher David",
+      size: "regular",
+      status: "online",
+    },
+    micro: {
+      name: "Alice",
+      initials: "A",
+      size: "micro",
+    },
+    tiny: {
+      name: "OpenAgents",
+      initials: "OA",
+      size: "tiny",
+    },
+    small: {
+      name: "Chief of Staff",
+      initials: "CS",
+      size: "small",
+    },
+    large: {
+      name: "Code Reviewer",
+      initials: "CR",
+      size: "large",
+      status: "online",
+    },
+    xlarge: {
+      name: "Workspace Agent",
+      initials: "WA",
+      size: "xlarge",
+      shape: "rounded",
+    },
+    huge: {
+      name: "Autopilot",
+      initials: "AP",
+      size: "huge",
+      status: "away",
+    },
+    wideInitials: {
+      name: "Walter White",
+      initials: "WW",
+      size: "large",
+    },
+    threeChars: {
+      name: "Operations",
+      initials: "OPS",
+      size: "large",
+    },
+    withImage: {
+      name: "OpenAgents Preview",
+      src: SAMPLE_IMAGE_DATA_URL,
+      size: "xlarge",
+      shape: "rounded",
+      status: "online",
+    },
+  },
+  "toast": {
+    default: {
+      title: "Routine saved",
+      description: "Morning Brief will run weekdays at 08:00 America/Chicago.",
+      tone: "neutral",
+      dismissible: true,
+      onClose: NOOP,
+    },
+    success: {
+      title: "Secret stored in Keychain",
+      description: "Saved stripe.secret_key locally without adding it to chat history.",
+      tone: "success",
+      dismissible: true,
+      onClose: NOOP,
+    },
+    warning: {
+      title: "Local Mac offline",
+      description: "Scheduled routines will wait until your desktop reconnects.",
+      tone: "warning",
+      actionLabel: "Switch to cloud",
+      onAction: NOOP,
+      dismissible: true,
+      onClose: NOOP,
+    },
+    danger: {
+      title: "Routine run failed",
+      description: "Nightly Dependency Audit exited with status 1 after 14.2s.",
+      tone: "danger",
+      actionLabel: "View log",
+      onAction: NOOP,
+      dismissible: true,
+      onClose: NOOP,
+    },
+    aboveDialog: {
+      title: "Copied to clipboard",
+      description: "Elevated above active modal dialog.",
+      tone: "info",
+      aboveDialog: true,
+      dismissible: true,
+      onClose: NOOP,
+    },
+  },
   "switch": {
     default: {
       checked: false,

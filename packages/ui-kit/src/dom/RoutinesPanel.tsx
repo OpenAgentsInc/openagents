@@ -20,8 +20,12 @@ import {
   validateNewRoutineForm,
 } from "../models/routinesPanelLogic.ts";
 import { panelSx, routinesSx } from "./autopilotPanelStyles.ts";
+import { Badge } from "./Badge.tsx";
+import { Button } from "./Button.tsx";
+import { Input } from "./Input.tsx";
 import { SectionHeader } from "./SectionHeader.tsx";
 import { Switch } from "./Switch.tsx";
+import { Textarea } from "./Textarea.tsx";
 
 export * from "../models/routinesPanelLogic.ts";
 export type { RoutinesPanelProps };
@@ -198,21 +202,64 @@ export function RoutinesPanel({
       {showForm && (
         <form {...stylex.props(panelSx.form)} onSubmit={(e) => void handleCreate(e)}>
           <div {...stylex.props(panelSx.formGrid)}>
-            <input type="text" {...stylex.props(panelSx.input)} placeholder="Routine name" aria-label="Routine name" value={form.title} onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))} />
-            <input type="text" {...stylex.props(panelSx.input, panelSx.inputMono)} placeholder="0 9 * * 1-5" aria-label="Cron expression" value={form.cronExpression} onChange={(e) => setForm((p) => ({ ...p, cronExpression: e.target.value }))} />
-            <select {...stylex.props(panelSx.input)} aria-label="Execution target" value={form.targetKind} onChange={(e) => setForm((p) => ({ ...p, targetKind: e.target.value as RoutineTargetKind }))}>
+            <Input
+              type="text"
+              size="normal"
+              placeholder="Routine name"
+              ariaLabel="Routine name"
+              value={form.title}
+              onChangeValue={(title) => setForm((p) => ({ ...p, title }))}
+            />
+            <Input
+              type="text"
+              size="normal"
+              monospace
+              placeholder="0 9 * * 1-5"
+              ariaLabel="Cron expression"
+              value={form.cronExpression}
+              onChangeValue={(cronExpression) => setForm((p) => ({ ...p, cronExpression }))}
+            />
+            <select
+              {...stylex.props(panelSx.input)}
+              aria-label="Execution target"
+              value={form.targetKind}
+              onChange={(e) => setForm((p) => ({ ...p, targetKind: e.target.value as RoutineTargetKind }))}
+            >
               <option value="auto-hybrid">Auto (local + cloud)</option>
               <option value="paired-desktop">Local Mac</option>
               <option value="cloud-eve">Cloud</option>
             </select>
-            <input type="text" {...stylex.props(panelSx.input, panelSx.inputMono)} placeholder="Optional local check command" aria-label="Local check command" value={form.gateCommand ?? ""} onChange={(e) => setForm((p) => ({ ...p, gateCommand: e.target.value }))} />
+            <Input
+              type="text"
+              size="normal"
+              monospace
+              placeholder="Optional local check command"
+              ariaLabel="Local check command"
+              value={form.gateCommand ?? ""}
+              onChangeValue={(gateCommand) => setForm((p) => ({ ...p, gateCommand }))}
+            />
           </div>
-          <textarea {...stylex.props(panelSx.textarea)} placeholder="Prompt to run when scheduled…" aria-label="Routine prompt" rows={2} value={form.prompt} onChange={(e) => setForm((p) => ({ ...p, prompt: e.target.value }))} />
+          <Textarea
+            placeholder="Prompt to run when scheduled…"
+            ariaLabel="Routine prompt"
+            rows={2}
+            value={form.prompt}
+            onChangeValue={(prompt) => setForm((p) => ({ ...p, prompt }))}
+          />
           <div {...stylex.props(panelSx.formFooter)}>
             <span {...stylex.props(panelSx.error)} role={formError ? "alert" : undefined}>{formError ?? ""}</span>
             <div {...stylex.props(panelSx.actions)}>
-              <button type="button" {...stylex.props(panelSx.textBtn)} onClick={() => { setShowForm(false); setFormError(null); }}>Cancel</button>
-              <button type="submit" {...stylex.props(panelSx.primaryBtn, saving && panelSx.btnDisabled)} disabled={saving}>{saving ? "Saving…" : "Create routine"}</button>
+              <Button
+                type="button"
+                kind="borderless"
+                size="normal"
+                onClick={() => { setShowForm(false); setFormError(null); }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" kind="primary" size="normal" disabled={saving}>
+                {saving ? "Saving…" : "Create routine"}
+              </Button>
             </div>
           </div>
         </form>
@@ -231,36 +278,47 @@ export function RoutinesPanel({
             return (
               <div key={routine.id} {...stylex.props(routinesSx.item)}>
                 <div {...stylex.props(routinesSx.row)}>
-                  <button type="button" {...stylex.props(routinesSx.mainBtn)} aria-expanded={isExpanded} onClick={() => handleToggleExpand(routine.id)}>
+                  <button
+                    type="button"
+                    {...stylex.props(routinesSx.mainBtn)}
+                    aria-expanded={isExpanded}
+                    onClick={() => handleToggleExpand(routine.id)}
+                  >
                     <div {...stylex.props(routinesSx.titleLine)}>
                       <span {...stylex.props(routinesSx.title)}>{routine.title}</span>
-                      <span {...stylex.props(routinesSx.status, statusToneStyle(status.tone))}>{status.label}</span>
+                      <span {...stylex.props(routinesSx.status, statusToneStyle(status.tone))}>
+                        {status.label}
+                      </span>
                     </div>
                     <div {...stylex.props(routinesSx.meta)}>
-                      <span {...stylex.props(routinesSx.mono)}>{formatRoutineSchedule(routine.cronExpression, routine.timezone)}</span>
+                      <span {...stylex.props(routinesSx.mono)}>
+                        {formatRoutineSchedule(routine.cronExpression, routine.timezone)}
+                      </span>
                       <span>· {formatRoutineNextRun(routine.nextRunAt, routine.enabled)}</span>
                       <span>· {formatTargetLabel(routine.target)}</span>
                       {routine.gateCommand && <span title={routine.gateCommand}>· Local check</span>}
                     </div>
                   </button>
                   <div {...stylex.props(routinesSx.controls)}>
-                    <button
+                    <Button
                       type="button"
-                      aria-label={`Run ${routine.title} now`}
-                      {...stylex.props(panelSx.textBtn, isRunning && panelSx.btnDisabled)}
+                      kind="borderless"
+                      size="small"
+                      ariaLabel={`Run ${routine.title} now`}
                       disabled={isRunning}
                       onClick={() => void handleRunNow(routine.id)}
                     >
                       Run now
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      aria-label={`Delete ${routine.title}`}
-                      {...stylex.props(panelSx.textBtn, panelSx.textBtnDanger)}
+                      kind="danger-borderless"
+                      size="small"
+                      ariaLabel={`Delete ${routine.title}`}
                       onClick={() => void handleDelete(routine.id)}
                     >
                       Delete
-                    </button>
+                    </Button>
                     <Switch
                       checked={routine.enabled}
                       ariaLabel={`Toggle ${routine.title}`}
@@ -285,12 +343,20 @@ export function RoutinesPanel({
                         return (
                           <div key={run.id} {...stylex.props(routinesSx.runRow)}>
                             <div {...stylex.props(routinesSx.runHead)}>
-                              <span {...stylex.props(routinesSx.status, statusToneStyle(runStatus.tone))}>{runStatus.label}</span>
+                              <span {...stylex.props(routinesSx.status, statusToneStyle(runStatus.tone))}>
+                                {runStatus.label}
+                              </span>
                               <span {...stylex.props(routinesSx.runTime)}>
-                                {new Date(run.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {formatRunDuration(run.startedAt, run.finishedAt)}
+                                {new Date(run.startedAt).toLocaleTimeString([], {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}{" "}
+                                · {formatRunDuration(run.startedAt, run.finishedAt)}
                               </span>
                             </div>
-                            {run.summary && <div {...stylex.props(routinesSx.runSummary)}>{run.summary}</div>}
+                            {run.summary && (
+                              <div {...stylex.props(routinesSx.runSummary)}>{run.summary}</div>
+                            )}
                           </div>
                         );
                       })
@@ -315,7 +381,12 @@ export function RoutinesPanel({
                   <div {...stylex.props(routinesSx.titleLine)}>
                     <span {...stylex.props(routinesSx.title)}>{preset.title}</span>
                     {preset.gateCommand && (
-                      <span {...stylex.props(routinesSx.status, routinesSx.toneMuted)} title={preset.gateCommand}>Local check</span>
+                      <Badge
+                        size="small"
+                        tone="neutral"
+                        title={preset.gateCommand}
+                        label="Local check"
+                      />
                     )}
                   </div>
                   <div {...stylex.props(routinesSx.meta)}>
@@ -325,17 +396,18 @@ export function RoutinesPanel({
                 </div>
                 <div {...stylex.props(routinesSx.controls)}>
                   {installed ? (
-                    <span {...stylex.props(routinesSx.status, routinesSx.toneMuted)}>Added</span>
+                    <Badge size="small" tone="neutral" label="Added" />
                   ) : (
-                    <button
+                    <Button
                       type="button"
-                      aria-label={`Add ${preset.title} routine`}
-                      {...stylex.props(panelSx.textBtn, installingPresetId !== null && panelSx.btnDisabled)}
+                      kind="borderless"
+                      size="small"
+                      ariaLabel={`Add ${preset.title} routine`}
                       disabled={installingPresetId !== null}
                       onClick={() => void handleInstallPreset(preset.id)}
                     >
                       {installing ? "Adding…" : "Add"}
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>

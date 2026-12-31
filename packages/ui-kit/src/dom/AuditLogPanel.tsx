@@ -17,6 +17,7 @@ import {
   formatAuditTimestamp,
 } from "../models/auditLogPanelLogic.ts";
 import { panelSx } from "./autopilotPanelStyles.ts";
+import { Badge } from "./Badge.tsx";
 import { SectionHeader } from "./SectionHeader.tsx";
 
 export * from "../models/auditLogPanelLogic.ts";
@@ -25,7 +26,7 @@ export type { AuditLogPanelProps };
 const sx = stylex.create({
   titleLine: {
     display: "flex",
-    alignItems: "baseline",
+    alignItems: "center",
     gap: noirSpace.sm,
     minWidth: 0,
   },
@@ -36,15 +37,6 @@ const sx = stylex.create({
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  status: {
-    fontSize: noirType.xs,
-    fontWeight: 500,
-    color: noirColors.inkSecondary,
-    flexShrink: 0,
-  },
-  statusError: {
-    color: noirColors.ink,
   },
   time: {
     marginLeft: "auto",
@@ -122,6 +114,12 @@ export function AuditLogPanel({
         <div {...stylex.props(panelSx.list)}>
           {visibleEntries.map((entry) => {
             const timeLabel = formatAuditTimestamp(entry.timestamp);
+            const badgeTone =
+              entry.status === "error"
+                ? "danger"
+                : entry.status === "ok"
+                  ? "success"
+                  : "neutral";
             return (
               <div key={entry.id} {...stylex.props(panelSx.row)}>
                 <div {...stylex.props(panelSx.rowMain)}>
@@ -129,15 +127,12 @@ export function AuditLogPanel({
                     <span {...stylex.props(sx.action)}>
                       {formatAuditActionLabel(entry.action)}
                     </span>
-                    <span
-                      {...stylex.props(
-                        sx.status,
-                        entry.status === "error" && sx.statusError,
-                      )}
-                      data-status={entry.status}
-                    >
-                      {entry.status}
-                    </span>
+                    <Badge
+                      size="small"
+                      tone={badgeTone}
+                      dataStatus={entry.status}
+                      label={entry.status}
+                    />
                     {timeLabel && <span {...stylex.props(sx.time)}>{timeLabel}</span>}
                   </div>
                   <div {...stylex.props(sx.summary)}>{entry.summary}</div>

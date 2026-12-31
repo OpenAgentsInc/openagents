@@ -9,3 +9,7 @@ export * from "./smoothStreamLogic.ts";
 export { type SmoothStreamResult, useSmoothStreamText } from "../dom/useSmoothStreamText.ts";
 export * from "./timelineLogic.ts";
 export * from "./composerLogic.ts";
+export * from "./buttonLogic.ts";
+export * from "./menuLogic.ts";
+export * from "./tooltipLogic.ts";
+export * from "./avatarLogic.ts";

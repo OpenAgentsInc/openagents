@@ -16,10 +16,12 @@ import {
   validateNewMemoryForm,
 } from "../models/memoryPanelLogic.ts";
 import { memorySx, panelSx } from "./autopilotPanelStyles.ts";
+import { Button } from "./Button.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { FilterTabs } from "./FilterTabs.tsx";
 import { SearchInput } from "./SearchInput.tsx";
 import { SectionHeader } from "./SectionHeader.tsx";
+import { Textarea } from "./Textarea.tsx";
 
 export * from "../models/memoryPanelLogic.ts";
 export type { MemoryPanelProps };
@@ -156,17 +158,38 @@ export function MemoryPanel({
 
       {showForm && (
         <form {...stylex.props(panelSx.form)} onSubmit={(e) => void handleCreate(e)}>
-          <select {...stylex.props(panelSx.input, memorySx.select)} aria-label="Memory category" value={form.category} onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value as MemoryCategory }))}>
+          <select
+            {...stylex.props(panelSx.input, memorySx.select)}
+            aria-label="Memory category"
+            value={form.category}
+            onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value as MemoryCategory }))}
+          >
             {MEMORY_CATEGORIES.map((category) => (
               <option key={category} value={category}>{formatMemoryCategory(category)}</option>
             ))}
           </select>
-          <textarea {...stylex.props(panelSx.textarea)} placeholder="Something Autopilot should remember…" aria-label="Memory content" rows={2} maxLength={MAX_MEMORY_TEXT_LENGTH} value={form.text} onChange={(e) => setForm((prev) => ({ ...prev, text: e.target.value }))} />
+          <Textarea
+            placeholder="Something Autopilot should remember…"
+            ariaLabel="Memory content"
+            rows={2}
+            maxLength={MAX_MEMORY_TEXT_LENGTH}
+            value={form.text}
+            onChangeValue={(text) => setForm((prev) => ({ ...prev, text }))}
+          />
           <div {...stylex.props(panelSx.formFooter)}>
             <span {...stylex.props(panelSx.error)} role={formError ? "alert" : undefined}>{formError ?? ""}</span>
             <div {...stylex.props(panelSx.actions)}>
-              <button type="button" {...stylex.props(panelSx.textBtn)} onClick={() => { setShowForm(false); setFormError(null); }}>Cancel</button>
-              <button type="submit" {...stylex.props(panelSx.primaryBtn, saving && panelSx.btnDisabled)} disabled={saving}>{saving ? "Saving…" : "Save memory"}</button>
+              <Button
+                type="button"
+                kind="borderless"
+                size="normal"
+                onClick={() => { setShowForm(false); setFormError(null); }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" kind="primary" size="normal" disabled={saving}>
+                {saving ? "Saving…" : "Save memory"}
+              </Button>
             </div>
           </div>
         </form>
@@ -211,17 +234,37 @@ export function MemoryPanel({
               <div key={item.id} {...stylex.props(panelSx.row)}>
                 {isEditing ? (
                   <form {...stylex.props(memorySx.editForm)} onSubmit={(e) => void handleSaveEdit(e, item)}>
-                    <select {...stylex.props(panelSx.input, memorySx.select)} aria-label="Edit memory category" value={editCategory} onChange={(e) => setEditCategory(e.target.value as MemoryCategory)}>
+                    <select
+                      {...stylex.props(panelSx.input, memorySx.select)}
+                      aria-label="Edit memory category"
+                      value={editCategory}
+                      onChange={(e) => setEditCategory(e.target.value as MemoryCategory)}
+                    >
                       {MEMORY_CATEGORIES.map((category) => (
                         <option key={category} value={category}>{formatMemoryCategory(category)}</option>
                       ))}
                     </select>
-                    <textarea {...stylex.props(panelSx.textarea)} aria-label="Edit memory content" rows={2} maxLength={MAX_MEMORY_TEXT_LENGTH} value={editText} onChange={(e) => setEditText(e.target.value)} />
+                    <Textarea
+                      ariaLabel="Edit memory content"
+                      rows={2}
+                      maxLength={MAX_MEMORY_TEXT_LENGTH}
+                      value={editText}
+                      onChangeValue={setEditText}
+                    />
                     <div {...stylex.props(panelSx.formFooter)}>
                       <span {...stylex.props(panelSx.error)} role={editError ? "alert" : undefined}>{editError ?? ""}</span>
                       <div {...stylex.props(panelSx.actions)}>
-                        <button type="button" {...stylex.props(panelSx.textBtn)} onClick={() => { setEditingId(null); setEditError(null); }}>Cancel</button>
-                        <button type="submit" {...stylex.props(panelSx.primaryBtn, savingEdit && panelSx.btnDisabled)} disabled={savingEdit}>{savingEdit ? "Saving…" : "Save"}</button>
+                        <Button
+                          type="button"
+                          kind="borderless"
+                          size="small"
+                          onClick={() => { setEditingId(null); setEditError(null); }}
+                        >
+                          Cancel
+                        </Button>
+                        <Button type="submit" kind="primary" size="small" disabled={savingEdit}>
+                          {savingEdit ? "Saving…" : "Save"}
+                        </Button>
                       </div>
                     </div>
                   </form>
@@ -236,24 +279,26 @@ export function MemoryPanel({
                       </div>
                     </div>
                     <div {...stylex.props(memorySx.rowActions)}>
-                      <button
+                      <Button
                         type="button"
-                        aria-label={`Edit memory: ${item.text.slice(0, 40)}`}
-                        {...stylex.props(panelSx.textBtn)}
+                        kind="borderless"
+                        size="small"
+                        ariaLabel={`Edit memory: ${item.text.slice(0, 40)}`}
                         disabled={isDeleting}
                         onClick={() => handleStartEdit(item)}
                       >
                         Edit
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
-                        aria-label={`Delete memory: ${item.text.slice(0, 40)}`}
-                        {...stylex.props(panelSx.textBtn, panelSx.textBtnDanger, isDeleting && panelSx.btnDisabled)}
+                        kind="danger-borderless"
+                        size="small"
+                        ariaLabel={`Delete memory: ${item.text.slice(0, 40)}`}
                         disabled={isDeleting}
                         onClick={() => void handleDelete(item.id)}
                       >
                         {isDeleting ? "Deleting…" : "Delete"}
-                      </button>
+                      </Button>
                     </div>
                   </>
                 )}

@@ -1,6 +1,8 @@
 import * as stylex from "@stylexjs/stylex";
 import {
+  noirBorder,
   noirColors,
+  noirCursor,
   noirElevation,
   noirMotion,
   noirRadii,
@@ -23,6 +25,7 @@ import type {
   ComposerSlashCommand,
 } from "../contracts/index.ts";
 import { canSubmitComposer } from "../models/composerLogic.ts";
+import { Button, IconButton } from "./Button.tsx";
 import { ComposerContextStrip } from "./ComposerContextStrip.tsx";
 import { ComposerModelEffortPicker } from "./ComposerModelEffortPicker.tsx";
 
@@ -51,7 +54,7 @@ const sx = stylex.create({
     paddingInline: "10px",
     borderRadius: noirRadii.sm,
     backgroundColor: noirColors.dangerBg,
-    borderWidth: "1px",
+    borderWidth: noirBorder.thinPixel,
     borderStyle: "solid",
     borderColor: noirColors.dangerBorder,
     color: noirColors.danger,
@@ -63,11 +66,11 @@ const sx = stylex.create({
     maxHeight: "220px",
     overflowY: "auto",
     padding: noirSpace.xs,
-    borderRadius: noirRadii.md,
+    borderRadius: noirRadii.lg,
     backgroundColor: noirColors.popover,
-    borderWidth: "1px",
+    borderWidth: noirBorder.thinPixel,
     borderStyle: "solid",
-    borderColor: noirColors.borderStrong,
+    borderColor: noirBorder.borderAlphaThin,
     boxShadow: noirElevation.shadowMedium,
   },
   popoverItem: {
@@ -87,7 +90,7 @@ const sx = stylex.create({
     borderRadius: "7px",
     fontSize: "12.5px",
     textAlign: "left",
-    cursor: "pointer",
+    cursor: noirCursor.control,
   },
   popoverItemActive: {
     backgroundColor: noirColors.hover,
@@ -104,9 +107,9 @@ const sx = stylex.create({
     padding: "4px",
     backgroundColor: noirColors.composerFrame,
     borderRadius: noirRadii.composerFrame,
-    borderWidth: "1px",
+    borderWidth: noirBorder.thinPixel,
     borderStyle: "solid",
-    borderColor: noirColors.borderSubtle,
+    borderColor: noirBorder.borderFaintThin,
   },
   inner: {
     display: "flex",
@@ -121,11 +124,11 @@ const sx = stylex.create({
       ":focus-within": noirColors.composerBgFocus,
     },
     borderRadius: noirRadii.composerInner,
-    borderWidth: "1px",
+    borderWidth: noirBorder.thinPixel,
     borderStyle: "solid",
     borderColor: {
-      default: noirColors.borderSubtle,
-      ":focus-within": noirColors.borderStrong,
+      default: noirBorder.borderFaintThin,
+      ":focus-within": noirBorder.borderStrongThin,
     },
     transitionProperty: "border-color, background-color",
     transitionDuration: noirMotion.fast,
@@ -142,6 +145,7 @@ const sx = stylex.create({
     resize: "none",
     fontSize: noirType.prose,
     fontFamily: noirType.sans,
+    fontFeatureSettings: '"calt" 0',
     lineHeight: 1.45,
     color: noirColors.ink,
     maxHeight: "180px",
@@ -162,100 +166,22 @@ const sx = stylex.create({
     minWidth: 0,
     flexWrap: "wrap",
   },
-  attachBtn: {
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    width: "28px",
-    height: "28px",
-    borderRadius: noirRadii.sm,
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: "transparent",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": noirColors.hover,
-    },
-    color: {
-      default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
-    },
-    cursor: "pointer",
-    transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
-  },
   envToggle: {
     display: "inline-flex",
     alignItems: "center",
     gap: "2px",
     padding: "2px",
     borderRadius: noirRadii.sm,
-    borderWidth: "1px",
+    borderWidth: noirBorder.thinPixel,
     borderStyle: "solid",
-    borderColor: noirColors.border,
+    borderColor: noirBorder.borderThin,
     backgroundColor: noirColors.card,
-  },
-  envBtn: {
-    paddingBlock: "2px",
-    paddingInline: noirSpace.sm,
-    borderRadius: noirRadii.xs,
-    borderWidth: 0,
-    fontSize: noirType.sm,
-    fontWeight: 500,
-    cursor: "pointer",
-    backgroundColor: "transparent",
-    color: {
-      default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
-    },
-    transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
-  },
-  envBtnActive: {
-    backgroundColor: noirColors.surfaceActive,
-    color: noirColors.ink,
   },
   autopilotLabel: {
     fontSize: noirType.sm,
     fontWeight: 500,
     color: noirColors.inkSecondary,
     paddingInline: noirSpace.xs,
-  },
-  sendBtn: {
-    width: "30px",
-    height: "30px",
-    borderRadius: noirRadii.pill,
-    borderWidth: 0,
-    backgroundColor: {
-      default: noirColors.accent,
-      ":hover": noirColors.accentHover,
-      ":active": noirColors.accentActive,
-    },
-    color: noirColors.onAccent,
-    fontSize: noirType.prose,
-    fontWeight: 700,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    cursor: "pointer",
-    flexShrink: 0,
-    transitionProperty: "opacity, transform, background-color",
-    transitionDuration: noirMotion.fast,
-  },
-  sendBtnDisabled: {
-    opacity: 0.3,
-    cursor: "not-allowed",
-  },
-  stopBtn: {
-    backgroundColor: {
-      default: noirColors.dangerBg,
-      ":hover": noirColors.dangerBgHover,
-    },
-    color: noirColors.danger,
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: noirColors.dangerBorder,
-    fontSize: noirType.xs,
   },
 });
 
@@ -374,6 +300,7 @@ export function ChatComposer({
               key={file}
               type="button"
               role="option"
+              data-list-row="true"
               aria-selected={idx === activeMentionIndex}
               {...stylex.props(
                 sx.popoverItem,
@@ -398,6 +325,7 @@ export function ChatComposer({
               key={item.command}
               type="button"
               role="option"
+              data-list-row="true"
               aria-selected={idx === activeSlashIndex}
               {...stylex.props(
                 sx.popoverItem,
@@ -463,23 +391,24 @@ export function ChatComposer({
           <div {...stylex.props(sx.footer)}>
             <div {...stylex.props(sx.footerGroup)}>
               {onAttachFiles && (
-                <button
-                  type="button"
+                <IconButton
+                  kind="borderless"
+                  size="medium"
                   disabled={disabled}
-                  aria-label="Attach files"
+                  ariaLabel="Attach files"
                   title="Attach files or images"
-                  {...stylex.props(sx.attachBtn)}
                   onClick={onAttachFiles}
-                >
-                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
-                    <path
-                      d="M8 3.25v9.5M3.25 8h9.5"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </button>
+                  icon={
+                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
+                      <path
+                        d="M8 3.25v9.5M3.25 8h9.5"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  }
+                />
               )}
 
               {autopilotMode ? (
@@ -495,22 +424,24 @@ export function ChatComposer({
                       aria-label="Run environment"
                       {...stylex.props(sx.envToggle)}
                     >
-                      <button
-                        type="button"
-                        aria-pressed={envMode !== "cloud"}
-                        {...stylex.props(sx.envBtn, envMode !== "cloud" && sx.envBtnActive)}
+                      <Button
+                        kind="tab"
+                        size="small"
+                        active={envMode !== "cloud"}
+                        ariaPressed={envMode !== "cloud"}
                         onClick={() => onChangeEnvMode("local")}
                       >
                         Local
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={envMode === "cloud"}
-                        {...stylex.props(sx.envBtn, envMode === "cloud" && sx.envBtnActive)}
+                      </Button>
+                      <Button
+                        kind="tab"
+                        size="small"
+                        active={envMode === "cloud"}
+                        ariaPressed={envMode === "cloud"}
                         onClick={() => onChangeEnvMode("cloud")}
                       >
                         Cloud
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </>
@@ -520,37 +451,39 @@ export function ChatComposer({
 
             <div {...stylex.props(sx.footerGroup)}>
               {streaming && value.trim() ? (
-                <button
-                  type="button"
-                  {...stylex.props(sx.sendBtn)}
+                <Button
+                  kind="circle"
+                  size="normal"
+                  active
                   onClick={() => (onQueueSubmit ?? onSubmit)?.()}
-                  aria-label="Queue message"
+                  ariaLabel="Queue message"
                   title="Queue follow-up message"
                 >
                   +
-                </button>
+                </Button>
               ) : null}
               {streaming ? (
-                <button
-                  type="button"
-                  {...stylex.props(sx.sendBtn, sx.stopBtn)}
+                <Button
+                  kind="danger"
+                  size="medium"
                   onClick={() => onStop?.()}
-                  aria-label="Stop"
+                  ariaLabel="Stop"
                   title="Stop turn"
                 >
                   ■
-                </button>
+                </Button>
               ) : (
-                <button
-                  type="button"
+                <Button
+                  kind="circle"
+                  size="normal"
+                  active={canSend}
                   disabled={!canSend}
-                  {...stylex.props(sx.sendBtn, !canSend && sx.sendBtnDisabled)}
                   onClick={() => onSubmit?.()}
-                  aria-label="Send"
+                  ariaLabel="Send"
                   title="Send message"
                 >
                   ↑
-                </button>
+                </Button>
               )}
             </div>
           </div>
