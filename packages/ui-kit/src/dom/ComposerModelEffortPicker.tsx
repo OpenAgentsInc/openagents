@@ -2,10 +2,12 @@ import * as stylex from "@stylexjs/stylex";
 import type { AgyEffortLevel } from "@openagentsinc/app-contracts";
 import {
   noirColors,
+  noirElevation,
   noirMotion,
   noirRadii,
   noirSpace,
   noirType,
+  noirZIndex,
 } from "@openagentsinc/design-tokens/tokens.stylex";
 import {
   computeEffortBars,
@@ -86,7 +88,7 @@ const sx = stylex.create({
     position: "absolute",
     bottom: "calc(100% + 10px)",
     left: 0,
-    zIndex: 60,
+    zIndex: noirZIndex.popover,
     display: "flex",
     flexDirection: "column",
     width: "470px",
@@ -97,7 +99,7 @@ const sx = stylex.create({
     borderStyle: "solid",
     borderColor: noirColors.borderStrong,
     borderRadius: "14px",
-    boxShadow: "0 18px 48px rgba(0, 0, 0, 0.72)",
+    boxShadow: noirElevation.shadowHigh,
     overflow: "hidden",
   },
   providerTabs: {
@@ -109,7 +111,7 @@ const sx = stylex.create({
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
     borderBottomColor: noirColors.borderSubtle,
-    backgroundColor: "rgba(255, 255, 255, 0.02)",
+    backgroundColor: noirColors.surfaceTintFaint,
     flexShrink: 0,
     overflowX: "auto",
   },
@@ -126,7 +128,7 @@ const sx = stylex.create({
     borderColor: "transparent",
     backgroundColor: {
       default: "transparent",
-      ":hover": "rgba(255, 255, 255, 0.06)",
+      ":hover": noirColors.hoverSubtle,
     },
     color: {
       default: noirColors.inkSecondary,
@@ -139,7 +141,7 @@ const sx = stylex.create({
     cursor: "pointer",
   },
   providerTabSelected: {
-    backgroundColor: "rgba(255, 255, 255, 0.11)",
+    backgroundColor: noirColors.surfaceActive,
     borderColor: noirColors.borderStrong,
     color: noirColors.ink,
   },
@@ -237,7 +239,7 @@ const sx = stylex.create({
     width: "100%",
   },
   rowSelected: {
-    backgroundColor: "rgba(255, 255, 255, 0.11)",
+    backgroundColor: noirColors.surfaceActive,
   },
   rowEffortLead: {
     display: "inline-flex",

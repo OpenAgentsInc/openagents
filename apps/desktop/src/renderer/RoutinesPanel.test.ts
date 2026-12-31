@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@stylexjs/stylex", () => ({
   create: <T extends Record<string, unknown>>(styles: T) => styles,
   defineVars: <T extends Record<string, unknown>>(vars: T) => vars,
+  defineConsts: <T extends Record<string, unknown>>(consts: T) => consts,
   createTheme: <T extends Record<string, unknown>>(_vars: unknown, overrides: T) => overrides,
   keyframes: () => "oa-anim",
   props: (...styles: unknown[]) => ({

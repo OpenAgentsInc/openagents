@@ -8,6 +8,7 @@ import {
   extractFixtureKeys,
   extractUiKitRegistry,
   findNativeDomLeakViolations,
+  findRawStyleLiteralViolations,
   runUiKitAudit,
 } from "../verify-ui-kit.mjs";
 
@@ -152,4 +153,68 @@ test("findNativeDomLeakViolations rejects react-dom, tokens.stylex, and HTML tag
     "packages/ui-kit/src/native/Bad.tsx",
   );
   assert.equal(leaks.length, 3);
+});
+
+test("findRawStyleLiteralViolations flags raw hex, rgb/rgba, boxShadow strings, and magic zIndex > 1", () => {
+  const bad = `
+    import * as stylex from "@stylexjs/stylex";
+    const sx = stylex.create({
+      card: {
+        color: "#ededed",
+        backgroundColor: {
+          default: "rgba(255, 255, 255, 0.08)",
+          ":hover": "rgb(10, 10, 10)",
+        },
+        boxShadow: "0 12px 32px rgba(0, 0, 0, 0.65)",
+        zIndex: 60,
+      },
+    });
+  `;
+  const violations = findRawStyleLiteralViolations(bad, "packages/ui-kit/src/dom/Bad.tsx");
+  assert.ok(violations.some((v) => v.includes("Raw hex color literal")));
+  assert.ok(violations.some((v) => v.includes("Raw CSS color function literal")));
+  assert.ok(violations.some((v) => v.includes("Raw boxShadow literal")));
+  assert.ok(violations.some((v) => v.includes("Magic numeric zIndex literal (60)")));
+
+  const good = `
+    import * as stylex from "@stylexjs/stylex";
+    import { noirColors, noirElevation, noirZIndex } from "@openagentsinc/design-tokens/tokens.stylex";
+    const sx = stylex.create({
+      card: {
+        color: noirColors.ink,
+        backgroundColor: noirColors.hover,
+        boxShadow: noirElevation.shadowMedium,
+        zIndex: noirZIndex.popover,
+      },
+      reset: {
+        boxShadow: "none",
+        zIndex: 1,
+      },
+    });
+  `;
+  assert.deepEqual(findRawStyleLiteralViolations(good, "packages/ui-kit/src/dom/Good.tsx"), []);
+});
+
+test("runUiKitAudit enforces raw literal rules on DOM .ts/.tsx files while exempting noirThemes.ts", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-uikit-raw-"));
+  try {
+    scaffoldValidUiKit(tmpDir);
+    fs.writeFileSync(
+      path.join(tmpDir, "packages/ui-kit/src/dom/noirThemes.ts"),
+      `export const theme = { border: "#3D3D3D", hover: "rgba(237, 237, 237, 0.12)" };\n`,
+    );
+    let result = runUiKitAudit(tmpDir);
+    assert.equal(result.ok, true, result.violations.join("\n"));
+
+    fs.writeFileSync(
+      path.join(tmpDir, "packages/ui-kit/src/dom/panelStyles.ts"),
+      `export const s = { boxShadow: "0 4px 12px #000", zIndex: 90 };\n`,
+    );
+    result = runUiKitAudit(tmpDir);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some((v) => v.includes("panelStyles.ts") && v.includes("boxShadow")));
+    assert.ok(result.violations.some((v) => v.includes("panelStyles.ts") && v.includes("zIndex")));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

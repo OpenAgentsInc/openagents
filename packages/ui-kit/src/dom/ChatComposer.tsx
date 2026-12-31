@@ -1,10 +1,12 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirElevation,
   noirMotion,
   noirRadii,
   noirSpace,
   noirType,
+  noirZIndex,
 } from "@openagentsinc/design-tokens/tokens.stylex";
 import {
   type ClipboardEventHandler,
@@ -41,7 +43,7 @@ const sx = stylex.create({
     flexDirection: "column",
     gap: "6px",
     position: "relative",
-    zIndex: 1,
+    zIndex: noirZIndex.elevated,
     minWidth: 0,
   },
   errorBanner: {
@@ -66,7 +68,7 @@ const sx = stylex.create({
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: noirColors.borderStrong,
-    boxShadow: "0 12px 32px rgba(0, 0, 0, 0.65)",
+    boxShadow: noirElevation.shadowMedium,
   },
   popoverItem: {
     display: "flex",
@@ -210,7 +212,7 @@ const sx = stylex.create({
     transitionDuration: noirMotion.fast,
   },
   envBtnActive: {
-    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    backgroundColor: noirColors.surfaceActive,
     color: noirColors.ink,
   },
   autopilotLabel: {
@@ -247,7 +249,7 @@ const sx = stylex.create({
   stopBtn: {
     backgroundColor: {
       default: noirColors.dangerBg,
-      ":hover": "rgba(255, 77, 66, 0.25)",
+      ":hover": noirColors.dangerBgHover,
     },
     color: noirColors.danger,
     borderWidth: "1px",

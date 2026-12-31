@@ -10,6 +10,7 @@ import {
   type RoutineRecord,
 } from "@openagentsinc/app-contracts";
 import {
+  noirBorder,
   noirColors,
   noirMotion,
   noirRadii,
@@ -55,7 +56,7 @@ const sx = stylex.create({
   highlighted: {
     outlineWidth: "1px",
     outlineStyle: "solid",
-    outlineColor: "rgba(237, 237, 237, 0.55)",
+    outlineColor: noirColors.focusRing,
     borderRadius: noirRadii.lg,
   },
 
@@ -99,7 +100,7 @@ const sx = stylex.create({
     paddingBlock: "3px",
     paddingInline: noirSpace.sm,
     borderRadius: noirRadii.sm,
-    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    backgroundColor: noirColors.surfaceTint,
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: noirColors.border,
@@ -277,7 +278,7 @@ const sx = stylex.create({
     borderRadius: noirRadii.xs,
     backgroundColor: {
       default: "transparent",
-      ":hover": "rgba(255, 255, 255, 0.04)",
+      ":hover": noirColors.surfaceTintSubtle,
     },
     color: {
       default: noirColors.inkSecondary,
@@ -317,9 +318,9 @@ const sx = stylex.create({
     flexDirection: "column",
     paddingLeft: noirSpace.lg,
     gap: "2px",
-    borderLeftWidth: "1px",
+    borderLeftWidth: noirBorder.thinPixel,
     borderLeftStyle: "solid",
-    borderLeftColor: "rgba(255, 255, 255, 0.08)",
+    borderLeftColor: noirBorder.borderFaintAlphaThin,
     marginLeft: "11px",
   },
   workRow: {
@@ -347,7 +348,7 @@ const sx = stylex.create({
     cursor: "pointer",
     backgroundColor: {
       default: "transparent",
-      ":hover": "rgba(255, 255, 255, 0.045)",
+      ":hover": noirColors.surfaceTintSubtle,
     },
     color: {
       default: noirColors.inkSecondary,
@@ -426,7 +427,7 @@ const sx = stylex.create({
     borderRadius: noirRadii.pill,
     borderWidth: "1.5px",
     borderStyle: "solid",
-    borderColor: "rgba(237, 237, 237, 0.25)",
+    borderColor: noirColors.chipBorder,
     borderTopColor: noirColors.ink,
     animationName: spinAnim,
     animationDuration: "0.75s",
@@ -455,7 +456,7 @@ const sx = stylex.create({
     gap: noirSpace.sm,
     paddingBlock: "6px",
     paddingInline: "10px",
-    backgroundColor: "rgba(255, 255, 255, 0.04)",
+    backgroundColor: noirColors.surfaceTintSubtle,
     color: noirColors.ink,
     fontFamily: noirType.mono,
   },
@@ -479,7 +480,7 @@ const sx = stylex.create({
     paddingBlock: noirSpace.sm,
     paddingInline: "10px",
     color: noirColors.inkSecondary,
-    backgroundColor: "rgba(255, 255, 255, 0.02)",
+    backgroundColor: noirColors.surfaceTintFaint,
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
     borderBottomColor: noirColors.borderSubtle,
@@ -550,14 +551,14 @@ const sx = stylex.create({
       default: noirColors.border,
       ":hover": noirColors.borderStrong,
     },
-    backgroundColor: "rgba(255, 255, 255, 0.02)",
+    backgroundColor: noirColors.surfaceTintFaint,
     color: noirColors.ink,
     textAlign: "left",
     cursor: "pointer",
   },
   questionOptSelected: {
     borderColor: noirColors.accent,
-    backgroundColor: "rgba(237, 237, 237, 0.12)",
+    backgroundColor: noirColors.surfaceActive,
   },
   questionOptLabel: {
     fontSize: noirType.md,
@@ -680,8 +681,8 @@ const sx = stylex.create({
     borderStyle: "solid",
     borderColor: noirColors.warningBorder,
     backgroundColor: {
-      default: "rgba(230, 193, 92, 0.14)",
-      ":hover": "rgba(230, 193, 92, 0.24)",
+      default: noirColors.warningTint,
+      ":hover": noirColors.warningTintHover,
     },
     color: noirColors.warning,
     fontSize: noirType.sm,

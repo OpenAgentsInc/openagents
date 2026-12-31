@@ -64,7 +64,7 @@ import {
   type ImportedAntigravityConversation,
   type WorkspaceEnvMode,
 } from "@openagentsinc/app-contracts";
-import { THEME } from "@openagentsinc/design-tokens";
+import { NOIR_Z_INDEX, THEME } from "@openagentsinc/design-tokens";
 import {
   DEFAULT_AGY_EFFORT,
   DEFAULT_AGY_MODEL_ID,
@@ -2581,7 +2581,7 @@ export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeA
             <section
               ref={messagesContainerRef}
               className="oa-messages"
-              style={{ position: "relative", zIndex: 1 }}
+              style={{ position: "relative", zIndex: NOIR_Z_INDEX.elevated }}
               onScroll={(e) => {
                 const el = e.currentTarget;
                 stickToBottomRef.current =
@@ -2705,7 +2705,10 @@ export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeA
               <div ref={messagesEndRef} />
             </section>
 
-            <div className="oa-composer-wrap" style={{ position: "relative", zIndex: 1 }}>
+            <div
+              className="oa-composer-wrap"
+              style={{ position: "relative", zIndex: NOIR_Z_INDEX.elevated }}
+            >
               <ChatComposer
                 textareaRef={composerRef}
                 autoFocus

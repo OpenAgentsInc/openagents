@@ -7,12 +7,10 @@
  * ========================================================================== */
 
 :root {
-  /* Unified Shell & Inset-Card Tokens (Coder Noir) */
-  --oa-shell-canvas: #050505;
-  --oa-card-bg: #0a0a0a;
-  --oa-card-panel-bg: #0e0e0e;
-  --oa-card-edge: rgba(237, 237, 237, 0.11);
-  --oa-card-edge-strong: rgba(237, 237, 237, 0.2);
+  /* Unified Shell & Inset-Card Tokens (derived from @openagentsinc/design-tokens) */
+  --oa-shell-canvas: var(--oa-surface-0);
+  --oa-card-bg: var(--oa-bg);
+  --oa-card-panel-bg: var(--oa-card);
   --oa-card-radius: 12px;
   --oa-card-gap: 8px;
   --oa-card-gap-left: 0px;
@@ -20,23 +18,23 @@
   --oa-traffic-light-w: 76px;
 
   /* Coder Noir Surface Hierarchy */
-  --oa-onyx-frame: #0e0e0e;
-  --oa-onyx-raised: #1e1e1e;
-  --oa-onyx-popover: #191919;
-  --oa-onyx-row-selected: #191919;
-  --oa-onyx-row-hover: rgba(237, 237, 237, 0.08);
-  --oa-onyx-specular: rgba(237, 237, 237, 0.065);
-  --oa-onyx-scroll-hairline: #1b1b1b;
+  --oa-onyx-frame: var(--oa-card);
+  --oa-onyx-raised: var(--oa-surface-2);
+  --oa-onyx-popover: var(--oa-surface-1);
+  --oa-onyx-row-selected: var(--oa-row-selected);
+  --oa-onyx-row-hover: var(--oa-hover);
+  --oa-onyx-specular: var(--oa-specular);
+  --oa-onyx-scroll-hairline: var(--oa-separator);
 
   /* Typography & Semantic Accents (Coder Noir) */
-  --oa-sb-ink: var(--oa-ink-primary, #ededed);
-  --oa-sb-ink-2: var(--oa-ink-secondary, #818181);
-  --oa-sb-ink-3: var(--oa-ink-muted, #656565);
-  --oa-sb-accent: var(--oa-accent, #ededed);
-  --oa-sb-unread: #7fb2e8;
-  --oa-sb-ok: #9fd08a;
-  --oa-sb-warn: #e6c15c;
-  --oa-sb-err: #ff4d42;
+  --oa-sb-ink: var(--oa-ink-primary);
+  --oa-sb-ink-2: var(--oa-ink-secondary);
+  --oa-sb-ink-3: var(--oa-ink-muted);
+  --oa-sb-accent: var(--oa-accent);
+  --oa-sb-unread: var(--oa-verified);
+  --oa-sb-ok: var(--oa-ok);
+  --oa-sb-warn: var(--oa-warn);
+  --oa-sb-err: var(--oa-danger);
 
   /* Sidebar & Side Panel Dimensions */
   --oa-sidebar-width: 256px;
@@ -45,8 +43,8 @@
   /* Motion */
   --ease-expo-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-fast-out: cubic-bezier(0.215, 0.61, 0.355, 1);
-  --oa-sash-color: rgba(237, 237, 237, 0.28);
-  --oa-sash-glow: rgba(237, 237, 237, 0.2);
+  --oa-sash-color: var(--oa-ink-disabled);
+  --oa-sash-glow: var(--oa-card-edge-strong);
 }
 
 /* High-Contrast Token Tuple (`Settings → General → High Contrast`) */

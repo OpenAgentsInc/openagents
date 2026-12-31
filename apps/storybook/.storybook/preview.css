@@ -44,6 +44,16 @@
 }
 
 @layer base {
+  :root {
+    --oa-thin-pixel: 1px;
+  }
+
+  @media (min-device-pixel-ratio: 2), (min-resolution: 192dpi) {
+    :root {
+      --oa-thin-pixel: 0.5px;
+    }
+  }
+
   * {
     box-sizing: border-box;
   }

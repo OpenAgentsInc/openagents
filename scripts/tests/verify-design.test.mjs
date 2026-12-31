@@ -8,6 +8,7 @@ import {
   findUiJargonViolations,
   findUiModelStringJargonViolations,
   isUiKitDomReExportShim,
+  MAX_DESKTOP_SIDEBAR_CSS_LOC,
   runDesignAudit,
   verifyAcpPromptTimeoutPolicy,
 } from "../verify-design.mjs";
@@ -132,6 +133,38 @@ test("verify-design skips absent apps/mobile gracefully and audits Desktop rende
     assert.equal(res.ok, true);
     assert.equal(res.stats.desktopTsxCount, 1);
     assert.equal(res.stats.mobileTsxCount, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("verify-design enforces MAX_DESKTOP_SIDEBAR_CSS_LOC downward ratchet", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-verify-sidebar-css-"));
+  try {
+    fs.mkdirSync(path.join(tmpDir, "apps/desktop/src/renderer"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "apps/desktop/src/main"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "apps/desktop/src/main/acpBridge.ts"),
+      `export const DEFAULT_PROMPT_IDLE_TIMEOUT_MS: number | null = null;\n`,
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "apps/desktop/src/renderer/desktop-sidebar.css"),
+      `${"/* line */\n".repeat(MAX_DESKTOP_SIDEBAR_CSS_LOC)}`,
+    );
+    let res = runDesignAudit(tmpDir);
+    assert.equal(res.ok, false);
+    assert.ok(
+      res.violations.some((v) =>
+        v.includes("apps/desktop/src/renderer/desktop-sidebar.css") && v.includes("ratchet ceiling"),
+      ),
+    );
+
+    fs.writeFileSync(
+      path.join(tmpDir, "apps/desktop/src/renderer/desktop-sidebar.css"),
+      `:root { --oa-shell-canvas: var(--oa-surface-0); }\n`,
+    );
+    res = runDesignAudit(tmpDir);
+    assert.equal(res.ok, true, res.violations.join("\n"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

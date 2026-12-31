@@ -1,10 +1,12 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirElevation,
   noirMotion,
   noirRadii,
   noirSpace,
   noirType,
+  noirZIndex,
 } from "@openagentsinc/design-tokens/tokens.stylex";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -44,7 +46,7 @@ const sx = stylex.create({
     paddingBlock: "6px",
     paddingInline: "10px",
     borderRadius: noirRadii.sm,
-    backgroundColor: "rgba(237, 237, 237, 0.06)",
+    backgroundColor: noirColors.surfaceTint,
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: noirColors.cardEdgeStrong,
@@ -105,7 +107,7 @@ const sx = stylex.create({
     paddingBlock: "3px",
     paddingInline: "8px",
     borderRadius: noirRadii.sm,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    backgroundColor: noirColors.surfaceTintSoft,
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: noirColors.border,
@@ -257,7 +259,7 @@ const sx = stylex.create({
   popover: {
     position: "absolute",
     top: "calc(100% + 6px)",
-    zIndex: 70,
+    zIndex: noirZIndex.popover,
     minWidth: "240px",
     maxWidth: "320px",
     maxHeight: "320px",
@@ -268,7 +270,7 @@ const sx = stylex.create({
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: noirColors.borderStrong,
-    boxShadow: "0 16px 40px rgba(0, 0, 0, 0.72)",
+    boxShadow: noirElevation.shadowMedium,
     overflow: "hidden",
   },
   popoverLeft: { left: 0 },
@@ -336,7 +338,7 @@ const sx = stylex.create({
     width: "100%",
   },
   menuRowSelected: {
-    backgroundColor: "rgba(255, 255, 255, 0.11)",
+    backgroundColor: noirColors.surfaceActive,
   },
   menuRowStack: {
     display: "flex",

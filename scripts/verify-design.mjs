@@ -6,8 +6,8 @@
  *   1. Desktop StyleX mandate: every Desktop renderer `.tsx` (outside the shrinking legacy allowlist)
  *      must use `@stylexjs/stylex` and never mix `{...stylex.props(...)}` with a separate overriding
  *      `className` or `style` prop on the same JSX element.
- *   2. Global CSS downward ratchet: `apps/desktop/src/renderer/styles.css` may only shrink, never grow
- *      (`<= 2,980` LOC).
+ *   2. Global CSS downward ratchet: `apps/desktop/src/renderer/styles.css` (`<= 2,980` LOC) and
+ *      `apps/desktop/src/renderer/desktop-sidebar.css` (`<= 1,417` LOC) may only shrink, never grow.
  *   3. Zero internal jargon in visible UI text, placeholders, labels, and tooltips.
  *   4. Single source of truth: when `apps/mobile/src` is present, zero deep relative `../packages/`
  *      imports and no dead `apps/mobile/src/screens/RoutinesSheet.tsx`.
@@ -42,8 +42,9 @@ export const LEGACY_OVERSIZED_MOBILE_SCREENS = new Set([
 
 export const MAX_MOBILE_SCREEN_LOC = 350;
 export const MAX_DESKTOP_PANEL_LOC = 360;
-/** Ratchet ceiling for global legacy `styles.css`. Lower this whenever legacy CSS is migrated to StyleX. */
+/** Ratchet ceilings for global legacy CSS files. Lower these whenever legacy CSS is migrated to StyleX. */
 export const MAX_DESKTOP_STYLES_CSS_LOC = 2980;
+export const MAX_DESKTOP_SIDEBAR_CSS_LOC = 1417;
 
 export const BANNED_UI_JARGON_PATTERNS = [
   { label: "$0 gate", re: /\$0\s*gate/i },
@@ -348,13 +349,22 @@ export function runDesignAudit(repoRoot = DEFAULT_REPO_ROOT) {
     violations.push(...findUiModelStringJargonViolations(src, rel));
   }
 
-  // 2. Global styles.css downward ratchet
+  // 2. Global CSS downward ratchets (styles.css & desktop-sidebar.css)
   const stylesCssPath = path.join(desktopRendererDir, "styles.css");
   if (fs.existsSync(stylesCssPath)) {
     const cssLoc = fs.readFileSync(stylesCssPath, "utf8").split("\n").length;
     if (cssLoc > MAX_DESKTOP_STYLES_CSS_LOC) {
       violations.push(
         `apps/desktop/src/renderer/styles.css: ${cssLoc} LOC exceeds ratchet ceiling (${MAX_DESKTOP_STYLES_CSS_LOC} LOC). Style new Desktop UI with StyleX instead of global CSS.`,
+      );
+    }
+  }
+  const sidebarCssPath = path.join(desktopRendererDir, "desktop-sidebar.css");
+  if (fs.existsSync(sidebarCssPath)) {
+    const sidebarLoc = fs.readFileSync(sidebarCssPath, "utf8").split("\n").length;
+    if (sidebarLoc > MAX_DESKTOP_SIDEBAR_CSS_LOC) {
+      violations.push(
+        `apps/desktop/src/renderer/desktop-sidebar.css: ${sidebarLoc} LOC exceeds ratchet ceiling (${MAX_DESKTOP_SIDEBAR_CSS_LOC} LOC). Style new Desktop UI with StyleX instead of global CSS.`,
       );
     }
   }

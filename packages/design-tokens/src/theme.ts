@@ -28,6 +28,9 @@ export const CODER_NOIR = {
   borderSubtle: "#1B1B1B",
   border: "#2C2C2C",
   borderStrong: "#404040",
+  cardEdge: "rgba(237, 237, 237, 0.11)",
+  cardEdgeStrong: "rgba(237, 237, 237, 0.2)",
+  specular: "rgba(237, 237, 237, 0.065)",
 
   solid: "#EDEDED",
   solidHover: "#F5F5F5",
@@ -35,10 +38,13 @@ export const CODER_NOIR = {
   onSolid: "#0A0A0A",
 
   hover: "rgba(237, 237, 237, 0.08)",
+  hoverStrong: "rgba(237, 237, 237, 0.16)",
   wash: "rgba(237, 237, 237, 0.22)",
   rowSelected: "#191919",
   selection: "rgba(237, 237, 237, 0.35)",
   focusRing: "rgba(237, 237, 237, 0.6)",
+  backdrop: "rgba(5, 5, 5, 0.72)",
+  backdropStrong: "rgba(5, 5, 5, 0.86)",
 
   danger: "#FF4D42",
   warning: "#E6C15C",
@@ -73,10 +79,19 @@ export const THEME = {
   border: CODER_NOIR.border,
   borderStrong: CODER_NOIR.borderStrong,
   separator: CODER_NOIR.borderSubtle,
+  cardEdge: CODER_NOIR.cardEdge,
+  cardEdgeStrong: CODER_NOIR.cardEdgeStrong,
+  specular: CODER_NOIR.specular,
+  hover: CODER_NOIR.hover,
+  rowSelected: CODER_NOIR.rowSelected,
+  focusRing: CODER_NOIR.focusRing,
+  backdrop: CODER_NOIR.backdrop,
+  backdropStrong: CODER_NOIR.backdropStrong,
 
   inkPrimary: CODER_NOIR.text,
   inkSecondary: CODER_NOIR.muted,
   inkMuted: CODER_NOIR.faint,
+  inkDisabled: CODER_NOIR.disabled,
   inkInverse: CODER_NOIR.onSolid,
 
   accent: CODER_NOIR.solid,

@@ -1,5 +1,6 @@
 import * as stylex from "@stylexjs/stylex";
 import type { AgentPersonaRecord, DesktopBridgeApi } from "@openagentsinc/app-contracts";
+import { CODER_NOIR } from "@openagentsinc/design-tokens";
 import {
   noirColors,
   noirSpace,
@@ -104,7 +105,7 @@ export function PersonasPanel({ desktopApi, initialItems }: PersonasPanelProps) 
         role: validated.value.role,
         instructions: validated.value.instructions,
         icon: "sparkles",
-        accentColor: "#ededed",
+        accentColor: CODER_NOIR.solid,
         allowedConnectors: [],
         skillIds: [],
         pinned: validated.value.pinned,

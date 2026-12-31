@@ -14,7 +14,7 @@ import type {
   CloudAgentDiffResponse,
   CloudAgentMessage,
 } from "@openagentsinc/app-contracts";
-import { THEME } from "@openagentsinc/design-tokens";
+import { NOIR_Z_INDEX, THEME } from "@openagentsinc/design-tokens";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noirSurfaces } from "./noirThemes.ts";
 import { AssistantTimelineRow, UserTimelineRow } from "./TimelineMessages.tsx";
@@ -293,7 +293,10 @@ export function CloudAgentView({
           style={mainCardSx.style}
           data-main-content-body="true"
         >
-          <section className="oa-messages" style={{ position: "relative", zIndex: 1 }}>
+          <section
+            className="oa-messages"
+            style={{ position: "relative", zIndex: NOIR_Z_INDEX.elevated }}
+          >
             {loading && !agent ? (
               <div style={{ color: THEME.inkMuted, fontSize: 13 }}>Loading cloud agent…</div>
             ) : null}
@@ -317,7 +320,10 @@ export function CloudAgentView({
           </section>
 
           {/* Coder Noir StyleX Double-Framed Composer */}
-          <div className="oa-composer-wrap" style={{ position: "relative", zIndex: 1 }}>
+          <div
+            className="oa-composer-wrap"
+            style={{ position: "relative", zIndex: NOIR_Z_INDEX.elevated }}
+          >
             <div className={`oa-composer-frame ${composerFrameSx.className ?? ""}`} style={composerFrameSx.style}>
               <div className={`oa-composer ${composerInnerSx.className ?? ""}`} style={composerInnerSx.style}>
                 <textarea

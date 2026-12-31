@@ -5,6 +5,7 @@ import {
   noirRadii,
   noirSpace,
   noirType,
+  noirZIndex,
 } from "@openagentsinc/design-tokens/tokens.stylex";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import type {
@@ -80,8 +81,8 @@ const sx = stylex.create({
   variantModal: {
     position: "fixed",
     inset: 0,
-    zIndex: 900,
-    backgroundColor: "rgba(5, 5, 5, 0.72)",
+    zIndex: noirZIndex.fullWindow,
+    backgroundColor: noirColors.backdrop,
     backdropFilter: "blur(6px)",
     padding: noirSpace.xl,
   },

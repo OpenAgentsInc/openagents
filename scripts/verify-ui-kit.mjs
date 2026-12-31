@@ -18,6 +18,9 @@
  *   3. Every `.tsx` component file in `packages/ui-kit/src/native/` is pure Nitro UI:
  *      zero `@stylexjs/stylex` or `react-dom` imports, zero DOM HTML intrinsic JSX tags,
  *      and zero banned internal UI jargon.
+ *   4. Non-theme files in `packages/ui-kit/src/dom/` contain zero raw `#hex` colors,
+ *      zero raw `rgb()`/`rgba()`/`hsl()`/`hsla()` strings, zero raw `boxShadow` string literals,
+ *      and zero magic numeric `zIndex` literals (> 1 or < 0); all must come from `@openagentsinc/design-tokens`.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -33,6 +36,137 @@ const SCRIPT_DIR = path.dirname(url.fileURLToPath(import.meta.url));
 export const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 
 const ALLOWED_PLATFORMS = new Set(["dom", "native"]);
+
+/** Files in `packages/ui-kit/src/dom/` allowed to declare raw color literals (StyleX theme overrides). */
+export const EXEMPT_DOM_RAW_LITERAL_FILES = new Set(["noirThemes.ts"]);
+
+const RAW_HEX_COLOR_RE = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
+const RAW_COLOR_FN_RE = /\b(?:rgba?|hsla?)\s*\(/i;
+const ALLOWED_BOX_SHADOW_KEYWORDS = new Set(["none", "inherit", "initial", "unset"]);
+
+function formatLineCol(sf, node, relPath) {
+  const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+  return `${relPath}:${line + 1}:${character + 1}`;
+}
+
+/**
+ * Checks a TypeScript/TSX file in `packages/ui-kit/src/dom/` for raw visual literals
+ * that belong in `@openagentsinc/design-tokens` (`noirColors`, `noirElevation`, `noirZIndex`):
+ *   - raw `#hex` color strings,
+ *   - raw `rgb()` / `rgba()` / `hsl()` / `hsla()` color strings,
+ *   - raw `boxShadow` string literals (other than CSS reset keywords like `"none"`),
+ *   - magic numeric `zIndex` literals outside `{0, 1}`.
+ */
+export function findRawStyleLiteralViolations(source, relPath) {
+  const violations = [];
+  const sf = parseSource(source, relPath);
+
+  function extractLiteralText(node) {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      return node.text;
+    }
+    if (ts.isTemplateExpression(node)) {
+      return [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join("");
+    }
+    return null;
+  }
+
+  function extractNumericValue(expr) {
+    const unwrapped = unwrapExpression(expr);
+    if (!unwrapped) return null;
+    if (ts.isNumericLiteral(unwrapped)) {
+      return Number(unwrapped.text);
+    }
+    if (
+      ts.isPrefixUnaryExpression(unwrapped) &&
+      (unwrapped.operator === ts.SyntaxKind.MinusToken ||
+        unwrapped.operator === ts.SyntaxKind.PlusToken) &&
+      ts.isNumericLiteral(unwrapped.operand)
+    ) {
+      const n = Number(unwrapped.operand.text);
+      return unwrapped.operator === ts.SyntaxKind.MinusToken ? -n : n;
+    }
+    return null;
+  }
+
+  function checkBoxShadowValue(expr) {
+    const unwrapped = unwrapExpression(expr);
+    if (!unwrapped) return;
+    const text = extractLiteralText(unwrapped);
+    if (text !== null) {
+      const trimmed = text.trim().toLowerCase();
+      if (!ALLOWED_BOX_SHADOW_KEYWORDS.has(trimmed)) {
+        violations.push(
+          `${formatLineCol(sf, unwrapped, relPath)}: Raw boxShadow literal ${JSON.stringify(text.slice(0, 60))} is forbidden in ui-kit DOM; use noirElevation.* from '@openagentsinc/design-tokens/tokens.stylex'.`,
+        );
+      }
+      return;
+    }
+    if (ts.isObjectLiteralExpression(unwrapped)) {
+      for (const prop of unwrapped.properties) {
+        if (ts.isPropertyAssignment(prop)) {
+          checkBoxShadowValue(prop.initializer);
+        }
+      }
+    }
+  }
+
+  function checkZIndexValue(expr) {
+    const unwrapped = unwrapExpression(expr);
+    if (!unwrapped) return;
+    const numeric = extractNumericValue(unwrapped);
+    if (numeric !== null) {
+      if (numeric > 1 || numeric < 0) {
+        violations.push(
+          `${formatLineCol(sf, unwrapped, relPath)}: Magic numeric zIndex literal (${numeric}) is forbidden in ui-kit DOM; use noirZIndex.* / NOIR_Z_INDEX.* from '@openagentsinc/design-tokens'.`,
+        );
+      }
+      return;
+    }
+    if (ts.isObjectLiteralExpression(unwrapped)) {
+      for (const prop of unwrapped.properties) {
+        if (ts.isPropertyAssignment(prop)) {
+          checkZIndexValue(prop.initializer);
+        }
+      }
+    }
+  }
+
+  function visit(node) {
+    if (ts.isPropertyAssignment(node)) {
+      const key = getPropNameText(node.name);
+      if (key === "boxShadow") {
+        checkBoxShadowValue(node.initializer);
+      } else if (key === "zIndex") {
+        checkZIndexValue(node.initializer);
+      }
+    }
+
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateExpression(node)
+    ) {
+      const text = extractLiteralText(node);
+      if (text !== null) {
+        if (RAW_COLOR_FN_RE.test(text)) {
+          violations.push(
+            `${formatLineCol(sf, node, relPath)}: Raw CSS color function literal ${JSON.stringify(text.slice(0, 60))} is forbidden in ui-kit DOM; use noirColors/noirBorder/noirElevation tokens.`,
+          );
+        } else if (RAW_HEX_COLOR_RE.test(text)) {
+          violations.push(
+            `${formatLineCol(sf, node, relPath)}: Raw hex color literal ${JSON.stringify(text.slice(0, 60))} is forbidden in ui-kit DOM; use noirColors/CODER_NOIR tokens.`,
+          );
+        }
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sf);
+  return violations;
+}
 
 function parseSource(source, filename) {
   return ts.createSourceFile(
@@ -441,6 +575,22 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
     const src = fs.readFileSync(full, "utf8");
     violations.push(...findNativeDomLeakViolations(src, rel));
     violations.push(...findUiJargonViolations(src, rel));
+  }
+
+  // Enforce zero raw hex, rgb()/rgba(), boxShadow strings, or magic zIndex literals in DOM .ts/.tsx
+  const domCodeFiles = walkFiles(
+    domDir,
+    (_full, name) =>
+      (name.endsWith(".ts") || name.endsWith(".tsx")) &&
+      !name.endsWith(".test.ts") &&
+      !name.endsWith(".test.tsx") &&
+      !name.endsWith(".stories.tsx") &&
+      !EXEMPT_DOM_RAW_LITERAL_FILES.has(name),
+  );
+  for (const full of domCodeFiles) {
+    const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+    const src = fs.readFileSync(full, "utf8");
+    violations.push(...findRawStyleLiteralViolations(src, rel));
   }
 
   // Enforce zero banned jargon in UI kit model & fixture `.ts` files
