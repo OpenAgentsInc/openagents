@@ -673,6 +673,26 @@ export async function handleRoutinesMemoryPersonasRoutes(
   return false;
 }
 
+async function resolveDefaultModelForAgent(
+  handlers: LocalBridgeHandlers,
+  agentId: string,
+): Promise<string> {
+  try {
+    const agents = await handlers.listAcpAgents();
+    const match = agents.find((a) => a.id === agentId);
+    if (match?.defaultModel && match.defaultModel.trim()) {
+      return match.defaultModel.trim();
+    }
+    const firstModel = match?.models?.[0]?.id;
+    if (typeof firstModel === "string" && firstModel.trim()) {
+      return firstModel.trim();
+    }
+  } catch {
+    // Fall through to safe default.
+  }
+  return agentId === "antigravity" ? "google/gemini-4-neon" : "";
+}
+
 /**
  * Handles `/api/capabilities` and `/api/session/*` mobile compatibility routes.
  */
@@ -749,8 +769,10 @@ export async function handleMobileSessionRoutes(
     };
     const nowIso = new Date().toISOString();
     const id = `oa_sess_${crypto.randomBytes(6).toString("hex")}`;
-    const model = body.model?.trim() || "google/gemini-4-neon";
-    const agentId = inferAgentIdFromModel(model, body.agentId);
+    const requestedModel = body.model?.trim() || "";
+    const agentId = inferAgentIdFromModel(requestedModel, body.agentId);
+    const model =
+      requestedModel || (await resolveDefaultModelForAgent(ctx.handlers, agentId));
     const rec: BridgeSessionRecord = {
       id,
       title: body.title?.trim() || "New chat",
@@ -953,11 +975,21 @@ export async function handleMobileSessionRoutes(
       reasoningEffort?: string;
       title?: string;
     };
-    if (typeof body.agentId === "string" && body.agentId.trim()) {
-      session.agentId = body.agentId.trim();
+    const prevAgentId = session.agentId ?? "antigravity";
+    const nextAgentId =
+      typeof body.agentId === "string" && body.agentId.trim()
+        ? body.agentId.trim()
+        : prevAgentId;
+    const agentChanged = nextAgentId !== prevAgentId;
+    session.agentId = nextAgentId;
+    if (agentChanged) {
+      // Never pass an ACP conversationId from a different harness into the newly selected harness.
+      session.conversationId = undefined;
     }
     if (typeof body.model === "string" && body.model.trim()) {
       session.model = body.model.trim();
+    } else if (agentChanged) {
+      session.model = await resolveDefaultModelForAgent(ctx.handlers, nextAgentId);
     }
     if (typeof body.permissionMode === "string" && body.permissionMode.trim()) {
       session.permissionMode = body.permissionMode.trim();
@@ -1025,6 +1057,7 @@ export async function handleMobileSessionRoutes(
     }
     if (req.method === "DELETE") {
       ctx.sessions.delete(sessionId);
+      ctx.sessionDb?.deleteBridgeSession(sessionId);
       ctx.saveSessions();
       sendJson(res, 200, { ok: true });
       return true;

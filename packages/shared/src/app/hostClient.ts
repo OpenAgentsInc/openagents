@@ -1584,12 +1584,98 @@ function mergeCandidateUrlsWithMagicDns(
  * Races saved routes, Bonjour `_psionic._tcp` LAN discovery, Tailscale MagicDNS (`*.ts.net`) & IP,
  * and loopback — auto-pairing with zero code over same-owner Tailscale whenever admitted.
  */
+function isStandalonePsionicPortUrl(url: string): boolean {
+  return /:49375(\/|$)/.test(url);
+}
+
+function isDesktopBridgePortUrl(url: string): boolean {
+  return /:49377(\/|$)/.test(url);
+}
+
+/**
+ * Derives OpenAgents Desktop LocalBridge (`:49377`) sibling URLs for any `:49375`
+ * standalone `psi service` URL and orders Desktop (`:49377`) candidates ahead of `:49375`.
+ */
+export function prioritizeDesktopBridgeUrls(
+  urls: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const desktopUrls: string[] = [];
+  const otherUrls: string[] = [];
+  const standaloneUrls: string[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (target: string[], raw: string) => {
+    const clean = normalizeUrl(raw);
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    target.push(clean);
+  };
+
+  for (const raw of urls) {
+    const clean = normalizeUrl(raw);
+    if (!clean) continue;
+    if (isStandalonePsionicPortUrl(clean)) {
+      pushUnique(desktopUrls, clean.replace(/:49375(?=\/|$)/, ":49377"));
+      pushUnique(standaloneUrls, clean);
+    } else if (isDesktopBridgePortUrl(clean)) {
+      pushUnique(desktopUrls, clean);
+    } else {
+      pushUnique(otherUrls, clean);
+    }
+  }
+
+  return [...desktopUrls, ...otherUrls, ...standaloneUrls];
+}
+
 export async function autoConnectHost(
   customUrl?: string,
   preferredServerId?: string,
 ): Promise<AutoConnectResult> {
   const catalogHosts = loadHostCatalog().hosts;
   const saved = loadSavedHost(preferredServerId);
+
+  // 0. If the currently saved host is a standalone `:49375` daemon (not explicitly requested by serverId),
+  //    prefer upgrading to OpenAgents Desktop (`:49377`) whenever it is reachable and admitted on the same machine/tailnet.
+  if (saved && !customUrl && !preferredServerId && isStandalonePsionicPortUrl(saved.activeUrl)) {
+    const existingDesktop = catalogHosts.find((h) => isDesktopBridgePortUrl(h.activeUrl));
+    if (existingDesktop) {
+      const desktopHealth = await fetchHostHealth(existingDesktop);
+      if (desktopHealth) {
+        const updatedDesktop: PairedHostRecord = {
+          ...existingDesktop,
+          version: desktopHealth.version,
+        };
+        savePairedHost(updatedDesktop);
+        return { ok: true, host: updatedDesktop, health: desktopHealth };
+      }
+    }
+    const siblingDesktopUrls = await expandTailscaleMagicDnsUrls(
+      prioritizeDesktopBridgeUrls([
+        saved.activeUrl,
+        ...saved.candidateUrls.map((c) => c.url),
+        ...DEFAULT_PROBE_URLS,
+      ]).filter(isDesktopBridgePortUrl),
+    );
+    const desktopStatuses = (
+      await Promise.all(siblingDesktopUrls.map((u) => probeTailnetStatus(u, 1500)))
+    ).filter((s): s is NonNullable<typeof s> => s !== null);
+    const admittedDesktop = desktopStatuses.find((s) => s.tailnetAdmitted);
+    if (admittedDesktop) {
+      const pairedDesktop = await tryTailnetAutoPair(admittedDesktop.url);
+      if (pairedDesktop) {
+        const enrichedDesktop: PairedHostRecord = {
+          ...pairedDesktop,
+          candidateUrls: mergeCandidateUrlsWithMagicDns(pairedDesktop.candidateUrls, [
+            admittedDesktop.url,
+            ...siblingDesktopUrls.filter((c) => c.includes(".ts.net")),
+          ]),
+        };
+        savePairedHost(enrichedDesktop);
+        const health = await fetchHostHealth(enrichedDesktop);
+        return { ok: true, host: enrichedDesktop, health: health ?? undefined };
+      }
+    }
+  }
 
   // 1. Fast-path reconnect using saved Keychain credentials (expanding raw 100.x Tailscale IPs to *.ts.net!).
   if (saved && !customUrl) {
@@ -1626,12 +1712,14 @@ export async function autoConnectHost(
   const catalogCandidateUrls = customUrl
     ? []
     : catalogHosts.flatMap((h) => [h.activeUrl, ...h.candidateUrls.map((c) => c.url)]);
-  const candidates = await expandTailscaleMagicDnsUrls([
-    ...(customUrl ? [normalizeUrl(customUrl)] : []),
-    ...catalogCandidateUrls,
-    ...bonjourUrls,
-    ...DEFAULT_PROBE_URLS,
-  ]);
+  const candidates = prioritizeDesktopBridgeUrls(
+    await expandTailscaleMagicDnsUrls([
+      ...(customUrl ? [normalizeUrl(customUrl)] : []),
+      ...catalogCandidateUrls,
+      ...bonjourUrls,
+      ...DEFAULT_PROBE_URLS,
+    ]),
+  );
 
   const statuses = (await Promise.all(candidates.map((u) => probeTailnetStatus(u, 5000)))).filter(
     (s): s is NonNullable<typeof s> => s !== null,

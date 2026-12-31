@@ -1349,4 +1349,168 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
     });
     expect(capRes.status).toBe(200);
   });
+
+  it("resolves target harness default model, resets conversationId on harness switch, and deletes bridge sessions from SQLite", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-bridge-e2e-fixes-"));
+    const db = new DesktopSessionDb(path.join(tmpDir, "session.sqlite"));
+    const receivedTurns: Array<{
+      readonly agentId?: string;
+      readonly model?: string;
+      readonly conversationId?: string;
+    }> = [];
+
+    try {
+      server = new DesktopLocalBridgeServer({
+        bindHost: "127.0.0.1",
+        preferredPort: 0,
+        hostName: "Harness-Defaults-Mac",
+        sessionDb: db,
+        handlers: {
+          getAgyStatus: async () => ({
+            installed: true,
+            binaryPath: "/usr/local/bin/agy",
+            version: "1.6.7",
+            defaultCwd: "/tmp",
+            models: [{ id: "gemini-4-neon-medium", label: "Gemini Neon" }],
+          }),
+          listAcpAgents: async () => [
+            {
+              id: "maple",
+              name: "Maple",
+              installed: true,
+              ready: true,
+              binaryPath: "/usr/local/bin/maple-agent",
+              version: "0.0.34",
+              defaultModel: "deepseek-v4-1-flash-1214",
+              models: [{ id: "deepseek-v4-1-flash-1214", label: "DeepSeek V4.1 Flash" }],
+              supportsEffort: true,
+              statusDetail: "Ready · 1 model",
+            },
+            {
+              id: "psionic",
+              name: "Psionic Code",
+              installed: true,
+              ready: true,
+              binaryPath: "/usr/local/bin/psionic-code",
+              version: "0.7.0",
+              defaultModel: "psionic/zeratul",
+              models: [{ id: "psionic/zeratul", label: "Zeratul" }],
+              supportsEffort: true,
+              statusDetail: "Ready · 1 model",
+            },
+          ],
+          startAgyTurn: async (req, onEvent) => {
+            receivedTurns.push(req);
+            setTimeout(() => {
+              onEvent({
+                type: "init",
+                runId: req.runId,
+                threadId: req.threadId,
+                conversationId: `conv_${req.agentId}`,
+              });
+              onEvent({
+                type: "delta",
+                runId: req.runId,
+                threadId: req.threadId,
+                text: `ok:${req.agentId}:${req.model}`,
+              });
+              onEvent({
+                type: "done",
+                runId: req.runId,
+                threadId: req.threadId,
+                exitCode: 0,
+                cancelled: false,
+              });
+            }, 5);
+            return { ok: true };
+          },
+          cancelAgyTurn: () => true,
+          inspectWorkspace: async (cwd) => ({
+            cwd,
+            isGitRepo: false,
+            repoRoot: null,
+            branch: null,
+            branches: [],
+            dirtyCount: 0,
+            isWorktree: false,
+          }),
+          switchGitBranch: async () => ({ ok: true }),
+          createGitWorktree: async () => ({ ok: true }),
+        },
+      });
+
+      const info = await server.start();
+      const pairRes = await fetch(`${info.loopbackUrl}/auth/tailnet-pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceName: "Test iOS" }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+      const headers = {
+        Authorization: `Bearer ${sessionToken}`,
+        "Content-Type": "application/json",
+      };
+
+      // 1. Creating a Maple session without explicit model resolves Maple's defaultModel.
+      const createRes = await fetch(`${info.loopbackUrl}/api/session`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ agentId: "maple", cwd: "/tmp" }),
+      });
+      const created = (await createRes.json()) as {
+        ok: boolean;
+        session: { id: string; agentId: string; model: string };
+      };
+      expect(created.session.agentId).toBe("maple");
+      expect(created.session.model).toBe("deepseek-v4-1-flash-1214");
+
+      // Run Turn 1 on Maple so session captures conv_maple.
+      await fetch(`${info.loopbackUrl}/api/session/${created.session.id}/prompt`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ prompt: "hi maple" }),
+      });
+      await new Promise((r) => setTimeout(r, 30));
+
+      // 2. Switching agentId to psionic without model updates model to psionic/zeratul and clears conv_maple.
+      const cfgRes = await fetch(`${info.loopbackUrl}/api/session/${created.session.id}/config`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ agentId: "psionic" }),
+      });
+      const cfg = (await cfgRes.json()) as {
+        ok: boolean;
+        session: { agentId: string; model: string };
+      };
+      expect(cfg.session.agentId).toBe("psionic");
+      expect(cfg.session.model).toBe("psionic/zeratul");
+
+      await fetch(`${info.loopbackUrl}/api/session/${created.session.id}/prompt`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ prompt: "hi psionic" }),
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(receivedTurns[1]?.agentId).toBe("psionic");
+      expect(receivedTurns[1]?.model).toBe("psionic/zeratul");
+      expect(receivedTurns[1]?.conversationId).toBeUndefined();
+
+      // 3. DELETE /api/session/:id removes row from SQLite bridge_sessions.
+      expect(db.listBridgeSessions().some((r) => r.id === created.session.id)).toBe(true);
+      const delRes = await fetch(`${info.loopbackUrl}/api/session/${created.session.id}`, {
+        method: "DELETE",
+        headers,
+      });
+      expect(delRes.status).toBe(200);
+      expect(db.listBridgeSessions().some((r) => r.id === created.session.id)).toBe(false);
+    } finally {
+      await new Promise((r) => setTimeout(r, 30));
+      if (server) {
+        await server.stop();
+        server = null;
+      }
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

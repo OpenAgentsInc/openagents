@@ -4,6 +4,7 @@ import {
   createHostSession,
   DEFAULT_PROBE_URLS,
   fetchPsionicHostCapabilities,
+  prioritizeDesktopBridgeUrls,
   sendSessionPrompt,
   type PairedHostRecord,
 } from "./hostClient.ts";
@@ -27,6 +28,18 @@ describe("hostClient multi-harness capabilities and routing", () => {
 
   it("probes OpenAgents Desktop LocalBridge (:49377) ahead of standalone psi service (:49375)", () => {
     expect(DEFAULT_PROBE_URLS).toEqual(["http://127.0.0.1:49377", "http://127.0.0.1:49375"]);
+    expect(
+      prioritizeDesktopBridgeUrls([
+        "http://macbook.local:49375",
+        "http://127.0.0.1:49375",
+        "http://127.0.0.1:49377",
+      ]),
+    ).toEqual([
+      "http://macbook.local:49377",
+      "http://127.0.0.1:49377",
+      "http://macbook.local:49375",
+      "http://127.0.0.1:49375",
+    ]);
   });
 
   it("parses Desktop /api/capabilities agents and merges ready default models first", async () => {

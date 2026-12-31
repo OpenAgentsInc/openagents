@@ -268,14 +268,13 @@ function desktopThreadToBridgeSession(
     (typeof thread.projectCwd === "string" && thread.projectCwd.trim()) ||
     existing?.cwd ||
     defaultCwd;
-  const model =
-    (typeof thread.model === "string" && thread.model.trim()) ||
-    existing?.model ||
-    "google/gemini-4-neon";
+  const explicitModel =
+    (typeof thread.model === "string" && thread.model.trim()) || existing?.model || "";
   const agentId = inferAgentIdFromModel(
-    model,
+    explicitModel,
     (typeof thread.agentId === "string" && thread.agentId.trim()) || existing?.agentId,
   );
+  const model = explicitModel || (agentId === "antigravity" ? "google/gemini-4-neon" : "");
   const reasoningEffort = normalizeEffort(
     (typeof thread.effort === "string" && thread.effort.trim()) ||
       existing?.reasoningEffort ||
