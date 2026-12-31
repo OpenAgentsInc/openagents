@@ -5,6 +5,13 @@ export {
   panelSx,
   routinesSx,
 } from "./autopilotPanelStyles.ts";
+export {
+  advanceStreamCursor,
+  resolveRevealLength,
+  stabilizeStreamingMarkdown,
+  type SmoothStreamResult,
+  useSmoothStreamText,
+} from "./useSmoothStreamText.ts";
 
 // Primitives
 export { Switch, type SwitchProps } from "./Switch.tsx";
@@ -46,3 +53,46 @@ export { MemoryPanel, type MemoryPanelProps } from "./MemoryPanel.tsx";
 export { RoutinesPanel, type RoutinesPanelProps } from "./RoutinesPanel.tsx";
 export { PersonasPanel, type PersonasPanelProps } from "./PersonasPanel.tsx";
 export { AuditLogPanel, type AuditLogPanelProps } from "./AuditLogPanel.tsx";
+
+// Core Chat components
+export {
+  ChatMarkdown,
+  type ChatFileLinkTarget,
+  type ChatMarkdownProps,
+  type ChatMarkdownVariant,
+} from "./ChatMarkdown.tsx";
+export {
+  AskQuestionCard,
+  AssistantTimelineRow,
+  InterruptedBanner,
+  TimelineMessages,
+  TodoProgressCard,
+  UserTimelineRow,
+  WorkLogGroup,
+  type TimelineMessage,
+  type TimelineMessagePart,
+  type TimelineMessagesDomProps,
+  type TimelineMessagesProps,
+} from "./TimelineMessages.tsx";
+export {
+  ComposerContextStrip,
+  HeaderProjectPicker,
+  HeaderWorkspaceControls,
+  type ComposerContextChip,
+  type ComposerContextStripProps,
+  type HeaderProjectPickerProps,
+  type HeaderWorkspaceControlsProps,
+  type ProjectEntry,
+  type QueuedPromptEntry,
+} from "./ComposerContextStrip.tsx";
+export {
+  ComposerModelEffortPicker,
+  EffortGlyph,
+  type ComposerModelEffortPickerProps,
+} from "./ComposerModelEffortPicker.tsx";
+export {
+  ChatComposer,
+  type ChatComposerContractProps,
+  type ChatComposerProps,
+  type ComposerSlashCommand,
+} from "./ChatComposer.tsx";

@@ -1,5 +1,12 @@
 import type {
+  AcpAgentDescriptor,
   AgentPersonaRecord,
+  AgyEffortLevel,
+  AgyPlanStep,
+  AgyPromptAttachment,
+  AgyQuestionAnswer,
+  AgyQuestionRequest,
+  AgyToolCallInfo,
   AutopilotAuditEntry,
   AutopilotAuditStatus,
   DesktopBridgeApi,
@@ -10,13 +17,16 @@ import type {
   RoutineRecord,
   RoutineRunRecord,
   RoutineRunStatus,
+  WorkspaceEnvMode,
+  WorkspaceGitInfo,
 } from "@openagentsinc/app-contracts";
 import type {
+  AgyModelFamily,
   RoutineOfferDirective,
   SecretRequestDirective,
 } from "@openagentsinc/shared/app";
 
-export type UiKitCategory = "primitives" | "agent" | "autopilot";
+export type UiKitCategory = "primitives" | "agent" | "autopilot" | "chat";
 export type UiKitPlatform = "dom" | "native";
 
 export type UiKitComponentId =
@@ -32,7 +42,12 @@ export type UiKitComponentId =
   | "memory-panel"
   | "routines-panel"
   | "personas-panel"
-  | "audit-log-panel";
+  | "audit-log-panel"
+  | "chat-markdown"
+  | "timeline-messages"
+  | "composer-context-strip"
+  | "composer-model-effort-picker"
+  | "chat-composer";
 
 export interface UiKitRegistryEntry {
   readonly id: UiKitComponentId;
@@ -141,6 +156,47 @@ export const UI_KIT_REGISTRY: readonly UiKitRegistryEntry[] = [
     category: "autopilot",
     platforms: ["dom"],
     summary: "Chronological Autopilot activity log with status filtering and refresh control.",
+  },
+  // Core Chat components
+  {
+    id: "chat-markdown",
+    name: "ChatMarkdown",
+    category: "chat",
+    platforms: ["dom"],
+    summary:
+      "Streaming Coder Noir Markdown renderer with syntax highlighting, incomplete-table buffering, 11-class secret masking, file links, and thinking variant.",
+  },
+  {
+    id: "timeline-messages",
+    name: "TimelineMessages",
+    category: "chat",
+    platforms: ["dom"],
+    summary:
+      "Full chat timeline with user bubbles, chronologically interleaved work/prose parts, todo progress, ask-question cards, interrupted resume banners, and mid-turn errors.",
+  },
+  {
+    id: "composer-context-strip",
+    name: "ComposerContextStrip",
+    category: "chat",
+    platforms: ["dom"],
+    summary:
+      "Composer attachment chips, active workspace context badges, and queued follow-up prompts with edit/remove/send-now controls.",
+  },
+  {
+    id: "composer-model-effort-picker",
+    name: "ComposerModelEffortPicker",
+    category: "chat",
+    platforms: ["dom"],
+    summary:
+      "Compact Coder Noir agent, model, and thinking-effort popover selector with clean spacing.",
+  },
+  {
+    id: "chat-composer",
+    name: "ChatComposer",
+    category: "chat",
+    platforms: ["dom"],
+    summary:
+      "Double-framed Coder Noir chat input card with auto-growing textarea, send/stop/queue controls, attachments, slash & file mention popovers, and drag-and-drop highlight.",
   },
 ] as const;
 
@@ -366,4 +422,195 @@ export interface AuditLogPanelProps {
   readonly initialEntries?: readonly AutopilotAuditEntry[] | undefined;
   readonly statusFilter?: AuditStatusFilter | undefined;
   readonly limit?: number | undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Core Chat contracts (platform-neutral)
+// ---------------------------------------------------------------------------
+
+export interface ChatFileLinkTarget {
+  readonly path: string;
+  readonly line?: number | undefined;
+  readonly endLine?: number | undefined;
+}
+
+export type ChatMarkdownVariant = "default" | "thinking";
+
+export interface ChatMarkdownProps {
+  readonly text: string;
+  readonly streaming?: boolean | undefined;
+  readonly smooth?: boolean | undefined;
+  readonly variant?: ChatMarkdownVariant | undefined;
+  readonly onOpenFile?: ((target: ChatFileLinkTarget) => void) | undefined;
+  readonly onOpenFileLink?: ((target: ChatFileLinkTarget) => void) | undefined;
+  readonly onSecretProvided?: ((key: string) => void) | undefined;
+  readonly onRoutineEnabled?: ((routine: RoutineRecord) => void) | undefined;
+  readonly onStreamReveal?: (() => void) | undefined;
+}
+
+export type TimelineMessagePart =
+  | {
+      readonly kind: "work";
+      readonly id: string;
+      readonly startedAt?: number | undefined;
+      readonly completedAt?: number | undefined;
+      readonly thought?: string | undefined;
+      readonly toolCalls: readonly AgyToolCallInfo[];
+    }
+  | {
+      readonly kind: "text";
+      readonly id: string;
+      readonly text: string;
+    };
+
+export interface TimelineMessage {
+  readonly id: string;
+  readonly role: "assistant" | "user";
+  readonly text: string;
+  readonly runId?: string | undefined;
+  readonly streaming?: boolean | undefined;
+  readonly startedAt?: number | undefined;
+  readonly activity?: string | undefined;
+  readonly focus?: string | undefined;
+  readonly thought?: string | undefined;
+  readonly toolCalls?: readonly AgyToolCallInfo[] | undefined;
+  readonly parts?: readonly TimelineMessagePart[] | undefined;
+  readonly planSteps?: readonly AgyPlanStep[] | undefined;
+  readonly pendingQuestion?: AgyQuestionRequest | undefined;
+  readonly attachments?: readonly AgyPromptAttachment[] | undefined;
+  readonly error?: boolean | undefined;
+  readonly errorMessage?: string | undefined;
+  readonly interrupted?: boolean | undefined;
+  readonly interruptedReason?: string | undefined;
+  readonly interruptedLastStep?: string | undefined;
+  readonly interruptedAutoResumed?: boolean | undefined;
+  readonly durationSeconds?: number | undefined;
+  readonly modelLabel?: string | undefined;
+}
+
+export interface TimelineMessagesProps {
+  readonly messages: readonly TimelineMessage[];
+  readonly conversationId?: string | undefined;
+  readonly highlightedMessageId?: string | null | undefined;
+  readonly emptyTitle?: string | undefined;
+  readonly emptySubtitle?: string | undefined;
+  readonly activeRunId?: string | null | undefined;
+  readonly onAnswerQuestion?: ((answer: AgyQuestionAnswer) => void) | undefined;
+  readonly onRetryMessage?: ((message: TimelineMessage, index: number) => void) | undefined;
+  readonly onResumeInterrupted?: ((message: TimelineMessage) => void) | undefined;
+  readonly onDeleteMessage?: ((message: TimelineMessage) => void) | undefined;
+  readonly onStreamReveal?: (() => void) | undefined;
+  readonly onOpenFile?: ((target: ChatFileLinkTarget) => void) | undefined;
+  readonly onSecretProvided?: ((key: string) => void) | undefined;
+  readonly onRoutineEnabled?: ((routine: RoutineRecord) => void) | undefined;
+}
+
+export interface QueuedPromptEntry {
+  readonly id: string;
+  readonly text: string;
+  readonly attachments?: readonly AgyPromptAttachment[] | undefined;
+}
+
+export interface ComposerContextChip {
+  readonly id: string;
+  readonly label: string;
+  readonly detail?: string | undefined;
+  readonly kind?: "workspace" | "branch" | "file" | "mode" | undefined;
+  readonly removable?: boolean | undefined;
+}
+
+export interface ComposerContextStripProps {
+  readonly attachments?: readonly AgyPromptAttachment[] | undefined;
+  readonly contextChips?: readonly ComposerContextChip[] | undefined;
+  readonly queuedPrompts?: readonly QueuedPromptEntry[] | undefined;
+  readonly onRemoveAttachment?: ((id: string) => void) | undefined;
+  readonly onRemoveContextChip?: ((id: string) => void) | undefined;
+  readonly onEditQueued?: ((entry: QueuedPromptEntry) => void) | undefined;
+  readonly onRemoveQueued?: ((id: string) => void) | undefined;
+  readonly onSendQueuedNow?: ((entry: QueuedPromptEntry) => void) | undefined;
+}
+
+export interface ProjectEntry {
+  readonly id: string;
+  readonly cwd: string;
+  readonly name: string;
+  readonly pinned?: boolean | undefined;
+}
+
+export interface HeaderProjectPickerProps {
+  readonly projects: readonly ProjectEntry[];
+  readonly projectName: string;
+  readonly activeCwd: string;
+  readonly worktreePath: string | null;
+  readonly isWorktree?: boolean | undefined;
+  readonly envLocked: boolean;
+  readonly onSelectProjectCwd: (cwd: string) => void;
+  readonly onBrowseFolder: () => void;
+  readonly onCopyPath: (path: string) => void;
+}
+
+export interface HeaderWorkspaceControlsProps {
+  readonly worktreePath: string | null;
+  readonly envMode: WorkspaceEnvMode;
+  readonly envLocked: boolean;
+  readonly gitInfo: WorkspaceGitInfo | null;
+  readonly selectedBaseBranch: string | null;
+  readonly branchBusy?: boolean | undefined;
+  readonly onChangeEnvMode: (mode: WorkspaceEnvMode) => void;
+  readonly onSelectBranch: (branch: string) => void;
+}
+
+export interface ComposerModelEffortPickerProps {
+  readonly agents: readonly AcpAgentDescriptor[];
+  readonly selectedAgentId: string;
+  readonly agentLocked?: boolean | undefined;
+  readonly families: readonly AgyModelFamily[];
+  readonly selectedFamilyId: string;
+  readonly selectedEffort: AgyEffortLevel;
+  readonly supportsEffort: boolean;
+  readonly disabled?: boolean | undefined;
+  readonly defaultOpen?: boolean | undefined;
+  readonly onSelectAgent: (agentId: string) => void;
+  readonly onSelectModel: (familyId: string, nextEffort: AgyEffortLevel) => void;
+  readonly onSelectEffort: (effort: AgyEffortLevel) => void;
+}
+
+export interface ComposerSlashCommand {
+  readonly command: string;
+  readonly description: string;
+}
+
+export interface ChatComposerContractProps {
+  readonly value: string;
+  readonly onChange?: ((value: string) => void) | undefined;
+  readonly onSubmit?: (() => void) | undefined;
+  readonly onStop?: (() => void) | undefined;
+  readonly onQueueSubmit?: (() => void) | undefined;
+  readonly placeholder?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly disabled?: boolean | undefined;
+  readonly autoFocus?: boolean | undefined;
+  readonly streaming?: boolean | undefined;
+  readonly autopilotMode?: boolean | undefined;
+  readonly attachments?: readonly AgyPromptAttachment[] | undefined;
+  readonly onRemoveAttachment?: ((id: string) => void) | undefined;
+  readonly onAttachFiles?: (() => void) | undefined;
+  readonly contextChips?: readonly ComposerContextChip[] | undefined;
+  readonly onRemoveContextChip?: ((id: string) => void) | undefined;
+  readonly queuedPrompts?: readonly QueuedPromptEntry[] | undefined;
+  readonly onEditQueued?: ((entry: QueuedPromptEntry) => void) | undefined;
+  readonly onRemoveQueued?: ((id: string) => void) | undefined;
+  readonly onSendQueuedNow?: ((entry: QueuedPromptEntry) => void) | undefined;
+  readonly errorBanner?: string | null | undefined;
+  readonly slashCommands?: readonly ComposerSlashCommand[] | undefined;
+  readonly activeSlashIndex?: number | undefined;
+  readonly onSelectSlashCommand?: ((command: string) => void) | undefined;
+  readonly fileMentions?: readonly string[] | undefined;
+  readonly activeMentionIndex?: number | undefined;
+  readonly onSelectFileMention?: ((file: string) => void) | undefined;
+  readonly modelPickerProps?: ComposerModelEffortPickerProps | undefined;
+  readonly envMode?: WorkspaceEnvMode | undefined;
+  readonly showEnvToggle?: boolean | undefined;
+  readonly onChangeEnvMode?: ((mode: "local" | "cloud") => void) | undefined;
+  readonly dragOver?: boolean | undefined;
 }

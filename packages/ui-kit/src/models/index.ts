@@ -5,3 +5,7 @@ export * from "./auditLogPanelLogic.ts";
 export * from "./errorBoundaryLogic.ts";
 export * from "./secretRequestLogic.ts";
 export * from "./offerRoutineLogic.ts";
+export * from "./smoothStreamLogic.ts";
+export { type SmoothStreamResult, useSmoothStreamText } from "../dom/useSmoothStreamText.ts";
+export * from "./timelineLogic.ts";
+export * from "./composerLogic.ts";

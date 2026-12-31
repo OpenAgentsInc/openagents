@@ -63,7 +63,7 @@ export function formatRoutineStatus(
     case "completed":
       return { label: "Completed", tone: "ok" };
     case "skipped-gate":
-      return { label: "Skipped ($0 gate)", tone: "muted" };
+      return { label: "Skipped (no changes)", tone: "muted" };
     case "failed":
       return { label: "Failed", tone: "error" };
     case "running":

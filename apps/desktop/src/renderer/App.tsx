@@ -71,11 +71,11 @@ import {
   EFFORT_LABELS,
   resolveAgyCliSelection,
 } from "@openagentsinc/shared/app";
+import { ChatComposer } from "@openagentsinc/ui-kit/dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChangesDrawer } from "./ChangesDrawer.tsx";
 import { CloudAgentView } from "./CloudAgentView.tsx";
 import { CommandPalette } from "./CommandPalette.tsx";
-import { ComposerModelEffortPicker } from "./ComposerModelEffortPicker.tsx";
 import { HeaderProjectPicker, HeaderWorkspaceControls } from "./ComposerContextStrip.tsx";
 import { DesktopSidebar, WindowTopControls } from "./DesktopSidebar.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
@@ -2249,8 +2249,6 @@ export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeA
   const mainColSx = stylex.props(noirSurfaces.mainColumn);
   const mainCardSx = stylex.props(noirSurfaces.mainCard);
   const sidePanelSx = stylex.props(noirSurfaces.sidePanelCard);
-  const composerFrameSx = stylex.props(noirSurfaces.composerFrame);
-  const composerInnerSx = stylex.props(noirSurfaces.composerInner);
 
   return (
     <div
@@ -2708,299 +2706,125 @@ export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeA
             </section>
 
             <div className="oa-composer-wrap" style={{ position: "relative", zIndex: 1 }}>
-              {branchError && <div className="oa-branch-error">{branchError}</div>}
-
-              {activeQueued.length > 0 && (
-                <div className="oa-queued-strip">
-                  {activeQueued.map((q) => (
-                    <div key={q.id} className="oa-queued-item">
-                      <span className="oa-queued-tag">Queued</span>
-                      <span className="oa-queued-text">{q.text}</span>
-                      <button
-                        type="button"
-                        className="oa-msg-action-btn"
-                        onClick={() =>
-                          setQueuedByThread((prev) => ({
-                            ...prev,
-                            [activeThreadKey]: (prev[activeThreadKey] ?? []).filter(
-                              (item) => item.id !== q.id,
-                            ),
-                          }))
-                        }
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {mentionQuery !== null && mentionFiles.length > 0 && (
-                <div className="oa-autocomplete-popover" role="listbox" aria-label="Workspace files">
-                  {mentionFiles.map((file, idx) => (
-                    <button
-                      key={file}
-                      type="button"
-                      className={`oa-autocomplete-item mono ${idx === mentionIdx ? "active" : ""}`}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        const next = draft.replace(/(^|\s)@[^\s@]*$/, `$1@${file} `);
-                        setDraft(next);
-                        setMentionQuery(null);
-                        composerRef.current?.focus();
-                      }}
-                    >
-                      {file}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {matchingSlashCommands.length > 0 && mentionQuery === null && (
-                <div className="oa-autocomplete-popover" role="listbox" aria-label="Slash commands">
-                  {matchingSlashCommands.map((item, idx) => (
-                    <button
-                      key={item.command}
-                      type="button"
-                      className={`oa-autocomplete-item ${idx === slashIdx ? "active" : ""}`}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        executeSlashCommand(item.command);
-                      }}
-                    >
-                      <span className="mono" style={{ fontWeight: 600 }}>{item.command}</span>
-                      <span style={{ color: THEME.inkMuted, fontSize: 12 }}>{item.description}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Double-Framed Coder Noir Composer (`21px` Outer Frame + `17px` Inner Specular Card) */}
-              <div className={`oa-composer-frame ${composerFrameSx.className ?? ""}`} style={composerFrameSx.style}>
-                <div
-                  className={`oa-composer ${composerInnerSx.className ?? ""} ${dragOverComposer ? "drag-over" : ""}`}
-                  style={composerInnerSx.style}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragOverComposer(true);
-                  }}
-                  onDragLeave={() => setDragOverComposer(false)}
-                  onDrop={handleComposerDrop}
-                >
-                  {attachments.length > 0 && (
-                    <div className="oa-composer-attachments">
-                      {attachments.map((att) => (
-                        <div key={att.id} className="oa-attach-chip">
-                          {att.kind === "image" && att.dataUrl ? (
-                            <img src={att.dataUrl} alt={att.name} className="oa-attach-thumb" />
-                          ) : null}
-                          <span className="oa-attach-name mono">{att.name}</span>
-                          <button
-                            type="button"
-                            className="oa-attach-remove"
-                            onClick={() =>
-                              setAttachments((prev) => prev.filter((item) => item.id !== att.id))
-                            }
-                            aria-label={`Remove ${att.name}`}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <textarea
-                    ref={composerRef}
-                    autoFocus
-                    rows={2}
-                    value={draft}
-                    onPaste={handleComposerPaste}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (mentionQuery !== null && mentionFiles.length > 0) {
-                        if (e.key === "ArrowDown") {
-                          e.preventDefault();
-                          setMentionIdx((i) => (i + 1) % mentionFiles.length);
-                          return;
-                        }
-                        if (e.key === "ArrowUp") {
-                          e.preventDefault();
-                          setMentionIdx((i) => (i - 1 + mentionFiles.length) % mentionFiles.length);
-                          return;
-                        }
-                        if (e.key === "Tab" || e.key === "Enter") {
-                          e.preventDefault();
-                          const chosen = mentionFiles[mentionIdx] ?? mentionFiles[0];
-                          if (chosen) {
-                            setDraft(draft.replace(/(^|\s)@[^\s@]*$/, `$1@${chosen} `));
-                          }
-                          setMentionQuery(null);
-                          return;
-                        }
-                        if (e.key === "Escape") {
-                          e.preventDefault();
-                          setMentionQuery(null);
-                          return;
-                        }
+              <ChatComposer
+                textareaRef={composerRef}
+                autoFocus
+                value={draft}
+                onChange={setDraft}
+                onPaste={handleComposerPaste}
+                onSubmit={() => void handleSend()}
+                onQueueSubmit={() => void handleSend()}
+                onStop={() => void handleStop()}
+                streaming={Boolean(activeRunId)}
+                autopilotMode={isAutopilotThread}
+                errorBanner={branchError}
+                attachments={attachments}
+                onRemoveAttachment={(id) =>
+                  setAttachments((prev) => prev.filter((item) => item.id !== id))
+                }
+                queuedPrompts={activeQueued}
+                onRemoveQueued={(id) =>
+                  setQueuedByThread((prev) => ({
+                    ...prev,
+                    [activeThreadKey]: (prev[activeThreadKey] ?? []).filter(
+                      (item) => item.id !== id,
+                    ),
+                  }))
+                }
+                fileMentions={mentionQuery !== null ? mentionFiles : []}
+                activeMentionIndex={mentionIdx}
+                onSelectFileMention={(file) => {
+                  const next = draft.replace(/(^|\s)@[^\s@]*$/, `$1@${file} `);
+                  setDraft(next);
+                  setMentionQuery(null);
+                  composerRef.current?.focus();
+                }}
+                slashCommands={mentionQuery === null ? matchingSlashCommands : []}
+                activeSlashIndex={slashIdx}
+                onSelectSlashCommand={(command) => executeSlashCommand(command)}
+                dragOver={dragOverComposer}
+                onDragOverChange={setDragOverComposer}
+                onDropFiles={handleComposerDrop}
+                modelPickerProps={
+                  !isAutopilotThread
+                    ? {
+                        agents: acpAgents,
+                        selectedAgentId: activeAgentId,
+                        agentLocked: envLocked,
+                        families: modelFamilies,
+                        selectedFamilyId: activeThread?.model ?? "",
+                        selectedEffort: activeThread?.effort ?? "medium",
+                        supportsEffort: activeAgent?.supportsEffort !== false,
+                        disabled: Boolean(activeRunId),
+                        onSelectAgent: handleSelectAgent,
+                        onSelectModel: handleSelectModel,
+                        onSelectEffort: handleSelectEffort,
                       }
-
-                      if (matchingSlashCommands.length > 0 && mentionQuery === null) {
-                        if (e.key === "ArrowDown") {
-                          e.preventDefault();
-                          setSlashIdx((i) => (i + 1) % matchingSlashCommands.length);
-                          return;
-                        }
-                        if (e.key === "ArrowUp") {
-                          e.preventDefault();
-                          setSlashIdx(
-                            (i) =>
-                              (i - 1 + matchingSlashCommands.length) % matchingSlashCommands.length,
-                          );
-                          return;
-                        }
-                        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-                          e.preventDefault();
-                          const picked = matchingSlashCommands[slashIdx] ?? matchingSlashCommands[0];
-                          if (picked) executeSlashCommand(picked.command);
-                          return;
-                        }
-                      }
-
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        void handleSend();
-                      }
-                    }}
-                    placeholder={
-                      activeRunId
-                        ? "Queue a follow-up message (Enter to queue)…"
-                        : isAutopilotThread
-                          ? "Message Autopilot…"
-                          : activeThread?.envMode === "cloud"
-                            ? `Launch Cloud Agent in ${activeProjectName}…`
-                            : `Ask anything in ${activeProjectName}, @ to mention, / for actions`
+                    : undefined
+                }
+                showEnvToggle={!isAutopilotThread && !envLocked}
+                envMode={activeThread?.envMode ?? "local"}
+                onChangeEnvMode={(mode) => handleChangeEnvMode(mode)}
+                placeholder={
+                  activeRunId
+                    ? "Queue a follow-up message (Enter to queue)…"
+                    : isAutopilotThread
+                      ? "Message Autopilot…"
+                      : activeThread?.envMode === "cloud"
+                        ? `Launch Cloud Agent in ${activeProjectName}…`
+                        : `Ask anything in ${activeProjectName}, @ to mention, / for actions`
+                }
+                onKeyDown={(e) => {
+                  if (mentionQuery !== null && mentionFiles.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setMentionIdx((i) => (i + 1) % mentionFiles.length);
+                      return;
                     }
-                  />
-                  <div className="oa-composer-footer">
-                    <div className="oa-composer-footer-left">
-                      {!isAutopilotThread && (
-                        <>
-                          <ComposerModelEffortPicker
-                            agents={acpAgents}
-                            selectedAgentId={activeAgentId}
-                            agentLocked={envLocked}
-                            families={modelFamilies}
-                            selectedFamilyId={activeThread?.model ?? ""}
-                            selectedEffort={activeThread?.effort ?? "medium"}
-                            supportsEffort={activeAgent?.supportsEffort !== false}
-                            disabled={Boolean(activeRunId)}
-                            onSelectAgent={handleSelectAgent}
-                            onSelectModel={handleSelectModel}
-                            onSelectEffort={handleSelectEffort}
-                          />
-                          {!envLocked && (
-                            <div
-                              role="group"
-                              aria-label="Run environment"
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 2,
-                                padding: 2,
-                                borderRadius: 8,
-                                border: "1px solid var(--oa-border)",
-                                background: "var(--oa-surface-1)",
-                                marginLeft: 4,
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => handleChangeEnvMode("local")}
-                                style={{
-                                  padding: "2px 8px",
-                                  borderRadius: 6,
-                                  border: "none",
-                                  fontSize: 12,
-                                  fontWeight: 500,
-                                  cursor: "pointer",
-                                  background:
-                                    (activeThread?.envMode ?? "local") !== "cloud"
-                                      ? "var(--oa-surface-3, rgba(255,255,255,0.12))"
-                                      : "transparent",
-                                  color:
-                                    (activeThread?.envMode ?? "local") !== "cloud"
-                                      ? "var(--oa-ink-primary)"
-                                      : "var(--oa-ink-muted)",
-                                }}
-                              >
-                                Local
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleChangeEnvMode("cloud")}
-                                style={{
-                                  padding: "2px 8px",
-                                  borderRadius: 6,
-                                  border: "none",
-                                  fontSize: 12,
-                                  fontWeight: 500,
-                                  cursor: "pointer",
-                                  background:
-                                    activeThread?.envMode === "cloud"
-                                      ? "var(--oa-surface-3, rgba(255,255,255,0.12))"
-                                      : "transparent",
-                                  color:
-                                    activeThread?.envMode === "cloud"
-                                      ? "var(--oa-ink-primary)"
-                                      : "var(--oa-ink-muted)",
-                                }}
-                              >
-                                Cloud
-                              </button>
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    <div className="oa-composer-footer-right">
-                      {activeRunId && draft.trim() ? (
-                        <button
-                          type="button"
-                          className="oa-composer-send"
-                          onClick={() => void handleSend()}
-                          aria-label="Queue message"
-                          title="Queue follow-up message"
-                        >
-                          +
-                        </button>
-                      ) : null}
-                      {activeRunId ? (
-                        <button
-                          type="button"
-                          className="oa-composer-send oa-composer-stop"
-                          onClick={() => void handleStop()}
-                          aria-label="Stop"
-                          title="Stop turn"
-                        >
-                          ■
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="oa-composer-send"
-                          disabled={!draft.trim() && attachments.length === 0}
-                          onClick={() => void handleSend()}
-                          aria-label="Send"
-                          title="Send message"
-                        >
-                          ↑
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setMentionIdx((i) => (i - 1 + mentionFiles.length) % mentionFiles.length);
+                      return;
+                    }
+                    if (e.key === "Tab" || e.key === "Enter") {
+                      e.preventDefault();
+                      const chosen = mentionFiles[mentionIdx] ?? mentionFiles[0];
+                      if (chosen) {
+                        setDraft(draft.replace(/(^|\s)@[^\s@]*$/, `$1@${chosen} `));
+                      }
+                      setMentionQuery(null);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setMentionQuery(null);
+                      return;
+                    }
+                  }
+
+                  if (matchingSlashCommands.length > 0 && mentionQuery === null) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSlashIdx((i) => (i + 1) % matchingSlashCommands.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSlashIdx(
+                        (i) =>
+                          (i - 1 + matchingSlashCommands.length) % matchingSlashCommands.length,
+                      );
+                      return;
+                    }
+                    if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                      e.preventDefault();
+                      const picked = matchingSlashCommands[slashIdx] ?? matchingSlashCommands[0];
+                      if (picked) executeSlashCommand(picked.command);
+                      return;
+                    }
+                  }
+                }}
+              />
             </div>
           </div>
 

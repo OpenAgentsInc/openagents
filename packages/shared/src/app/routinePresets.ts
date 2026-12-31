@@ -44,7 +44,7 @@ export const ROUTINE_PRESETS: readonly RoutinePreset[] = [
     id: "pr-review-watch",
     routineId: "autopilot-pr-review-watch",
     title: "PR Review Watch",
-    description: "Checks review-requested GitHub PRs every 30m on weekdays ($0 when empty).",
+    description: "Checks review-requested GitHub PRs every 30m on weekdays (skips when quiet).",
     cronExpression: "*/30 9-18 * * 1-5",
     target: { kind: "paired-desktop" },
     gateCommand:
@@ -71,7 +71,7 @@ export const ROUTINE_PRESETS: readonly RoutinePreset[] = [
     id: "eod-repo-wrap",
     routineId: "autopilot-eod-repo-wrap",
     title: "End-of-Day Repo Wrap",
-    description: "Flags dirty working trees or unpushed commits before wrap-up ($0 when clean).",
+    description: "Flags dirty working trees or unpushed commits before wrap-up (skips when clean).",
     cronExpression: "30 17 * * 1-5",
     target: { kind: "paired-desktop" },
     gateCommand:

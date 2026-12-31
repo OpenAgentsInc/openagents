@@ -24,22 +24,22 @@ const sx = stylex.create({
     gap: noirSpace.md,
     paddingBlock: noirSpace.lg,
     fontSize: noirType.md,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   title: {
     fontSize: noirType.base,
     fontWeight: 500,
-    color: noirColors.inkSecondary,
+    color: noirColors.ink,
   },
   titleInline: {
     fontSize: noirType.md,
     fontWeight: 400,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   hint: {
     fontSize: noirType.md,
     lineHeight: 1.45,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   actionBtn: {
     borderWidth: 0,

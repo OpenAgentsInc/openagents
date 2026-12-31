@@ -49,13 +49,13 @@ const sx = stylex.create({
   time: {
     marginLeft: "auto",
     fontSize: noirType.sm,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
     flexShrink: 0,
   },
   summary: {
     fontSize: noirType.sm,
     lineHeight: 1.45,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
     wordBreak: "break-word",
   },
 });

@@ -6,6 +6,7 @@ vi.mock("@stylexjs/stylex", () => ({
   create: <T extends Record<string, unknown>>(styles: T) => styles,
   defineVars: <T extends Record<string, unknown>>(vars: T) => vars,
   createTheme: <T extends Record<string, unknown>>(_vars: unknown, overrides: T) => overrides,
+  keyframes: () => "oa-anim",
   props: (...styles: unknown[]) => ({
     className: styles.some(Boolean) ? "stylex" : undefined,
   }),
@@ -15,26 +16,37 @@ import { UI_KIT_REGISTRY } from "./contracts/index.ts";
 import * as dom from "./dom/index.ts";
 import { UI_KIT_FIXTURES } from "./fixtures/index.ts";
 import {
+  advanceStreamCursor,
+  canSubmitComposer,
   filterAuditEntries,
+  filterBranchNames,
   filterMemoryRecords,
+  filterModelFamilies,
   formatAuditActionLabel,
   formatBoundaryError,
+  formatElapsedSeconds,
   formatOfferScheduleLabel,
   formatPersonaSummary,
   formatRoutineStatus,
+  formatTodoProgressSummary,
+  formatToolVerb,
+  resolveAssistantErrorState,
+  resolveRevealLength,
   saveSecretToKeychain,
+  shortenDisplayPath,
+  stabilizeStreamingMarkdown,
   validateNewMemoryForm,
   validateNewPersonaForm,
   validateNewRoutineForm,
 } from "./models/index.ts";
 
 describe("@openagentsinc/ui-kit registry & fixtures", () => {
-  it("contains all 13 canonical components with unique ids and names", () => {
-    expect(UI_KIT_REGISTRY.length).toBe(13);
+  it("contains all 18 canonical components with unique ids and names", () => {
+    expect(UI_KIT_REGISTRY.length).toBe(18);
     const ids = new Set(UI_KIT_REGISTRY.map((entry) => entry.id));
     const names = new Set(UI_KIT_REGISTRY.map((entry) => entry.name));
-    expect(ids.size).toBe(13);
-    expect(names.size).toBe(13);
+    expect(ids.size).toBe(18);
+    expect(names.size).toBe(18);
   });
 
   it("exports a matching DOM component and fixture entry for every registry item", () => {
@@ -46,7 +58,7 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
     }
   });
 
-  it("renders all 13 DOM components cleanly from their default fixtures via SSR", () => {
+  it("renders all 18 DOM components cleanly from their default fixtures via SSR", () => {
     expect(renderToStaticMarkup(createElement(dom.Switch, UI_KIT_FIXTURES["switch"].checked))).toContain(
       'role="switch"',
     );
@@ -104,6 +116,56 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
         createElement(dom.AuditLogPanel, UI_KIT_FIXTURES["audit-log-panel"].default),
       ),
     ).toContain("Morning Brief");
+
+    // Core Chat components
+    const mdHtml = renderToStaticMarkup(
+      createElement(dom.ChatMarkdown, UI_KIT_FIXTURES["chat-markdown"].secretMasking),
+    );
+    expect(mdHtml).toContain("Redacted Anthropic key");
+    expect(mdHtml).toContain("Redacted Stripe key");
+
+    const thinkingHtml = renderToStaticMarkup(
+      createElement(dom.ChatMarkdown, UI_KIT_FIXTURES["chat-markdown"].thinking),
+    );
+    expect(thinkingHtml).toContain('data-markdown-variant="thinking"');
+
+    const timelineHtml = renderToStaticMarkup(
+      createElement(dom.TimelineMessages, UI_KIT_FIXTURES["timeline-messages"].default),
+    );
+    expect(timelineHtml).toContain('aria-label="Conversation timeline"');
+    expect(timelineHtml).toContain("Gemini Neon");
+
+    const interruptedHtml = renderToStaticMarkup(
+      createElement(dom.TimelineMessages, UI_KIT_FIXTURES["timeline-messages"].interrupted),
+    );
+    expect(interruptedHtml).toContain("Resume");
+
+    const errHtml = renderToStaticMarkup(
+      createElement(dom.TimelineMessages, UI_KIT_FIXTURES["timeline-messages"].midTurnError),
+    );
+    expect(errHtml).toContain("compiled cleanly");
+    expect(errHtml).toContain('role="alert"');
+
+    const stripHtml = renderToStaticMarkup(
+      createElement(dom.ComposerContextStrip, UI_KIT_FIXTURES["composer-context-strip"].combined),
+    );
+    expect(stripHtml).toContain("Queued");
+    expect(stripHtml).toContain("dashboard-contrast.png");
+
+    const pickerHtml = renderToStaticMarkup(
+      createElement(
+        dom.ComposerModelEffortPicker,
+        UI_KIT_FIXTURES["composer-model-effort-picker"].openPicker,
+      ),
+    );
+    expect(pickerHtml).toContain("Gemini Neon");
+    expect(pickerHtml).toContain("Thinking");
+
+    const composerHtml = renderToStaticMarkup(
+      createElement(dom.ChatComposer, UI_KIT_FIXTURES["chat-composer"].streamingQueueMode),
+    );
+    expect(composerHtml).toContain('aria-label="Queue message"');
+    expect(composerHtml).toContain('aria-label="Stop"');
   });
 });
 
@@ -133,11 +195,45 @@ describe("@openagentsinc/ui-kit pure models", () => {
   it("formats audit, routine, persona, offer, secret, and error helpers", () => {
     expect(formatAuditActionLabel("secret.saved")).toBe("Secret saved");
     expect(formatRoutineStatus("succeeded")).toEqual({ label: "Completed", tone: "ok" });
+    expect(formatRoutineStatus("skipped-gate")).toEqual({
+      label: "Skipped (no changes)",
+      tone: "muted",
+    });
     expect(formatOfferScheduleLabel({ cron: "0 8 * * *", timezone: "UTC" })).toBe("0 8 * * * · UTC");
     expect(formatPersonaSummary({ role: "Ops", instructions: "Stay calm." })).toBe("Ops · Stay calm.");
     expect(filterMemoryRecords(UI_KIT_FIXTURES["memory-panel"].default.initialItems ?? [], "project").length).toBe(1);
     expect(filterAuditEntries(UI_KIT_FIXTURES["audit-log-panel"].default.initialEntries ?? [], "error").length).toBe(1);
     expect(formatBoundaryError("  Line 1\nLine 2  ")).toBe("Line 1 Line 2");
     expect(saveSecretToKeychain("bad key!", "val", null).ok).toBe(false);
+  });
+
+  it("handles smoothStream, timeline, and composer pure helpers", () => {
+    expect(advanceStreamCursor(100, 0, 16, true)).toBeGreaterThan(0);
+    expect(resolveRevealLength("hello world today", 12, 0)).toBe(12);
+    expect(stabilizeStreamingMarkdown("**bold text")).toBe("**bold text**");
+    expect(formatToolVerb("execute", "in_progress")).toBe("Running");
+    expect(formatToolVerb("edit", "completed")).toBe("Edited");
+    expect(formatElapsedSeconds(75)).toBe("1m 15s");
+    expect(
+      formatTodoProgressSummary([
+        { title: "One", status: "completed" },
+        { title: "Two", status: "in_progress" },
+      ]),
+    ).toBe("1/2 complete");
+    expect(
+      resolveAssistantErrorState({
+        text: "Done part\n\n[error] Boom",
+        error: true,
+      }),
+    ).toEqual({ legacyBodyText: "Done part", errorBannerText: "Boom" });
+    expect(shortenDisplayPath("/Users/alice/work/openagents")).toBe("~/work/openagents");
+    expect(filterBranchNames(["main", "feat/chat", "fix/a11y"], "chat")).toEqual(["feat/chat"]);
+    expect(
+      filterModelFamilies(UI_KIT_FIXTURES["composer-model-effort-picker"].default.families, "sonnet")
+        .length,
+    ).toBe(1);
+    expect(canSubmitComposer("  ", 0)).toBe(false);
+    expect(canSubmitComposer("  ", 1)).toBe(true);
+    expect(canSubmitComposer("hi", 0, true)).toBe(false);
   });
 });

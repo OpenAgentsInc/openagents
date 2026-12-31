@@ -28,9 +28,6 @@ export const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 export const LEGACY_NON_STYLEX_DESKTOP_FILES = new Set([
   "main.tsx",
   "ChangesDrawer.tsx",
-  "ChatMarkdown.tsx",
-  "ComposerContextStrip.tsx",
-  "ComposerModelEffortPicker.tsx",
   "PairingQrCard.tsx",
 ]);
 
@@ -51,6 +48,7 @@ export const MAX_DESKTOP_STYLES_CSS_LOC = 2980;
 
 export const BANNED_UI_JARGON_PATTERNS = [
   { label: "$0 gate", re: /\$0\s*gate/i },
+  { label: "($0 ...)", re: /\(\$0\b/i },
   { label: "gateCommand", re: /\bgateCommand\b/ },
   { label: "OT-14", re: /\bOT-14\b/ },
   { label: "CDU-A*", re: /\bCDU-A\d+\b/ },
@@ -199,6 +197,39 @@ export function findUiJargonViolations(source, relPath) {
 }
 
 /**
+ * Checks string and template literals in `.ts` UI model, fixture, and preset files
+ * for banned internal jargon (such as `$0 gate` or `($0 when empty)`).
+ */
+export function findUiModelStringJargonViolations(source, relPath) {
+  const violations = [];
+  const sf = parseTsx(source, relPath);
+
+  function checkText(text, node) {
+    const clean = text.trim();
+    if (!clean) return;
+    for (const { label, re } of BANNED_UI_JARGON_PATTERNS) {
+      if (re.test(clean)) {
+        violations.push(
+          `${formatLineCol(sf, node, relPath)}: Banned UI jargon '${label}' in UI model/preset copy: ${JSON.stringify(clean.slice(0, 90))}`,
+        );
+      }
+    }
+  }
+
+  function visit(node) {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      checkText(node.text, node);
+    } else if (ts.isTemplateExpression(node)) {
+      const joined = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(" ");
+      checkText(joined, node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sf);
+  return violations;
+}
+
+/**
  * Verifies that `DEFAULT_PROMPT_IDLE_TIMEOUT_MS` in `acpBridge.ts` is initialized to `null`.
  */
 export function verifyAcpPromptTimeoutPolicy(source, relPath = "apps/desktop/src/main/acpBridge.ts") {
@@ -290,6 +321,32 @@ export function runDesignAudit(repoRoot = DEFAULT_REPO_ROOT) {
         );
       }
     }
+  }
+
+  // 1b. UI model & preset `.ts` files zero-jargon check
+  const uiModelPaths = [
+    ...walkFiles(
+      path.join(repoRoot, "packages/ui-kit/src/models"),
+      (_f, name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    ),
+    ...walkFiles(
+      path.join(repoRoot, "packages/ui-kit/src/fixtures"),
+      (_f, name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    ),
+    ...walkFiles(
+      desktopRendererDir,
+      (_f, name) =>
+        (name.endsWith("Logic.ts") || name.endsWith("Config.ts")) && !name.endsWith(".test.ts"),
+    ),
+  ];
+  const routinePresetsPath = path.join(repoRoot, "packages/shared/src/app/routinePresets.ts");
+  if (fs.existsSync(routinePresetsPath)) {
+    uiModelPaths.push(routinePresetsPath);
+  }
+  for (const full of uiModelPaths) {
+    const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+    const src = fs.readFileSync(full, "utf8");
+    violations.push(...findUiModelStringJargonViolations(src, rel));
   }
 
   // 2. Global styles.css downward ratchet

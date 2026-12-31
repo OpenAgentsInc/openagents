@@ -55,7 +55,7 @@ const sx = stylex.create({
   schedule: {
     fontSize: noirType.xs,
     fontFamily: noirType.mono,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   localCheck: {
     fontSize: noirType.xs,
@@ -140,7 +140,7 @@ const sx = stylex.create({
   },
   hint: {
     fontSize: noirType.xs,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
 });
 

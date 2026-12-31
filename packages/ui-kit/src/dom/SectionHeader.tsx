@@ -28,13 +28,14 @@ const sx = stylex.create({
     minWidth: 0,
   },
   title: {
+    margin: 0,
     fontSize: noirType.md,
     fontWeight: 600,
     color: noirColors.ink,
   },
   count: {
     fontSize: noirType.sm,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   primaryBtn: {
     display: "inline-flex",
@@ -89,7 +90,7 @@ export function SectionHeader({
   return (
     <div {...stylex.props(sx.header)}>
       <div {...stylex.props(sx.titleGroup)}>
-        <span {...stylex.props(sx.title)}>{title}</span>
+        <h2 {...stylex.props(sx.title)}>{title}</h2>
         {typeof count === "number" && count > 0 ? (
           <span {...stylex.props(sx.count)}>{count}</span>
         ) : null}

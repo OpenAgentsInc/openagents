@@ -44,7 +44,7 @@ const sx = stylex.create({
   key: {
     fontSize: noirType.xs,
     fontFamily: noirType.mono,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
@@ -101,7 +101,7 @@ const sx = stylex.create({
     paddingInline: noirSpace.sm,
     fontSize: noirType.sm,
     color: {
-      default: noirColors.inkMuted,
+      default: noirColors.inkSecondary,
       ":hover": noirColors.ink,
     },
     cursor: "pointer",
@@ -132,7 +132,7 @@ const sx = stylex.create({
   },
   hint: {
     fontSize: noirType.xs,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   saved: {
     display: "flex",

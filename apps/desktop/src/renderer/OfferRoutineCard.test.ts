@@ -7,6 +7,7 @@ vi.mock("@stylexjs/stylex", () => ({
   create: <T extends Record<string, unknown>>(styles: T) => styles,
   defineVars: <T extends Record<string, unknown>>(vars: T) => vars,
   createTheme: <T extends Record<string, unknown>>(_vars: unknown, overrides: T) => overrides,
+  keyframes: () => "oa-anim",
   props: (...styles: unknown[]) => ({
     className: styles.filter(Boolean).length > 0 ? "stylex" : undefined,
   }),
@@ -97,7 +98,7 @@ describe("OfferRoutineCard rendering", () => {
     ].join("\n");
     const htmlBadJson = renderToStaticMarkup(createElement(ChatMarkdown, { text: invalidJson }));
     expect(htmlBadJson).not.toContain("data-routine-cron=");
-    expect(htmlBadJson).toContain('class="oa-md-codeblock"');
+    expect(htmlBadJson).toContain('data-code-block="true"');
 
     const invalidCron = [
       "```openagents-routine-offer",
@@ -106,7 +107,7 @@ describe("OfferRoutineCard rendering", () => {
     ].join("\n");
     const htmlBadCron = renderToStaticMarkup(createElement(ChatMarkdown, { text: invalidCron }));
     expect(htmlBadCron).not.toContain("data-routine-cron=");
-    expect(htmlBadCron).toContain('class="oa-md-codeblock"');
+    expect(htmlBadCron).toContain('data-code-block="true"');
 
     const withSecret = [
       "```openagents-routine-offer",
@@ -119,7 +120,7 @@ describe("OfferRoutineCard rendering", () => {
     ].join("\n");
     const htmlSecret = renderToStaticMarkup(createElement(ChatMarkdown, { text: withSecret }));
     expect(htmlSecret).not.toContain("data-routine-cron=");
-    expect(htmlSecret).toContain('class="oa-md-codeblock"');
+    expect(htmlSecret).toContain('data-code-block="true"');
   });
 });
 

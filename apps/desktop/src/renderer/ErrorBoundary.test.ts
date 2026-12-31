@@ -6,6 +6,7 @@ vi.mock("@stylexjs/stylex", () => ({
   create: <T extends Record<string, unknown>>(styles: T) => styles,
   defineVars: <T extends Record<string, unknown>>(vars: T) => vars,
   createTheme: <T extends Record<string, unknown>>(_vars: unknown, overrides: T) => overrides,
+  keyframes: () => "oa-anim",
   props: (...styles: unknown[]) => ({
     className: styles.filter(Boolean).length > 0 ? "stylex" : undefined,
   }),

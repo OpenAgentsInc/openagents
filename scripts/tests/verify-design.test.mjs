@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   findStylexOverrideViolations,
   findUiJargonViolations,
+  findUiModelStringJargonViolations,
   isUiKitDomReExportShim,
   runDesignAudit,
   verifyAcpPromptTimeoutPolicy,
@@ -76,6 +77,22 @@ test("verify-design catches banned internal jargon in visible UI copy while igno
 
   assert.ok(findUiJargonViolations(bad, "BadPanel.tsx").length >= 3);
   assert.deepEqual(findUiJargonViolations(good, "GoodPanel.tsx"), []);
+});
+
+test("verify-design catches ($0 ...) and $0 gate jargon in .ts UI model and preset files", () => {
+  const badModel = `
+    export function formatStatus() {
+      return { label: "Skipped ($0 gate)", description: "Checks PRs ($0 when empty)." };
+    }
+  `;
+  const goodModel = `
+    export function formatStatus() {
+      return { label: "Skipped (no changes)", description: "Checks PRs (skips when quiet)." };
+    }
+  `;
+
+  assert.ok(findUiModelStringJargonViolations(badModel, "routinesPanelLogic.ts").length >= 2);
+  assert.deepEqual(findUiModelStringJargonViolations(goodModel, "routinesPanelLogic.ts"), []);
 });
 
 test("verify-design rejects any non-null default session/prompt idle timeout in acpBridge.ts", () => {

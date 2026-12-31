@@ -53,7 +53,7 @@ const sx = stylex.create({
   summary: {
     fontSize: noirType.sm,
     lineHeight: 1.45,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
     wordBreak: "break-word",
   },
   toggle: {
@@ -224,6 +224,7 @@ export function PersonasPanel({ desktopApi, initialItems }: PersonasPanelProps) 
                 </div>
                 <button
                   type="button"
+                  aria-label={`Delete persona ${item.name}`}
                   {...stylex.props(
                     panelSx.textBtn,
                     panelSx.textBtnDanger,

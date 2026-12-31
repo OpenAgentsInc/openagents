@@ -73,7 +73,7 @@ const sx = stylex.create({
   },
   meta: {
     fontSize: noirType.sm,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   trailing: {
     display: "inline-flex",

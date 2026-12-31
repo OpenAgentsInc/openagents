@@ -51,7 +51,7 @@ const sx = stylex.create({
     borderRadius: noirRadii.xs,
     backgroundColor: "transparent",
     color: {
-      default: noirColors.inkMuted,
+      default: noirColors.inkSecondary,
       ":hover": noirColors.ink,
     },
     fontSize: noirType.base,

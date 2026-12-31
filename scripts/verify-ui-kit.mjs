@@ -18,6 +18,7 @@ import ts from "typescript";
 import {
   findStylexOverrideViolations,
   findUiJargonViolations,
+  findUiModelStringJargonViolations,
 } from "./verify-design.mjs";
 
 const SCRIPT_DIR = path.dirname(url.fileURLToPath(import.meta.url));
@@ -199,7 +200,20 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
   }
 
   if (violations.length > 0) {
-    return {
+    // Enforce zero banned jargon in UI kit model & fixture `.ts` files
+  for (const subDir of ["models", "fixtures"]) {
+    const tsFiles = walkFiles(
+      path.join(repoRoot, "packages/ui-kit/src", subDir),
+      (_full, name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    );
+    for (const full of tsFiles) {
+      const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+      const src = fs.readFileSync(full, "utf8");
+      violations.push(...findUiModelStringJargonViolations(src, rel));
+    }
+  }
+
+  return {
       ok: false,
       violations,
       stats: { registryCount: 0, domTsxCount: 0, storyFileCount: 0 },
@@ -301,6 +315,19 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
     }
     violations.push(...findStylexOverrideViolations(src, rel));
     violations.push(...findUiJargonViolations(src, rel));
+  }
+
+  // Enforce zero banned jargon in UI kit model & fixture `.ts` files
+  for (const subDir of ["models", "fixtures"]) {
+    const tsFiles = walkFiles(
+      path.join(repoRoot, "packages/ui-kit/src", subDir),
+      (_full, name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    );
+    for (const full of tsFiles) {
+      const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+      const src = fs.readFileSync(full, "utf8");
+      violations.push(...findUiModelStringJargonViolations(src, rel));
+    }
   }
 
   return {

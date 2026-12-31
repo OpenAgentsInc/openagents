@@ -151,7 +151,7 @@ export const panelSx = stylex.create({
   empty: {
     paddingBlock: noirSpace.lg,
     fontSize: noirType.md,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   list: {
     display: "flex",
@@ -179,13 +179,14 @@ export const panelSx = stylex.create({
 export const routinesSx = stylex.create({
   presets: { marginTop: noirSpace.xl },
   subheading: {
+    margin: 0,
     paddingBottom: noirSpace.sm,
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
     borderBottomColor: noirColors.borderSubtle,
     fontSize: noirType.sm,
     fontWeight: 500,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   item: {
     borderBottomWidth: "1px",
@@ -232,13 +233,13 @@ export const routinesSx = stylex.create({
     flexWrap: "wrap",
     gap: noirSpace.xs,
     fontSize: noirType.sm,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   mono: { fontFamily: noirType.mono },
   controls: { display: "inline-flex", alignItems: "center", gap: noirSpace.sm, flexShrink: 0 },
   status: { fontSize: noirType.sm, fontWeight: 500, flexShrink: 0 },
   toneOk: { color: noirColors.inkSecondary },
-  toneMuted: { color: noirColors.inkMuted },
+  toneMuted: { color: noirColors.inkSecondary },
   toneActive: { color: noirColors.ink },
   toneWarn: { color: noirColors.warning },
   toneError: { color: noirColors.danger },
@@ -258,7 +259,7 @@ export const routinesSx = stylex.create({
     borderTopColor: noirColors.borderSubtle,
   },
   runHead: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: noirSpace.md },
-  runTime: { fontSize: noirType.xs, fontFamily: noirType.mono, color: noirColors.inkMuted },
+  runTime: { fontSize: noirType.xs, fontFamily: noirType.mono, color: noirColors.inkSecondary },
   runSummary: { fontSize: noirType.sm, lineHeight: 1.45, color: noirColors.inkSecondary },
   runEmpty: {
     paddingBlock: noirSpace.sm,
@@ -266,7 +267,7 @@ export const routinesSx = stylex.create({
     borderTopStyle: "solid",
     borderTopColor: noirColors.borderSubtle,
     fontSize: noirType.sm,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
 });
 
@@ -278,7 +279,7 @@ export const memorySx = stylex.create({
   },
   count: {
     fontSize: noirType.sm,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   toolbar: {
     display: "flex",
@@ -357,7 +358,7 @@ export const memorySx = stylex.create({
     borderRadius: noirRadii.xs,
     backgroundColor: "transparent",
     color: {
-      default: noirColors.inkMuted,
+      default: noirColors.inkSecondary,
       ":hover": noirColors.ink,
     },
     fontSize: noirType.base,
@@ -380,7 +381,7 @@ export const memorySx = stylex.create({
     alignItems: "center",
     gap: noirSpace.xs,
     fontSize: noirType.sm,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   rowActions: {
     display: "inline-flex",
@@ -409,7 +410,7 @@ export const memorySx = stylex.create({
   emptyHint: {
     fontSize: noirType.md,
     lineHeight: 1.45,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
   filteredEmpty: {
     display: "flex",
@@ -418,7 +419,7 @@ export const memorySx = stylex.create({
     gap: noirSpace.md,
     paddingBlock: noirSpace.lg,
     fontSize: noirType.md,
-    color: noirColors.inkMuted,
+    color: noirColors.inkSecondary,
   },
 });
 
@@ -450,7 +451,7 @@ export const autopilotSettingsSx = stylex.create({
   },
   controls: { display: "inline-flex", alignItems: "center", gap: noirSpace.md },
   controlsTight: { display: "inline-flex", alignItems: "center", gap: noirSpace.sm },
-  mutedMeta: { fontSize: noirType.sm, color: noirColors.inkMuted, flexShrink: 0 },
+  mutedMeta: { fontSize: noirType.sm, color: noirColors.inkSecondary, flexShrink: 0 },
   presenceState: {
     fontFamily: noirType.mono,
     fontSize: noirType.sm,

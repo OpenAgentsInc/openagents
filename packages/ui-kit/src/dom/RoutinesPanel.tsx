@@ -244,8 +244,23 @@ export function RoutinesPanel({
                     </div>
                   </button>
                   <div {...stylex.props(routinesSx.controls)}>
-                    <button type="button" {...stylex.props(panelSx.textBtn, isRunning && panelSx.btnDisabled)} disabled={isRunning} onClick={() => void handleRunNow(routine.id)}>Run now</button>
-                    <button type="button" {...stylex.props(panelSx.textBtn, panelSx.textBtnDanger)} onClick={() => void handleDelete(routine.id)}>Delete</button>
+                    <button
+                      type="button"
+                      aria-label={`Run ${routine.title} now`}
+                      {...stylex.props(panelSx.textBtn, isRunning && panelSx.btnDisabled)}
+                      disabled={isRunning}
+                      onClick={() => void handleRunNow(routine.id)}
+                    >
+                      Run now
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${routine.title}`}
+                      {...stylex.props(panelSx.textBtn, panelSx.textBtnDanger)}
+                      onClick={() => void handleDelete(routine.id)}
+                    >
+                      Delete
+                    </button>
                     <Switch
                       checked={routine.enabled}
                       ariaLabel={`Toggle ${routine.title}`}
@@ -288,8 +303,8 @@ export function RoutinesPanel({
         </div>
       )}
 
-      <div {...stylex.props(routinesSx.presets)} aria-label="Routine presets">
-        <div {...stylex.props(routinesSx.subheading)}>Presets</div>
+      <section {...stylex.props(routinesSx.presets)} aria-label="Routine presets">
+        <h3 {...stylex.props(routinesSx.subheading)}>Presets</h3>
         <div {...stylex.props(panelSx.list)}>
           {ROUTINE_PRESETS.map((preset) => {
             const installed = isPresetInstalled(preset, routines);
@@ -312,7 +327,13 @@ export function RoutinesPanel({
                   {installed ? (
                     <span {...stylex.props(routinesSx.status, routinesSx.toneMuted)}>Added</span>
                   ) : (
-                    <button type="button" {...stylex.props(panelSx.textBtn, installingPresetId !== null && panelSx.btnDisabled)} disabled={installingPresetId !== null} onClick={() => void handleInstallPreset(preset.id)}>
+                    <button
+                      type="button"
+                      aria-label={`Add ${preset.title} routine`}
+                      {...stylex.props(panelSx.textBtn, installingPresetId !== null && panelSx.btnDisabled)}
+                      disabled={installingPresetId !== null}
+                      onClick={() => void handleInstallPreset(preset.id)}
+                    >
                       {installing ? "Adding…" : "Add"}
                     </button>
                   )}
@@ -321,7 +342,7 @@ export function RoutinesPanel({
             );
           })}
         </div>
-      </div>
+      </section>
     </section>
   );
 }

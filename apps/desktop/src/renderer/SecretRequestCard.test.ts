@@ -6,6 +6,7 @@ vi.mock("@stylexjs/stylex", () => ({
   create: <T extends Record<string, unknown>>(styles: T) => styles,
   defineVars: <T extends Record<string, unknown>>(vars: T) => vars,
   createTheme: <T extends Record<string, unknown>>(_vars: unknown, overrides: T) => overrides,
+  keyframes: () => "oa-anim",
   props: (...styles: unknown[]) => ({
     className: styles.filter(Boolean).length > 0 ? "stylex" : undefined,
   }),
@@ -68,7 +69,7 @@ describe("SecretRequestCard rendering", () => {
 
     const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: markdown }));
     expect(html).not.toContain("data-secret-key=");
-    expect(html).toContain('class="oa-md-codeblock"');
+    expect(html).toContain('data-code-block="true"');
   });
 });
 

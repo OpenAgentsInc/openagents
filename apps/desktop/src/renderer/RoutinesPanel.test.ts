@@ -11,6 +11,7 @@ vi.mock("@stylexjs/stylex", () => ({
   create: <T extends Record<string, unknown>>(styles: T) => styles,
   defineVars: <T extends Record<string, unknown>>(vars: T) => vars,
   createTheme: <T extends Record<string, unknown>>(_vars: unknown, overrides: T) => overrides,
+  keyframes: () => "oa-anim",
   props: (...styles: unknown[]) => ({
     className: styles.filter(Boolean).length > 0 ? "stylex" : undefined,
   }),
@@ -30,7 +31,7 @@ describe("RoutinesPanel formatting helpers", () => {
     expect(formatRoutineStatus("succeeded")).toEqual({ label: "Completed", tone: "ok" });
     expect(formatRoutineStatus("completed")).toEqual({ label: "Completed", tone: "ok" });
     expect(formatRoutineStatus("skipped-gate")).toEqual({
-      label: "Skipped ($0 gate)",
+      label: "Skipped (no changes)",
       tone: "muted",
     });
     expect(formatRoutineStatus("failed")).toEqual({ label: "Failed", tone: "error" });

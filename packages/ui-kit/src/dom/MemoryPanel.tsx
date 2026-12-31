@@ -236,8 +236,22 @@ export function MemoryPanel({
                       </div>
                     </div>
                     <div {...stylex.props(memorySx.rowActions)}>
-                      <button type="button" {...stylex.props(panelSx.textBtn)} disabled={isDeleting} onClick={() => handleStartEdit(item)}>Edit</button>
-                      <button type="button" {...stylex.props(panelSx.textBtn, panelSx.textBtnDanger, isDeleting && panelSx.btnDisabled)} disabled={isDeleting} onClick={() => void handleDelete(item.id)}>
+                      <button
+                        type="button"
+                        aria-label={`Edit memory: ${item.text.slice(0, 40)}`}
+                        {...stylex.props(panelSx.textBtn)}
+                        disabled={isDeleting}
+                        onClick={() => handleStartEdit(item)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete memory: ${item.text.slice(0, 40)}`}
+                        {...stylex.props(panelSx.textBtn, panelSx.textBtnDanger, isDeleting && panelSx.btnDisabled)}
+                        disabled={isDeleting}
+                        onClick={() => void handleDelete(item.id)}
+                      >
                         {isDeleting ? "Deleting…" : "Delete"}
                       </button>
                     </div>
