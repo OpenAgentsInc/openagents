@@ -128,7 +128,7 @@ export function DeveloperSettingsScreen(props: {
               />
             ) : null}
             <GroupedRow title="Bundle ID" value="com.openagents.app" valueMono={true} />
-            <GroupedRow title="Version" value="1.0.0 (1521)" valueMono={true} />
+            <GroupedRow title="Version" value="1.0.0 (1522)" valueMono={true} />
             <GroupedRow title="Engine" value="Nitro UI 0.6.1" valueMono={true} />
             <GroupedRow title="Transport" value="Ed25519 + SSE" valueMono={true} />
           </GroupedSection>
