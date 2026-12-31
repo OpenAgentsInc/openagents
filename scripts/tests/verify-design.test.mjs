@@ -8,6 +8,7 @@ import {
   findUiJargonViolations,
   findUiModelStringJargonViolations,
   isUiKitDomReExportShim,
+  LEGACY_OVERSIZED_MOBILE_SCREENS,
   MAX_DESKTOP_SIDEBAR_CSS_LOC,
   runDesignAudit,
   verifyAcpPromptTimeoutPolicy,
@@ -168,4 +169,8 @@ test("verify-design enforces MAX_DESKTOP_SIDEBAR_CSS_LOC downward ratchet", () =
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("verify-design keeps LEGACY_OVERSIZED_MOBILE_SCREENS empty (0 oversized mobile screens)", () => {
+  assert.equal(LEGACY_OVERSIZED_MOBILE_SCREENS.size, 0);
 });

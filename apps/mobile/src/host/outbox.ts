@@ -1,5 +1,14 @@
 import { getPlatformBridge, resolveRuntimeFetch } from "@openagentsinc/app-contracts";
+import { PlatformBridgeService } from "@openagentsinc/client-runtime";
 import { redactSecrets } from "@openagentsinc/shared/app";
+import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type { PairedHostRecord, PromptImageAttachment } from "./hostClient.ts";
 import { normalizeHostBaseUrl } from "./shared.ts";
 
@@ -25,6 +34,71 @@ export const OUTBOX_MAX_QUEUE_SIZE = 200;
 const OUTBOX_MAX_DELIVERED_IDS = 512;
 const OUTBOX_MAX_ERROR_LENGTH = 500;
 const DEFAULT_PERMISSION_MODE = "bypassPermissions";
+
+// ============================================================================
+// Typed Effect Errors
+// ============================================================================
+
+export class OutboxDeliveryError extends Data.TaggedError("OutboxDeliveryError")<{
+  readonly status?: number | undefined;
+  readonly permanent: boolean;
+  readonly message: string;
+}> {}
+
+export class OutboxStorageError extends Data.TaggedError("OutboxStorageError")<{
+  readonly operation: "read" | "write";
+  readonly message: string;
+}> {}
+
+// ============================================================================
+// Effect Schema Decoders for Persisted `Documents/outbox/queue.json`
+// ============================================================================
+
+export const OutboxPromptImageSchema = Schema.Struct({
+  name: Schema.String,
+  mimeType: Schema.String,
+  dataBase64: Schema.String,
+  width: Schema.optional(Schema.Finite),
+  height: Schema.optional(Schema.Finite),
+});
+
+export const OutboxApprovalDecisionSchema = Schema.Literals(["allow", "allow-session", "deny"]);
+
+export const OutboxItemStatusSchema = Schema.Literals(["pending", "sending", "sent", "failed"]);
+
+const PersistedOutboxEnvelopeSchema = Schema.Struct({
+  schemaVersion: Schema.optional(Schema.Number),
+  order: Schema.optional(Schema.Array(Schema.Unknown)),
+  items: Schema.optional(Schema.Array(Schema.Unknown)),
+  deliveredIds: Schema.optional(Schema.Array(Schema.Unknown)),
+});
+
+const PersistedOutboxRawItemSchema = Schema.Struct({
+  id: Schema.optional(Schema.String),
+  clientMessageId: Schema.optional(Schema.String),
+  status: Schema.optional(OutboxItemStatusSchema),
+  kind: Schema.Literals(["new_thread", "followup", "steer", "approval"]),
+  createdAtMs: Schema.optional(Schema.Finite),
+  activeElapsedMs: Schema.optional(Schema.Finite),
+  attempts: Schema.optional(Schema.Finite),
+  lastError: Schema.optional(Schema.String),
+  lastHttpStatus: Schema.optional(Schema.Finite),
+  images: Schema.optional(Schema.Array(Schema.Unknown)),
+  title: Schema.optional(Schema.String),
+  cwd: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  permissionMode: Schema.optional(Schema.String),
+  reasoningEffort: Schema.optional(Schema.String),
+  initialPrompt: Schema.optional(Schema.String),
+  sessionId: Schema.optional(Schema.String),
+  prompt: Schema.optional(Schema.String),
+  approvalId: Schema.optional(Schema.String),
+  decision: Schema.optional(OutboxApprovalDecisionSchema),
+});
+
+const decodeOutboxEnvelope = Schema.decodeUnknownOption(PersistedOutboxEnvelopeSchema);
+const decodeOutboxRawItem = Schema.decodeUnknownOption(PersistedOutboxRawItemSchema);
+const decodeOutboxPromptImage = Schema.decodeUnknownOption(OutboxPromptImageSchema);
 
 /**
  * Redacts embedded credentials/tokens and bounds length before persisting or surfacing
@@ -150,7 +224,10 @@ export interface DurableOutboxOptions {
   readonly random?: (() => number) | undefined;
   readonly initialHidden?: boolean | undefined;
   readonly autoFlush?: boolean | undefined;
-  readonly onItemSent?: ((item: OutboxItem, result: { readonly sessionId?: string | undefined }) => void) | undefined;
+  readonly onItemSent?: (
+    item: OutboxItem,
+    result: { readonly sessionId?: string | undefined },
+  ) => void;
 }
 
 interface PersistedOutboxDocumentV1 {
@@ -199,12 +276,48 @@ export function computeEqualJitterBackoffMs(
   capMs: number = OUTBOX_BACKOFF_CAP_MS,
 ): number {
   const safeBase = Number.isFinite(baseMs) && baseMs > 0 ? baseMs : OUTBOX_BACKOFF_BASE_MS;
-  const safeCap = Number.isFinite(capMs) && capMs >= safeBase ? capMs : Math.max(safeBase, OUTBOX_BACKOFF_CAP_MS);
+  const safeCap =
+    Number.isFinite(capMs) && capMs >= safeBase ? capMs : Math.max(safeBase, OUTBOX_BACKOFF_CAP_MS);
   const safeAttempt = Number.isFinite(attempt) ? Math.max(0, Math.floor(attempt)) : 0;
   const exp = Math.min(safeCap, safeBase * Math.pow(2, safeAttempt));
   const half = Math.floor(exp / 2);
   const clampedRand = Number.isFinite(randomUnit) ? Math.max(0, Math.min(1, randomUnit)) : 0.5;
   return half + Math.floor(clampedRand * half);
+}
+
+/**
+ * Effect `4.2.0` `Schedule` for bounded equal-jitter exponential backoff (`500 ms` -> `15 s`).
+ */
+export function makeOutboxBackoffSchedule(options?: {
+  readonly baseMs?: number | undefined;
+  readonly capMs?: number | undefined;
+  readonly maxRetries?: number | undefined;
+  readonly random?: (() => number) | undefined;
+}): Schedule.Schedule<Duration.Duration> {
+  const safeBase =
+    options?.baseMs !== undefined && Number.isFinite(options.baseMs) && options.baseMs > 0
+      ? options.baseMs
+      : OUTBOX_BACKOFF_BASE_MS;
+  const safeCap =
+    options?.capMs !== undefined && Number.isFinite(options.capMs) && options.capMs >= safeBase
+      ? options.capMs
+      : Math.max(safeBase, OUTBOX_BACKOFF_CAP_MS);
+  const maxRetries =
+    options?.maxRetries !== undefined && Number.isFinite(options.maxRetries)
+      ? Math.max(0, Math.floor(options.maxRetries))
+      : OUTBOX_MAX_ATTEMPTS - 1;
+  const randomFn = options?.random ?? Math.random;
+
+  const backoff = Schedule.exponential(Duration.millis(safeBase)).pipe(
+    Schedule.modifyDelay(({ attempt }) =>
+      Effect.succeed(
+        Duration.millis(
+          computeEqualJitterBackoffMs(Math.max(0, attempt - 1), randomFn(), safeBase, safeCap),
+        ),
+      ),
+    ),
+  );
+  return Schedule.max([backoff, Schedule.recurs(maxRetries)]);
 }
 
 /**
@@ -215,6 +328,77 @@ export function isPermanentHttpStatus(status: number | undefined): boolean {
   if (status === undefined || !Number.isFinite(status)) return false;
   if (status < 400 || status >= 500) return false;
   return status !== 408 && status !== 429;
+}
+
+function extractThrownStatus(err: unknown): number | undefined {
+  if (err && typeof err === "object" && "status" in err) {
+    const status = (err as { readonly status?: unknown }).status;
+    if (typeof status === "number" && Number.isFinite(status)) {
+      return status;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Single-attempt Effect `4.2.0` outbox delivery returning a typed `OutboxDeliveryError`.
+ */
+export function deliverOutboxItemEffect(
+  item: OutboxItem,
+  send: OutboxSendFn,
+): Effect.Effect<{ readonly sessionId?: string | undefined }, OutboxDeliveryError> {
+  return Effect.tryPromise({
+    try: () => send(item),
+    catch: (err) => {
+      const status = extractThrownStatus(err);
+      return new OutboxDeliveryError({
+        status,
+        permanent: isPermanentHttpStatus(status),
+        message: sanitizeOutboxError(err instanceof Error ? err.message : String(err)) ?? "Delivery failed",
+      });
+    },
+  }).pipe(
+    Effect.flatMap((result) => {
+      if (result.ok) {
+        return Effect.succeed({ sessionId: result.sessionId });
+      }
+      const permanent = result.permanent === true || isPermanentHttpStatus(result.status);
+      const message =
+        sanitizeOutboxError(result.error) ??
+        (result.status !== undefined
+          ? `Request failed (HTTP ${result.status})`
+          : "Outbox delivery failed");
+      return Effect.fail(
+        new OutboxDeliveryError({
+          status: result.status,
+          permanent,
+          message,
+        }),
+      );
+    }),
+  );
+}
+
+/**
+ * Retries a single outbox item using Effect `4.2.0` `Effect.retry` + `makeOutboxBackoffSchedule`,
+ * halting immediately on permanent 4xx errors (`!err.permanent`).
+ */
+export function deliverOutboxItemWithRetryEffect(
+  item: OutboxItem,
+  send: OutboxSendFn,
+  options?: {
+    readonly baseMs?: number | undefined;
+    readonly capMs?: number | undefined;
+    readonly maxRetries?: number | undefined;
+    readonly random?: (() => number) | undefined;
+  },
+): Effect.Effect<{ readonly sessionId?: string | undefined }, OutboxDeliveryError> {
+  return deliverOutboxItemEffect(item, send).pipe(
+    Effect.retry({
+      schedule: makeOutboxBackoffSchedule(options),
+      while: (err) => !err.permanent,
+    }),
+  );
 }
 
 export function createMemoryOutboxStorage(initial: string | null = null): OutboxStorageAdapter {
@@ -236,6 +420,18 @@ function resolveDefaultBridge(): OABridgeDocumentLike | null {
     return null;
   }
 }
+
+/**
+ * Effect Layer-backed outbox storage resolving `PlatformBridgeService` without
+ * reading global singletons.
+ */
+export const createPlatformBridgeOutboxStorageEffect = (
+  relativePath: string = OUTBOX_DOCUMENT_PATH,
+): Effect.Effect<OutboxStorageAdapter, never, PlatformBridgeService> =>
+  Effect.gen(function* () {
+    const bridge = yield* PlatformBridgeService;
+    return createDefaultOutboxStorage(relativePath, () => bridge as unknown as OABridgeDocumentLike);
+  });
 
 /**
  * Default durable storage targeting `Documents/outbox/queue.json` via
@@ -297,10 +493,6 @@ export function createDefaultOutboxStorage(
   };
 }
 
-function isValidApprovalDecision(value: unknown): value is OutboxApprovalDecision {
-  return value === "allow" || value === "allow-session" || value === "deny";
-}
-
 function cloneImages(
   images: ReadonlyArray<PromptImageAttachment> | undefined,
 ): ReadonlyArray<PromptImageAttachment> | undefined {
@@ -316,84 +508,54 @@ function cloneItem(item: OutboxItem): OutboxItem {
   return clonedImages ? { ...item, images: clonedImages } : { ...item, images: undefined };
 }
 
-function sanitizeRestoredImages(raw: unknown): ReadonlyArray<PromptImageAttachment> | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+function sanitizeRestoredImages(
+  raw: ReadonlyArray<unknown> | undefined,
+): ReadonlyArray<PromptImageAttachment> | undefined {
+  if (!raw || raw.length === 0) return undefined;
   const valid: PromptImageAttachment[] = [];
   for (const entry of raw) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const obj = entry as Record<string, unknown>;
-    if (
-      typeof obj.name !== "string" ||
-      typeof obj.mimeType !== "string" ||
-      typeof obj.dataBase64 !== "string"
-    ) {
-      continue;
-    }
+    const decoded = decodeOutboxPromptImage(entry);
+    if (Option.isNone(decoded)) continue;
+    const img = decoded.value;
     valid.push({
-      name: obj.name,
-      mimeType: obj.mimeType,
-      dataBase64: obj.dataBase64,
-      ...(typeof obj.width === "number" && Number.isFinite(obj.width) ? { width: obj.width } : {}),
-      ...(typeof obj.height === "number" && Number.isFinite(obj.height) ? { height: obj.height } : {}),
+      name: img.name,
+      mimeType: img.mimeType,
+      dataBase64: img.dataBase64,
+      ...(img.width !== undefined ? { width: img.width } : {}),
+      ...(img.height !== undefined ? { height: img.height } : {}),
     });
   }
   return valid.length > 0 ? valid : undefined;
 }
 
 function normalizeRestoredItem(raw: unknown, nowMs: number): MutableOutboxRecord | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const obj = raw as Record<string, unknown>;
+  const decoded = decodeOutboxRawItem(raw);
+  if (Option.isNone(decoded)) return null;
+  const obj = decoded.value;
+
   const clientMessageId =
-    typeof obj.clientMessageId === "string" && obj.clientMessageId.trim().length > 0
+    obj.clientMessageId && obj.clientMessageId.trim().length > 0
       ? obj.clientMessageId.trim()
-      : typeof obj.id === "string" && obj.id.trim().length > 0
+      : obj.id && obj.id.trim().length > 0
         ? obj.id.trim()
         : null;
   if (!clientMessageId) return null;
 
-  const rawStatus = obj.status;
-  if (rawStatus === "sent") return null;
-  if (
-    rawStatus !== undefined &&
-    rawStatus !== "pending" &&
-    rawStatus !== "sending" &&
-    rawStatus !== "failed"
-  ) {
-    return null;
-  }
+  if (obj.status === "sent") return null;
   // Reset any in-flight "sending" item from a prior crash back to "pending".
-  const status: OutboxItemStatus = rawStatus === "failed" ? "failed" : "pending";
-
-  const createdAtMs =
-    typeof obj.createdAtMs === "number" && Number.isFinite(obj.createdAtMs)
-      ? obj.createdAtMs
-      : nowMs;
-  const activeElapsedMs =
-    typeof obj.activeElapsedMs === "number" && Number.isFinite(obj.activeElapsedMs)
-      ? Math.max(0, obj.activeElapsedMs)
-      : 0;
-  const attempts =
-    typeof obj.attempts === "number" && Number.isFinite(obj.attempts)
-      ? Math.max(0, Math.floor(obj.attempts))
-      : 0;
-  const lastError =
-    typeof obj.lastError === "string" ? sanitizeOutboxError(obj.lastError) : undefined;
-  const lastHttpStatus =
-    typeof obj.lastHttpStatus === "number" && Number.isFinite(obj.lastHttpStatus)
-      ? obj.lastHttpStatus
-      : undefined;
+  const status: OutboxItemStatus = obj.status === "failed" ? "failed" : "pending";
 
   const base = {
     id: clientMessageId,
     clientMessageId,
     status,
-    createdAtMs,
-    activeElapsedMs,
+    createdAtMs: obj.createdAtMs ?? nowMs,
+    activeElapsedMs: Math.max(0, obj.activeElapsedMs ?? 0),
     lastActiveTickMs: nowMs,
-    attempts,
+    attempts: Math.max(0, Math.floor(obj.attempts ?? 0)),
     nextRetryAtMs: undefined,
-    lastError,
-    lastHttpStatus,
+    lastError: sanitizeOutboxError(obj.lastError),
+    lastHttpStatus: obj.lastHttpStatus,
   };
 
   const images = sanitizeRestoredImages(obj.images);
@@ -402,23 +564,23 @@ function normalizeRestoredItem(raw: unknown, nowMs: number): MutableOutboxRecord
     return {
       ...base,
       kind: "new_thread",
-      title: typeof obj.title === "string" ? obj.title : undefined,
-      cwd: typeof obj.cwd === "string" ? obj.cwd : undefined,
-      model: typeof obj.model === "string" ? obj.model : undefined,
+      title: obj.title,
+      cwd: obj.cwd,
+      model: obj.model,
       permissionMode:
-        typeof obj.permissionMode === "string" && obj.permissionMode.length > 0
+        obj.permissionMode && obj.permissionMode.length > 0
           ? obj.permissionMode
           : DEFAULT_PERMISSION_MODE,
-      reasoningEffort: typeof obj.reasoningEffort === "string" ? obj.reasoningEffort : undefined,
-      initialPrompt: typeof obj.initialPrompt === "string" ? obj.initialPrompt : undefined,
+      reasoningEffort: obj.reasoningEffort,
+      initialPrompt: obj.initialPrompt,
       images,
-      sessionId: typeof obj.sessionId === "string" ? obj.sessionId : undefined,
+      sessionId: obj.sessionId,
     };
   }
 
   if (obj.kind === "followup" || obj.kind === "steer") {
-    if (typeof obj.sessionId !== "string" || obj.sessionId.length === 0) return null;
-    if (typeof obj.prompt !== "string") return null;
+    if (!obj.sessionId || obj.sessionId.length === 0) return null;
+    if (obj.prompt === undefined) return null;
     return {
       ...base,
       kind: obj.kind,
@@ -428,34 +590,22 @@ function normalizeRestoredItem(raw: unknown, nowMs: number): MutableOutboxRecord
     };
   }
 
-  if (obj.kind === "approval") {
-    if (typeof obj.sessionId !== "string" || obj.sessionId.length === 0) return null;
-    if (typeof obj.approvalId !== "string" || obj.approvalId.length === 0) return null;
-    if (!isValidApprovalDecision(obj.decision)) return null;
-    return {
-      ...base,
-      kind: "approval",
-      sessionId: obj.sessionId,
-      approvalId: obj.approvalId,
-      decision: obj.decision,
-    };
-  }
-
-  return null;
-}
-
-function extractThrownStatus(err: unknown): number | undefined {
-  if (err && typeof err === "object" && "status" in err) {
-    const status = (err as { readonly status?: unknown }).status;
-    if (typeof status === "number" && Number.isFinite(status)) {
-      return status;
-    }
-  }
-  return undefined;
+  if (!obj.sessionId || obj.sessionId.length === 0) return null;
+  if (!obj.approvalId || obj.approvalId.length === 0) return null;
+  if (!obj.decision) return null;
+  return {
+    ...base,
+    kind: "approval",
+    sessionId: obj.sessionId,
+    approvalId: obj.approvalId,
+    decision: obj.decision,
+  };
 }
 
 /**
- * Durable offline outbox backed by `Documents/outbox/queue.json`.
+ * Durable offline outbox backed by `Documents/outbox/queue.json` and powered by
+ * Effect `4.2.0` (`Schema` decoding, `Semaphore(1)` flush serialization, typed
+ * `OutboxDeliveryError`, and `Fiber`-scoped `Effect.sleep` backoff timers).
  *
  * Supports all 4 mutation kinds (`new_thread`, `followup`, `steer`, `approval`),
  * time-sortable `clientMessageId` idempotency, 5-minute active-only retry budget
@@ -478,13 +628,14 @@ export class DurableOutbox {
   private readonly now: () => number;
   private readonly random: () => number;
   private readonly onItemSent: DurableOutboxOptions["onItemSent"];
+  private readonly flushSemaphore = Semaphore.makeUnsafe(1);
 
   private hidden: boolean;
   private disposed = false;
   private activeFlushPromise: Promise<void> | null = null;
   private pendingFlushRequested = false;
   private pendingFlushForce = false;
-  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryFiber: Fiber.Fiber<void, never> | undefined;
   private persistChain: Promise<void> = Promise.resolve();
 
   constructor(options: DurableOutboxOptions) {
@@ -663,7 +814,7 @@ export class DurableOutbox {
     await this.persistChain;
   }
 
-  /** Stops all retry timers and clears active subscribers. */
+  /** Stops all retry fibers and clears active subscribers. */
   dispose(): void {
     this.disposed = true;
     this.clearRetryTimer();
@@ -746,12 +897,13 @@ export class DurableOutbox {
       if (!raw || raw.trim().length === 0) {
         return false;
       }
-      const parsed = JSON.parse(raw) as Partial<PersistedOutboxDocumentV1>;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      const decodedEnvelope = decodeOutboxEnvelope(JSON.parse(raw) as unknown);
+      if (Option.isNone(decodedEnvelope)) {
         return false;
       }
+      const parsed = decodedEnvelope.value;
 
-      if (Array.isArray(parsed.deliveredIds)) {
+      if (parsed.deliveredIds) {
         const validDelivered: string[] = [];
         for (const id of parsed.deliveredIds) {
           if (typeof id === "string" && id.length > 0) {
@@ -767,7 +919,7 @@ export class DurableOutbox {
         }
       }
 
-      if (Array.isArray(parsed.items)) {
+      if (parsed.items) {
         const byId = new Map<string, MutableOutboxRecord>();
         for (const candidate of parsed.items) {
           if (
@@ -790,7 +942,7 @@ export class DurableOutbox {
           }
         }
 
-        const orderedIds = Array.isArray(parsed.order) ? parsed.order : [];
+        const orderedIds = parsed.order ?? [];
         const added = new Set<string>();
         for (const id of orderedIds) {
           if (typeof id !== "string") continue;
@@ -834,158 +986,168 @@ export class DurableOutbox {
       return this.activeFlushPromise;
     }
 
-    const run = (async () => {
-      let nextForce = force;
-      try {
-        while (!this.disposed && !this.hidden) {
-          this.pendingFlushRequested = false;
-          this.pendingFlushForce = false;
-          await this.runFlushPass(nextForce);
-          if (!this.pendingFlushRequested || this.disposed || this.hidden) {
+    const self = this;
+    const flushEffect = this.flushSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        let nextForce = force;
+        while (!self.disposed && !self.hidden) {
+          self.pendingFlushRequested = false;
+          self.pendingFlushForce = false;
+          yield* self.runFlushPassEffect(nextForce);
+          if (!self.pendingFlushRequested || self.disposed || self.hidden) {
             break;
           }
-          nextForce = this.pendingFlushForce;
+          nextForce = self.pendingFlushForce;
         }
-      } finally {
-        this.activeFlushPromise = null;
-        this.pendingFlushRequested = false;
-        this.pendingFlushForce = false;
-      }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            self.activeFlushPromise = null;
+            self.pendingFlushRequested = false;
+            self.pendingFlushForce = false;
+            if (!self.disposed && !self.hidden) {
+              self.scheduleNextRetryTimer();
+            }
+          }),
+        ),
+      ),
+    );
 
-      if (!this.disposed && !this.hidden) {
-        this.scheduleNextRetryTimer();
-      }
-    })();
-
+    const run = Effect.runPromise(flushEffect);
     this.activeFlushPromise = run;
     return run;
   }
 
-  private async runFlushPass(force: boolean): Promise<void> {
-    this.clearRetryTimer();
+  private runFlushPassEffect(force: boolean): Effect.Effect<void> {
+    const self = this;
+    return Effect.gen(function* () {
+      self.clearRetryTimer();
 
-    const snapshotIds = [...this.order];
-    for (const id of snapshotIds) {
-      if (this.disposed || this.hidden) break;
+      const snapshotIds = [...self.order];
+      for (const id of snapshotIds) {
+        if (self.disposed || self.hidden) break;
 
-      const item = this.items.get(id);
-      if (!item) continue;
-      if (item.status !== "pending") continue;
-      if (this.cancelledIds.has(id)) {
-        this.items.delete(id);
-        this.removeOrderId(id);
-        continue;
-      }
-
-      const nowBefore = this.now();
-      item.activeElapsedMs += Math.max(0, nowBefore - item.lastActiveTickMs);
-      item.lastActiveTickMs = nowBefore;
-
-      if (item.activeElapsedMs >= this.activeBudgetMs || item.attempts >= this.maxAttempts) {
-        item.status = "failed";
-        item.nextRetryAtMs = undefined;
-        item.lastError =
-          item.lastError ??
-          (item.attempts >= this.maxAttempts
-            ? `Delivery failed after ${this.maxAttempts} attempts`
-            : "Delivery timed out after 5 minutes of active retries");
-        this.persist();
-        this.emit();
-        continue;
-      }
-
-      if (!force && item.nextRetryAtMs !== undefined && nowBefore < item.nextRetryAtMs) {
-        continue;
-      }
-
-      item.status = "sending";
-      item.attempts += 1;
-      item.nextRetryAtMs = undefined;
-      this.persist();
-      this.emit();
-
-      let result: OutboxSendResult;
-      try {
-        result = await this.send(cloneItem(item));
-      } catch (err) {
-        const thrownStatus = extractThrownStatus(err);
-        result = {
-          ok: false,
-          status: thrownStatus,
-          permanent: isPermanentHttpStatus(thrownStatus),
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
-
-      if (this.disposed || this.cancelledIds.has(id) || this.items.get(id) !== item) {
-        continue;
-      }
-
-      if (result.ok) {
-        const sentSnapshot: OutboxItem = cloneItem({ ...item, status: "sent" });
-        this.items.delete(id);
-        this.removeOrderId(id);
-        this.recordDeliveredId(id);
-        this.persist();
-        try {
-          this.onItemSent?.(sentSnapshot, { sessionId: result.sessionId });
-        } catch {
-          // Isolate callback errors so remaining queued items still flush.
+        const item = self.items.get(id);
+        if (!item) continue;
+        if (item.status !== "pending") continue;
+        if (self.cancelledIds.has(id)) {
+          self.items.delete(id);
+          self.removeOrderId(id);
+          continue;
         }
-        this.emit();
-        continue;
-      }
 
-      const nowAfter = this.now();
-      if (!this.hidden) {
-        item.activeElapsedMs += Math.max(0, nowAfter - item.lastActiveTickMs);
-      }
-      item.lastActiveTickMs = nowAfter;
-      item.lastHttpStatus = result.status;
-      if (result.error) {
-        item.lastError = sanitizeOutboxError(result.error);
-      } else if (result.status !== undefined) {
-        item.lastError = `Request failed (HTTP ${result.status})`;
-      }
+        const nowBefore = self.now();
+        item.activeElapsedMs += Math.max(0, nowBefore - item.lastActiveTickMs);
+        item.lastActiveTickMs = nowBefore;
 
-      const permanent = result.permanent === true || isPermanentHttpStatus(result.status);
-      const budgetExhausted = item.activeElapsedMs >= this.activeBudgetMs;
-      const attemptsExhausted = item.attempts >= this.maxAttempts;
-
-      if (permanent || budgetExhausted || attemptsExhausted) {
-        item.status = "failed";
-        item.nextRetryAtMs = undefined;
-        if (!item.lastError) {
-          item.lastError = attemptsExhausted
-            ? `Delivery failed after ${this.maxAttempts} attempts`
-            : "Delivery timed out after 5 minutes of active retries";
+        if (item.activeElapsedMs >= self.activeBudgetMs || item.attempts >= self.maxAttempts) {
+          item.status = "failed";
+          item.nextRetryAtMs = undefined;
+          item.lastError =
+            item.lastError ??
+            (item.attempts >= self.maxAttempts
+              ? `Delivery failed after ${self.maxAttempts} attempts`
+              : "Delivery timed out after 5 minutes of active retries");
+          self.persist();
+          self.emit();
+          continue;
         }
-      } else {
-        item.status = "pending";
-        const delayMs = computeEqualJitterBackoffMs(
-          Math.max(0, item.attempts - 1),
-          this.random(),
-          this.backoffBaseMs,
-          this.backoffCapMs,
+
+        if (!force && item.nextRetryAtMs !== undefined && nowBefore < item.nextRetryAtMs) {
+          continue;
+        }
+
+        item.status = "sending";
+        item.attempts += 1;
+        item.nextRetryAtMs = undefined;
+        self.persist();
+        self.emit();
+
+        const deliveryOutcome = yield* Effect.result(
+          deliverOutboxItemEffect(cloneItem(item), self.send),
         );
-        item.nextRetryAtMs = nowAfter + delayMs;
-      }
 
-      this.persist();
-      this.emit();
-    }
+        if (self.disposed || self.cancelledIds.has(id) || self.items.get(id) !== item) {
+          continue;
+        }
+
+        if (deliveryOutcome._tag === "Success") {
+          const sentSnapshot: OutboxItem = cloneItem({ ...item, status: "sent" });
+          self.items.delete(id);
+          self.removeOrderId(id);
+          self.recordDeliveredId(id);
+          self.persist();
+          try {
+            self.onItemSent?.(sentSnapshot, { sessionId: deliveryOutcome.success.sessionId });
+          } catch {
+            // Isolate callback errors so remaining queued items still flush.
+          }
+          self.emit();
+          continue;
+        }
+
+        const err = deliveryOutcome.failure;
+        const nowAfter = self.now();
+        if (!self.hidden) {
+          item.activeElapsedMs += Math.max(0, nowAfter - item.lastActiveTickMs);
+        }
+        item.lastActiveTickMs = nowAfter;
+        item.lastHttpStatus = err.status;
+        item.lastError = err.message;
+
+        const budgetExhausted = item.activeElapsedMs >= self.activeBudgetMs;
+        const attemptsExhausted = item.attempts >= self.maxAttempts;
+
+        if (err.permanent || budgetExhausted || attemptsExhausted) {
+          item.status = "failed";
+          item.nextRetryAtMs = undefined;
+          if (!item.lastError) {
+            item.lastError = attemptsExhausted
+              ? `Delivery failed after ${self.maxAttempts} attempts`
+              : "Delivery timed out after 5 minutes of active retries";
+          }
+        } else {
+          item.status = "pending";
+          const delayMs = computeEqualJitterBackoffMs(
+            Math.max(0, item.attempts - 1),
+            self.random(),
+            self.backoffBaseMs,
+            self.backoffCapMs,
+          );
+          item.nextRetryAtMs = nowAfter + delayMs;
+        }
+
+        self.persist();
+        self.emit();
+      }
+    });
+  }
+
+  private scheduleRetryAfter(delayMs: number, force: boolean): void {
+    if (this.disposed || this.hidden || this.retryFiber !== undefined) return;
+    const fiber = Effect.runFork(
+      Effect.sleep(Duration.millis(Math.max(0, delayMs))).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (this.retryFiber === fiber) {
+              this.retryFiber = undefined;
+            }
+            if (!this.disposed && !this.hidden) {
+              void this.flushInternal(force);
+            }
+          }),
+        ),
+      ),
+    );
+    this.retryFiber = fiber;
   }
 
   private scheduleFlushSoon(): void {
-    if (this.disposed || this.hidden || this.retryTimer !== undefined) return;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      void this.flushInternal(true);
-    }, 0);
+    this.scheduleRetryAfter(0, true);
   }
 
   private scheduleNextRetryTimer(): void {
-    if (this.disposed || this.hidden || this.retryTimer !== undefined) return;
+    if (this.disposed || this.hidden || this.retryFiber !== undefined) return;
 
     let earliestAtMs: number | undefined;
     const nowMs = this.now();
@@ -1010,16 +1172,14 @@ export class DurableOutbox {
     if (earliestAtMs === undefined) return;
 
     const waitMs = Math.max(0, earliestAtMs - nowMs);
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      void this.flushInternal(false);
-    }, waitMs);
+    this.scheduleRetryAfter(waitMs, false);
   }
 
   private clearRetryTimer(): void {
-    if (this.retryTimer !== undefined) {
-      clearTimeout(this.retryTimer);
-      this.retryTimer = undefined;
+    if (this.retryFiber !== undefined) {
+      const fiber = this.retryFiber;
+      this.retryFiber = undefined;
+      Effect.runFork(Fiber.interrupt(fiber));
     }
   }
 

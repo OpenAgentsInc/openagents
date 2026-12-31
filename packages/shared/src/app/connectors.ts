@@ -4,6 +4,10 @@ import {
   type PlatformBridge,
   resolveRuntimeFetch,
 } from "@openagentsinc/app-contracts";
+import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import { computePkceChallengeS256, generatePkceVerifier } from "./executorAuth.ts";
 import { bytesToBase64Url, sha256, utf8Encode } from "./hostSecurity.ts";
 import type { CustomMcpServerRecord, ExecutorInventoryApp } from "./executorClient.ts";
@@ -1667,34 +1671,76 @@ export function makeConnectorRefreshKey(hostId: string, connectorId: string): st
   return `${hostId.trim()}::${connectorId.trim()}`;
 }
 
+export class ConnectorRefreshError extends Data.TaggedError("ConnectorRefreshError")<{
+  readonly key: string;
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+interface InFlightSlot {
+  readonly semaphore: Semaphore.Semaphore;
+  readonly deferred: Deferred.Deferred<unknown, unknown>;
+}
+
 /**
- * Per-key single-flight Promise coalescer.
- * Concurrent refresh calls for the same `(hostId, connectorId)` share ONE in-flight
- * Promise instead of racing and invalidating rotating refresh tokens.
- * Once the in-flight Promise settles, the key is released so future calls (including
- * retries after failure) execute cleanly.
+ * Per-key single-flight Effect `4.2.0` coalescer backed by a 1-permit `Semaphore`
+ * and `Deferred`. Concurrent refresh calls for the same `(hostId, connectorId)` share
+ * ONE in-flight execution instead of racing and invalidating rotating refresh tokens.
+ * Once the leader completes, the key is released so future calls (including retries
+ * after failure) execute cleanly.
  */
 export class SingleFlightKeyedLock {
-  private readonly inflight = new Map<string, Promise<unknown>>();
+  private readonly inflight = new Map<string, InFlightSlot>();
+
+  runEffect<A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+    return Effect.suspend(() => {
+      const existing = this.inflight.get(key);
+      if (existing) {
+        return Deferred.await(existing.deferred as Deferred.Deferred<A, E>);
+      }
+
+      const slot: InFlightSlot = {
+        semaphore: Semaphore.makeUnsafe(1),
+        deferred: Deferred.makeUnsafe<unknown, unknown>(),
+      };
+      this.inflight.set(key, slot);
+
+      return slot.semaphore.withPermits(1)(
+        Effect.exit(effect).pipe(
+          Effect.tap((exit) => Deferred.done(slot.deferred, exit)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (this.inflight.get(key) === slot) {
+                this.inflight.delete(key);
+              }
+            }),
+          ),
+          Effect.flatMap((exit) => exit),
+        ),
+      );
+    });
+  }
 
   run<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const existing = this.inflight.get(key);
-    if (existing) {
-      return existing as Promise<T>;
-    }
-    let inner: Promise<T>;
-    try {
-      inner = Promise.resolve(fn());
-    } catch (err) {
-      return Promise.reject(err);
-    }
-    const tracked = inner.finally(() => {
-      if (this.inflight.get(key) === tracked) {
-        this.inflight.delete(key);
+    return Effect.runPromise(
+      this.runEffect(
+        key,
+        Effect.tryPromise({
+          try: () => fn(),
+          catch: (err) =>
+            new ConnectorRefreshError({
+              key,
+              message: err instanceof Error ? err.message : String(err),
+              cause: err,
+            }),
+        }),
+      ),
+    ).catch((err: unknown) => {
+      if (err instanceof ConnectorRefreshError && err.cause !== undefined) {
+        return Promise.reject(err.cause);
       }
+      return Promise.reject(err);
     });
-    this.inflight.set(key, tracked);
-    return tracked;
   }
 
   hasInFlight(key: string): boolean {
@@ -1932,6 +1978,106 @@ export interface RefreshCloudConnectorResult {
 }
 
 /**
+ * Effect `4.2.0` server-side OAuth token refresh for a cloud connector, coalesced per
+ * `(hostId, connectorId)` via `SingleFlightKeyedLock` (`Semaphore(1)` + `Deferred`).
+ */
+export function refreshCloudConnectorTokenEffect(
+  connectorId: string,
+  options: RefreshCloudConnectorOptions = {},
+): Effect.Effect<RefreshCloudConnectorResult> {
+  const cleanConnectorId = connectorId.trim();
+  const baseUrl = (options.apiBaseUrl ?? OPENAGENTS_API_BASE_URL).replace(/\/+$/, "");
+  const hostKey = (options.hostId ?? baseUrl).trim() || baseUrl;
+  const lock = options.refreshLock ?? connectorRefreshLock;
+  const lockKey = makeConnectorRefreshKey(hostKey, cleanConnectorId);
+
+  return lock.runEffect(
+    lockKey,
+    Effect.gen(function* () {
+      if (!cleanConnectorId) {
+        return {
+          ok: false,
+          connectorId: cleanConnectorId,
+          refreshed: false,
+          needsAuth: true,
+          error: "missing_connector_id",
+        };
+      }
+
+      const fetchFn = resolveRuntimeFetch(options.fetchImpl);
+      if (typeof fetchFn !== "function") {
+        return {
+          ok: false,
+          connectorId: cleanConnectorId,
+          refreshed: false,
+          needsAuth: false,
+          error: "fetch_unavailable",
+        };
+      }
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      };
+      if (options.accessToken && options.accessToken.trim().length > 0) {
+        headers.Authorization = `Bearer ${options.accessToken.trim()}`;
+      }
+
+      return yield* Effect.tryPromise({
+        try: async (): Promise<RefreshCloudConnectorResult> => {
+          const response = await fetchFn(
+            `${baseUrl}/connectors/${encodeURIComponent(cleanConnectorId)}/refresh`,
+            {
+              method: "POST",
+              headers,
+            },
+          );
+          if (!response.ok) {
+            return {
+              ok: false,
+              connectorId: cleanConnectorId,
+              refreshed: false,
+              needsAuth: response.status === 401 || response.status === 403,
+              error: `http_${response.status}`,
+            };
+          }
+          const data = (await response.json()) as Record<string, unknown>;
+          const meta = (
+            data.connector && typeof data.connector === "object" ? data.connector : data
+          ) as Record<string, unknown>;
+          return {
+            ok: true,
+            connectorId:
+              typeof meta.connectorId === "string" ? meta.connectorId : cleanConnectorId,
+            refreshed: meta.refreshed !== false,
+            needsAuth: meta.needsAuth === true,
+            lastHopHandle:
+              typeof meta.lastHopHandle === "string" ? meta.lastHopHandle : undefined,
+            updatedAtMs: typeof meta.updatedAtMs === "number" ? meta.updatedAtMs : undefined,
+          };
+        },
+        catch: (err) =>
+          new ConnectorRefreshError({
+            key: lockKey,
+            message: err instanceof Error ? err.message : "network_error",
+            cause: err,
+          }),
+      }).pipe(
+        Effect.catch((err) =>
+          Effect.succeed<RefreshCloudConnectorResult>({
+            ok: false,
+            connectorId: cleanConnectorId,
+            refreshed: false,
+            needsAuth: false,
+            error: err.message,
+          }),
+        ),
+      );
+    }),
+  );
+}
+
+/**
  * Triggers a server-side OAuth token refresh for a cloud connector, coalesced per
  * `(hostId, connectorId)` via `SingleFlightKeyedLock` so concurrent callers share
  * a single in-flight refresh and never race rotating refresh tokens.
@@ -1940,83 +2086,7 @@ export function refreshCloudConnectorToken(
   connectorId: string,
   options: RefreshCloudConnectorOptions = {},
 ): Promise<RefreshCloudConnectorResult> {
-  const cleanConnectorId = connectorId.trim();
-  const baseUrl = (options.apiBaseUrl ?? OPENAGENTS_API_BASE_URL).replace(/\/+$/, "");
-  const hostKey = (options.hostId ?? baseUrl).trim() || baseUrl;
-  const lock = options.refreshLock ?? connectorRefreshLock;
-  const lockKey = makeConnectorRefreshKey(hostKey, cleanConnectorId);
-
-  return lock.run(lockKey, async () => {
-    if (!cleanConnectorId) {
-      return {
-        ok: false,
-        connectorId: cleanConnectorId,
-        refreshed: false,
-        needsAuth: true,
-        error: "missing_connector_id",
-      };
-    }
-
-    const fetchFn = resolveRuntimeFetch(options.fetchImpl);
-    if (typeof fetchFn !== "function") {
-      return {
-        ok: false,
-        connectorId: cleanConnectorId,
-        refreshed: false,
-        needsAuth: false,
-        error: "fetch_unavailable",
-      };
-    }
-
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    };
-    if (options.accessToken && options.accessToken.trim().length > 0) {
-      headers.Authorization = `Bearer ${options.accessToken.trim()}`;
-    }
-
-    try {
-      const response = await fetchFn(
-        `${baseUrl}/connectors/${encodeURIComponent(cleanConnectorId)}/refresh`,
-        {
-          method: "POST",
-          headers,
-        },
-      );
-      if (!response.ok) {
-        return {
-          ok: false,
-          connectorId: cleanConnectorId,
-          refreshed: false,
-          needsAuth: response.status === 401 || response.status === 403,
-          error: `http_${response.status}`,
-        };
-      }
-      const data = (await response.json()) as Record<string, unknown>;
-      const meta = (data.connector && typeof data.connector === "object"
-        ? data.connector
-        : data) as Record<string, unknown>;
-      return {
-        ok: true,
-        connectorId:
-          typeof meta.connectorId === "string" ? meta.connectorId : cleanConnectorId,
-        refreshed: meta.refreshed !== false,
-        needsAuth: meta.needsAuth === true,
-        lastHopHandle:
-          typeof meta.lastHopHandle === "string" ? meta.lastHopHandle : undefined,
-        updatedAtMs: typeof meta.updatedAtMs === "number" ? meta.updatedAtMs : undefined,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        connectorId: cleanConnectorId,
-        refreshed: false,
-        needsAuth: false,
-        error: err instanceof Error ? err.message : "network_error",
-      };
-    }
-  });
+  return Effect.runPromise(refreshCloudConnectorTokenEffect(connectorId, options));
 }
 
 export async function disconnectConnector(

@@ -1,4 +1,14 @@
 import { resolveRuntimeFetch } from "@openagentsinc/app-contracts";
+import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import type { HostHealth, PairedHostRecord, RouteKind } from "./hostClient.ts";
 import { normalizeHostBaseUrl } from "./shared.ts";
 import { parseRawSseEvents, type RawSseSessionEvent } from "./transcriptParser.ts";
@@ -18,6 +28,20 @@ export const DEFAULT_SSE_MAX_CONSECUTIVE_FAILURES = 3;
 export const DEFAULT_SSE_BASE_BACKOFF_MS = 400;
 export const DEFAULT_SSE_MAX_BACKOFF_MS = 10_000;
 export const DEFAULT_FALLBACK_POLL_INTERVAL_MS = 1_500;
+
+// ============================================================================
+// Typed Effect Errors
+// ============================================================================
+
+export class SseStreamError extends Data.TaggedError("SseStreamError")<{
+  readonly code: number;
+  readonly message: string;
+}> {}
+
+export class SseFallbackFetchError extends Data.TaggedError("SseFallbackFetchError")<{
+  readonly status?: number | undefined;
+  readonly message: string;
+}> {}
 
 /**
  * Static contract implemented by the native `OAHostLink` Nitro HybridObject (`app-oahostlink`).
@@ -65,7 +89,10 @@ export function getNativeHostLink(): NativeOAHostLink | null {
     if (!proxy || typeof proxy.getHybridClass !== "function") {
       return null;
     }
-    if (typeof proxy.hasHybridClass === "function" && !proxy.hasHybridClass("oahostlink.OAHostLink")) {
+    if (
+      typeof proxy.hasHybridClass === "function" &&
+      !proxy.hasHybridClass("oahostlink.OAHostLink")
+    ) {
       return null;
     }
     const cls = proxy.getHybridClass<Partial<NativeOAHostLink>>("oahostlink.OAHostLink");
@@ -248,6 +275,60 @@ export interface FallbackFetchResult {
 }
 
 /**
+ * Effect `4.2.0` compressed HTTP fetch for session log catch-up / fallback with structured
+ * 10-second timeout cancellation (zero manual `setTimeout` timers).
+ */
+export function fetchSessionLogWithCompressionEffect(
+  host: PairedHostRecord,
+  sessionId: string,
+  afterSeq = 0,
+  fetchImpl?: typeof globalThis.fetch,
+): Effect.Effect<ReadonlyArray<RawSseSessionEvent>, SseFallbackFetchError> {
+  const fetchFn = resolveRuntimeFetch(fetchImpl);
+  const safeAfter = Number.isFinite(afterSeq) && afterSeq > 0 ? Math.floor(afterSeq) : 0;
+  const query = safeAfter > 0 ? `?after=${safeAfter}` : "";
+  const url = `${normalizeHostBaseUrl(host.activeUrl)}/api/session/${encodeURIComponent(sessionId)}/log${query}`;
+
+  const request = Effect.tryPromise({
+    try: async (signal): Promise<ReadonlyArray<RawSseSessionEvent>> => {
+      const res = await fetchFn(url, {
+        method: "GET",
+        headers: {
+          ...DEFAULT_COMPRESSED_HEADERS,
+          Accept: "text/event-stream",
+          Authorization: `Bearer ${host.sessionToken}`,
+          "Cache-Control": "no-store",
+        },
+        signal,
+      });
+      if (res.status !== 200) {
+        throw new SseFallbackFetchError({
+          status: res.status,
+          message: `Session log returned HTTP ${res.status}`,
+        });
+      }
+      const text = await res.text();
+      return parseRawSseEvents(text);
+    },
+    catch: (err) =>
+      err instanceof SseFallbackFetchError
+        ? err
+        : new SseFallbackFetchError({
+            message: err instanceof Error ? err.message : "Failed to load session transcript",
+          }),
+  });
+
+  return request.pipe(
+    Effect.timeoutOption(Duration.seconds(10)),
+    Effect.flatMap((maybeEvents) =>
+      Option.isSome(maybeEvents)
+        ? Effect.succeed(maybeEvents.value)
+        : Effect.fail(new SseFallbackFetchError({ message: "Session log request timed out" })),
+    ),
+  );
+}
+
+/**
  * Compressed HTTP fetch for session log catch-up / fallback when native SSE is unavailable.
  */
 export async function fetchSessionLogWithCompression(
@@ -256,37 +337,14 @@ export async function fetchSessionLogWithCompression(
   afterSeq = 0,
   fetchImpl?: typeof globalThis.fetch,
 ): Promise<FallbackFetchResult> {
-  const fetchFn = resolveRuntimeFetch(fetchImpl);
-  const safeAfter = Number.isFinite(afterSeq) && afterSeq > 0 ? Math.floor(afterSeq) : 0;
-  const query = safeAfter > 0 ? `?after=${safeAfter}` : "";
-  const url = `${normalizeHostBaseUrl(host.activeUrl)}/api/session/${encodeURIComponent(sessionId)}/log${query}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
-  try {
-    const res = await fetchFn(url, {
-      method: "GET",
-      headers: {
-        ...DEFAULT_COMPRESSED_HEADERS,
-        Accept: "text/event-stream",
-        Authorization: `Bearer ${host.sessionToken}`,
-        "Cache-Control": "no-store",
-      },
-      signal: controller.signal,
-    });
-    if (res.status !== 200) {
-      return { ok: false, events: [], error: `Session log returned HTTP ${res.status}` };
-    }
-    const text = await res.text();
-    return { ok: true, events: parseRawSseEvents(text) };
-  } catch (err) {
-    return {
-      ok: false,
-      events: [],
-      error: err instanceof Error ? err.message : "Failed to load session transcript",
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
+  return Effect.runPromise(
+    fetchSessionLogWithCompressionEffect(host, sessionId, afterSeq, fetchImpl).pipe(
+      Effect.map((events): FallbackFetchResult => ({ ok: true, events })),
+      Effect.catch((err) =>
+        Effect.succeed<FallbackFetchResult>({ ok: false, events: [], error: err.message }),
+      ),
+    ),
+  );
 }
 
 export type SseTransportMode = "idle" | "sse" | "reconnecting" | "fallback" | "closed";
@@ -324,7 +382,9 @@ function parseSseDataPayload(raw: string): ReadonlyArray<RawSseSessionEvent> {
     if (Array.isArray(parsed)) {
       return parsed.filter(
         (item): item is RawSseSessionEvent =>
-          Boolean(item && typeof item === "object" && typeof (item as { type?: unknown }).type === "string"),
+          Boolean(
+            item && typeof item === "object" && typeof (item as { type?: unknown }).type === "string",
+          ),
       );
     }
     if (
@@ -359,7 +419,236 @@ function parseSseDataPayload(raw: string): ReadonlyArray<RawSseSessionEvent> {
 }
 
 /**
- * Native SSE session streaming controller that eliminates 320ms HTTP polling.
+ * Effect `4.2.0` `Schedule` for native SSE exponential reconnect backoff with optional jitter.
+ */
+export function makeSseReconnectSchedule(options?: {
+  readonly baseBackoffMs?: number | undefined;
+  readonly maxBackoffMs?: number | undefined;
+  readonly maxConsecutiveFailures?: number | undefined;
+  readonly jitterRatio?: number | undefined;
+}): Schedule.Schedule<Duration.Duration> {
+  const baseMs = Math.max(10, Math.floor(options?.baseBackoffMs ?? DEFAULT_SSE_BASE_BACKOFF_MS));
+  const maxMs = Math.max(baseMs, Math.floor(options?.maxBackoffMs ?? DEFAULT_SSE_MAX_BACKOFF_MS));
+  const maxRetries = Math.max(
+    0,
+    Math.floor(options?.maxConsecutiveFailures ?? DEFAULT_SSE_MAX_CONSECUTIVE_FAILURES) - 1,
+  );
+  const jitter = Math.max(0, Math.min(1, options?.jitterRatio ?? 0.2));
+
+  const backoff = Schedule.exponential(Duration.millis(baseMs)).pipe(
+    Schedule.modifyDelay(({ attempt }) => {
+      const rawDelay = Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt - 1));
+      const jitterSpan = rawDelay * jitter;
+      const delayMs =
+        jitterSpan > 0
+          ? Math.max(10, Math.round(rawDelay + (Math.random() * 2 - 1) * jitterSpan))
+          : rawDelay;
+      return Effect.succeed(Duration.millis(delayMs));
+    }),
+  );
+  return Schedule.max([backoff, Schedule.recurs(maxRetries)]);
+}
+
+/**
+ * Scope-managed Effect `4.2.0` `Stream` over native `OAHostLink` SSE frames.
+ * Registers with `NativeBridgeMultiplexer` via `Effect.acquireRelease` so closing
+ * or interrupting the stream always unregisters listeners and closes the native socket.
+ */
+export function createNativeSseEventStream(options: {
+  readonly bridge: NativeOAHostLink;
+  readonly streamId: string;
+  readonly getHost: () => PairedHostRecord;
+  readonly sessionId: string;
+  readonly getLastSeq: () => number;
+  readonly getLastEventId: () => string | undefined;
+  readonly onEventId?: (eventId: string) => void;
+}): Stream.Stream<ReadonlyArray<RawSseSessionEvent>, SseStreamError> {
+  return Stream.callback<ReadonlyArray<RawSseSessionEvent>, SseStreamError>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const mux = getBridgeMux(options.bridge);
+        mux.registerStream(options.streamId, {
+          onFrame: (_eventType, data, eventId) => {
+            if (eventId && eventId.trim().length > 0) {
+              options.onEventId?.(eventId.trim());
+            }
+            const parsed = parseSseDataPayload(data);
+            if (parsed.length > 0) {
+              Queue.offerUnsafe(queue, parsed);
+            }
+          },
+          onError: (code, message) => {
+            Queue.failCauseUnsafe(queue, Cause.fail(new SseStreamError({ code, message })));
+          },
+        });
+
+        const host = options.getHost();
+        const lastSeq = options.getLastSeq();
+        const url = buildSessionSseUrl(host.activeUrl, options.sessionId, lastSeq);
+        const resumeId =
+          options.getLastEventId() ?? (lastSeq > 0 ? String(lastSeq) : undefined);
+
+        try {
+          options.bridge.openSseStream(options.streamId, url, host.sessionToken, resumeId);
+        } catch (err) {
+          Queue.failCauseUnsafe(
+            queue,
+            Cause.fail(
+              new SseStreamError({
+                code: -1,
+                message: err instanceof Error ? err.message : String(err),
+              }),
+            ),
+          );
+        }
+        return mux;
+      }),
+      (mux) =>
+        Effect.sync(() => {
+          mux.unregisterStream(options.streamId);
+          try {
+            options.bridge.closeSseStream(options.streamId);
+          } catch {
+            // Stream may already be closed natively.
+          }
+        }),
+    ),
+  );
+}
+
+/**
+ * Effect `4.2.0` `Stream` polling HTTP fallback catch-up on a `Schedule.spaced` cadence.
+ */
+export function createFallbackPollingStream(options: {
+  readonly getHost: () => PairedHostRecord;
+  readonly sessionId: string;
+  readonly getLastSeq: () => number;
+  readonly fallbackFetch: (
+    host: PairedHostRecord,
+    sessionId: string,
+    afterSeq: number,
+  ) => Promise<FallbackFetchResult>;
+  readonly pollIntervalMs?: number | undefined;
+  readonly onError?: (error: { readonly code: number; readonly message: string }) => void;
+}): Stream.Stream<ReadonlyArray<RawSseSessionEvent>> {
+  const intervalMs = Math.max(
+    50,
+    Math.floor(options.pollIntervalMs ?? DEFAULT_FALLBACK_POLL_INTERVAL_MS),
+  );
+  const fetchOnce = Effect.tryPromise({
+    try: () => options.fallbackFetch(options.getHost(), options.sessionId, options.getLastSeq()),
+    catch: (err) =>
+      new SseFallbackFetchError({
+        message: err instanceof Error ? err.message : "Fallback HTTP fetch failed",
+      }),
+  }).pipe(
+    Effect.map((result) => {
+      if (!result.ok && result.error) {
+        options.onError?.({ code: -1, message: result.error });
+        return [] as ReadonlyArray<RawSseSessionEvent>;
+      }
+      return result.events;
+    }),
+    Effect.catch((err) =>
+      Effect.sync(() => {
+        options.onError?.({ code: -1, message: err.message });
+        return [] as ReadonlyArray<RawSseSessionEvent>;
+      }),
+    ),
+  );
+
+  return Stream.fromEffectSchedule(fetchOnce, Schedule.spaced(Duration.millis(intervalMs)));
+}
+
+/**
+ * Composes `createNativeSseEventStream` + `Stream.retry(makeSseReconnectSchedule)` +
+ * `Stream.catchTag("SseStreamError", () => createFallbackPollingStream(...))` into a single
+ * resilient Effect `4.2.0` `Stream` for headless consumers.
+ */
+export function createSessionEventStream(options: {
+  readonly host: PairedHostRecord;
+  readonly sessionId: string;
+  readonly initialSeq?: number | undefined;
+  readonly nativeBridge?: NativeOAHostLink | null | undefined;
+  readonly fallbackFetch?: (
+    host: PairedHostRecord,
+    sessionId: string,
+    afterSeq: number,
+  ) => Promise<FallbackFetchResult>;
+  readonly maxConsecutiveFailures?: number | undefined;
+  readonly baseBackoffMs?: number | undefined;
+  readonly maxBackoffMs?: number | undefined;
+  readonly fallbackPollIntervalMs?: number | undefined;
+  readonly jitterRatio?: number | undefined;
+  readonly onError?: (error: { readonly code: number; readonly message: string }) => void;
+}): Stream.Stream<ReadonlyArray<RawSseSessionEvent>> {
+  const bridge =
+    options.nativeBridge === undefined ? getNativeHostLink() : options.nativeBridge;
+  const fallbackFetch = options.fallbackFetch ?? fetchSessionLogWithCompression;
+  let lastSeq =
+    typeof options.initialSeq === "number" && Number.isFinite(options.initialSeq) && options.initialSeq > 0
+      ? Math.floor(options.initialSeq)
+      : 0;
+  let lastEventId: string | undefined;
+  const seenSeqs = new Set<number>();
+
+  const dedupe = (events: ReadonlyArray<RawSseSessionEvent>): ReadonlyArray<RawSseSessionEvent> => {
+    const fresh: RawSseSessionEvent[] = [];
+    for (const ev of events) {
+      if (typeof ev.seq === "number" && Number.isFinite(ev.seq)) {
+        if (seenSeqs.has(ev.seq)) continue;
+        seenSeqs.add(ev.seq);
+        if (ev.seq > lastSeq) lastSeq = ev.seq;
+      }
+      fresh.push(ev);
+    }
+    return fresh;
+  };
+
+  const fallback = createFallbackPollingStream({
+    getHost: () => options.host,
+    sessionId: options.sessionId,
+    getLastSeq: () => lastSeq,
+    fallbackFetch,
+    pollIntervalMs: options.fallbackPollIntervalMs,
+    onError: options.onError,
+  }).pipe(Stream.map(dedupe));
+
+  if (!bridge || typeof bridge.openSseStream !== "function") {
+    return fallback;
+  }
+
+  const streamId = `sse_stream_${options.sessionId}_${++nextStreamOrdinal}`;
+  return createNativeSseEventStream({
+    bridge,
+    streamId,
+    getHost: () => options.host,
+    sessionId: options.sessionId,
+    getLastSeq: () => lastSeq,
+    getLastEventId: () => lastEventId,
+    onEventId: (id) => {
+      lastEventId = id;
+    },
+  }).pipe(
+    Stream.retry(
+      makeSseReconnectSchedule({
+        baseBackoffMs: options.baseBackoffMs,
+        maxBackoffMs: options.maxBackoffMs,
+        maxConsecutiveFailures: options.maxConsecutiveFailures,
+        jitterRatio: options.jitterRatio,
+      }),
+    ),
+    Stream.catchTag("SseStreamError", (err) => {
+      options.onError?.({ code: err.code, message: err.message });
+      return fallback;
+    }),
+    Stream.map(dedupe),
+  );
+}
+
+/**
+ * Native SSE session streaming controller backed by Effect `4.2.0` `Fiber` timers,
+ * `Effect.sleep`, and `Scope`-safe teardown.
  *
  * - Opens `OAHostLink.openSseStream` on `${baseUrl}/api/session/${id}/log?after=${lastSeq}&follow=true`.
  * - Incrementally parses JSON `data` frames and deduplicates by numeric `seq`.
@@ -388,8 +677,8 @@ export class SessionSseController {
 
   private activeBridge: NativeOAHostLink | null = null;
   private unsubNetwork: (() => void) | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectFiber: Fiber.Fiber<void, never> | null = null;
+  private fallbackFiber: Fiber.Fiber<void, never> | null = null;
   private fallbackInFlight = false;
 
   private mode: SseTransportMode = "idle";
@@ -405,7 +694,9 @@ export class SessionSseController {
     this.sessionId = options.sessionId;
     this.streamId = `sse_${options.sessionId}_${++nextStreamOrdinal}`;
     this.initialSeq =
-      typeof options.initialSeq === "number" && Number.isFinite(options.initialSeq) && options.initialSeq > 0
+      typeof options.initialSeq === "number" &&
+      Number.isFinite(options.initialSeq) &&
+      options.initialSeq > 0
         ? Math.floor(options.initialSeq)
         : 0;
     this.lastSeq = this.initialSeq;
@@ -418,7 +709,10 @@ export class SessionSseController {
       1,
       Math.floor(options.maxConsecutiveFailures ?? DEFAULT_SSE_MAX_CONSECUTIVE_FAILURES),
     );
-    this.baseBackoffMs = Math.max(10, Math.floor(options.baseBackoffMs ?? DEFAULT_SSE_BASE_BACKOFF_MS));
+    this.baseBackoffMs = Math.max(
+      10,
+      Math.floor(options.baseBackoffMs ?? DEFAULT_SSE_BASE_BACKOFF_MS),
+    );
     this.maxBackoffMs = Math.max(
       this.baseBackoffMs,
       Math.floor(options.maxBackoffMs ?? DEFAULT_SSE_MAX_BACKOFF_MS),
@@ -513,7 +807,7 @@ export class SessionSseController {
   }
 
   /**
-   * Permanently closes the controller, cancels all timers, and releases native stream resources.
+   * Permanently closes the controller, interrupts all Effect fibers, and releases native stream resources.
    */
   stop(): void {
     if (this.closed) return;
@@ -551,16 +845,18 @@ export class SessionSseController {
   }
 
   private clearReconnectTimer(): void {
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
+    if (this.reconnectFiber !== null) {
+      const fiber = this.reconnectFiber;
+      this.reconnectFiber = null;
+      Effect.runFork(Fiber.interrupt(fiber));
     }
   }
 
   private clearFallbackTimer(): void {
-    if (this.fallbackTimer !== null) {
-      clearTimeout(this.fallbackTimer);
-      this.fallbackTimer = null;
+    if (this.fallbackFiber !== null) {
+      const fiber = this.fallbackFiber;
+      this.fallbackFiber = null;
+      Effect.runFork(Fiber.interrupt(fiber));
     }
   }
 
@@ -656,11 +952,20 @@ export class SessionSseController {
         ? Math.max(10, Math.round(rawDelay + (Math.random() * 2 - 1) * jitterSpan))
         : rawDelay;
 
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      if (this.closed) return;
-      this.openNativeStream();
-    }, delayMs);
+    const fiber = Effect.runFork(
+      Effect.sleep(Duration.millis(delayMs)).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (this.reconnectFiber === fiber) {
+              this.reconnectFiber = null;
+            }
+            if (this.closed) return;
+            this.openNativeStream();
+          }),
+        ),
+      ),
+    );
+    this.reconnectFiber = fiber;
   }
 
   private enterFallbackMode(reason: string): void {
@@ -695,10 +1000,19 @@ export class SessionSseController {
     } finally {
       this.fallbackInFlight = false;
       if (!this.closed && this.mode === "fallback") {
-        this.fallbackTimer = setTimeout(() => {
-          this.fallbackTimer = null;
-          void this.runFallbackTick();
-        }, this.fallbackPollIntervalMs);
+        const fiber = Effect.runFork(
+          Effect.sleep(Duration.millis(this.fallbackPollIntervalMs)).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                if (this.fallbackFiber === fiber) {
+                  this.fallbackFiber = null;
+                }
+                void this.runFallbackTick();
+              }),
+            ),
+          ),
+        );
+        this.fallbackFiber = fiber;
       }
     }
   }
@@ -843,159 +1157,175 @@ function normalizeProbeOutcome(
 }
 
 /**
+ * Effect `4.2.0` structured-concurrency foreground wake route racer (`Effect.scoped` +
+ * `Effect.acquireRelease` AbortController + `Effect.forkScoped` + `Deferred` + `Effect.timeoutOption`).
+ */
+export function raceRoutesOnForegroundWakeEffect(
+  host: PairedHostRecord,
+  backgroundDurationMs: number,
+  probeFn: RouteProbeFn = defaultRouteProbe,
+  options?: ForegroundWakeRaceOptions,
+): Effect.Effect<RouteRaceOutcome> {
+  return Effect.gen(function* () {
+    const thresholdMs = options?.backgroundThresholdMs ?? FOREGROUND_WAKE_THRESHOLD_MS;
+    const shouldRace = Boolean(options?.networkPathChanged) || backgroundDurationMs > thresholdMs;
+
+    if (!shouldRace) {
+      return {
+        raced: false,
+        switched: false,
+        host,
+        winnerUrl: host.activeUrl,
+        winnerKind: host.activeKind,
+        rttMs: null,
+        candidatesTried: [],
+      };
+    }
+
+    const normalizedActive = normalizeHostBaseUrl(host.activeUrl);
+    const candidates = Array.from(
+      new Set(
+        [
+          host.activeUrl,
+          ...host.candidateUrls.map((c) => c.url),
+          ...(options?.extraCandidateUrls ?? []),
+        ]
+          .map(normalizeHostBaseUrl)
+          .filter((u) => u.length > 0),
+      ),
+    );
+
+    if (candidates.length === 0) {
+      return {
+        raced: false,
+        switched: false,
+        host,
+        winnerUrl: host.activeUrl,
+        winnerKind: host.activeKind,
+        rttMs: null,
+        candidatesTried: [],
+      };
+    }
+
+    const fastWindowMs = Math.max(0, options?.fastWinnerWindowMs ?? FOREGROUND_WAKE_FAST_WINNER_MS);
+    const hardTimeoutMs = Math.max(50, options?.hardTimeoutMs ?? FOREGROUND_WAKE_HARD_TIMEOUT_MS);
+
+    const winners: HealthyCandidate[] = [];
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const abortController = yield* Effect.acquireRelease(
+          Effect.sync(() => new AbortController()),
+          (controller) => Effect.sync(() => controller.abort()),
+        );
+        const firstWinnerSignal = yield* Deferred.make<void>();
+        const allDoneSignal = yield* Deferred.make<void>();
+        let remaining = candidates.length;
+
+        for (const url of candidates) {
+          yield* Effect.forkScoped(
+            Effect.gen(function* () {
+              const startedAt = Date.now();
+              const raw = yield* Effect.tryPromise({
+                try: () => probeFn(url, host, abortController.signal),
+                catch: () => new SseStreamError({ code: -1, message: "Route probe failed" }),
+              }).pipe(Effect.catch(() => Effect.succeed(null)));
+
+              const measuredRtt = Math.max(1, Date.now() - startedAt);
+              const candidate = normalizeProbeOutcome(url, raw, measuredRtt);
+              if (candidate) {
+                winners.push(candidate);
+                yield* Deferred.succeed(firstWinnerSignal, undefined);
+              }
+            }).pipe(
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  remaining -= 1;
+                  if (remaining <= 0) {
+                    return Deferred.succeed(allDoneSignal, undefined);
+                  }
+                  return Effect.void;
+                }),
+              ),
+            ),
+          );
+        }
+
+        // Wait either until all probes finish, or until the first winner opens the 150ms fast window,
+        // bounded overall by the hard timeout. Scope exit automatically aborts all losing probes.
+        const waitForWinnerWindow = Deferred.await(firstWinnerSignal).pipe(
+          Effect.andThen(
+            fastWindowMs > 0
+              ? Effect.race(
+                  Deferred.await(allDoneSignal),
+                  Effect.sleep(Duration.millis(fastWindowMs)),
+                )
+              : Effect.void,
+          ),
+        );
+
+        yield* Effect.race(Deferred.await(allDoneSignal), waitForWinnerWindow).pipe(
+          Effect.timeoutOption(Duration.millis(hardTimeoutMs)),
+        );
+      }),
+    );
+
+    if (winners.length === 0) {
+      return {
+        raced: true,
+        switched: false,
+        host,
+        winnerUrl: host.activeUrl,
+        winnerKind: host.activeKind,
+        rttMs: null,
+        candidatesTried: candidates,
+      };
+    }
+
+    winners.sort((a, b) => {
+      if (a.rttMs !== b.rttMs) return a.rttMs - b.rttMs;
+      const prioDiff = routePriorityLocal(a.kind) - routePriorityLocal(b.kind);
+      if (prioDiff !== 0) return prioDiff;
+      if (a.url === normalizedActive && b.url !== normalizedActive) return -1;
+      if (b.url === normalizedActive && a.url !== normalizedActive) return 1;
+      return 0;
+    });
+    const selected = winners[0]!;
+
+    const switched = selected.url !== normalizedActive;
+    const updatedHost: PairedHostRecord = {
+      ...host,
+      activeUrl: selected.url,
+      activeKind: selected.kind,
+      version: selected.version ?? host.version,
+    };
+
+    return {
+      raced: true,
+      switched,
+      host: updatedHost,
+      winnerUrl: selected.url,
+      winnerKind: selected.kind,
+      rttMs: selected.rttMs,
+      candidatesTried: candidates,
+    };
+  });
+}
+
+/**
  * Races all candidate host routes (saved active + candidate LAN/Tailscale routes) in parallel
  * on foreground wake (`backgroundDurationMs > 3000 ms`) or network path change.
  *
  * Uses a `150 ms` fast-winner collection window once the first healthy route responds and a
  * `2200 ms` hard timeout, switching immediately to the healthiest lowest-RTT route.
  */
-export async function raceRoutesOnForegroundWake(
+export function raceRoutesOnForegroundWake(
   host: PairedHostRecord,
   backgroundDurationMs: number,
   probeFn: RouteProbeFn = defaultRouteProbe,
   options?: ForegroundWakeRaceOptions,
 ): Promise<RouteRaceOutcome> {
-  const thresholdMs = options?.backgroundThresholdMs ?? FOREGROUND_WAKE_THRESHOLD_MS;
-  const shouldRace = Boolean(options?.networkPathChanged) || backgroundDurationMs > thresholdMs;
-
-  if (!shouldRace) {
-    return {
-      raced: false,
-      switched: false,
-      host,
-      winnerUrl: host.activeUrl,
-      winnerKind: host.activeKind,
-      rttMs: null,
-      candidatesTried: [],
-    };
-  }
-
-  const normalizedActive = normalizeHostBaseUrl(host.activeUrl);
-  const candidates = Array.from(
-    new Set(
-      [
-        host.activeUrl,
-        ...host.candidateUrls.map((c) => c.url),
-        ...(options?.extraCandidateUrls ?? []),
-      ]
-        .map(normalizeHostBaseUrl)
-        .filter((u) => u.length > 0),
-    ),
+  return Effect.runPromise(
+    raceRoutesOnForegroundWakeEffect(host, backgroundDurationMs, probeFn, options),
   );
-
-  if (candidates.length === 0) {
-    return {
-      raced: false,
-      switched: false,
-      host,
-      winnerUrl: host.activeUrl,
-      winnerKind: host.activeKind,
-      rttMs: null,
-      candidatesTried: [],
-    };
-  }
-
-  const fastWindowMs = Math.max(0, options?.fastWinnerWindowMs ?? FOREGROUND_WAKE_FAST_WINNER_MS);
-  const hardTimeoutMs = Math.max(50, options?.hardTimeoutMs ?? FOREGROUND_WAKE_HARD_TIMEOUT_MS);
-
-  const abortController = new AbortController();
-  const winners: HealthyCandidate[] = [];
-
-  const selected = await new Promise<HealthyCandidate | null>((resolve) => {
-    let settled = false;
-    let remaining = candidates.length;
-    let fastTimer: ReturnType<typeof setTimeout> | null = null;
-    let hardTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const finalize = () => {
-      if (settled) return;
-      settled = true;
-      if (fastTimer !== null) {
-        clearTimeout(fastTimer);
-        fastTimer = null;
-      }
-      if (hardTimer !== null) {
-        clearTimeout(hardTimer);
-        hardTimer = null;
-      }
-      abortController.abort();
-
-      if (winners.length === 0) {
-        resolve(null);
-        return;
-      }
-
-      winners.sort((a, b) => {
-        if (a.rttMs !== b.rttMs) return a.rttMs - b.rttMs;
-        const prioDiff = routePriorityLocal(a.kind) - routePriorityLocal(b.kind);
-        if (prioDiff !== 0) return prioDiff;
-        if (a.url === normalizedActive && b.url !== normalizedActive) return -1;
-        if (b.url === normalizedActive && a.url !== normalizedActive) return 1;
-        return 0;
-      });
-      resolve(winners[0]!);
-    };
-
-    hardTimer = setTimeout(finalize, hardTimeoutMs);
-
-    for (const url of candidates) {
-      const startedAt = Date.now();
-      Promise.resolve()
-        .then(() => probeFn(url, host, abortController.signal))
-        .then((raw) => {
-          if (settled) return;
-          const measuredRtt = Math.max(1, Date.now() - startedAt);
-          const candidate = normalizeProbeOutcome(url, raw, measuredRtt);
-          if (candidate) {
-            winners.push(candidate);
-            if (winners.length === 1 && remaining > 1) {
-              if (fastWindowMs === 0) {
-                finalize();
-                return;
-              }
-              fastTimer = setTimeout(finalize, fastWindowMs);
-            }
-          }
-        })
-        .catch(() => {
-          // Treat probe rejection as unhealthy candidate.
-        })
-        .finally(() => {
-          remaining -= 1;
-          if (!settled && remaining <= 0) {
-            finalize();
-          }
-        });
-    }
-  });
-
-  if (!selected) {
-    return {
-      raced: true,
-      switched: false,
-      host,
-      winnerUrl: host.activeUrl,
-      winnerKind: host.activeKind,
-      rttMs: null,
-      candidatesTried: candidates,
-    };
-  }
-
-  const switched = selected.url !== normalizedActive;
-  const updatedHost: PairedHostRecord = {
-    ...host,
-    activeUrl: selected.url,
-    activeKind: selected.kind,
-    version: selected.version ?? host.version,
-  };
-
-  return {
-    raced: true,
-    switched,
-    host: updatedHost,
-    winnerUrl: selected.url,
-    winnerKind: selected.kind,
-    rttMs: selected.rttMs,
-    candidatesTried: candidates,
-  };
 }

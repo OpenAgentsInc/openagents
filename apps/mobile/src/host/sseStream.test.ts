@@ -1,7 +1,10 @@
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PairedHostRecord } from "./hostClient.ts";
 import {
   buildSessionSseUrl,
+  createSessionEventStream,
   DEFAULT_COMPRESSED_HEADERS,
   raceRoutesOnForegroundWake,
   SessionSseController,
@@ -429,5 +432,34 @@ describe("sseStream", () => {
     expect(outcome.winnerUrl).toBe(host.activeUrl);
     expect(outcome.rttMs).toBeNull();
     expect(abortCount).toBe(3);
+  });
+
+  it("createSessionEventStream delivers Scope-managed native SSE frames and closes native stream on take", async () => {
+    const fakeBridge = new FakeNativeHostLink();
+    const host = makeTestHost();
+
+    const streamPromise = Effect.runPromise(
+      createSessionEventStream({
+        host,
+        sessionId: "sess_effect_stream",
+        nativeBridge: fakeBridge,
+      }).pipe(Stream.take(1), Stream.runCollect),
+    );
+
+    // Wait a tick for Stream.callback acquireRelease to register & open native stream.
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fakeBridge.openCalls).toHaveLength(1);
+    const streamId = fakeBridge.openCalls[0]!.streamId;
+    fakeBridge.emitFrame(
+      streamId,
+      "message",
+      JSON.stringify({ type: "turn_start", seq: 1, prompt: "Effect stream hello" }),
+      "1",
+    );
+
+    const batches = await streamPromise;
+    expect(batches).toHaveLength(1);
+    expect(batches[0]?.[0]?.seq).toBe(1);
+    expect(fakeBridge.closeCalls).toContain(streamId);
   });
 });

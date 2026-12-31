@@ -31,14 +31,8 @@ export const LEGACY_NON_STYLEX_DESKTOP_FILES = new Set([
   "PairingQrCard.tsx",
 ]);
 
-/** Shrinking-only allowlist of legacy Mobile screens currently over the 350 LOC cap. Never add new entries. */
-export const LEGACY_OVERSIZED_MOBILE_SCREENS = new Set([
-  "AntigravityScreen.tsx",
-  "AntigravityThreadScreen.tsx",
-  "ChatThreadScreen.tsx",
-  "ConnectAppsSheet.tsx",
-  "WelcomeOnboardingScreen.tsx",
-]);
+/** Legacy oversized Mobile screens allowlist — emptied in Phase 4A; every Mobile screen must stay <= 350 LOC. */
+export const LEGACY_OVERSIZED_MOBILE_SCREENS = new Set([]);
 
 export const MAX_MOBILE_SCREEN_LOC = 350;
 export const MAX_DESKTOP_PANEL_LOC = 360;

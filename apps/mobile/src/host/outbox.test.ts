@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -5,6 +6,7 @@ import {
   createDefaultOutboxStorage,
   createHostOutboxSender,
   createMemoryOutboxStorage,
+  deliverOutboxItemWithRetryEffect,
   DurableOutbox,
   isPermanentHttpStatus,
   mintClientMessageId,
@@ -823,5 +825,52 @@ describe("DurableOutbox", () => {
     expect(persisted).not.toContain(fakeSession);
 
     outbox.dispose();
+  });
+
+  it("deliverOutboxItemWithRetryEffect retries transient failures via Effect Schedule and stops immediately on permanent 4xx", async () => {
+    vi.useRealTimers();
+    const item: OutboxItem = {
+      id: "msg_eff_1",
+      clientMessageId: "msg_eff_1",
+      kind: "followup",
+      sessionId: "ses_eff",
+      prompt: "Retry via Effect Schedule",
+      status: "pending",
+      createdAtMs: Date.now(),
+      activeElapsedMs: 0,
+      lastActiveTickMs: Date.now(),
+      attempts: 0,
+    };
+
+    let transientAttempts = 0;
+    const okResult = await Effect.runPromise(
+      deliverOutboxItemWithRetryEffect(
+        item,
+        async () => {
+          transientAttempts += 1;
+          if (transientAttempts < 3) {
+            return { ok: false, status: 503, error: "Temporary outage" };
+          }
+          return { ok: true, sessionId: "ses_eff" };
+        },
+        { baseMs: 1, capMs: 5, maxRetries: 4, random: () => 0 },
+      ),
+    );
+    expect(transientAttempts).toBe(3);
+    expect(okResult.sessionId).toBe("ses_eff");
+
+    let permanentAttempts = 0;
+    const failExit = await Effect.runPromiseExit(
+      deliverOutboxItemWithRetryEffect(
+        item,
+        async () => {
+          permanentAttempts += 1;
+          return { ok: false, status: 400, error: "Invalid payload" };
+        },
+        { baseMs: 1, capMs: 5, maxRetries: 4, random: () => 0 },
+      ),
+    );
+    expect(permanentAttempts).toBe(1);
+    expect(failExit._tag).toBe("Failure");
   });
 });

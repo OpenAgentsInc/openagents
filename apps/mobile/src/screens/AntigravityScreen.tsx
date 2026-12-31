@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ScrollView,
   ScrollViewContent,
@@ -8,24 +7,16 @@ import {
   View,
 } from "nitro-ui-renderer";
 import { AntigravityOAuthCard } from "../components/AntigravityCards.tsx";
-import {
-  discoverAntigravityEndpoint,
-  listAntigravitySessions,
-  startAntigravityOAuthLogin,
-  submitAntigravityOAuthCode,
-  type AntigravityEndpoint,
-  type AntigravityExecutionMode,
-  type AntigravitySessionSummary,
-  type AntigravityStatus,
-  type AntigravityTransportKind,
+import { AntigravitySessionRow } from "../components/antigravity/AntigravitySessionRow.tsx";
+import type {
+  AntigravityExecutionMode,
+  AntigravityTransportKind,
 } from "../host/antigravityClient.ts";
 import type { PairedHostRecord } from "../host/hostClient.ts";
-import { formatShortCwd, formatShortModel } from "../host/shared.ts";
+import { useAntigravityScreenController } from "../host/useAntigravityScreenController.ts";
 import { BackButton } from "../ui/BackButton.tsx";
-import { DiffStatBadge } from "../ui/Badge.tsx";
 import { Button } from "../ui/Button.tsx";
 import { PSIONIC_FONTS } from "../ui/fonts.ts";
-import { triggerHaptic } from "../ui/haptics.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { Pressable } from "../ui/Pressable.tsx";
 import { HIT_TARGET, RADIUS, SCREEN_MARGIN, SPACING } from "../ui/spacing.ts";
@@ -47,125 +38,22 @@ export interface AntigravityScreenProps {
   }) => void;
 }
 
-function formatRelativeTime(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "just now";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
-  if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)}h`;
-  return `${Math.floor(diffSec / 86_400)}d`;
-}
-
 /**
  * Calm, flat Antigravity thread list matching `HomeScreen` (`docs/DESIGN_GUIDE.md` Blueprint B):
  * - 3-slot header ONLY: `[<]` | `Antigravity` | `[+]`
- * - Tapping `+` opens a bare, calm new chat screen immediately (zero New Task form!)
+ * - Tapping `+` opens a bare, calm new chat screen immediately
  * - Flat hairline-separated 2-line rows (`ScrollView` ONLY)
  */
 export function AntigravityScreen(props: AntigravityScreenProps) {
   const safeArea = useSafeAreaInsets();
-  const [endpoint, setEndpoint] = useState<AntigravityEndpoint | null>(null);
-  const [status, setStatus] = useState<AntigravityStatus | null>(null);
-  const [sessions, setSessions] = useState<ReadonlyArray<AntigravitySessionSummary>>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-
-  // Remote Google OAuth state (shown only if unauthenticated)
-  const [oauthUrl, setOauthUrl] = useState<string | null>(null);
-  const [oauthFlowId, setOauthFlowId] = useState<string | null>(null);
-  const [oauthRequiresCode, setOauthRequiresCode] = useState(false);
-  const [oauthNotice, setOauthNotice] = useState<string | null>(null);
-  const [oauthBusy, setOauthBusy] = useState(false);
-
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    const disc = await discoverAntigravityEndpoint({
-      host: props.host,
-      directBridgeUrl: props.directBridgeUrl || null,
-    });
-    if (!disc.ok || !disc.endpoint) {
-      setEndpoint(null);
-      setStatus(null);
-      setSessions([]);
-      setError(disc.error ?? "No Antigravity host found.");
-      setLoading(false);
-      return;
-    }
-
-    setEndpoint(disc.endpoint);
-    setStatus(disc.status);
-    try {
-      const list = await listAntigravitySessions(disc.endpoint, { limit: 80 });
-      setSessions(list);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to list Antigravity conversations.");
-    }
-    setLoading(false);
-  }, [props.directBridgeUrl, props.host]);
-
-  useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
-
-  const handleStartOAuth = useCallback(async () => {
-    if (!endpoint) return;
-    setOauthBusy(true);
-    const res = await startAntigravityOAuthLogin(endpoint);
-    setOauthUrl(res.authorizationUrl);
-    setOauthFlowId(res.flowId);
-    setOauthRequiresCode(res.requiresCodePaste);
-    setOauthNotice(res.message);
-    setOauthBusy(false);
-  }, [endpoint]);
-
-  const handleSubmitOAuthCode = useCallback(
-    async (code: string) => {
-      if (!endpoint) return;
-      setOauthBusy(true);
-      const res = await submitAntigravityOAuthCode(endpoint, code, oauthFlowId);
-      setOauthBusy(false);
-      if (res.ok) {
-        setOauthUrl(null);
-        setOauthNotice("Google log-in verified.");
-        await loadAll();
-      } else {
-        setOauthNotice(res.error ?? "Code verification failed.");
-      }
-    },
-    [endpoint, oauthFlowId, loadAll],
-  );
-
-  const handleNewChat = useCallback(() => {
-    triggerHaptic("light");
-    const defaultCwd = sessions[0]?.cwd ?? "";
-    props.onOpenThread({
-      sessionId: "__new__",
-      title: "",
-      cwd: defaultCwd,
-      model: status?.defaultModel ?? "gemini-4-neon",
-      mode: status?.defaultMode ?? "auto",
-      bridgeUrl: endpoint?.baseUrl,
-      transport: endpoint?.transport,
-    });
-  }, [endpoint, props, sessions, status]);
-
-  const filteredSessions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return sessions;
-    return sessions.filter(
-      (s) =>
-        s.title.toLowerCase().includes(q) ||
-        s.cwd.toLowerCase().includes(q) ||
-        s.model.toLowerCase().includes(q),
-    );
-  }, [sessions, searchQuery]);
+  const ctrl = useAntigravityScreenController({
+    host: props.host,
+    directBridgeUrl: props.directBridgeUrl,
+    onOpenThread: props.onOpenThread,
+  });
 
   return (
     <View layout={{ flexGrow: 1 }} style={{ background: THEME.bg }}>
-      {/* Clean 3-Slot Header: [<]  Antigravity  [+] */}
       <View
         layout={{
           flexDirection: "row",
@@ -187,7 +75,7 @@ export function AntigravityScreen(props: AntigravityScreenProps) {
           Antigravity
         </Text>
         <Pressable
-          onPress={handleNewChat}
+          onPress={ctrl.handleNewChat}
           accessibilityTitle="New Antigravity chat"
           layout={{
             width: HIT_TARGET,
@@ -200,8 +88,7 @@ export function AntigravityScreen(props: AntigravityScreenProps) {
         </Pressable>
       </View>
 
-      {/* Quiet Search Input */}
-      {sessions.length > 0 ? (
+      {ctrl.sessions.length > 0 ? (
         <View layout={{ paddingHorizontal: SCREEN_MARGIN.feed, paddingBottom: SPACING.sm }}>
           <View
             layout={{
@@ -221,7 +108,7 @@ export function AntigravityScreen(props: AntigravityScreenProps) {
               placeholder="Search chats"
               verbatim={true}
               defaultValue=""
-              onTextChanged={(ev) => setSearchQuery(ev.text)}
+              onTextChanged={(ev) => ctrl.setSearchQuery(ev.text)}
               layout={{ flex: 1, height: 32 }}
             />
           </View>
@@ -234,21 +121,20 @@ export function AntigravityScreen(props: AntigravityScreenProps) {
             paddingBottom: Math.max(SPACING.xxl, safeArea.bottom + SPACING.lg),
           }}
         >
-          {/* OAuth card only when actually unauthenticated */}
-          {endpoint && status && status.authStatus === "unauthenticated" ? (
+          {ctrl.endpoint && ctrl.status && ctrl.status.authStatus === "unauthenticated" ? (
             <View layout={{ paddingHorizontal: SCREEN_MARGIN.feed, paddingBottom: SPACING.md }}>
               <AntigravityOAuthCard
-                authorizationUrl={oauthUrl}
-                requiresCodePaste={oauthRequiresCode}
-                busy={oauthBusy}
-                notice={oauthNotice}
-                onStartLogin={() => void handleStartOAuth()}
-                onSubmitCode={(code) => void handleSubmitOAuthCode(code)}
+                authorizationUrl={ctrl.oauthUrl}
+                requiresCodePaste={ctrl.oauthRequiresCode}
+                busy={ctrl.oauthBusy}
+                notice={ctrl.oauthNotice}
+                onStartLogin={() => void ctrl.handleStartOAuth()}
+                onSubmitCode={(code) => void ctrl.handleSubmitOAuthCode(code)}
               />
             </View>
           ) : null}
 
-          {error && sessions.length === 0 ? (
+          {ctrl.error && ctrl.sessions.length === 0 ? (
             <View
               layout={{
                 paddingHorizontal: SCREEN_MARGIN.entry,
@@ -272,16 +158,16 @@ export function AntigravityScreen(props: AntigravityScreenProps) {
                 lineHeight={21}
                 textAlign="center"
               >
-                {error}
+                {ctrl.error}
               </Text>
               <Button
                 label="Retry"
                 variant="primary"
                 size="md"
-                onPress={() => void loadAll()}
+                onPress={() => void ctrl.loadAll()}
               />
             </View>
-          ) : filteredSessions.length === 0 ? (
+          ) : ctrl.filteredSessions.length === 0 ? (
             <View
               layout={{
                 paddingHorizontal: SCREEN_MARGIN.entry,
@@ -296,128 +182,27 @@ export function AntigravityScreen(props: AntigravityScreenProps) {
                 fontSize={15}
                 textAlign="center"
               >
-                {loading ? "Loading…" : "No chats yet."}
+                {ctrl.loading ? "Loading…" : "No chats yet."}
               </Text>
-              {!loading ? (
+              {!ctrl.loading ? (
                 <Button
                   label="Start a chat"
                   variant="primary"
                   size="md"
-                  onPress={handleNewChat}
+                  onPress={ctrl.handleNewChat}
                 />
               ) : null}
             </View>
           ) : (
             <View>
               <View layout={{ height: 1 }} style={{ background: THEME.separator }} />
-              {filteredSessions.map((session) => {
-                const needsAction =
-                  session.pendingApprovalCount > 0 ||
-                  session.status === "waiting_approval" ||
-                  session.status === "waiting_input";
-                const isRunning = session.status === "running";
-                return (
-                  <View key={session.sessionId}>
-                    <Pressable
-                      onPress={() => {
-                        triggerHaptic("light");
-                        props.onOpenThread({
-                          sessionId: session.sessionId,
-                          title: session.title,
-                          cwd: session.cwd,
-                          model: session.model,
-                          mode: session.mode,
-                          bridgeUrl: endpoint?.baseUrl,
-                          transport: endpoint?.transport,
-                        });
-                      }}
-                      layout={{
-                        paddingHorizontal: SCREEN_MARGIN.feed,
-                        paddingVertical: SPACING.sm,
-                        gap: SPACING.xxs,
-                      }}
-                    >
-                      <View
-                        layout={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: SPACING.sm,
-                        }}
-                      >
-                        <View
-                          layout={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: SPACING.xs,
-                            flex: 1,
-                          }}
-                        >
-                          {needsAction || isRunning ? (
-                            <View
-                              layout={{ width: 6, height: 6 }}
-                              style={{
-                                background: needsAction ? THEME.warn : THEME.accent,
-                                cornerRadius: RADIUS.pill,
-                              }}
-                            />
-                          ) : null}
-                          <Text
-                            color={THEME.inkPrimary}
-                            font={PSIONIC_FONTS.sans.medium}
-                            fontSize={16}
-                            numberOfLines={1}
-                            iosRenderer="core-text"
-                            layout={{ flex: 1 }}
-                          >
-                            {session.title}
-                          </Text>
-                        </View>
-                        <Text
-                          color={THEME.inkMuted}
-                          font={PSIONIC_FONTS.sans.regular}
-                          fontSize={13}
-                          numberOfLines={1}
-                          iosRenderer="core-text"
-                        >
-                          {formatRelativeTime(session.updatedAt)}
-                        </Text>
-                      </View>
-
-                      <View
-                        layout={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: SPACING.sm,
-                        }}
-                      >
-                        <Text
-                          color={THEME.inkSecondary}
-                          font={PSIONIC_FONTS.sans.regular}
-                          fontSize={14}
-                          numberOfLines={1}
-                          iosRenderer="core-text"
-                          layout={{ flex: 1 }}
-                        >
-                          {`${formatShortCwd(session.cwd)} · ${formatShortModel(session.model)}`}
-                        </Text>
-                        {session.totalAdditions !== undefined &&
-                        session.totalDeletions !== undefined ? (
-                          <DiffStatBadge
-                            additions={session.totalAdditions}
-                            deletions={session.totalDeletions}
-                          />
-                        ) : null}
-                      </View>
-                    </Pressable>
-                    <View
-                      layout={{ height: 1, marginLeft: SCREEN_MARGIN.feed }}
-                      style={{ background: THEME.separator }}
-                    />
-                  </View>
-                );
-              })}
+              {ctrl.filteredSessions.map((session) => (
+                <AntigravitySessionRow
+                  key={session.sessionId}
+                  session={session}
+                  onPress={ctrl.handleSelectSession}
+                />
+              ))}
             </View>
           )}
         </ScrollViewContent>

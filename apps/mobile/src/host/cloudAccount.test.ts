@@ -197,10 +197,12 @@ describe("cloudAccount — Keychain persistence & USD formatting", () => {
       ).toBe(false);
     }
 
-    const welcomeSource = readFileSync(
-      resolve(process.cwd(), "src/screens/WelcomeOnboardingScreen.tsx"),
-      "utf8",
-    );
+    const welcomeSource = [
+      readFileSync(resolve(process.cwd(), "src/screens/WelcomeOnboardingScreen.tsx"), "utf8"),
+      readFileSync(resolve(process.cwd(), "src/components/onboarding/OnboardingWelcomeStep.tsx"), "utf8"),
+      readFileSync(resolve(process.cwd(), "src/components/onboarding/OnboardingSlidesStep.tsx"), "utf8"),
+      readFileSync(resolve(process.cwd(), "src/components/onboarding/OnboardingRoleStep.tsx"), "utf8"),
+    ].join("\n");
     const sheetSource = readFileSync(
       resolve(process.cwd(), "src/screens/AccountCreditsSheet.tsx"),
       "utf8",

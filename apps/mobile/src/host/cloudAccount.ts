@@ -300,9 +300,11 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
-export function loadCloudAccount(): CloudAccountSession | null {
+export function loadCloudAccount(
+  storage?: { readonly getSecureItem: (key: string) => string | undefined } | null,
+): CloudAccountSession | null {
   try {
-    const raw = getPlatformBridge()?.getSecureItem(CLOUD_ACCOUNT_STORAGE_KEY);
+    const raw = (storage ?? getPlatformBridge())?.getSecureItem(CLOUD_ACCOUNT_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CloudAccountSession>;
     if (

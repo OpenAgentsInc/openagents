@@ -162,9 +162,14 @@ export function formatModelDisplayName(modelId: string): string {
   return parts[parts.length - 1] || clean;
 }
 
-export function loadPsionicPrefs(): PsionicMobilePrefs {
+export interface PsionicPrefsStorage {
+  readonly getSecureItem: (key: string) => string | undefined;
+  readonly setSecureItem: (key: string, value: string) => void;
+}
+
+export function loadPsionicPrefs(storage?: PsionicPrefsStorage | null): PsionicMobilePrefs {
   try {
-    const raw = getPlatformBridge()?.getSecureItem(PREFS_KEY);
+    const raw = (storage ?? getPlatformBridge())?.getSecureItem(PREFS_KEY);
     if (!raw) return DEFAULT_PSIONIC_PREFS;
     const parsed = JSON.parse(raw) as Partial<PsionicMobilePrefs>;
     if (!parsed || typeof parsed !== "object") return DEFAULT_PSIONIC_PREFS;
@@ -214,9 +219,12 @@ export function loadPsionicPrefs(): PsionicMobilePrefs {
   }
 }
 
-export function savePsionicPrefs(prefs: PsionicMobilePrefs): void {
+export function savePsionicPrefs(
+  prefs: PsionicMobilePrefs,
+  storage?: PsionicPrefsStorage | null,
+): void {
   try {
-    getPlatformBridge()?.setSecureItem(PREFS_KEY, JSON.stringify(prefs));
+    (storage ?? getPlatformBridge())?.setSecureItem(PREFS_KEY, JSON.stringify(prefs));
   } catch {
     // Ignore storage errors on unsupported runtimes.
   }

@@ -5,24 +5,46 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
 } from "react";
+import { RegistryContext, useAtom, useAtomSet } from "@effect/atom-react";
+import { createMemoryPlatformBridge, type PlatformBridge } from "@openagentsinc/app-contracts";
+import {
+  createMobileSessionAtomRuntime,
+  makePlatformBridgeLayer,
+  mobileCapabilitiesAtom,
+  mobileConnectingAtom,
+  mobileHealthAtom,
+  mobileHostAtom,
+  mobilePinnedIdsAtom,
+  mobileRefreshingAtom,
+  mobileSavedHostsAtom,
+  mobileSessionsAtom,
+  mobileStatusNoteAtom,
+  removeMobileSession,
+  upsertMobileSession,
+} from "@openagentsinc/client-runtime";
 import { OABridge } from "app-oabridge";
 import { OAExtensions } from "app-oaextensions";
 import { OAHostLink } from "app-oahostlink";
 import { OALocalAI } from "app-oalocalai";
 import { OAPush } from "app-oapush";
 import { OASparkWallet } from "app-oasparkwallet";
+import * as Effect from "effect/Effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
-  loadCloudAccount,
   refreshSavedCloudAccount,
   type CloudAccountSession,
 } from "./cloudAccount.ts";
 import {
-  loadDrawerRoutines,
   toggleDrawerRoutine,
   type DrawerRoutineItem,
 } from "./drawerState.ts";
+import {
+  hydrateAllMobileAtomsEffect,
+  mobileCloudAccountAtom,
+  mobilePrefsAtom,
+  mobileRoutinesAtom,
+} from "./mobileSessionStore.ts";
 import {
   autoConnectHost,
   createHostSession,
@@ -30,10 +52,8 @@ import {
   fetchHostHealth,
   fetchHostSessions,
   fetchPsionicHostCapabilities,
-  loadHostCatalog,
   parsePairingQrPayload,
   redeemPairingCode,
-  removeHostFromCatalog,
   type HostHealth,
   type PairedHostRecord,
   type PsionicHostCapabilities,
@@ -51,18 +71,23 @@ import {
   setOAExtensionsBridge,
 } from "./osExtensions.ts";
 import {
-  loadPsionicPrefs,
   savePsionicPrefs,
   type PsionicMobilePrefs,
 } from "./psionicPrefs.ts";
 import { setNativePushBridge } from "./pushNotifications.ts";
-import { loadPinnedSessionIds, togglePinSession } from "./sessionTriage.ts";
 import { setNativeSparkWalletBridge } from "./sparkWallet.ts";
 import {
   getLastBackgroundDurationMs,
   raceRoutesOnForegroundWake,
   setNativeHostLink,
 } from "./sseStream.ts";
+
+export {
+  hydrateAllMobileAtomsEffect,
+  mobileCloudAccountAtom,
+  mobilePrefsAtom,
+  mobileRoutinesAtom,
+};
 
 // Register native Nitro bridges once at startup (safe no-op outside native runtime).
 let bridgesRegistered = false;
@@ -94,6 +119,22 @@ export function registerNativeNitroBridges(): void {
   } catch {
     // ignore
   }
+}
+
+function resolveMobilePlatformBridge(explicit?: PlatformBridge | null): PlatformBridge {
+  if (explicit) return explicit;
+  try {
+    if (
+      OABridge &&
+      typeof OABridge.getSecureItem === "function" &&
+      typeof OABridge.setSecureItem === "function"
+    ) {
+      return OABridge;
+    }
+  } catch {
+    // Outside native Nitro runtime (e.g. Vitest).
+  }
+  return createMemoryPlatformBridge("OpenAgents Mobile");
 }
 
 const HOME_SESSION_LIMIT = 50;
@@ -150,69 +191,92 @@ export function useAppSessions(): AppSessionContextValue {
   return ctx;
 }
 
-export function AppSessionProvider(props: { readonly children: ReactNode }) {
-  registerNativeNitroBridges();
+export interface AppSessionProviderProps {
+  readonly children: ReactNode;
+  /** Optional explicit `PlatformBridge` injected into the Effect `PlatformBridgeService` Layer. */
+  readonly bridge?: PlatformBridge;
+  /** Optional explicit Effect `AtomRegistry` (defaults to an isolated registry per provider). */
+  readonly registry?: AtomRegistry.AtomRegistry;
+}
 
-  const [connecting, setConnecting] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [host, setHost] = useState<PairedHostRecord | null>(null);
-  const [savedHosts, setSavedHosts] = useState<ReadonlyArray<PairedHostRecord>>(
-    () => loadHostCatalog().hosts,
+function AppSessionProviderInner(props: {
+  readonly children: ReactNode;
+  readonly bridge: PlatformBridge;
+  readonly registry: AtomRegistry.AtomRegistry;
+}) {
+  const bridgeLayer = useMemo(() => makePlatformBridgeLayer(props.bridge), [props.bridge]);
+  const sessionAtoms = useMemo(
+    () => createMobileSessionAtomRuntime(bridgeLayer),
+    [bridgeLayer],
   );
-  const [health, setHealth] = useState<HostHealth | null>(null);
-  const [capabilities, setCapabilities] = useState<PsionicHostCapabilities | null>(null);
-  const [prefs, setPrefs] = useState<PsionicMobilePrefs>(() => loadPsionicPrefs());
-  const [sessions, setSessions] = useState<ReadonlyArray<RemoteSessionSummary>>([]);
-  const [pinnedIds, setPinnedIds] = useState<ReadonlySet<string>>(() => loadPinnedSessionIds());
-  const [routines, setRoutines] = useState<ReadonlyArray<DrawerRoutineItem>>(() =>
-    loadDrawerRoutines(),
-  );
-  const [cloudAccount, setCloudAccount] = useState<CloudAccountSession | null>(() =>
-    loadCloudAccount(),
-  );
-  const [statusNote, setStatusNote] = useState("Searching Tailscale & LAN for your Mac...");
+
+  // Bind every session field directly to `@openagentsinc/client-runtime` Effect Atoms.
+  const [connecting, setConnecting] = useAtom(mobileConnectingAtom);
+  const [refreshing, setRefreshing] = useAtom(mobileRefreshingAtom);
+  const [host, setHost] = useAtom(mobileHostAtom);
+  const [savedHosts] = useAtom(mobileSavedHostsAtom);
+  const [health, setHealth] = useAtom(mobileHealthAtom);
+  const [capabilities, setCapabilities] = useAtom(mobileCapabilitiesAtom);
+  const [sessions, setSessions] = useAtom(mobileSessionsAtom);
+  const [pinnedIds] = useAtom(mobilePinnedIdsAtom);
+  const [statusNote, setStatusNote] = useAtom(mobileStatusNoteAtom);
+  const [prefs, setPrefs] = useAtom(mobilePrefsAtom);
+  const [routines, setRoutines] = useAtom(mobileRoutinesAtom);
+  const [cloudAccount, setCloudAccount] = useAtom(mobileCloudAccountAtom);
+
+  // Effect `Atom.runtime` action dispatchers backed by `PlatformBridgeService` Layer.
+  const triggerSyncSavedHosts = useAtomSet(sessionAtoms.syncSavedHostsFn);
+  const triggerTogglePin = useAtomSet(sessionAtoms.togglePinFn);
+  const triggerDisconnectHost = useAtomSet(sessionAtoms.disconnectHostFn);
 
   const syncCatalog = useCallback(() => {
-    setSavedHosts(loadHostCatalog().hosts);
-  }, []);
+    triggerSyncSavedHosts(undefined);
+  }, [triggerSyncSavedHosts]);
 
   const refreshCloudAccount = useCallback(async () => {
     const res = await refreshSavedCloudAccount();
     if (res.ok && res.session) {
       setCloudAccount(res.session);
     }
-  }, []);
+  }, [setCloudAccount]);
 
-  const togglePin = useCallback((sessionId: string) => {
-    const res = togglePinSession(sessionId);
-    setPinnedIds(res.pinnedIds);
-  }, []);
+  const togglePin = useCallback(
+    (sessionId: string) => {
+      triggerTogglePin(sessionId);
+    },
+    [triggerTogglePin],
+  );
 
-  const toggleRoutine = useCallback((routineId: string, _nextEnabled: boolean) => {
-    setRoutines((prev) => toggleDrawerRoutine(routineId, prev));
-  }, []);
+  const toggleRoutine = useCallback(
+    (routineId: string, _nextEnabled: boolean) => {
+      setRoutines((prev) => toggleDrawerRoutine(routineId, prev, props.bridge));
+    },
+    [props.bridge, setRoutines],
+  );
 
-  const updatePrefs = useCallback((patch: Partial<PsionicMobilePrefs>) => {
-    setPrefs((prev) => {
-      const next: PsionicMobilePrefs = { ...prev, ...patch };
-      savePsionicPrefs(next);
-      return next;
-    });
-  }, []);
+  const updatePrefs = useCallback(
+    (patch: Partial<PsionicMobilePrefs>) => {
+      setPrefs((prev) => {
+        const next: PsionicMobilePrefs = { ...prev, ...patch };
+        savePsionicPrefs(next, props.bridge);
+        return next;
+      });
+    },
+    [props.bridge, setPrefs],
+  );
 
-  const upsertSession = useCallback((updated: RemoteSessionSummary) => {
-    setSessions((prev) => {
-      const exists = prev.some((s) => s.id === updated.id);
-      if (!exists) return [updated, ...prev];
-      return prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s));
-    });
-  }, []);
+  const upsertSession = useCallback(
+    (updated: RemoteSessionSummary) => {
+      setSessions((prev) => upsertMobileSession(prev, updated));
+    },
+    [setSessions],
+  );
 
   const refreshCapabilities = useCallback(async () => {
     if (!host) return;
     const caps = await fetchPsionicHostCapabilities(host);
     setCapabilities(caps);
-  }, [host]);
+  }, [host, setCapabilities]);
 
   const runConnect = useCallback(
     async (overrideUrl?: string, preferredServerId?: string) => {
@@ -241,7 +305,7 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
       }
       setConnecting(false);
     },
-    [syncCatalog],
+    [setCapabilities, setConnecting, setHealth, setHost, setSessions, setStatusNote, syncCatalog],
   );
 
   const runRefresh = useCallback(async () => {
@@ -266,7 +330,7 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
       return;
     }
     setRefreshing(false);
-  }, [host, runConnect]);
+  }, [host, runConnect, setCapabilities, setHealth, setRefreshing, setSessions, setStatusNote]);
 
   const pairManualOrQr = useCallback(
     async (
@@ -277,11 +341,12 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
     ): Promise<boolean> => {
       const parsed = parsePairingQrPayload(urlOrPayload);
       const effectiveUrl = parsed?.url || urlOrPayload;
-      const effectiveUrls = candidateUrls && candidateUrls.length > 0
-        ? candidateUrls
-        : parsed?.urls && parsed.urls.length > 0
-          ? parsed.urls
-          : [effectiveUrl];
+      const effectiveUrls =
+        candidateUrls && candidateUrls.length > 0
+          ? candidateUrls
+          : parsed?.urls && parsed.urls.length > 0
+            ? parsed.urls
+            : [effectiveUrl];
       const effectiveCode = code.trim() || parsed?.code || "";
       const effectivePubkey = expectedHostPublicKey?.trim() || parsed?.hostPublicKey;
 
@@ -309,20 +374,27 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
         return false;
       }
       await runConnect(effectiveUrl);
-      return loadHostCatalog().hosts.length > 0;
+      return props.registry.get(mobileSavedHostsAtom).length > 0;
     },
-    [runConnect, syncCatalog],
+    [
+      props.registry,
+      runConnect,
+      setCapabilities,
+      setConnecting,
+      setHealth,
+      setHost,
+      setSessions,
+      setStatusNote,
+      syncCatalog,
+    ],
   );
 
-  const disconnectHost = useCallback((serverId: string) => {
-    const nextCatalog = removeHostFromCatalog(serverId);
-    setSavedHosts(nextCatalog.hosts);
-    setHost(null);
-    setHealth(null);
-    setCapabilities(null);
-    setSessions([]);
-    setStatusNote("Disconnected");
-  }, []);
+  const disconnectHost = useCallback(
+    (serverId: string) => {
+      triggerDisconnectHost(serverId);
+    },
+    [triggerDisconnectHost],
+  );
 
   const createAndOpenChat = useCallback(
     async (
@@ -347,23 +419,23 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
       });
       if (res.ok) {
         const next = res.session;
-        setSessions((prev) => [next, ...prev.filter((s) => s.id !== next.id)]);
+        setSessions((prev) => upsertMobileSession(prev, next));
         onCreated(next);
         return null;
       }
       return res.error;
     },
-    [host],
+    [host, setSessions],
   );
 
   const deleteSession = useCallback(
     async (sessionId: string) => {
       if (!host) return;
-      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      setSessions((prev) => removeMobileSession(prev, sessionId));
       await deleteHostSession(host, sessionId);
       void runRefresh();
     },
-    [host, runRefresh],
+    [host, runRefresh, setSessions],
   );
 
   useEffect(() => {
@@ -392,7 +464,7 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
   // Foreground wake route-race (150ms fast-winner) + background GPU drain (<= 150ms).
   useEffect(() => {
     try {
-      OABridge.setOnForeground(() => {
+      props.bridge.setOnForeground(() => {
         resumeLocalAiOnForeground();
         consumePendingShareHandoff();
         const bgMs = getLastBackgroundDurationMs();
@@ -407,17 +479,17 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
           void runRefresh();
         }
       });
-      OABridge.setOnBackground(() => {
+      props.bridge.setOnBackground(() => {
         drainLocalAiOnBackground(MAX_BACKGROUND_GPU_DRAIN_MS);
       });
       return () => {
-        OABridge.setOnForeground(undefined);
-        OABridge.setOnBackground(undefined);
+        props.bridge.setOnForeground(undefined);
+        props.bridge.setOnBackground(undefined);
       };
     } catch {
       return undefined;
     }
-  }, [host, runRefresh]);
+  }, [host, props.bridge, runRefresh, setHost]);
 
   const ctxValue = useMemo<AppSessionContextValue>(
     () => ({
@@ -468,10 +540,11 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
       runRefresh,
       savedHosts,
       sessions,
+      setCloudAccount,
+      setRoutines,
       statusNote,
       togglePin,
       toggleRoutine,
-      setRoutines,
       updatePrefs,
       upsertSession,
     ],
@@ -481,5 +554,32 @@ export function AppSessionProvider(props: { readonly children: ReactNode }) {
     <AppSessionContext.Provider value={ctxValue}>
       {props.children}
     </AppSessionContext.Provider>
+  );
+}
+
+export function AppSessionProvider(props: AppSessionProviderProps) {
+  registerNativeNitroBridges();
+
+  const resolvedBridge = useMemo(
+    () => resolveMobilePlatformBridge(props.bridge),
+    [props.bridge],
+  );
+
+  const atomRegistry = useMemo(() => {
+    const reg = props.registry ?? AtomRegistry.make();
+    Effect.runSync(
+      hydrateAllMobileAtomsEffect(reg).pipe(
+        Effect.provide(makePlatformBridgeLayer(resolvedBridge)),
+      ),
+    );
+    return reg;
+  }, [props.registry, resolvedBridge]);
+
+  return (
+    <RegistryContext.Provider value={atomRegistry}>
+      <AppSessionProviderInner bridge={resolvedBridge} registry={atomRegistry}>
+        {props.children}
+      </AppSessionProviderInner>
+    </RegistryContext.Provider>
   );
 }

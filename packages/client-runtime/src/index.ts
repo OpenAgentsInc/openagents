@@ -8,6 +8,7 @@
 export * from "./acpThreadState.ts";
 export * from "./acpTransport.ts";
 export * from "./acpAtoms.ts";
+export * from "./mobileSessionAtoms.ts";
 export * from "./platformBridgeService.ts";
 export * from "./cloudAgentClient.ts";
 export * from "./assistantSyncClient.ts";
