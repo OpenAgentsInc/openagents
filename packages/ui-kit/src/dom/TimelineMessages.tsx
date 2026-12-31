@@ -220,6 +220,11 @@ const sx = stylex.create({
     fontWeight: 600,
     color: noirColors.ink,
   },
+  planList: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "1px",
+  },
   planRow: {
     display: "flex",
     alignItems: "center",
@@ -1094,7 +1099,7 @@ export function TodoProgressCard({
         <span {...stylex.props(sx.planHeadTitle)}>Tasks</span>
         <span>{formatTodoProgressSummary(steps)}</span>
       </div>
-      <div role="list" aria-label="Task checklist">
+      <div {...stylex.props(sx.planList)} role="list" aria-label="Task checklist">
         {steps.map((step, idx) => (
           <div key={`${idx}-${step.title}`} role="listitem" {...stylex.props(sx.planRow)}>
             <span {...stylex.props(sx.planGlyphWrap)}>
