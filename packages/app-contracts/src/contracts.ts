@@ -133,6 +133,21 @@ export interface AcpAgentDescriptor {
   readonly models: readonly AgyModelInfo[];
   readonly supportsEffort: boolean;
   readonly statusDetail: string;
+  readonly command?: string | undefined;
+  readonly args?: readonly string[] | undefined;
+  readonly transportKind?: "stdio" | "utility-process" | undefined;
+  readonly preferredMode?: string | undefined;
+  readonly diagnosticError?: string | null | undefined;
+  readonly customBinaryPath?: string | null | undefined;
+  readonly configuredEnvKeys?: readonly string[] | undefined;
+}
+
+export interface AcpHarnessConfigPatch {
+  readonly agentId: string;
+  /** Pass `null` or empty string to clear a custom binary path override. */
+  readonly binaryPath?: string | null | undefined;
+  /** Key-value env vars to add/update; pass `null` value to remove an existing key. */
+  readonly env?: Readonly<Record<string, string | null>> | undefined;
 }
 
 export interface AgyStatus {
@@ -593,7 +608,8 @@ export interface DesktopBridgeApi {
   maximizeWindow(): void;
   closeWindow(): void;
   getAgyStatus(): Promise<AgyStatus>;
-  listAcpAgents(): Promise<readonly AcpAgentDescriptor[]>;
+  listAcpAgents(forceRefresh?: boolean): Promise<readonly AcpAgentDescriptor[]>;
+  saveAcpHarnessConfig?(patch: AcpHarnessConfigPatch): Promise<readonly AcpAgentDescriptor[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
   pickAttachments(defaultPath?: string): Promise<readonly AgyPromptAttachment[]>;
   inspectWorkspace(cwd: string): Promise<WorkspaceGitInfo>;

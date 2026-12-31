@@ -176,6 +176,52 @@ const sx = stylex.create({
     opacity: 0.42,
     cursor: noirCursor.control,
   },
+  providerTabNeedsSetup: {
+    opacity: {
+      default: 0.72,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": 1,
+      },
+    },
+    cursor: noirCursor.control,
+  },
+  providerManageBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "26px",
+    height: "26px",
+    marginLeft: "auto",
+    padding: 0,
+    borderRadius: "7px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "transparent",
+    backgroundColor: {
+      default: "transparent",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hoverSubtle,
+      },
+    },
+    color: {
+      default: noirColors.inkSecondary,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
+    },
+    flexShrink: 0,
+    cursor: noirCursor.control,
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
+  },
   statusDot: {
     width: "6px",
     height: "6px",
@@ -369,6 +415,7 @@ export function ComposerModelEffortPicker({
   disabled,
   defaultOpen = false,
   onSelectAgent,
+  onConfigureAgent,
   onSelectModel,
   onSelectEffort,
 }: ComposerModelEffortPickerProps) {
@@ -478,6 +525,8 @@ export function ComposerModelEffortPicker({
                 const selected = agent.id === selectedAgentId;
                 const lockedOut = Boolean(agentLocked && !selected);
                 const unavailable = !agent.ready;
+                const canConfigureUnavailable = unavailable && Boolean(onConfigureAgent);
+                const isDisabled = canConfigureUnavailable ? false : lockedOut || unavailable;
                 return (
                   <button
                     key={agent.id}
@@ -486,20 +535,31 @@ export function ComposerModelEffortPicker({
                     aria-selected={selected}
                     data-selected={selected ? "true" : undefined}
                     data-active={selected ? "true" : undefined}
-                    data-disabled={lockedOut || unavailable ? "true" : undefined}
-                    disabled={lockedOut || unavailable}
+                    data-disabled={isDisabled ? "true" : undefined}
+                    data-needs-setup={canConfigureUnavailable ? "true" : undefined}
+                    disabled={isDisabled}
                     title={
-                      lockedOut
-                        ? "Start a new thread to switch agent"
-                        : `${agent.name}: ${agent.statusDetail}`
+                      canConfigureUnavailable
+                        ? `${agent.name}: ${agent.statusDetail} — Click to configure`
+                        : lockedOut
+                          ? "Start a new thread to switch agent"
+                          : `${agent.name}: ${agent.statusDetail}`
                     }
                     {...stylex.props(
                       sx.providerTab,
                       selected && sx.providerTabSelected,
-                      (lockedOut || unavailable) && sx.providerTabDisabled,
+                      isDisabled && sx.providerTabDisabled,
+                      canConfigureUnavailable && sx.providerTabNeedsSetup,
                     )}
                     onClick={() => {
-                      if (!selected && !lockedOut && !unavailable) {
+                      if (unavailable) {
+                        if (onConfigureAgent) {
+                          setOpen(false);
+                          onConfigureAgent(agent.id);
+                        }
+                        return;
+                      }
+                      if (!selected && !lockedOut) {
                         onSelectAgent(agent.id);
                       }
                     }}
@@ -519,6 +579,28 @@ export function ComposerModelEffortPicker({
                   </button>
                 );
               })}
+              {onConfigureAgent && (
+                <button
+                  type="button"
+                  aria-label="Configure harnesses"
+                  title="Configure harnesses"
+                  {...stylex.props(sx.providerManageBtn)}
+                  onClick={() => {
+                    setOpen(false);
+                    onConfigureAgent(selectedAgentId);
+                  }}
+                >
+                  <svg aria-hidden="true" width="13.5" height="13.5" viewBox="0 0 16 16" fill="none">
+                    <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.3" />
+                    <path
+                      d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M12.1 3.9l-.9.9M4.8 11.2l-.9.9"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              )}
             </div>
           )}
 

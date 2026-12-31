@@ -950,6 +950,7 @@ export interface ComposerModelEffortPickerProps {
   readonly disabled?: boolean | undefined;
   readonly defaultOpen?: boolean | undefined;
   readonly onSelectAgent: (agentId: string) => void;
+  readonly onConfigureAgent?: ((agentId: string) => void) | undefined;
   readonly onSelectModel: (familyId: string, nextEffort: AgyEffortLevel) => void;
   readonly onSelectEffort: (effort: AgyEffortLevel) => void;
 }

@@ -6,6 +6,7 @@ import {
   filterConnectors,
 } from "@openagentsinc/shared/app";
 import type {
+  AcpAgentDescriptor,
   DesktopAuthSession,
   DesktopBridgeApi,
   DesktopRuntimeInfo,
@@ -27,6 +28,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react
 import { AuditLogPanel } from "./AuditLogPanel.tsx";
 import { AutopilotSettingsPage } from "./AutopilotSettingsPage.tsx";
 import { WindowTopControls } from "./DesktopSidebar.tsx";
+import { HarnessesSettingsPage } from "./HarnessesSettingsPage.tsx";
 import { MemoryPanel } from "./MemoryPanel.tsx";
 import { noirSurfaces } from "./noirThemes.ts";
 import { PairingQrCard } from "./PairingQrCard.tsx";
@@ -35,6 +37,7 @@ import { RoutinesPanel } from "./RoutinesPanel.tsx";
 
 export type SettingsTab =
   | "general"
+  | "harnesses"
   | "autopilot"
   | "routines"
   | "memory"
@@ -55,6 +58,11 @@ export const SETTINGS_PAGES: readonly SettingsPageMeta[] = [
     id: "general",
     label: "General",
     subtitle: "Account, appearance, notifications, and workspace defaults.",
+  },
+  {
+    id: "harnesses",
+    label: "Harnesses",
+    subtitle: "Local coding agent CLIs, status diagnostics, binary paths, and ACP environment configuration.",
   },
   {
     id: "autopilot",
@@ -467,10 +475,27 @@ function ActivityIcon() {
   );
 }
 
+function HarnessesIcon() {
+  return (
+    <svg aria-hidden="true" width="14.5" height="14.5" viewBox="0 0 16 16" fill="none">
+      <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2" stroke="currentColor" strokeWidth="1.3" />
+      <path
+        d="M5 6.25L7.25 8 5 9.75M8.5 9.75h2.5"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function pageIcon(tab: SettingsTab): ReactNode {
   switch (tab) {
     case "general":
       return <GeneralIcon />;
+    case "harnesses":
+      return <HarnessesIcon />;
     case "autopilot":
       return <AutopilotSettingsIcon />;
     case "routines":
@@ -587,6 +612,9 @@ export interface SettingsPageViewProps {
   readonly activeTab: SettingsTab;
   readonly collapsedNavControls?: ReactNode;
   readonly desktopApi: DesktopBridgeApi | undefined;
+  readonly acpAgents?: readonly AcpAgentDescriptor[];
+  readonly focusedHarnessId?: string | null;
+  readonly defaultCwd?: string;
   readonly authSession: DesktopAuthSession | null;
   readonly runtimeInfo: DesktopRuntimeInfo | null;
   readonly localBridgeInfo: LocalBridgeInfo | null;
@@ -594,6 +622,8 @@ export interface SettingsPageViewProps {
   readonly tunnelBusy: boolean;
   readonly notificationsEnabled: boolean;
   readonly highContrast?: boolean;
+  readonly onAcpAgentsUpdated?: (agents: readonly AcpAgentDescriptor[]) => void;
+  readonly onSelectHarnessInChat?: (agentId: string) => void;
   readonly onToggleNotifications: (enabled: boolean) => void;
   readonly onToggleHighContrast?: (enabled: boolean) => void;
   readonly onSignOut: () => void;
@@ -612,6 +642,9 @@ export function SettingsPageView({
   activeTab,
   collapsedNavControls,
   desktopApi,
+  acpAgents = [],
+  focusedHarnessId = null,
+  defaultCwd,
   authSession,
   runtimeInfo,
   localBridgeInfo,
@@ -619,6 +652,8 @@ export function SettingsPageView({
   tunnelBusy,
   notificationsEnabled,
   highContrast = false,
+  onAcpAgentsUpdated,
+  onSelectHarnessInChat,
   onToggleNotifications,
   onToggleHighContrast,
   onSignOut,
@@ -835,6 +870,17 @@ export function SettingsPageView({
                     </div>
                   </div>
                 </div>
+              )}
+
+              {activeTab === "harnesses" && (
+                <HarnessesSettingsPage
+                  agents={acpAgents}
+                  focusedHarnessId={focusedHarnessId}
+                  defaultCwd={defaultCwd}
+                  desktopApi={desktopApi}
+                  onAgentsUpdated={(next) => onAcpAgentsUpdated?.(next)}
+                  onSelectHarnessInChat={onSelectHarnessInChat}
+                />
               )}
 
               {activeTab === "autopilot" && (

@@ -85,11 +85,21 @@ export function buildElicitationResponsePayload(
 export async function probeAcpAgentSpec(options: {
   readonly spec: AcpAgentSpec;
   readonly binaryPath: string | null;
+  readonly customBinaryPath?: string | null | undefined;
+  readonly configuredEnvKeys?: readonly string[] | undefined;
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
   readonly killGraceMs: number;
 }): Promise<AcpAgentDescriptor> {
-  const { spec, binaryPath, cwd, env, killGraceMs } = options;
+  const { spec, binaryPath, customBinaryPath, configuredEnvKeys, cwd, env, killGraceMs } = options;
+  const baseMeta = {
+    command: spec.command,
+    args: spec.args,
+    preferredMode: spec.preferredMode,
+    customBinaryPath: customBinaryPath ?? null,
+    configuredEnvKeys: configuredEnvKeys ?? [],
+  } as const;
+
   if (!binaryPath) {
     return {
       id: spec.id,
@@ -101,7 +111,13 @@ export async function probeAcpAgentSpec(options: {
       defaultModel: null,
       models: [],
       supportsEffort: spec.supportsEffort,
-      statusDetail: "Not installed",
+      statusDetail: customBinaryPath
+        ? "Custom binary path not found or not executable"
+        : "Not installed",
+      diagnosticError: customBinaryPath
+        ? `Configured binary path "${customBinaryPath}" does not exist or is not executable.`
+        : null,
+      ...baseMeta,
     };
   }
 
@@ -118,6 +134,8 @@ export async function probeAcpAgentSpec(options: {
       models: [],
       supportsEffort: spec.supportsEffort,
       statusDetail: "Not installed",
+      diagnosticError: null,
+      ...baseMeta,
     };
   }
 
@@ -164,6 +182,9 @@ export async function probeAcpAgentSpec(options: {
         supportsEffort: extracted.supportsEffort || spec.supportsEffort,
         statusDetail:
           extracted.models.length > 0 ? `Ready · ${extracted.models.length} models` : "Ready",
+        diagnosticError: null,
+        transportKind: launchTarget.transportKind,
+        ...baseMeta,
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Authentication required";
@@ -179,9 +200,14 @@ export async function probeAcpAgentSpec(options: {
         models: [],
         supportsEffort: spec.supportsEffort,
         statusDetail: shortMsg,
+        diagnosticError: msg.slice(0, 2000),
+        transportKind: launchTarget.transportKind,
+        ...baseMeta,
       };
     }
   } catch (err) {
+    const msg = err instanceof Error ? err.message : "ACP handshake failed";
+    const shortMsg = msg.split("\n")[0]?.slice(0, 72) || "ACP handshake failed";
     return {
       id: spec.id,
       name: spec.name,
@@ -192,7 +218,10 @@ export async function probeAcpAgentSpec(options: {
       defaultModel: null,
       models: [],
       supportsEffort: spec.supportsEffort,
-      statusDetail: err instanceof Error ? err.message : "ACP handshake failed",
+      statusDetail: shortMsg,
+      diagnosticError: msg.slice(0, 2000),
+      transportKind: launchTarget.transportKind,
+      ...baseMeta,
     };
   } finally {
     conn.dispose();

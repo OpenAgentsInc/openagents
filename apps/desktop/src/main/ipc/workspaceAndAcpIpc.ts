@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+  AcpHarnessConfigPatch,
   AgyPromptAttachment,
   AgyQuestionAnswer,
   AgyStreamEvent,
@@ -216,7 +217,35 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
 
   ipc.handle("oa:agy:status", async () => agyManager.getStatus());
 
-  ipc.handle("oa:acp:listAgents", async () => acpManager.listAgents());
+  ipc.handle("oa:acp:listAgents", async (_event, forceRefresh?: unknown) =>
+    acpManager.listAgents(forceRefresh === true),
+  );
+
+  ipc.handle("oa:acp:saveHarnessConfig", async (_event, rawPatch: unknown) => {
+    if (!rawPatch || typeof rawPatch !== "object" || Array.isArray(rawPatch)) {
+      throw new Error("Invalid harness config patch");
+    }
+    const rec = rawPatch as Record<string, unknown>;
+    if (typeof rec.agentId !== "string" || !rec.agentId.trim()) {
+      throw new Error("Harness agentId is required");
+    }
+    const patch: AcpHarnessConfigPatch = {
+      agentId: rec.agentId.trim(),
+      ...(rec.binaryPath === null || typeof rec.binaryPath === "string"
+        ? { binaryPath: rec.binaryPath }
+        : {}),
+      ...(rec.env && typeof rec.env === "object" && !Array.isArray(rec.env)
+        ? {
+            env: Object.fromEntries(
+              Object.entries(rec.env as Record<string, unknown>).filter(
+                ([, v]) => v === null || typeof v === "string",
+              ),
+            ) as Record<string, string | null>,
+          }
+        : {}),
+    };
+    return acpManager.saveHarnessConfig(patch);
+  });
 
   ipc.handle("oa:agy:pickDirectory", async (_event, defaultPath: unknown) => {
     const win = getMainWindow();

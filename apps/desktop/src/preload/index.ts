@@ -1,5 +1,6 @@
 import type {
   AcpAgentDescriptor,
+  AcpHarnessConfigPatch,
   AgentPersonaRecord,
   AgyPromptAttachment,
   AgyQuestionAnswer,
@@ -227,8 +228,17 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
   getAgyStatus(): Promise<AgyStatus> {
     return ipcRenderer.invoke("oa:agy:status") as Promise<AgyStatus>;
   },
-  listAcpAgents(): Promise<readonly AcpAgentDescriptor[]> {
-    return ipcRenderer.invoke("oa:acp:listAgents") as Promise<readonly AcpAgentDescriptor[]>;
+  listAcpAgents(forceRefresh?: boolean): Promise<readonly AcpAgentDescriptor[]> {
+    return ipcRenderer.invoke(
+      "oa:acp:listAgents",
+      forceRefresh === true,
+    ) as Promise<readonly AcpAgentDescriptor[]>;
+  },
+  saveAcpHarnessConfig(patch: AcpHarnessConfigPatch): Promise<readonly AcpAgentDescriptor[]> {
+    return ipcRenderer.invoke(
+      "oa:acp:saveHarnessConfig",
+      patch,
+    ) as Promise<readonly AcpAgentDescriptor[]>;
   },
   pickDirectory(defaultPath?: string): Promise<string | null> {
     return ipcRenderer.invoke("oa:agy:pickDirectory", defaultPath) as Promise<string | null>;

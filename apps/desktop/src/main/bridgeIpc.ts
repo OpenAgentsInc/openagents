@@ -18,6 +18,7 @@ import {
   systemPreferences,
 } from "electron";
 import { DesktopAcpManager } from "./acpBridge.ts";
+import { HarnessConfigStore } from "./acp/harnessConfigStore.ts";
 import { DesktopAgyManager } from "./agyBridge.ts";
 import {
   importAntigravityConversation,
@@ -224,7 +225,9 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
     void routineCoordinator.handleSystemResume();
   };
   powerMonitor.on("resume", onPowerResume);
-  const acpManager = new DesktopAcpManager();
+  const acpManager = new DesktopAcpManager({
+    configStore: new HarnessConfigStore(secureStore),
+  });
 
   const startManagedTurn = async (
     req: AgyTurnRequest,

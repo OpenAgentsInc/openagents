@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type {
   AcpAgentDescriptor,
+  AcpHarnessConfigPatch,
   AgyQuestionAnswer,
   AgyQuestionRequest,
   AgyStreamEvent,
@@ -13,6 +14,7 @@ import {
   AcpStdioConnection,
   DEFAULT_KILL_GRACE_MS,
 } from "./acp/connection.ts";
+import { HarnessConfigStore } from "./acp/harnessConfigStore.ts";
 import {
   buildAcpPromptBlocks,
   dispatchAcpSessionUpdate,
@@ -99,6 +101,7 @@ interface WarmThreadSession {
 export interface DesktopAcpManagerOptions {
   readonly specs?: readonly AcpAgentSpec[];
   readonly resolveExecutable?: (spec: AcpAgentSpec) => string | null;
+  readonly configStore?: HarnessConfigStore;
   readonly promptIdleTimeoutMs?: number | null;
   readonly crashWindowMs?: number;
   readonly maxCrashesInWindow?: number;
@@ -117,6 +120,7 @@ export class DesktopAcpManager {
   private readonly env = buildShellEnv();
   private readonly specs: readonly AcpAgentSpec[];
   private readonly resolveBin: (spec: AcpAgentSpec) => string | null;
+  private readonly configStore: HarnessConfigStore;
   private readonly promptIdleTimeoutMs: number | null;
   private readonly maxCrashesInWindow: number;
   private readonly cancelGraceMs: number;
@@ -140,6 +144,7 @@ export class DesktopAcpManager {
   constructor(options: DesktopAcpManagerOptions = {}) {
     this.specs = options.specs ?? getAcpAgentSpecs();
     this.resolveBin = options.resolveExecutable ?? resolveExecutable;
+    this.configStore = options.configStore ?? new HarnessConfigStore();
     this.promptIdleTimeoutMs =
       options.promptIdleTimeoutMs === undefined
         ? DEFAULT_PROMPT_IDLE_TIMEOUT_MS
@@ -189,12 +194,39 @@ export class DesktopAcpManager {
     return os.homedir();
   }
 
+  private resolveEffectiveBinaryPath(spec: AcpAgentSpec): {
+    readonly binaryPath: string | null;
+    readonly customBinaryPath: string | null;
+  } {
+    const customPath = this.configStore.getConfig(spec.id).binaryPath ?? null;
+    if (customPath) {
+      try {
+        fs.accessSync(customPath, fs.constants.X_OK);
+        return { binaryPath: customPath, customBinaryPath: customPath };
+      } catch {
+        return { binaryPath: null, customBinaryPath: customPath };
+      }
+    }
+    return { binaryPath: this.resolveBin(spec), customBinaryPath: null };
+  }
+
+  private buildAgentEnv(spec: AcpAgentSpec): NodeJS.ProcessEnv {
+    const customEnv = this.configStore.getConfig(spec.id).env;
+    if (!customEnv || Object.keys(customEnv).length === 0) {
+      return this.env;
+    }
+    return { ...this.env, ...customEnv };
+  }
+
   async probeAgent(spec: AcpAgentSpec): Promise<AcpAgentDescriptor> {
+    const { binaryPath, customBinaryPath } = this.resolveEffectiveBinaryPath(spec);
     return probeAcpAgentSpec({
       spec,
-      binaryPath: this.resolveBin(spec),
+      binaryPath,
+      customBinaryPath,
+      configuredEnvKeys: this.configStore.getConfiguredEnvKeys(spec.id),
       cwd: this.resolveDefaultCwd(),
-      env: this.env,
+      env: this.buildAgentEnv(spec),
       killGraceMs: this.killGraceMs,
     });
   }
@@ -206,6 +238,20 @@ export class DesktopAcpManager {
     const results = await Promise.all(this.specs.map((spec) => this.probeAgent(spec)));
     this.cachedAgents = results;
     return results;
+  }
+
+  async saveHarnessConfig(patch: AcpHarnessConfigPatch): Promise<readonly AcpAgentDescriptor[]> {
+    this.configStore.applyPatch(patch);
+    const agentId = patch.agentId.trim();
+    for (const [threadId, session] of this.threadSessions.entries()) {
+      if (session.agentId === agentId) {
+        session.conn.dispose();
+        this.threadSessions.delete(threadId);
+      }
+    }
+    this.crashGuard.reset(agentId);
+    this.cachedAgents = null;
+    return this.listAgents(true);
   }
 
   private async ensureSession(
@@ -232,13 +278,14 @@ export class DesktopAcpManager {
       );
     }
 
-    const launchTarget = resolveAcpLaunchTarget(spec, { binaryPath, env: this.env });
+    const agentEnv = this.buildAgentEnv(spec);
+    const launchTarget = resolveAcpLaunchTarget(spec, { binaryPath, env: agentEnv });
     if (!launchTarget) {
       throw new Error(`${spec.name} (${spec.command}) is not installed`);
     }
     const launchEnv: NodeJS.ProcessEnv = launchTarget.envOverrides
-      ? { ...this.env, ...launchTarget.envOverrides }
-      : this.env;
+      ? { ...agentEnv, ...launchTarget.envOverrides }
+      : agentEnv;
 
     const conn = new AcpStdioConnection(
       launchTarget.binaryPath,
@@ -384,9 +431,14 @@ export class DesktopAcpManager {
     const agentId = req.agentId || "antigravity";
     const spec = this.specs.find((s) => s.id === agentId);
     if (!spec) return { ok: false, error: `Unknown ACP agent: ${agentId}` };
-    const binaryPath = this.resolveBin(spec);
+    const { binaryPath, customBinaryPath } = this.resolveEffectiveBinaryPath(spec);
     if (!binaryPath) {
-      return { ok: false, error: `${spec.name} (${spec.command}) is not installed` };
+      return {
+        ok: false,
+        error: customBinaryPath
+          ? `${spec.name} custom binary "${customBinaryPath}" was not found or is not executable`
+          : `${spec.name} (${spec.command}) is not installed`,
+      };
     }
     const prompt = req.prompt.trim();
     if (!prompt) return { ok: false, error: "Prompt cannot be empty" };

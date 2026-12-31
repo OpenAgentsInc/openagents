@@ -431,6 +431,32 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
     expect(pickerHtml).toContain("Gemini Neon");
     expect(pickerHtml).toContain("Thinking");
 
+    const configurablePickerHtml = renderToStaticMarkup(
+      createElement(dom.ComposerModelEffortPicker, {
+        ...UI_KIT_FIXTURES["composer-model-effort-picker"].openPicker,
+        agents: [
+          ...UI_KIT_FIXTURES["composer-model-effort-picker"].openPicker.agents,
+          {
+            id: "droid",
+            name: "Factory Droid",
+            installed: true,
+            ready: false,
+            binaryPath: "/usr/local/bin/droid",
+            version: "0.9.1",
+            defaultModel: null,
+            models: [],
+            supportsEffort: false,
+            statusDetail: "Authentication required",
+          },
+        ],
+        onConfigureAgent: () => {},
+      }),
+    );
+    expect(configurablePickerHtml).toContain("Factory Droid");
+    expect(configurablePickerHtml).toContain('data-needs-setup="true"');
+    expect(configurablePickerHtml).toContain('aria-label="Configure harnesses"');
+    expect(configurablePickerHtml).toContain("Click to configure");
+
     const diffUnifiedHtml = renderToStaticMarkup(
       createElement(dom.DiffViewer, UI_KIT_FIXTURES["diff-viewer"].default),
     );

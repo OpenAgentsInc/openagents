@@ -176,6 +176,7 @@ export function DesktopApp({
   const [slashIdx, setSlashIdx] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
+  const [focusedHarnessId, setFocusedHarnessId] = useState<string | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [changesOpen, setChangesOpen] = useState(false);
   const [editorTabs, setEditorTabs] = useState<readonly EditorTabState[]>([]);
@@ -2319,8 +2320,12 @@ export function DesktopApp({
 
   const isEmptyThread = !activeThread || activeThread.messages.length === 0;
 
-  const openSettingsPage = (tab: SettingsTab) => {
+  const openSettingsPage = (
+    tab: SettingsTab,
+    options?: { readonly harnessId?: string | null | undefined },
+  ) => {
     setSettingsTab(tab);
+    setFocusedHarnessId(tab === "harnesses" ? (options?.harnessId ?? null) : null);
     setSettingsOpen(true);
     setSidebarCollapsed(false);
   };
@@ -2464,6 +2469,9 @@ export function DesktopApp({
                 />
               }
               desktopApi={desktopApi}
+              acpAgents={acpAgents}
+              focusedHarnessId={focusedHarnessId}
+              defaultCwd={activeEffectiveCwd || agyStatus?.defaultCwd || ""}
               authSession={authSession}
               runtimeInfo={runtimeInfo}
               localBridgeInfo={localBridgeInfo}
@@ -2471,6 +2479,11 @@ export function DesktopApp({
               tunnelBusy={tunnelBusy}
               notificationsEnabled={notificationsEnabled}
               highContrast={highContrast}
+              onAcpAgentsUpdated={setAcpAgents}
+              onSelectHarnessInChat={(agentId) => {
+                handleSelectAgent(agentId);
+                setSettingsOpen(false);
+              }}
               onToggleNotifications={setNotificationsEnabled}
               onToggleHighContrast={setHighContrast}
               onSignOut={() => void handleSignOut()}
@@ -2856,6 +2869,8 @@ export function DesktopApp({
                         supportsEffort: activeAgent?.supportsEffort !== false,
                         disabled: Boolean(activeRunId),
                         onSelectAgent: handleSelectAgent,
+                        onConfigureAgent: (agentId) =>
+                          openSettingsPage("harnesses", { harnessId: agentId }),
                         onSelectModel: handleSelectModel,
                         onSelectEffort: handleSelectEffort,
                       }

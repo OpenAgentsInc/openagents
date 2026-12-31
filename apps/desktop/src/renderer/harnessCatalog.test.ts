@@ -1,0 +1,64 @@
+import type { AcpAgentDescriptor } from "@openagentsinc/app-contracts";
+import { describe, expect, it } from "vitest";
+import {
+  formatHarnessCommand,
+  getHarnessCatalogEntry,
+  getHarnessStatusKind,
+  getHarnessStatusLabel,
+  summarizeHarnesses,
+} from "./harnessCatalog.ts";
+
+function makeAgent(overrides: Partial<AcpAgentDescriptor>): AcpAgentDescriptor {
+  return {
+    id: "droid",
+    name: "Factory Droid",
+    installed: true,
+    ready: false,
+    binaryPath: "/Users/dev/.local/bin/droid",
+    version: "0.9.1",
+    defaultModel: null,
+    models: [],
+    supportsEffort: false,
+    statusDetail: "Authentication required",
+    command: "droid",
+    args: ["exec", "--output-format", "acp"],
+    ...overrides,
+  };
+}
+
+describe("harnessCatalog", () => {
+  it("classifies ready, needs_setup, and not_installed harnesses accurately", () => {
+    const ready = makeAgent({ id: "antigravity", name: "Antigravity", ready: true });
+    const yellow = makeAgent({ id: "droid", installed: true, ready: false });
+    const missing = makeAgent({ id: "codex", name: "Codex", installed: false, ready: false, binaryPath: null });
+
+    expect(getHarnessStatusKind(ready)).toBe("ready");
+    expect(getHarnessStatusLabel("ready")).toBe("Ready");
+
+    expect(getHarnessStatusKind(yellow)).toBe("needs_setup");
+    expect(getHarnessStatusLabel("needs_setup")).toBe("Needs setup");
+
+    expect(getHarnessStatusKind(missing)).toBe("not_installed");
+    expect(getHarnessStatusLabel("not_installed")).toBe("Not installed");
+
+    expect(summarizeHarnesses([ready, yellow, missing])).toEqual({
+      ready: 1,
+      needsSetup: 1,
+      notInstalled: 1,
+      total: 3,
+    });
+  });
+
+  it("formats ACP command and returns catalog guidance for known and unknown harnesses", () => {
+    const droid = makeAgent({});
+    expect(formatHarnessCommand(droid)).toBe("droid exec --output-format acp");
+    const entry = getHarnessCatalogEntry(droid);
+    expect(entry.recommendedEnvKeys).toContain("FACTORY_API_KEY");
+    expect(entry.installCommand).toBeTruthy();
+
+    const custom = makeAgent({ id: "custom-cli", name: "Custom CLI", command: "custom", args: ["acp"] });
+    const fallback = getHarnessCatalogEntry(custom);
+    expect(fallback.defaultCommand).toBe("custom acp");
+    expect(fallback.recommendedEnvKeys).toEqual([]);
+  });
+});
