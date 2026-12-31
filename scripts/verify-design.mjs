@@ -6,7 +6,7 @@
  *   1. Desktop StyleX mandate: every Desktop renderer `.tsx` (outside the shrinking legacy allowlist)
  *      must use `@stylexjs/stylex` and never mix `{...stylex.props(...)}` with a separate overriding
  *      `className` or `style` prop on the same JSX element.
- *   2. Global CSS downward ratchet: `apps/desktop/src/renderer/styles.css` (`<= 2,980` LOC) and
+ *   2. Global CSS downward ratchet: `apps/desktop/src/renderer/styles.css` (`<= 2,740` LOC) and
  *      `apps/desktop/src/renderer/desktop-sidebar.css` (`<= 1,417` LOC) may only shrink, never grow.
  *   3. Zero internal jargon in visible UI text, placeholders, labels, and tooltips.
  *   4. Single source of truth: when `apps/mobile/src` is present, zero deep relative `../packages/`
@@ -27,8 +27,6 @@ export const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 /** Shrinking-only allowlist of legacy pre-StyleX Desktop renderer files. Never add new entries. */
 export const LEGACY_NON_STYLEX_DESKTOP_FILES = new Set([
   "main.tsx",
-  "ChangesDrawer.tsx",
-  "PairingQrCard.tsx",
 ]);
 
 /** Legacy oversized Mobile screens allowlist — emptied in Phase 4A; every Mobile screen must stay <= 350 LOC. */
@@ -37,7 +35,7 @@ export const LEGACY_OVERSIZED_MOBILE_SCREENS = new Set([]);
 export const MAX_MOBILE_SCREEN_LOC = 350;
 export const MAX_DESKTOP_PANEL_LOC = 360;
 /** Ratchet ceilings for global legacy CSS files. Lower these whenever legacy CSS is migrated to StyleX. */
-export const MAX_DESKTOP_STYLES_CSS_LOC = 2980;
+export const MAX_DESKTOP_STYLES_CSS_LOC = 2740;
 export const MAX_DESKTOP_SIDEBAR_CSS_LOC = 1417;
 
 export const BANNED_UI_JARGON_PATTERNS = [

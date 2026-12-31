@@ -43,10 +43,12 @@ import {
   resolveThemeScope,
   toNoirBorderOverrides,
   toNoirColorOverrides,
+  toNoirColorblindDiffOverrides,
+  toNoirDiffOverrides,
   toNoirElevationOverrides,
   type ThemeSeed,
 } from "./generateTheme.ts";
-import type { noirBorder, noirColors, noirElevation } from "./tokens.stylex.ts";
+import type { noirBorder, noirColors, noirDiff, noirElevation } from "./tokens.stylex.ts";
 
 const ALL_PRESETS: readonly (readonly [string, ThemeSeed])[] = [
   ["Coder Noir Dark", CODER_NOIR_DARK_SEED],
@@ -589,9 +591,11 @@ describe("generateTheme: presets, contrast curves, sub-themes & accessibility", 
     const expectedColorKeys = extractDefineVarsKeys("noirColors");
     const expectedElevationKeys = extractDefineVarsKeys("noirElevation");
     const expectedBorderKeys = extractDefineVarsKeys("noirBorder");
+    const expectedDiffKeys = extractDefineVarsKeys("noirDiff");
     expect(expectedColorKeys.length).toBeGreaterThanOrEqual(59);
     expect(expectedElevationKeys).toHaveLength(6);
     expect(expectedBorderKeys).toHaveLength(9);
+    expect(expectedDiffKeys).toHaveLength(18);
 
     const dark = generateTheme(CODER_NOIR_DARK_SEED);
 
@@ -635,6 +639,59 @@ describe("generateTheme: presets, contrast curves, sub-themes & accessibility", 
     expect(borderOverrides.thinPixel.default).toBe("1px");
     expect(borderOverrides.thinPixel[RETINA_MEDIA]).toBe("0.5px");
     expect(borderOverrides.borderThin[RETINA_MEDIA]).toMatch(/^#[0-9a-f]{6}$/);
+
+    // Diff overrides (18 keys for both standard and colorblind Blue/Yellow modes)
+    const diffOverrides = toNoirDiffOverrides(dark, "RGB");
+    const _stylexDiffCompat: Parameters<
+      typeof stylex.createTheme<typeof noirDiff>
+    >[1] = diffOverrides;
+    expect(_stylexDiffCompat).toBe(diffOverrides);
+    expect(Object.keys(diffOverrides).sort()).toEqual(expectedDiffKeys);
+    expect(diffOverrides.addedBg).toMatch(/^#[0-9a-f]{6}$/);
+    expect(diffOverrides.addedInlineBg).toMatch(/^#[0-9a-f]{6}$/);
+    expect(diffOverrides.removedBg).toMatch(/^#[0-9a-f]{6}$/);
+    expect(diffOverrides.removedInlineBg).toMatch(/^#[0-9a-f]{6}$/);
+    expect(diffOverrides.hatchPattern).toContain("repeating-linear-gradient(-45deg");
+    expect(diffOverrides.inlinePaddingBlock).toBe("2px");
+
+    const colorblindOverrides = toNoirColorblindDiffOverrides(dark, "RGB");
+    const _stylexCbDiffCompat: Parameters<
+      typeof stylex.createTheme<typeof noirDiff>
+    >[1] = colorblindOverrides;
+    expect(_stylexCbDiffCompat).toBe(colorblindOverrides);
+    expect(Object.keys(colorblindOverrides).sort()).toEqual(expectedDiffKeys);
+    expect(colorblindOverrides.addedGutterFg).not.toBe(diffOverrides.addedGutterFg);
+    expect(colorblindOverrides.removedGutterFg).not.toBe(diffOverrides.removedGutterFg);
+    expect(colorblindOverrides.hatchPattern).toContain("repeating-linear-gradient(-45deg");
+
+    // APCA > 38 and WCAG >= 4.5 on all diff gutter pairs across all 4 presets
+    for (const [name, seed] of ALL_PRESETS) {
+      const t = generateTheme(seed);
+      expect(
+        apcaContrast(t.diff.lch.addedGutterFg, t.diff.lch.addedGutterBg),
+        `${name}: addedGutter APCA`,
+      ).toBeGreaterThan(38);
+      expect(
+        wcagContrast(t.diff.lch.addedGutterFg, t.diff.lch.addedGutterBg),
+        `${name}: addedGutter WCAG`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        apcaContrast(t.diff.lch.removedGutterFg, t.diff.lch.removedGutterBg),
+        `${name}: removedGutter APCA`,
+      ).toBeGreaterThan(38);
+      expect(
+        wcagContrast(t.diff.lch.removedGutterFg, t.diff.lch.removedGutterBg),
+        `${name}: removedGutter WCAG`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        apcaContrast(t.diff.lch.colorblindAddedGutterFg, t.diff.lch.colorblindAddBg),
+        `${name}: colorblind addedGutter APCA`,
+      ).toBeGreaterThan(38);
+      expect(
+        apcaContrast(t.diff.lch.colorblindRemovedGutterFg, t.diff.lch.colorblindDelBg),
+        `${name}: colorblind removedGutter APCA`,
+      ).toBeGreaterThan(38);
+    }
 
     // resolveThemeScope matches direct sub-theme methods
     expect(resolveThemeScope(dark, "elevated")).toBe(dark.elevatedTheme());

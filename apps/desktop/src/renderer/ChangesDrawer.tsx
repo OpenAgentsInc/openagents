@@ -1,5 +1,23 @@
-import { parseUnifiedDiffLines } from "@openagentsinc/shared/app";
+import * as stylex from "@stylexjs/stylex";
 import type { DesktopBridgeApi, GitDiffSnapshot } from "@openagentsinc/app-contracts";
+import {
+  noirBorder,
+  noirColors,
+  noirCursor,
+  noirDiff,
+  noirMotion,
+  noirRadii,
+  noirSpace,
+  noirType,
+} from "@openagentsinc/design-tokens/tokens.stylex";
+import {
+  Badge,
+  Button,
+  DiffViewer,
+  EmptyState,
+  IconButton,
+  Input,
+} from "@openagentsinc/ui-kit/dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 export interface ChangesDrawerProps {
@@ -11,9 +29,261 @@ export interface ChangesDrawerProps {
   readonly onOpenFile?: (filePath: string) => void;
 }
 
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+
+const sx = stylex.create({
+  root: {
+    width: "100%",
+    height: "100%",
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+    display: "flex",
+    flexDirection: "column",
+    backgroundColor: noirColors.card,
+    color: noirColors.ink,
+    fontFamily: noirType.sans,
+  },
+  header: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: noirSpace.sm,
+    paddingBlock: noirSpace.sm,
+    paddingInline: noirSpace.md,
+    borderBottomWidth: noirBorder.thinPixel,
+    borderBottomStyle: "solid",
+    borderBottomColor: noirBorder.borderFaintThin,
+    flexShrink: 0,
+  },
+  titleRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: noirSpace.sm,
+    minWidth: 0,
+    flex: 1,
+  },
+  title: {
+    fontSize: noirType.md,
+    fontWeight: 600,
+    color: noirColors.ink,
+    flexShrink: 0,
+  },
+  branch: {
+    fontFamily: noirType.mono,
+    fontSize: noirType.xs,
+    color: noirColors.inkSecondary,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  actions: {
+    display: "flex",
+    alignItems: "center",
+    gap: noirSpace.xs,
+    flexShrink: 0,
+  },
+  emptyWrap: {
+    padding: noirSpace.xl,
+  },
+  body: {
+    flex: 1,
+    minHeight: 0,
+    display: "flex",
+    flexDirection: "column",
+  },
+  fileList: {
+    maxHeight: "36%",
+    overflowY: "auto",
+    borderBottomWidth: noirBorder.thinPixel,
+    borderBottomStyle: "solid",
+    borderBottomColor: noirBorder.borderFaintThin,
+    padding: noirSpace.xs,
+    display: "flex",
+    flexDirection: "column",
+    gap: "2px",
+    flexShrink: 0,
+  },
+  fileRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: noirSpace.xs,
+    borderRadius: noirRadii.xs,
+    backgroundColor: {
+      default: "transparent",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hoverSubtle,
+      },
+    },
+    transitionProperty: "background-color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
+  },
+  fileRowActive: {
+    backgroundColor: noirColors.rowSelected,
+  },
+  fileSelect: {
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    color: noirColors.ink,
+    paddingBlock: "5px",
+    paddingInline: "6px",
+    fontSize: noirType.sm,
+    textAlign: "left",
+    cursor: noirCursor.control,
+    outlineWidth: {
+      default: 0,
+      ":focus-visible": "1px",
+    },
+    outlineStyle: {
+      default: "none",
+      ":focus-visible": "solid",
+    },
+    outlineColor: {
+      default: "transparent",
+      ":focus-visible": noirColors.focusRing,
+    },
+    outlineOffset: "-1px",
+    borderRadius: noirRadii.xs,
+  },
+  statusGlyph: {
+    width: "14px",
+    textAlign: "center",
+    fontSize: noirType.xs,
+    fontWeight: 700,
+    flexShrink: 0,
+  },
+  statusModified: {
+    color: noirColors.warning,
+  },
+  statusAdded: {
+    color: noirColors.success,
+  },
+  statusDeleted: {
+    color: noirColors.danger,
+  },
+  statusRenamed: {
+    color: noirColors.blue,
+  },
+  filePath: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: noirType.mono,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  stats: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: noirSpace.xs,
+    fontFamily: noirType.mono,
+    fontSize: noirType.xs,
+    flexShrink: 0,
+  },
+  statAdd: {
+    color: noirDiff.addedGutterFg,
+  },
+  statDel: {
+    color: noirDiff.removedGutterFg,
+  },
+  rowBtns: {
+    display: "flex",
+    alignItems: "center",
+    gap: "2px",
+    paddingRight: noirSpace.xs,
+    flexShrink: 0,
+  },
+  diffView: {
+    flex: 1,
+    minHeight: 0,
+    display: "flex",
+    flexDirection: "column",
+  },
+  diffHead: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: noirSpace.sm,
+    paddingBlock: "6px",
+    paddingInline: "10px",
+    fontFamily: noirType.mono,
+    fontSize: noirType.xs,
+    color: noirColors.inkSecondary,
+    borderBottomWidth: noirBorder.thinPixel,
+    borderBottomStyle: "solid",
+    borderBottomColor: noirBorder.borderFaintThin,
+    flexShrink: 0,
+  },
+  diffHeadPath: {
+    minWidth: 0,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  diffHeadActions: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    flexShrink: 0,
+  },
+  diffBody: {
+    flex: 1,
+    minHeight: 0,
+    display: "flex",
+    flexDirection: "column",
+    padding: noirSpace.xs,
+  },
+  commitBar: {
+    padding: "10px",
+    borderTopWidth: noirBorder.thinPixel,
+    borderTopStyle: "solid",
+    borderTopColor: noirBorder.borderFaintThin,
+    display: "flex",
+    flexDirection: "column",
+    gap: noirSpace.sm,
+    flexShrink: 0,
+  },
+  commitActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+  },
+  feedback: {
+    fontSize: noirType.xs,
+    color: noirColors.inkSecondary,
+  },
+});
+
+function resolveStatusStyle(status: string) {
+  switch (status) {
+    case "M":
+      return sx.statusModified;
+    case "A":
+    case "U":
+    case "?":
+      return sx.statusAdded;
+    case "D":
+      return sx.statusDeleted;
+    case "R":
+      return sx.statusRenamed;
+    default:
+      return null;
+  }
+}
+
 /**
  * Toggleable right-side Git Changes & Diff Review drawer,
- * hidden by default to preserve `DESIGN_GUIDE.md` calm OLED restraint.
+ * hidden by default to preserve calm OLED restraint.
  */
 export function ChangesDrawer({
   open,
@@ -51,11 +321,14 @@ export function ChangesDrawer({
     }
   }, [open, refresh]);
 
-  const activeDiffLines = useMemo(() => {
-    if (!snapshot || !selectedPath) return [];
-    const raw = snapshot.diffsByPath[selectedPath] ?? "";
-    return parseUnifiedDiffLines(raw);
+  const activeRawDiff = useMemo(() => {
+    if (!snapshot || !selectedPath) return "";
+    return snapshot.diffsByPath[selectedPath] ?? "";
   }, [snapshot, selectedPath]);
+
+  const differentiateWithoutColor =
+    typeof document !== "undefined" &&
+    document.documentElement.dataset["differentiateWithoutColor"] === "true";
 
   if (!open) return null;
 
@@ -79,77 +352,103 @@ export function ChangesDrawer({
     }
   };
 
+  const submitCommit = () => {
+    if (!commitMsg.trim() || !desktopApi || !snapshot) return;
+    void runAction("Commit", async () => {
+      const res = await desktopApi.commitGitChanges(snapshot.cwd, commitMsg, !hasStaged);
+      if (res.ok) setCommitMsg("");
+      return res;
+    });
+  };
+
   return (
-    <aside className="oa-changes-drawer" aria-label="Changed files and git diff">
-      <div className="oa-drawer-header">
-        <div className="oa-drawer-title-row">
-          <span className="oa-drawer-title">Changes</span>
-          {snapshot?.branch && <span className="oa-drawer-sub mono">{snapshot.branch}</span>}
-          {files.length > 0 && <span className="oa-drawer-count">{files.length}</span>}
+    <aside {...stylex.props(sx.root)} aria-label="Changed files and git diff">
+      <div {...stylex.props(sx.header)}>
+        <div {...stylex.props(sx.titleRow)}>
+          <span {...stylex.props(sx.title)}>Changes</span>
+          {snapshot?.branch ? (
+            <span {...stylex.props(sx.branch)}>{snapshot.branch}</span>
+          ) : null}
+          {files.length > 0 ? (
+            <Badge label={String(files.length)} size="small" tone="neutral" />
+          ) : null}
         </div>
-        <div className="oa-drawer-actions">
-          <button
-            type="button"
-            className="oa-drawer-icon-btn"
-            onClick={() => void refresh()}
-            disabled={loading}
+        <div {...stylex.props(sx.actions)}>
+          <IconButton
+            size="small"
+            kind="borderless"
+            ariaLabel="Refresh diff"
             title="Refresh diff"
+            disabled={loading}
+            onPress={() => void refresh()}
           >
             {loading ? "…" : "↻"}
-          </button>
-          <button
-            type="button"
-            className="oa-drawer-icon-btn"
-            onClick={onClose}
+          </IconButton>
+          <IconButton
+            size="small"
+            kind="borderless"
+            ariaLabel="Close Changes"
             title="Close Changes (⌘⇧D)"
+            onPress={onClose}
           >
             ✕
-          </button>
+          </IconButton>
         </div>
       </div>
 
       {!snapshot?.isGitRepo ? (
-        <div className="oa-drawer-empty">
-          Not a git repository.
+        <div {...stylex.props(sx.emptyWrap)}>
+          <EmptyState title="Not a git repository." />
         </div>
       ) : files.length === 0 ? (
-        <div className="oa-drawer-empty">
-          Working tree clean.
+        <div {...stylex.props(sx.emptyWrap)}>
+          <EmptyState title="Working tree clean." />
         </div>
       ) : (
-        <div className="oa-changes-body">
-          <div className="oa-changes-file-list">
+        <div {...stylex.props(sx.body)}>
+          <div {...stylex.props(sx.fileList)}>
             {files.map((file) => {
               const active = file.path === selectedPath;
+              const displayStatus = file.status === "?" ? "U" : file.status;
               return (
                 <div
                   key={file.path}
-                  className={`oa-changes-file-row ${active ? "active" : ""}`}
+                  {...stylex.props(sx.fileRow, active && sx.fileRowActive)}
                 >
                   <button
                     type="button"
-                    className="oa-changes-file-select"
+                    {...stylex.props(sx.fileSelect)}
                     onClick={() => setSelectedPath(file.path)}
                     title={file.path}
                   >
-                    <span className={`oa-changes-status oa-changes-status-${file.status === "?" ? "U" : file.status}`}>
-                      {file.status === "?" ? "U" : file.status}
+                    <span
+                      {...stylex.props(
+                        sx.statusGlyph,
+                        resolveStatusStyle(displayStatus),
+                      )}
+                    >
+                      {displayStatus}
                     </span>
-                    <span className="oa-changes-path mono">{file.path}</span>
-                    {(file.additions > 0 || file.deletions > 0) && (
-                      <span className="oa-changes-stats mono">
-                        {file.additions > 0 && <span className="add">+{file.additions}</span>}
-                        {file.deletions > 0 && <span className="del">-{file.deletions}</span>}
+                    <span {...stylex.props(sx.filePath)}>{file.path}</span>
+                    {file.additions > 0 || file.deletions > 0 ? (
+                      <span {...stylex.props(sx.stats)}>
+                        {file.additions > 0 ? (
+                          <span {...stylex.props(sx.statAdd)}>+{file.additions}</span>
+                        ) : null}
+                        {file.deletions > 0 ? (
+                          <span {...stylex.props(sx.statDel)}>-{file.deletions}</span>
+                        ) : null}
                       </span>
-                    )}
+                    ) : null}
                   </button>
-                  <div className="oa-changes-row-btns">
-                    <button
-                      type="button"
-                      className="oa-changes-mini-btn"
+                  <div {...stylex.props(sx.rowBtns)}>
+                    <IconButton
+                      size="small"
+                      kind="borderless"
                       disabled={Boolean(busyAction)}
+                      ariaLabel={file.staged ? `Unstage ${file.path}` : `Stage ${file.path}`}
                       title={file.staged ? "Unstage file" : "Stage file"}
-                      onClick={() => {
+                      onPress={() => {
                         if (!desktopApi) return;
                         void runAction(file.staged ? "Unstage" : "Stage", () =>
                           desktopApi.stageGitFile(snapshot.cwd, file.path, file.staged),
@@ -157,13 +456,14 @@ export function ChangesDrawer({
                       }}
                     >
                       {file.staged ? "−" : "+"}
-                    </button>
-                    <button
-                      type="button"
-                      className="oa-changes-mini-btn danger"
+                    </IconButton>
+                    <IconButton
+                      size="small"
+                      kind="danger-borderless"
                       disabled={Boolean(busyAction)}
+                      ariaLabel={`Discard changes in ${file.path}`}
                       title="Discard changes"
-                      onClick={() => {
+                      onPress={() => {
                         if (!desktopApi) return;
                         void runAction("Discard", () =>
                           desktopApi.discardGitFile(snapshot.cwd, file.path),
@@ -171,103 +471,88 @@ export function ChangesDrawer({
                       }}
                     >
                       ↩
-                    </button>
+                    </IconButton>
                   </div>
                 </div>
               );
             })}
           </div>
 
-          <div className="oa-changes-diff-view">
-            {selectedPath && (
-              <div className="oa-changes-diff-head mono">
-                <span>{selectedPath}</span>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  {onOpenFile && snapshot && (
-                    <button
-                      type="button"
-                      className="oa-msg-action-btn"
-                      onClick={() => onOpenFile(`${snapshot.cwd}/${selectedPath}`)}
-                    >
-                      Open
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="oa-msg-action-btn"
-                    onClick={() => {
+          <div {...stylex.props(sx.diffView)}>
+            {selectedPath ? (
+              <div {...stylex.props(sx.diffHead)}>
+                <span {...stylex.props(sx.diffHeadPath)} title={selectedPath}>
+                  {selectedPath}
+                </span>
+                <div {...stylex.props(sx.diffHeadActions)}>
+                  {onOpenFile && snapshot ? (
+                    <Button
+                      size="small"
+                      kind="borderless"
+                      label="Open"
+                      onPress={() => onOpenFile(`${snapshot.cwd}/${selectedPath}`)}
+                    />
+                  ) : null}
+                  <Button
+                    size="small"
+                    kind="borderless"
+                    label="Reveal"
+                    onPress={() => {
                       if (desktopApi && snapshot) {
                         void desktopApi.revealPathInFileManager(`${snapshot.cwd}/${selectedPath}`);
                       }
                     }}
-                  >
-                    Reveal
-                  </button>
+                  />
                 </div>
               </div>
-            )}
-            <div className="oa-diff-lines mono">
-              {activeDiffLines.length === 0 ? (
-                <div className="oa-drawer-empty">No textual diff preview.</div>
-              ) : (
-                activeDiffLines.map((line, i) => (
-                  <div key={i} className={`oa-diff-line oa-diff-line-${line.kind}`}>
-                    <span className="oa-diff-gutter">
-                      {line.kind === "add" ? "+" : line.kind === "del" ? "-" : line.kind === "hunk" ? "@@" : " "}
-                    </span>
-                    <span className="oa-diff-text">{line.text}</span>
-                  </div>
-                ))
-              )}
+            ) : null}
+
+            <div {...stylex.props(sx.diffBody)}>
+              <DiffViewer
+                diff={activeRawDiff}
+                ariaLabel={selectedPath ? `Diff for ${selectedPath}` : "Selected file diff"}
+                showViewModeToggle={false}
+                showLineNumbers={false}
+                inlineWordDiff
+                differentiateWithoutColor={differentiateWithoutColor}
+                emptyMessage="No textual diff preview."
+              />
             </div>
           </div>
 
-          <div className="oa-changes-commit-bar">
-            <input
-              type="text"
-              className="oa-changes-commit-input"
+          <div {...stylex.props(sx.commitBar)}>
+            <Input
+              size="medium"
+              ariaLabel="Commit message"
               placeholder={hasStaged ? "Commit staged changes…" : "Commit all changes…"}
               value={commitMsg}
-              onChange={(e) => setCommitMsg(e.target.value)}
+              onChangeValue={setCommitMsg}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && commitMsg.trim() && desktopApi && snapshot) {
-                  void runAction("Commit", async () => {
-                    const res = await desktopApi.commitGitChanges(snapshot.cwd, commitMsg, !hasStaged);
-                    if (res.ok) setCommitMsg("");
-                    return res;
-                  });
+                if (e.key === "Enter") {
+                  submitCommit();
                 }
               }}
             />
-            <div className="oa-changes-commit-actions">
-              <button
-                type="button"
-                className="oa-cta-secondary"
+            <div {...stylex.props(sx.commitActions)}>
+              <Button
+                size="small"
+                kind="secondary"
                 disabled={!commitMsg.trim() || Boolean(busyAction)}
-                onClick={() => {
-                  if (!desktopApi || !snapshot) return;
-                  void runAction("Commit", async () => {
-                    const res = await desktopApi.commitGitChanges(snapshot.cwd, commitMsg, !hasStaged);
-                    if (res.ok) setCommitMsg("");
-                    return res;
-                  });
-                }}
-              >
-                {busyAction === "Commit" ? "Committing…" : "Commit"}
-              </button>
-              <button
-                type="button"
-                className="oa-cta-secondary"
+                label={busyAction === "Commit" ? "Committing…" : "Commit"}
+                onPress={submitCommit}
+              />
+              <Button
+                size="small"
+                kind="secondary"
                 disabled={Boolean(busyAction)}
-                onClick={() => {
+                label={busyAction === "Push" ? "Pushing…" : "Push"}
+                onPress={() => {
                   if (!desktopApi || !snapshot) return;
                   void runAction("Push", () => desktopApi.pushGitBranch(snapshot.cwd));
                 }}
-              >
-                {busyAction === "Push" ? "Pushing…" : "Push"}
-              </button>
+              />
             </div>
-            {feedback && <div className="oa-changes-feedback">{feedback}</div>}
+            {feedback ? <div {...stylex.props(sx.feedback)}>{feedback}</div> : null}
           </div>
         </div>
       )}

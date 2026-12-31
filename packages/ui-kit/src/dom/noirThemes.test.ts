@@ -29,6 +29,8 @@ import {
   resolveThemeScope,
   toNoirBorderOverrides,
   toNoirColorOverrides,
+  toNoirColorblindDiffOverrides,
+  toNoirDiffOverrides,
   toNoirElevationOverrides,
   type NoirThemePresetId,
   type NoirThemeScope,
@@ -38,18 +40,24 @@ import {
   renderNoirThemesModule,
 } from "../../scripts/generateNoirThemes.ts";
 import {
+  NOIR_COLORBLIND_DIFF_THEMES,
   NOIR_PRESET_THEMES,
   NOIR_SCOPED_SUB_THEMES,
   applyGeneratedThemeToStyle,
   extractStylexVarName,
+  getNoirColorblindDiffTheme,
   getNoirPresetTheme,
   getNoirScopedSubTheme,
+  noirColorblindDiffTheme,
   noirDarkTheme,
   noirElevatedTheme,
   noirFocusTheme,
+  noirHighContrastColorblindDiffTheme,
   noirHighContrastTheme,
+  noirLightColorblindDiffTheme,
   noirLightElevatedTheme,
   noirLightFocusTheme,
+  noirLightHighContrastColorblindDiffTheme,
   noirLightHighContrastTheme,
   noirLightMenuTheme,
   noirLightSelectedTheme,
@@ -92,6 +100,11 @@ describe("noirThemes: deterministic LCH StyleX theme generation", () => {
     expect(getNoirPresetTheme("light")).toBe(noirLightTheme);
     expect(getNoirPresetTheme("light-hc")).toBe(noirLightHighContrastTheme);
 
+    expect(getNoirColorblindDiffTheme("dark")).toBe(noirColorblindDiffTheme);
+    expect(getNoirColorblindDiffTheme("dark-hc")).toBe(noirHighContrastColorblindDiffTheme);
+    expect(getNoirColorblindDiffTheme("light")).toBe(noirLightColorblindDiffTheme);
+    expect(getNoirColorblindDiffTheme("light-hc")).toBe(noirLightHighContrastColorblindDiffTheme);
+
     expect(getNoirScopedSubTheme("dark", "elevated")).toBe(noirElevatedTheme);
     expect(getNoirScopedSubTheme("dark", "sub")).toBe(noirSubTheme);
     expect(getNoirScopedSubTheme("dark", "sidebar")).toBe(noirSidebarTheme);
@@ -108,18 +121,23 @@ describe("noirThemes: deterministic LCH StyleX theme generation", () => {
 
     for (const preset of ALL_PRESETS) {
       const rootTheme = generateTheme(NOIR_THEME_SEEDS[preset], "RGB");
-      const [colors, elevation, border] = NOIR_PRESET_THEMES[preset];
+      const [colors, elevation, border, diff] = NOIR_PRESET_THEMES[preset];
       expect(colors).toEqual(toNoirColorOverrides(rootTheme, "RGB"));
       expect(elevation).toEqual(toNoirElevationOverrides(rootTheme, "RGB"));
       expect(border).toEqual(toNoirBorderOverrides(rootTheme, "RGB"));
+      expect(diff).toEqual(toNoirDiffOverrides(rootTheme, "RGB"));
+      expect(NOIR_COLORBLIND_DIFF_THEMES[preset]).toEqual(
+        toNoirColorblindDiffOverrides(rootTheme, "RGB"),
+      );
 
       for (const scope of ALL_SCOPES) {
         const scoped = resolveThemeScope(rootTheme, scope);
-        const [subColors, subElevation, subBorder] =
+        const [subColors, subElevation, subBorder, subDiff] =
           NOIR_SCOPED_SUB_THEMES[preset][scope];
         expect(subColors).toEqual(toNoirColorOverrides(scoped, "RGB"));
         expect(subElevation).toEqual(toNoirElevationOverrides(scoped, "RGB"));
         expect(subBorder).toEqual(toNoirBorderOverrides(scoped, "RGB"));
+        expect(subDiff).toEqual(toNoirDiffOverrides(scoped, "RGB"));
       }
     }
   });
@@ -134,7 +152,16 @@ describe("noirThemes: deterministic LCH StyleX theme generation", () => {
     const rgbVars = applyGeneratedThemeToStyle(dark, "RGB", { retina: false });
     expect(rgbVars["--sx-bg"]).toBe(toNoirColorOverrides(dark, "RGB").bg);
     expect(rgbVars["--sx-thinPixel"]).toBe("1px");
-    expect(Object.keys(rgbVars).length).toBe(59 + 6 + 9);
+    expect(rgbVars["--sx-addedBg"]).toBe(toNoirDiffOverrides(dark, "RGB").addedBg);
+    expect(Object.keys(rgbVars).length).toBe(59 + 6 + 9 + 18);
+
+    const cbVars = applyGeneratedThemeToStyle(dark, "RGB", {
+      retina: false,
+      colorblindDiff: true,
+    });
+    expect(cbVars["--sx-addedGutterFg"]).toBe(
+      toNoirColorblindDiffOverrides(dark, "RGB").addedGutterFg,
+    );
 
     const retinaVars = applyGeneratedThemeToStyle(dark, "RGB", { retina: true });
     expect(retinaVars["--sx-thinPixel"]).toBe("0.5px");

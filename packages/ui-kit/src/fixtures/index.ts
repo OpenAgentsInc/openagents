@@ -22,6 +22,7 @@ import type {
   ComposerModelEffortPickerProps,
   ComposerSlashCommand,
   DialogContractProps,
+  DiffViewerProps,
   EmptyStateProps,
   ErrorBoundaryContractProps,
   FilterTabsProps,
@@ -759,6 +760,29 @@ const AUTOPILOT_TURN_MESSAGES: readonly TimelineMessage[] = [
   },
 ];
 
+const SAMPLE_DIFF_TEXT = [
+  "diff --git a/packages/design-tokens/src/diffTheme.ts b/packages/design-tokens/src/diffTheme.ts",
+  "index 94a21c0..f81b3e2 100644",
+  "--- a/packages/design-tokens/src/diffTheme.ts",
+  "+++ b/packages/design-tokens/src/diffTheme.ts",
+  "@@ -18,9 +18,12 @@ export function buildDiffTokens(seed: ThemeSeed) {",
+  "   const canvas = resolveCanvasSurface(seed);",
+  "-  const addedBg = 'rgba(34, 197, 94, 0.12)';",
+  "-  const removedBg = 'rgba(239, 68, 68, 0.12)';",
+  "-  const gutterFg = seed.inkSecondary;",
+  "+  const addedBg = compositeOpaque(seed.success, canvas, seed.isDark ? 0.095 : 0.06);",
+  "+  const removedBg = compositeOpaque(seed.danger, canvas, seed.isDark ? 0.095 : 0.06);",
+  "+  const gutterFg = solveApcaGutterInk(seed.success, addedBg, 38);",
+  "+  const findGuard = evaluateFindMatchGuard(canvas, seed.findMatch);",
+  "   return {",
+  "     addedBg,",
+  "     removedBg,",
+  "     gutterFg,",
+  "+    findGuard,",
+  "   };",
+  " }",
+].join("\n");
+
 export interface ErrorBoundaryFixture extends ErrorBoundaryContractProps {
   readonly simulatedErrorMessage?: string | undefined;
   readonly healthyLabel?: string | undefined;
@@ -966,6 +990,15 @@ export interface UiKitFixturesCatalog {
     readonly streamingQueueMode: ChatComposerContractProps;
     readonly slashAndMentions: ChatComposerContractProps;
     readonly autopilot: ChatComposerContractProps;
+  };
+  readonly "diff-viewer": {
+    readonly default: DiffViewerProps;
+    readonly split: DiffViewerProps;
+    readonly findMatches: DiffViewerProps;
+    readonly colorblind: DiffViewerProps;
+    readonly differentiateWithoutColor: DiffViewerProps;
+    readonly colorblindWithHatch: DiffViewerProps;
+    readonly empty: DiffViewerProps;
   };
 }
 
@@ -1895,6 +1928,57 @@ export const UI_KIT_FIXTURES: UiKitFixturesCatalog = {
       autopilotMode: true,
       onAttachFiles: NOOP,
       onSubmit: NOOP,
+    },
+  },
+  "diff-viewer": {
+    default: {
+      filePath: "packages/design-tokens/src/diffTheme.ts",
+      diff: SAMPLE_DIFF_TEXT,
+      viewMode: "unified",
+      showViewModeToggle: true,
+      inlineWordDiff: true,
+    },
+    split: {
+      filePath: "packages/design-tokens/src/diffTheme.ts",
+      diff: SAMPLE_DIFF_TEXT,
+      viewMode: "split",
+      showViewModeToggle: true,
+      inlineWordDiff: true,
+    },
+    findMatches: {
+      filePath: "packages/design-tokens/src/diffTheme.ts",
+      diff: SAMPLE_DIFF_TEXT,
+      viewMode: "unified",
+      showViewModeToggle: true,
+      findQuery: "addedBg",
+      activeMatchIndex: 1,
+    },
+    colorblind: {
+      filePath: "packages/design-tokens/src/diffTheme.ts",
+      diff: SAMPLE_DIFF_TEXT,
+      viewMode: "unified",
+      showViewModeToggle: true,
+      colorblind: true,
+    },
+    differentiateWithoutColor: {
+      filePath: "packages/design-tokens/src/diffTheme.ts",
+      diff: SAMPLE_DIFF_TEXT,
+      viewMode: "unified",
+      showViewModeToggle: true,
+      differentiateWithoutColor: true,
+    },
+    colorblindWithHatch: {
+      filePath: "packages/design-tokens/src/diffTheme.ts",
+      diff: SAMPLE_DIFF_TEXT,
+      viewMode: "split",
+      showViewModeToggle: true,
+      colorblind: true,
+      differentiateWithoutColor: true,
+    },
+    empty: {
+      filePath: "packages/design-tokens/src/diffTheme.ts",
+      diff: "",
+      emptyMessage: "No textual diff preview.",
     },
   },
 };

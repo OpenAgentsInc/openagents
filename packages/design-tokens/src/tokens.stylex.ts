@@ -230,3 +230,25 @@ export const noirMotion = stylex.defineVars({
   slow: "320ms",
   weld: "500ms",
 });
+
+export const noirDiff = stylex.defineVars({
+  addedBg: "#1a2018",
+  addedInlineBg: "#242e21",
+  addedGutterBg: "#0f1f02",
+  addedGutterFg: "#a1d08d",
+  removedBg: "#241615",
+  removedInlineBg: "#341c1a",
+  removedGutterBg: "#33110d",
+  removedGutterFg: "#ff685e",
+  hunkBg: "#001e31",
+  hunkFg: "#69b9f6",
+  contextBg: "#0d0d0d",
+  blankBg: "#0a0a0a",
+  movedBg: "#1c1824",
+  findMatchBg: "#574823",
+  findMatchActiveBg: "#f5b02f",
+  findMatchBorder: "#f5b02f",
+  hatchPattern:
+    "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 104, 94, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});

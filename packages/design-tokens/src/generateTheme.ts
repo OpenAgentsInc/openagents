@@ -13,6 +13,7 @@ import {
   adjustTo,
   apcaContrast,
   clampChroma,
+  composite,
   deltaE2000,
   getTextColor,
   mix,
@@ -162,6 +163,28 @@ export interface NoirBorderOverrides {
   readonly borderStrongAlphaThin: ResponsiveThemeValue;
 }
 
+/** Exact 18-key override map matching `noirDiff` in `tokens.stylex.ts`. */
+export interface NoirDiffOverrides {
+  readonly addedBg: string;
+  readonly addedInlineBg: string;
+  readonly addedGutterBg: string;
+  readonly addedGutterFg: string;
+  readonly removedBg: string;
+  readonly removedInlineBg: string;
+  readonly removedGutterBg: string;
+  readonly removedGutterFg: string;
+  readonly hunkBg: string;
+  readonly hunkFg: string;
+  readonly contextBg: string;
+  readonly blankBg: string;
+  readonly movedBg: string;
+  readonly findMatchBg: string;
+  readonly findMatchActiveBg: string;
+  readonly findMatchBorder: string;
+  readonly hatchPattern: string;
+  readonly inlinePaddingBlock: string;
+}
+
 /** Raw CIE LCH palette covering every `noirColors` slot plus extended status aliases. */
 export interface GeneratedLchColors {
   readonly shell: LchColor;
@@ -294,6 +317,22 @@ export interface NoirDiffTokens {
   readonly findMatchInk: string;
   readonly findMatchActiveBg: string;
   readonly findMatchActiveInk: string;
+  readonly findMatchBorder: string;
+
+  readonly addedLineBg: string;
+  readonly addedInlineBg: string;
+  readonly addedGutterBg: string;
+  readonly addedGutterFg: string;
+  readonly removedLineBg: string;
+  readonly removedInlineBg: string;
+  readonly removedGutterBg: string;
+  readonly removedGutterFg: string;
+  readonly contextBg: string;
+  readonly blankBg: string;
+  readonly movedBg: string;
+  readonly hatchPattern: string;
+  readonly colorblindHatchPattern: string;
+  readonly inlinePaddingBlock: string;
 
   readonly lch: {
     readonly addBg: LchColor;
@@ -307,6 +346,19 @@ export interface NoirDiffTokens {
     readonly hunkBg: LchColor;
     readonly hunkInk: LchColor;
 
+    readonly addedLineBg: LchColor;
+    readonly addedInlineBg: LchColor;
+    readonly addedGutterBg: LchColor;
+    readonly addedGutterFg: LchColor;
+    readonly removedLineBg: LchColor;
+    readonly removedInlineBg: LchColor;
+    readonly removedGutterBg: LchColor;
+    readonly removedGutterFg: LchColor;
+    readonly hunkFg: LchColor;
+    readonly contextBg: LchColor;
+    readonly blankBg: LchColor;
+    readonly movedBg: LchColor;
+
     readonly colorblindAddBg: LchColor;
     readonly colorblindAddInk: LchColor;
     readonly colorblindAddGutter: LchColor;
@@ -315,11 +367,20 @@ export interface NoirDiffTokens {
     readonly colorblindDelInk: LchColor;
     readonly colorblindDelGutter: LchColor;
     readonly colorblindDelHighlightBg: LchColor;
+    readonly colorblindAddedLineBg: LchColor;
+    readonly colorblindAddedInlineBg: LchColor;
+    readonly colorblindAddedGutterFg: LchColor;
+    readonly colorblindRemovedLineBg: LchColor;
+    readonly colorblindRemovedInlineBg: LchColor;
+    readonly colorblindRemovedGutterFg: LchColor;
 
     readonly findMatchBg: LchColor;
     readonly findMatchInk: LchColor;
     readonly findMatchActiveBg: LchColor;
     readonly findMatchActiveInk: LchColor;
+    readonly findMatchBorder: LchColor;
+    readonly hatchStroke: LchColor;
+    readonly colorblindHatchStroke: LchColor;
   };
 }
 
@@ -783,6 +844,74 @@ export function toNoirBorderOverrides(
       default: f(c.cardEdgeStrong),
       [RETINA_MEDIA]: f(b.cardEdgeStrongThin),
     },
+  };
+}
+
+function buildHatchPattern(strokeColorCss: string): string {
+  return `repeating-linear-gradient(-45deg, transparent 0 1.75px, ${strokeColorCss} 1.75px 2px)`;
+}
+
+/**
+ * Projects a `GeneratedTheme` into the exact 18-key override map expected by
+ * `stylex.createTheme(noirDiff, ...)` for standard green/red diff rendering.
+ */
+export function toNoirDiffOverrides(
+  theme: GeneratedTheme,
+  format: ColorFormat = theme.format,
+): NoirDiffOverrides {
+  const d = theme.diff.lch;
+  const f = (color: LchColor): string => toCss(format, color);
+  return {
+    addedBg: f(d.addedLineBg),
+    addedInlineBg: f(d.addedInlineBg),
+    addedGutterBg: f(d.addedGutterBg),
+    addedGutterFg: f(d.addedGutterFg),
+    removedBg: f(d.removedLineBg),
+    removedInlineBg: f(d.removedInlineBg),
+    removedGutterBg: f(d.removedGutterBg),
+    removedGutterFg: f(d.removedGutterFg),
+    hunkBg: f(d.hunkBg),
+    hunkFg: f(d.hunkFg),
+    contextBg: f(d.contextBg),
+    blankBg: f(d.blankBg),
+    movedBg: f(d.movedBg),
+    findMatchBg: f(d.findMatchBg),
+    findMatchActiveBg: f(d.findMatchActiveBg),
+    findMatchBorder: f(d.findMatchBorder),
+    hatchPattern: buildHatchPattern(f(d.hatchStroke)),
+    inlinePaddingBlock: theme.diff.inlinePaddingBlock,
+  };
+}
+
+/**
+ * Projects a `GeneratedTheme` into the exact 18-key override map expected by
+ * `stylex.createTheme(noirDiff, ...)` for Blue/Yellow colorblind diff mode.
+ */
+export function toNoirColorblindDiffOverrides(
+  theme: GeneratedTheme,
+  format: ColorFormat = theme.format,
+): NoirDiffOverrides {
+  const d = theme.diff.lch;
+  const f = (color: LchColor): string => toCss(format, color);
+  return {
+    addedBg: f(d.colorblindAddedLineBg),
+    addedInlineBg: f(d.colorblindAddedInlineBg),
+    addedGutterBg: f(d.colorblindAddBg),
+    addedGutterFg: f(d.colorblindAddedGutterFg),
+    removedBg: f(d.colorblindRemovedLineBg),
+    removedInlineBg: f(d.colorblindRemovedInlineBg),
+    removedGutterBg: f(d.colorblindDelBg),
+    removedGutterFg: f(d.colorblindRemovedGutterFg),
+    hunkBg: f(d.hunkBg),
+    hunkFg: f(d.hunkFg),
+    contextBg: f(d.contextBg),
+    blankBg: f(d.blankBg),
+    movedBg: f(d.movedBg),
+    findMatchBg: f(d.findMatchBg),
+    findMatchActiveBg: f(d.findMatchActiveBg),
+    findMatchBorder: f(d.findMatchBorder),
+    hatchPattern: buildHatchPattern(f(d.colorblindHatchStroke)),
+    inlinePaddingBlock: theme.diff.inlinePaddingBlock,
   };
 }
 
@@ -1298,6 +1427,17 @@ export function generateTheme(
   // -------------------------------------------------------------------------
   // 8. Diff tokens (`noirDiff`): Standard + Colorblind Blue/Yellow + Find-Match
   // -------------------------------------------------------------------------
+  const diffLineAlpha = clamp(
+    (isDark ? 0.095 : 0.06) * Math.min(s, 1.3),
+    0.055,
+    0.14,
+  );
+  const diffInlineAlpha = clamp(
+    (isDark ? 0.16 : 0.1) * Math.min(s, 1.3),
+    0.095,
+    0.22,
+  );
+
   const addBg = successBg;
   const addInk = success;
   const addGutter = success;
@@ -1310,6 +1450,40 @@ export function generateTheme(
 
   const hunkBg = infoBg;
   const hunkInk = blue;
+
+  // Opaque alpha-composited line & inline word-diff backgrounds over canvas bg
+  const addedLineBg = composite(adjustTo(addInk, { a: diffLineAlpha }), bg);
+  const addedInlineBg = composite(adjustTo(addInk, { a: diffInlineAlpha }), bg);
+  const addedGutterBg = addBg;
+  const addedGutterFg = ensureForegroundWcag(
+    addInk,
+    addedGutterBg,
+    MIN_TEXT_WCAG,
+    inkPrefersLight,
+  );
+
+  const removedLineBg = composite(adjustTo(delInk, { a: diffLineAlpha }), bg);
+  const removedInlineBg = composite(adjustTo(delInk, { a: diffInlineAlpha }), bg);
+  const removedGutterBg = delBg;
+  const removedGutterFg = ensureForegroundWcag(
+    delInk,
+    removedGutterBg,
+    MIN_TEXT_WCAG,
+    inkPrefersLight,
+  );
+
+  const hunkFg = ensureForegroundWcag(
+    hunkInk,
+    hunkBg,
+    MIN_TEXT_WCAG,
+    inkPrefersLight,
+  );
+  const contextBg = bg;
+  const blankBg = composite(adjustTo(shell, { a: 0.65 }), bg);
+  const movedBg = composite(
+    adjustTo(magenta, { a: isDark ? 0.11 : 0.08 }),
+    bg,
+  );
 
   // Colorblind mode: Cool Blue (H=250) vs Warm Golden-Amber (H=68) with
   // deliberate lightness + opponent-axis separation across all 3 CVD types
@@ -1338,6 +1512,35 @@ export function generateTheme(
     40,
   );
 
+  const colorblindAddedLineBg = composite(
+    adjustTo(colorblindAddInk, { a: diffLineAlpha }),
+    bg,
+  );
+  const colorblindAddedInlineBg = composite(
+    adjustTo(colorblindAddInk, { a: diffInlineAlpha }),
+    bg,
+  );
+  const colorblindAddedGutterFg = ensureForegroundWcag(
+    colorblindAddInk,
+    colorblindAddBg,
+    MIN_TEXT_WCAG,
+    inkPrefersLight,
+  );
+  const colorblindRemovedLineBg = composite(
+    adjustTo(colorblindDelInk, { a: diffLineAlpha }),
+    bg,
+  );
+  const colorblindRemovedInlineBg = composite(
+    adjustTo(colorblindDelInk, { a: diffInlineAlpha }),
+    bg,
+  );
+  const colorblindRemovedGutterFg = ensureForegroundWcag(
+    colorblindDelInk,
+    colorblindDelBg,
+    MIN_TEXT_WCAG,
+    inkPrefersLight,
+  );
+
   const passiveFind = solveFindMatchPair(
     bg,
     85,
@@ -1351,6 +1554,17 @@ export function generateTheme(
     isDark ? 74 : 76,
     passiveFind.bg,
   );
+  const findMatchBorder = ensureForegroundWcag(
+    clampChroma([isDark ? 82 : 34, 70, 58], "RGB"),
+    bg,
+    MIN_TEXT_WCAG,
+    inkPrefersLight,
+  );
+  const hatchStroke = adjustTo(delInk, { a: isDark ? 0.22 : 0.2 });
+  const colorblindHatchStroke = adjustTo(colorblindDelInk, {
+    a: isDark ? 0.24 : 0.22,
+  });
+  const inlinePaddingBlock = "2px";
 
   const diffLch = {
     addBg,
@@ -1363,6 +1577,18 @@ export function generateTheme(
     delHighlightBg,
     hunkBg,
     hunkInk,
+    addedLineBg,
+    addedInlineBg,
+    addedGutterBg,
+    addedGutterFg,
+    removedLineBg,
+    removedInlineBg,
+    removedGutterBg,
+    removedGutterFg,
+    hunkFg,
+    contextBg,
+    blankBg,
+    movedBg,
     colorblindAddBg,
     colorblindAddInk,
     colorblindAddGutter,
@@ -1371,10 +1597,19 @@ export function generateTheme(
     colorblindDelInk,
     colorblindDelGutter,
     colorblindDelHighlightBg,
+    colorblindAddedLineBg,
+    colorblindAddedInlineBg,
+    colorblindAddedGutterFg,
+    colorblindRemovedLineBg,
+    colorblindRemovedInlineBg,
+    colorblindRemovedGutterFg,
     findMatchBg: passiveFind.bg,
     findMatchInk: passiveFind.ink,
     findMatchActiveBg: activeFind.bg,
     findMatchActiveInk: activeFind.ink,
+    findMatchBorder,
+    hatchStroke,
+    colorblindHatchStroke,
   } as const;
 
   const diff: NoirDiffTokens = {
@@ -1389,6 +1624,23 @@ export function generateTheme(
     hunkBg: toCss(format, diffLch.hunkBg),
     hunkInk: toCss(format, diffLch.hunkInk),
 
+    addedLineBg: toCss(format, diffLch.addedLineBg),
+    addedInlineBg: toCss(format, diffLch.addedInlineBg),
+    addedGutterBg: toCss(format, diffLch.addedGutterBg),
+    addedGutterFg: toCss(format, diffLch.addedGutterFg),
+    removedLineBg: toCss(format, diffLch.removedLineBg),
+    removedInlineBg: toCss(format, diffLch.removedInlineBg),
+    removedGutterBg: toCss(format, diffLch.removedGutterBg),
+    removedGutterFg: toCss(format, diffLch.removedGutterFg),
+    contextBg: toCss(format, diffLch.contextBg),
+    blankBg: toCss(format, diffLch.blankBg),
+    movedBg: toCss(format, diffLch.movedBg),
+    hatchPattern: buildHatchPattern(toCss(format, diffLch.hatchStroke)),
+    colorblindHatchPattern: buildHatchPattern(
+      toCss(format, diffLch.colorblindHatchStroke),
+    ),
+    inlinePaddingBlock,
+
     colorblindAddBg: toCss(format, diffLch.colorblindAddBg),
     colorblindAddInk: toCss(format, diffLch.colorblindAddInk),
     colorblindAddGutter: toCss(format, diffLch.colorblindAddGutter),
@@ -1402,6 +1654,7 @@ export function generateTheme(
     findMatchInk: toCss(format, diffLch.findMatchInk),
     findMatchActiveBg: toCss(format, diffLch.findMatchActiveBg),
     findMatchActiveInk: toCss(format, diffLch.findMatchActiveInk),
+    findMatchBorder: toCss(format, diffLch.findMatchBorder),
 
     lch: diffLch,
   };

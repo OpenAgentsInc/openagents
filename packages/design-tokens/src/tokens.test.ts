@@ -196,5 +196,28 @@ describe("@openagentsinc/design-tokens", () => {
     ]) {
       expect(colors?.keys.has(key)).toBe(true);
     }
+
+    const diff = groups.get("noirDiff");
+    expect(diff?.callee).toBe("stylex.defineVars");
+    expect([...(diff?.keys.keys() ?? [])]).toEqual([
+      "addedBg",
+      "addedInlineBg",
+      "addedGutterBg",
+      "addedGutterFg",
+      "removedBg",
+      "removedInlineBg",
+      "removedGutterBg",
+      "removedGutterFg",
+      "hunkBg",
+      "hunkFg",
+      "contextBg",
+      "blankBg",
+      "movedBg",
+      "findMatchBg",
+      "findMatchActiveBg",
+      "findMatchBorder",
+      "hatchPattern",
+      "inlinePaddingBlock",
+    ]);
   });
 });

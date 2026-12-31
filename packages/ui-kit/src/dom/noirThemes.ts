@@ -6,6 +6,8 @@ import {
   detectColorFormat,
   toNoirBorderOverrides,
   toNoirColorOverrides,
+  toNoirColorblindDiffOverrides,
+  toNoirDiffOverrides,
   toNoirElevationOverrides,
   type ColorFormat,
   type GeneratedTheme,
@@ -15,14 +17,16 @@ import {
 import {
   noirBorder,
   noirColors,
+  noirDiff,
   noirElevation,
 } from "@openagentsinc/design-tokens/tokens.stylex";
 
-/** StyleX theme bundle overriding colors, elevation shadows, and Retina hairline borders. */
+/** StyleX theme bundle overriding colors, elevation shadows, Retina hairline borders, and diff surfaces. */
 export type NoirThemeBundle = readonly [
   stylex.Theme<typeof noirColors>,
   stylex.Theme<typeof noirElevation>,
   stylex.Theme<typeof noirBorder>,
+  stylex.Theme<typeof noirDiff>,
 ];
 
 // ---------------------------------------------------------------------------
@@ -139,12 +143,33 @@ const noirDarkBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(238, 238, 238, 0.27)",
   },
 });
+const noirDarkDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#1a1e18",
+  addedInlineBg: "#22291f",
+  addedGutterBg: "#0f1f02",
+  addedGutterFg: "#a1d08d",
+  removedBg: "#221514",
+  removedInlineBg: "#301a19",
+  removedGutterBg: "#33110d",
+  removedGutterFg: "#ff685e",
+  hunkBg: "#001e31",
+  hunkFg: "#69b9f6",
+  contextBg: "#0d0d0d",
+  blankBg: "#080808",
+  movedBg: "#221c22",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 104, 94, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark" preset (base L=3.6, contrast=27). */
 export const noirDarkTheme: NoirThemeBundle = [
   noirDarkColors,
   noirDarkElevation,
   noirDarkBorder,
+  noirDarkDiff,
 ] as const;
 
 const noirHighContrastColors = stylex.createTheme(noirColors, {
@@ -257,12 +282,33 @@ const noirHighContrastBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "#fcfcfc",
   },
 });
+const noirHighContrastDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#22281f",
+  addedInlineBg: "#303a2c",
+  addedGutterBg: "#172810",
+  addedGutterFg: "#b4e5a0",
+  removedBg: "#2b1d1b",
+  removedInlineBg: "#3f2725",
+  removedGutterBg: "#3d1b17",
+  removedGutterFg: "#ff8c80",
+  hunkBg: "#05273c",
+  hunkFg: "#8eccff",
+  contextBg: "#0d0d0d",
+  blankBg: "#050505",
+  movedBg: "#251e24",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 140, 128, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark-hc" preset (base L=3.6, contrast=90). */
 export const noirHighContrastTheme: NoirThemeBundle = [
   noirHighContrastColors,
   noirHighContrastElevation,
   noirHighContrastBorder,
+  noirHighContrastDiff,
 ] as const;
 
 const noirLightColors = stylex.createTheme(noirColors, {
@@ -375,12 +421,33 @@ const noirLightBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(27, 27, 28, 0.2616)",
   },
 });
+const noirLightDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#edf0ed",
+  addedInlineBg: "#e5ebe4",
+  addedGutterBg: "#daf1d0",
+  addedGutterFg: "#356a24",
+  removedBg: "#f5eced",
+  removedInlineBg: "#f2e4e5",
+  removedGutterBg: "#ffe4e0",
+  removedGutterFg: "#ba272c",
+  hunkBg: "#daedff",
+  hunkFg: "#006596",
+  contextBg: "#f9f9fa",
+  blankBg: "#f5f5f5",
+  movedBg: "#f0ebf0",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(186, 39, 44, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light" preset (base L=97.9, contrast=30). */
 export const noirLightTheme: NoirThemeBundle = [
   noirLightColors,
   noirLightElevation,
   noirLightBorder,
+  noirLightDiff,
 ] as const;
 
 const noirLightHighContrastColors = stylex.createTheme(noirColors, {
@@ -493,13 +560,126 @@ const noirLightHighContrastBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(10, 10, 10, 0.9941)",
   },
 });
+const noirLightHighContrastDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#e8ece7",
+  addedInlineBg: "#dce4db",
+  addedGutterBg: "#d3e9c8",
+  addedGutterFg: "#1f550f",
+  removedBg: "#f2e6e8",
+  removedInlineBg: "#edd9dd",
+  removedGutterBg: "#ffdad4",
+  removedGutterFg: "#9f001b",
+  hunkBg: "#cde6ff",
+  hunkFg: "#005078",
+  contextBg: "#f9f9fa",
+  blankBg: "#f3f3f3",
+  movedBg: "#eee9ef",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(159, 0, 27, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light-hc" preset (base L=97.9, contrast=90). */
 export const noirLightHighContrastTheme: NoirThemeBundle = [
   noirLightHighContrastColors,
   noirLightHighContrastElevation,
   noirLightHighContrastBorder,
+  noirLightHighContrastDiff,
 ] as const;
+
+// ---------------------------------------------------------------------------
+// Colorblind Blue/Yellow Diff Themes (CVD-safe additions/deletions per preset)
+// ---------------------------------------------------------------------------
+
+/** Blue/Yellow colorblind diff override theme for Coder Noir "dark" preset. */
+export const noirColorblindDiffTheme: stylex.Theme<typeof noirDiff> = stylex.createTheme(noirDiff, {
+  addedBg: "#101b21",
+  addedInlineBg: "#13252f",
+  addedGutterBg: "#001e30",
+  addedGutterFg: "#37b1f7",
+  removedBg: "#221d17",
+  removedInlineBg: "#30271f",
+  removedGutterBg: "#372000",
+  removedGutterFg: "#ffc688",
+  hunkBg: "#001e31",
+  hunkFg: "#69b9f6",
+  contextBg: "#0d0d0d",
+  blankBg: "#080808",
+  movedBg: "#221c22",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 198, 136, 0.24) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
+
+/** Blue/Yellow colorblind diff override theme for Coder Noir "dark-hc" preset. */
+export const noirHighContrastColorblindDiffTheme: stylex.Theme<typeof noirDiff> = stylex.createTheme(noirDiff, {
+  addedBg: "#19232b",
+  addedInlineBg: "#21333f",
+  addedGutterBg: "#00273c",
+  addedGutterFg: "#6ec3ff",
+  removedBg: "#2b2723",
+  removedInlineBg: "#3f3932",
+  removedGutterBg: "#4b2f0d",
+  removedGutterFg: "#ffe0c2",
+  hunkBg: "#05273c",
+  hunkFg: "#8eccff",
+  contextBg: "#0d0d0d",
+  blankBg: "#050505",
+  movedBg: "#251e24",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 224, 194, 0.24) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
+
+/** Blue/Yellow colorblind diff override theme for Coder Noir "light" preset. */
+export const noirLightColorblindDiffTheme: stylex.Theme<typeof noirDiff> = stylex.createTheme(noirDiff, {
+  addedBg: "#eaeff2",
+  addedInlineBg: "#e0e9ed",
+  addedGutterBg: "#d8ecff",
+  addedGutterFg: "#00567f",
+  removedBg: "#f3f0eb",
+  removedInlineBg: "#efe9e1",
+  removedGutterBg: "#fad2a9",
+  removedGutterFg: "#895200",
+  hunkBg: "#daedff",
+  hunkFg: "#006596",
+  contextBg: "#f9f9fa",
+  blankBg: "#f5f5f5",
+  movedBg: "#f0ebf0",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(154, 94, 8, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
+
+/** Blue/Yellow colorblind diff override theme for Coder Noir "light-hc" preset. */
+export const noirLightHighContrastColorblindDiffTheme: stylex.Theme<typeof noirDiff> = stylex.createTheme(noirDiff, {
+  addedBg: "#e5ebee",
+  addedInlineBg: "#d8e1e6",
+  addedGutterBg: "#c9e6ff",
+  addedGutterFg: "#004262",
+  removedBg: "#efebe6",
+  removedInlineBg: "#e9e2d9",
+  removedGutterBg: "#eac29a",
+  removedGutterFg: "#7b4900",
+  hunkBg: "#cde6ff",
+  hunkFg: "#005078",
+  contextBg: "#f9f9fa",
+  blankBg: "#f3f3f3",
+  movedBg: "#eee9ef",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(127, 76, 0, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 // ---------------------------------------------------------------------------
 // Recursive Scoped Sub-Themes (elevated, sub, sidebar, menu, selected, focus)
@@ -615,12 +795,33 @@ const noirElevatedBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(238, 238, 238, 0.27)",
   },
 });
+const noirElevatedDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#1e221c",
+  addedInlineBg: "#262d24",
+  addedGutterBg: "#122309",
+  addedGutterFg: "#a1d08d",
+  removedBg: "#261918",
+  removedInlineBg: "#341e1d",
+  removedGutterBg: "#371512",
+  removedGutterFg: "#ff685e",
+  hunkBg: "#002237",
+  hunkFg: "#69b9f6",
+  contextBg: "#121212",
+  blankBg: "#0e0e0e",
+  movedBg: "#272027",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 104, 94, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark" scoped "elevated" sub-theme (base L=5.4, contrast=27). */
 export const noirElevatedTheme: NoirThemeBundle = [
   noirElevatedColors,
   noirElevatedElevation,
   noirElevatedBorder,
+  noirElevatedDiff,
 ] as const;
 
 const noirSubColors = stylex.createTheme(noirColors, {
@@ -733,12 +934,33 @@ const noirSubBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(238, 238, 238, 0.27)",
   },
 });
+const noirSubDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#141812",
+  addedInlineBg: "#1d241a",
+  addedGutterBg: "#0c1c00",
+  addedGutterFg: "#a1d08d",
+  removedBg: "#1c0f0e",
+  removedInlineBg: "#2a1513",
+  removedGutterBg: "#2f0e06",
+  removedGutterFg: "#ff685e",
+  hunkBg: "#001b2c",
+  hunkFg: "#69b9f6",
+  contextBg: "#070707",
+  blankBg: "#020202",
+  movedBg: "#1d161c",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 104, 94, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark" scoped "sub" sub-theme (base L=1.8, contrast=27). */
 export const noirSubTheme: NoirThemeBundle = [
   noirSubColors,
   noirSubElevation,
   noirSubBorder,
+  noirSubDiff,
 ] as const;
 
 const noirSidebarColors = stylex.createTheme(noirColors, {
@@ -851,12 +1073,33 @@ const noirSidebarBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(238, 238, 238, 0.27)",
   },
 });
+const noirSidebarDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#141812",
+  addedInlineBg: "#1d241a",
+  addedGutterBg: "#0c1c00",
+  addedGutterFg: "#a1d08d",
+  removedBg: "#1c0f0e",
+  removedInlineBg: "#2a1513",
+  removedGutterBg: "#2f0e06",
+  removedGutterFg: "#ff685e",
+  hunkBg: "#001b2c",
+  hunkFg: "#69b9f6",
+  contextBg: "#070707",
+  blankBg: "#020202",
+  movedBg: "#1d161c",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 104, 94, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark" scoped "sidebar" sub-theme (base L=1.8, contrast=27). */
 export const noirSidebarTheme: NoirThemeBundle = [
   noirSidebarColors,
   noirSidebarElevation,
   noirSidebarBorder,
+  noirSidebarDiff,
 ] as const;
 
 const noirMenuColors = stylex.createTheme(noirColors, {
@@ -969,12 +1212,33 @@ const noirMenuBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(238, 238, 238, 0.3)",
   },
 });
+const noirMenuDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#21261f",
+  addedInlineBg: "#2a3227",
+  addedGutterBg: "#15260e",
+  addedGutterFg: "#a1d08d",
+  removedBg: "#2a1c1b",
+  removedInlineBg: "#3a2120",
+  removedGutterBg: "#3b1915",
+  removedGutterFg: "#ff685e",
+  hunkBg: "#03263a",
+  hunkFg: "#69b9f6",
+  contextBg: "#141414",
+  blankBg: "#101010",
+  movedBg: "#292228",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 104, 94, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark" scoped "menu" sub-theme (base L=6.3, contrast=30). */
 export const noirMenuTheme: NoirThemeBundle = [
   noirMenuColors,
   noirMenuElevation,
   noirMenuBorder,
+  noirMenuDiff,
 ] as const;
 
 const noirSelectedColors = stylex.createTheme(noirColors, {
@@ -1087,12 +1351,33 @@ const noirSelectedBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(243, 243, 243, 0.27)",
   },
 });
+const noirSelectedDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#6a6e68",
+  addedInlineBg: "#6f766c",
+  addedGutterBg: "#506448",
+  addedGutterFg: "#bceca7",
+  removedBg: "#706c6c",
+  removedInlineBg: "#797372",
+  removedGutterBg: "#7c544e",
+  removedGutterFg: "#ffd6cf",
+  hunkBg: "#46627a",
+  hunkFg: "#c4e2ff",
+  contextBg: "#626262",
+  blankBg: "#5f5f5f",
+  movedBg: "#736e73",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffd7bd",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 214, 207, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark" scoped "selected" sub-theme (base L=41.6589, contrast=27). */
 export const noirSelectedTheme: NoirThemeBundle = [
   noirSelectedColors,
   noirSelectedElevation,
   noirSelectedBorder,
+  noirSelectedDiff,
 ] as const;
 
 const noirFocusColors = stylex.createTheme(noirColors, {
@@ -1205,12 +1490,33 @@ const noirFocusBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(241, 241, 241, 0.51)",
   },
 });
+const noirFocusDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#20251d",
+  addedInlineBg: "#2b3327",
+  addedGutterBg: "#13240b",
+  addedGutterFg: "#a6d592",
+  removedBg: "#291a19",
+  removedInlineBg: "#3b211f",
+  removedGutterBg: "#391713",
+  removedGutterFg: "#ff7267",
+  hunkBg: "#012438",
+  hunkFg: "#6fbefb",
+  contextBg: "#101010",
+  blankBg: "#0a0a0a",
+  movedBg: "#251f25",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 114, 103, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark" scoped "focus" sub-theme (base L=4.5, contrast=45). */
 export const noirFocusTheme: NoirThemeBundle = [
   noirFocusColors,
   noirFocusElevation,
   noirFocusBorder,
+  noirFocusDiff,
 ] as const;
 
 const noirDarkHcElevatedColors = stylex.createTheme(noirColors, {
@@ -1323,12 +1629,33 @@ const noirDarkHcElevatedBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "#fcfcfc",
   },
 });
+const noirDarkHcElevatedDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#282e26",
+  addedInlineBg: "#364032",
+  addedGutterBg: "#1d2f16",
+  addedGutterFg: "#b4e5a0",
+  removedBg: "#322322",
+  removedInlineBg: "#452e2b",
+  removedGutterBg: "#45211d",
+  removedGutterFg: "#ff8c80",
+  hunkBg: "#0e2e43",
+  hunkFg: "#8eccff",
+  contextBg: "#151515",
+  blankBg: "#0f0f0f",
+  movedBg: "#2c252b",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 140, 128, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark-hc" scoped "elevated" sub-theme (base L=6.6, contrast=90). */
 export const noirDarkHcElevatedTheme: NoirThemeBundle = [
   noirDarkHcElevatedColors,
   noirDarkHcElevatedElevation,
   noirDarkHcElevatedBorder,
+  noirDarkHcElevatedDiff,
 ] as const;
 
 const noirDarkHcSubColors = stylex.createTheme(noirColors, {
@@ -1441,12 +1768,33 @@ const noirDarkHcSubBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "#fcfcfc",
   },
 });
+const noirDarkHcSubDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#181e16",
+  addedInlineBg: "#273123",
+  addedGutterBg: "#112207",
+  addedGutterFg: "#b4e5a0",
+  removedBg: "#211312",
+  removedInlineBg: "#371f1c",
+  removedGutterBg: "#361511",
+  removedGutterFg: "#ff8c80",
+  hunkBg: "#002135",
+  hunkFg: "#8eccff",
+  contextBg: "#020202",
+  blankBg: "#010101",
+  movedBg: "#1b141b",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 140, 128, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark-hc" scoped "sub" sub-theme (base L=0.6, contrast=90). */
 export const noirDarkHcSubTheme: NoirThemeBundle = [
   noirDarkHcSubColors,
   noirDarkHcSubElevation,
   noirDarkHcSubBorder,
+  noirDarkHcSubDiff,
 ] as const;
 
 const noirDarkHcSidebarColors = stylex.createTheme(noirColors, {
@@ -1559,12 +1907,33 @@ const noirDarkHcSidebarBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "#fcfcfc",
   },
 });
+const noirDarkHcSidebarDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#181e16",
+  addedInlineBg: "#273123",
+  addedGutterBg: "#112207",
+  addedGutterFg: "#b4e5a0",
+  removedBg: "#211312",
+  removedInlineBg: "#371f1c",
+  removedGutterBg: "#361511",
+  removedGutterFg: "#ff8c80",
+  hunkBg: "#002135",
+  hunkFg: "#8eccff",
+  contextBg: "#020202",
+  blankBg: "#010101",
+  movedBg: "#1b141b",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 140, 128, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark-hc" scoped "sidebar" sub-theme (base L=0.6, contrast=90). */
 export const noirDarkHcSidebarTheme: NoirThemeBundle = [
   noirDarkHcSidebarColors,
   noirDarkHcSidebarElevation,
   noirDarkHcSidebarBorder,
+  noirDarkHcSidebarDiff,
 ] as const;
 
 const noirDarkHcMenuColors = stylex.createTheme(noirColors, {
@@ -1677,12 +2046,33 @@ const noirDarkHcMenuBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "#fcfcfc",
   },
 });
+const noirDarkHcMenuDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#2b3129",
+  addedInlineBg: "#384234",
+  addedGutterBg: "#203219",
+  addedGutterFg: "#b4e5a0",
+  removedBg: "#342625",
+  removedInlineBg: "#48302d",
+  removedGutterBg: "#482420",
+  removedGutterFg: "#ff8c80",
+  hunkBg: "#123147",
+  hunkFg: "#8eccff",
+  contextBg: "#181818",
+  blankBg: "#131313",
+  movedBg: "#2e282e",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 140, 128, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark-hc" scoped "menu" sub-theme (base L=8.1, contrast=90). */
 export const noirDarkHcMenuTheme: NoirThemeBundle = [
   noirDarkHcMenuColors,
   noirDarkHcMenuElevation,
   noirDarkHcMenuBorder,
+  noirDarkHcMenuDiff,
 ] as const;
 
 const noirDarkHcSelectedColors = stylex.createTheme(noirColors, {
@@ -1795,12 +2185,33 @@ const noirDarkHcSelectedBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "#050505",
   },
 });
+const noirDarkHcSelectedDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#6d736b",
+  addedInlineBg: "#757f71",
+  addedGutterBg: "#74886b",
+  addedGutterFg: "#0e1e00",
+  removedBg: "#767070",
+  removedInlineBg: "#837a79",
+  removedGutterBg: "#a37871",
+  removedGutterFg: "#2d120d",
+  hunkBg: "#69859f",
+  hunkFg: "#001c2e",
+  contextBg: "#626262",
+  blankBg: "#5d5d5d",
+  movedBg: "#736e73",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffd7bd",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 214, 207, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark-hc" scoped "selected" sub-theme (base L=41.6589, contrast=90). */
 export const noirDarkHcSelectedTheme: NoirThemeBundle = [
   noirDarkHcSelectedColors,
   noirDarkHcSelectedElevation,
   noirDarkHcSelectedBorder,
+  noirDarkHcSelectedDiff,
 ] as const;
 
 const noirDarkHcFocusColors = stylex.createTheme(noirColors, {
@@ -1913,12 +2324,33 @@ const noirDarkHcFocusBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "#fefefe",
   },
 });
+const noirDarkHcFocusDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#262c23",
+  addedInlineBg: "#343e30",
+  addedGutterBg: "#1b2d14",
+  addedGutterFg: "#b8e8a3",
+  removedBg: "#2e211f",
+  removedInlineBg: "#432c29",
+  removedGutterBg: "#421f1c",
+  removedGutterFg: "#ff9285",
+  hunkBg: "#0b2c41",
+  hunkFg: "#96cfff",
+  contextBg: "#111111",
+  blankBg: "#090909",
+  movedBg: "#292228",
+  findMatchBg: "#5b490d",
+  findMatchActiveBg: "#ffad72",
+  findMatchBorder: "#ffbd8f",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(255, 146, 133, 0.22) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "dark-hc" scoped "focus" sub-theme (base L=5.1, contrast=100). */
 export const noirDarkHcFocusTheme: NoirThemeBundle = [
   noirDarkHcFocusColors,
   noirDarkHcFocusElevation,
   noirDarkHcFocusBorder,
+  noirDarkHcFocusDiff,
 ] as const;
 
 const noirLightElevatedColors = stylex.createTheme(noirColors, {
@@ -2031,12 +2463,33 @@ const noirLightElevatedBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(27, 27, 28, 0.2616)",
   },
 });
+const noirLightElevatedDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#f0f4f0",
+  addedInlineBg: "#e8eee7",
+  addedGutterBg: "#def4d3",
+  addedGutterFg: "#356a24",
+  removedBg: "#f8f0f0",
+  removedInlineBg: "#f6e7e8",
+  removedGutterBg: "#ffe8e5",
+  removedGutterFg: "#ba272c",
+  hunkBg: "#e1f0ff",
+  hunkFg: "#006596",
+  contextBg: "#fcfcfd",
+  blankBg: "#f8f8f9",
+  movedBg: "#f3eef4",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(186, 39, 44, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light" scoped "elevated" sub-theme (base L=99.1, contrast=30). */
 export const noirLightElevatedTheme: NoirThemeBundle = [
   noirLightElevatedColors,
   noirLightElevatedElevation,
   noirLightElevatedBorder,
+  noirLightElevatedDiff,
 ] as const;
 
 const noirLightSubColors = stylex.createTheme(noirColors, {
@@ -2149,12 +2602,33 @@ const noirLightSubBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(27, 27, 28, 0.2616)",
   },
 });
+const noirLightSubDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#eaede9",
+  addedInlineBg: "#e2e8e1",
+  addedGutterBg: "#d7edcc",
+  addedGutterFg: "#356a24",
+  removedBg: "#f2e9ea",
+  removedInlineBg: "#efe1e2",
+  removedGutterBg: "#ffdfda",
+  removedGutterFg: "#ba272c",
+  hunkBg: "#d4eaff",
+  hunkFg: "#006596",
+  contextBg: "#f5f5f6",
+  blankBg: "#f1f1f2",
+  movedBg: "#ede7ed",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(186, 39, 44, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light" scoped "sub" sub-theme (base L=96.7, contrast=30). */
 export const noirLightSubTheme: NoirThemeBundle = [
   noirLightSubColors,
   noirLightSubElevation,
   noirLightSubBorder,
+  noirLightSubDiff,
 ] as const;
 
 const noirLightSidebarColors = stylex.createTheme(noirColors, {
@@ -2267,12 +2741,33 @@ const noirLightSidebarBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(27, 27, 28, 0.2616)",
   },
 });
+const noirLightSidebarDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#e8ece8",
+  addedInlineBg: "#e1e6e0",
+  addedGutterBg: "#d5eccb",
+  addedGutterFg: "#356a24",
+  removedBg: "#f0e8e9",
+  removedInlineBg: "#eee0e1",
+  removedGutterBg: "#ffded8",
+  removedGutterFg: "#ba272c",
+  hunkBg: "#d2e9ff",
+  hunkFg: "#006596",
+  contextBg: "#f4f4f5",
+  blankBg: "#f0f0f1",
+  movedBg: "#ebe6ec",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(186, 39, 44, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light" scoped "sidebar" sub-theme (base L=96.22, contrast=30). */
 export const noirLightSidebarTheme: NoirThemeBundle = [
   noirLightSidebarColors,
   noirLightSidebarElevation,
   noirLightSidebarBorder,
+  noirLightSidebarDiff,
 ] as const;
 
 const noirLightMenuColors = stylex.createTheme(noirColors, {
@@ -2385,12 +2880,33 @@ const noirLightMenuBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(27, 27, 28, 0.2616)",
   },
 });
+const noirLightMenuDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#f0f4f0",
+  addedInlineBg: "#e8eee7",
+  addedGutterBg: "#def4d3",
+  addedGutterFg: "#356a24",
+  removedBg: "#f8f0f0",
+  removedInlineBg: "#f6e7e8",
+  removedGutterBg: "#ffe8e5",
+  removedGutterFg: "#ba272c",
+  hunkBg: "#e1f0ff",
+  hunkFg: "#006596",
+  contextBg: "#fcfcfd",
+  blankBg: "#f8f8f9",
+  movedBg: "#f3eef4",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(186, 39, 44, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light" scoped "menu" sub-theme (base L=99.1, contrast=30). */
 export const noirLightMenuTheme: NoirThemeBundle = [
   noirLightMenuColors,
   noirLightMenuElevation,
   noirLightMenuBorder,
+  noirLightMenuDiff,
 ] as const;
 
 const noirLightSelectedColors = stylex.createTheme(noirColors, {
@@ -2503,12 +3019,33 @@ const noirLightSelectedBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(27, 27, 28, 0.2616)",
   },
 });
+const noirLightSelectedDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#e3e6e2",
+  addedInlineBg: "#dbe1da",
+  addedGutterBg: "#cfe6c5",
+  addedGutterFg: "#356a24",
+  removedBg: "#eae2e3",
+  removedInlineBg: "#e8dadb",
+  removedGutterBg: "#ffd5cf",
+  removedGutterFg: "#ba272c",
+  hunkBg: "#c6e3ff",
+  hunkFg: "#006596",
+  contextBg: "#eeeeee",
+  blankBg: "#eaeaea",
+  movedBg: "#e5e0e6",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(186, 39, 44, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light" scoped "selected" sub-theme (base L=94.0297, contrast=30). */
 export const noirLightSelectedTheme: NoirThemeBundle = [
   noirLightSelectedColors,
   noirLightSelectedElevation,
   noirLightSelectedBorder,
+  noirLightSelectedDiff,
 ] as const;
 
 const noirLightFocusColors = stylex.createTheme(noirColors, {
@@ -2621,12 +3158,33 @@ const noirLightFocusBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(23, 23, 23, 0.4813)",
   },
 });
+const noirLightFocusDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#ebefea",
+  addedInlineBg: "#e1e8e0",
+  addedGutterBg: "#d8eecd",
+  addedGutterFg: "#2e641d",
+  removedBg: "#f4eaeb",
+  removedInlineBg: "#f1e0e1",
+  removedGutterBg: "#ffe1dc",
+  removedGutterFg: "#b21e27",
+  hunkBg: "#d6ebff",
+  hunkFg: "#005f8d",
+  contextBg: "#f9f9fa",
+  blankBg: "#f4f4f5",
+  movedBg: "#efeaf0",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(178, 30, 39, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light" scoped "focus" sub-theme (base L=97.9, contrast=48). */
 export const noirLightFocusTheme: NoirThemeBundle = [
   noirLightFocusColors,
   noirLightFocusElevation,
   noirLightFocusBorder,
+  noirLightFocusDiff,
 ] as const;
 
 const noirLightHcElevatedColors = stylex.createTheme(noirColors, {
@@ -2739,12 +3297,33 @@ const noirLightHcElevatedBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(10, 10, 10, 0.9941)",
   },
 });
+const noirLightHcElevatedDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#edf1ec",
+  addedInlineBg: "#e1e8e0",
+  addedGutterBg: "#d8eecd",
+  addedGutterFg: "#1f550f",
+  removedBg: "#f7eaed",
+  removedInlineBg: "#f2dde1",
+  removedGutterBg: "#ffe1dc",
+  removedGutterFg: "#9f001b",
+  hunkBg: "#d6ebff",
+  hunkFg: "#005078",
+  contextBg: "#fefeff",
+  blankBg: "#f8f8f9",
+  movedBg: "#f3eef3",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(159, 0, 27, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light-hc" scoped "elevated" sub-theme (base L=99.7, contrast=90). */
 export const noirLightHcElevatedTheme: NoirThemeBundle = [
   noirLightHcElevatedColors,
   noirLightHcElevatedElevation,
   noirLightHcElevatedBorder,
+  noirLightHcElevatedDiff,
 ] as const;
 
 const noirLightHcSubColors = stylex.createTheme(noirColors, {
@@ -2857,12 +3436,33 @@ const noirLightHcSubBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(10, 10, 10, 0.9941)",
   },
 });
+const noirLightHcSubDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#e3e7e2",
+  addedInlineBg: "#d8dfd6",
+  addedGutterBg: "#cee4c3",
+  addedGutterFg: "#1f550f",
+  removedBg: "#ede1e3",
+  removedInlineBg: "#e9d4d8",
+  removedGutterBg: "#ffd3cc",
+  removedGutterFg: "#9f001b",
+  hunkBg: "#c4e2fe",
+  hunkFg: "#005078",
+  contextBg: "#f4f4f4",
+  blankBg: "#edeeee",
+  movedBg: "#e9e4ea",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(159, 0, 27, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light-hc" scoped "sub" sub-theme (base L=96.1, contrast=90). */
 export const noirLightHcSubTheme: NoirThemeBundle = [
   noirLightHcSubColors,
   noirLightHcSubElevation,
   noirLightHcSubBorder,
+  noirLightHcSubDiff,
 ] as const;
 
 const noirLightHcSidebarColors = stylex.createTheme(noirColors, {
@@ -2975,12 +3575,33 @@ const noirLightHcSidebarBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(10, 10, 10, 0.9941)",
   },
 });
+const noirLightHcSidebarDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#e1e6e0",
+  addedInlineBg: "#d6ddd5",
+  addedGutterBg: "#cce2c1",
+  addedGutterFg: "#1f550f",
+  removedBg: "#ebdfe1",
+  removedInlineBg: "#e7d2d6",
+  removedGutterBg: "#ffd0c9",
+  removedGutterFg: "#9f001b",
+  hunkBg: "#c2e0fc",
+  hunkFg: "#005078",
+  contextBg: "#f1f2f2",
+  blankBg: "#ebecec",
+  movedBg: "#e7e2e8",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(159, 0, 27, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light-hc" scoped "sidebar" sub-theme (base L=95.38, contrast=90). */
 export const noirLightHcSidebarTheme: NoirThemeBundle = [
   noirLightHcSidebarColors,
   noirLightHcSidebarElevation,
   noirLightHcSidebarBorder,
+  noirLightHcSidebarDiff,
 ] as const;
 
 const noirLightHcMenuColors = stylex.createTheme(noirColors, {
@@ -3093,12 +3714,33 @@ const noirLightHcMenuBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(10, 10, 10, 0.9941)",
   },
 });
+const noirLightHcMenuDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#edf1ec",
+  addedInlineBg: "#e1e8e0",
+  addedGutterBg: "#d8eecd",
+  addedGutterFg: "#1f550f",
+  removedBg: "#f7eaed",
+  removedInlineBg: "#f2dde1",
+  removedGutterBg: "#ffe1dc",
+  removedGutterFg: "#9f001b",
+  hunkBg: "#d6ebff",
+  hunkFg: "#005078",
+  contextBg: "#fefeff",
+  blankBg: "#f8f8f9",
+  movedBg: "#f3eef3",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(159, 0, 27, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light-hc" scoped "menu" sub-theme (base L=99.7, contrast=90). */
 export const noirLightHcMenuTheme: NoirThemeBundle = [
   noirLightHcMenuColors,
   noirLightHcMenuElevation,
   noirLightHcMenuBorder,
+  noirLightHcMenuDiff,
 ] as const;
 
 const noirLightHcSelectedColors = stylex.createTheme(noirColors, {
@@ -3211,12 +3853,33 @@ const noirLightHcSelectedBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "rgba(10, 10, 10, 0.9941)",
   },
 });
+const noirLightHcSelectedDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#dde2dd",
+  addedInlineBg: "#d3dad1",
+  addedGutterBg: "#c8debe",
+  addedGutterFg: "#1f550f",
+  removedBg: "#e8dbde",
+  removedInlineBg: "#e3cfd3",
+  removedGutterBg: "#fdccc5",
+  removedGutterFg: "#9f001b",
+  hunkBg: "#bfdcf8",
+  hunkFg: "#005078",
+  contextBg: "#eeeeee",
+  blankBg: "#e7e8e8",
+  movedBg: "#e4dfe4",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(159, 0, 27, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light-hc" scoped "selected" sub-theme (base L=94.0297, contrast=90). */
 export const noirLightHcSelectedTheme: NoirThemeBundle = [
   noirLightHcSelectedColors,
   noirLightHcSelectedElevation,
   noirLightHcSelectedBorder,
+  noirLightHcSelectedDiff,
 ] as const;
 
 const noirLightHcFocusColors = stylex.createTheme(noirColors, {
@@ -3329,12 +3992,33 @@ const noirLightHcFocusBorder = stylex.createTheme(noirBorder, {
     "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)": "#060606",
   },
 });
+const noirLightHcFocusDiff = stylex.createTheme(noirDiff, {
+  addedBg: "#e7ece7",
+  addedInlineBg: "#dce3da",
+  addedGutterBg: "#d2e8c7",
+  addedGutterFg: "#1b520b",
+  removedBg: "#f1e6e8",
+  removedInlineBg: "#ecd9dc",
+  removedGutterBg: "#ffd8d2",
+  removedGutterFg: "#99001a",
+  hunkBg: "#cbe5ff",
+  hunkFg: "#004d73",
+  contextBg: "#f9f9fa",
+  blankBg: "#f2f2f3",
+  movedBg: "#eee9ee",
+  findMatchBg: "#ffde8b",
+  findMatchActiveBg: "#f18026",
+  findMatchBorder: "#803c00",
+  hatchPattern: "repeating-linear-gradient(-45deg, transparent 0 1.75px, rgba(153, 0, 26, 0.2) 1.75px 2px)",
+  inlinePaddingBlock: "2px",
+});
 
 /** Coder Noir "light-hc" scoped "focus" sub-theme (base L=97.9, contrast=100). */
 export const noirLightHcFocusTheme: NoirThemeBundle = [
   noirLightHcFocusColors,
   noirLightHcFocusElevation,
   noirLightHcFocusBorder,
+  noirLightHcFocusDiff,
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -3349,6 +4033,16 @@ export const NOIR_PRESET_THEMES: Readonly<
   "dark-hc": noirHighContrastTheme,
   light: noirLightTheme,
   "light-hc": noirLightHighContrastTheme,
+};
+
+/** Static Blue/Yellow colorblind diff themes indexed by Coder Noir preset. */
+export const NOIR_COLORBLIND_DIFF_THEMES: Readonly<
+  Record<NoirThemePresetId, stylex.Theme<typeof noirDiff>>
+> = {
+  dark: noirColorblindDiffTheme,
+  "dark-hc": noirHighContrastColorblindDiffTheme,
+  light: noirLightColorblindDiffTheme,
+  "light-hc": noirLightHighContrastColorblindDiffTheme,
 };
 
 /** Static StyleX sub-theme bundles indexed by preset and recursive scope. */
@@ -3394,6 +4088,13 @@ export function getNoirPresetTheme(preset: NoirThemePresetId): NoirThemeBundle {
   return NOIR_PRESET_THEMES[preset];
 }
 
+/** Look up the Blue/Yellow colorblind diff theme for a first-party preset. */
+export function getNoirColorblindDiffTheme(
+  preset: NoirThemePresetId,
+): stylex.Theme<typeof noirDiff> {
+  return NOIR_COLORBLIND_DIFF_THEMES[preset];
+}
+
 /** Look up the compiled StyleX sub-theme bundle for a preset + scope pair. */
 export function getNoirScopedSubTheme(
   preset: NoirThemePresetId,
@@ -3436,13 +4137,15 @@ function isRetinaViewport(): boolean {
 export interface ApplyGeneratedThemeOptions {
   /** Override Retina 0.5px hairline resolution (defaults to runtime viewport DPR). */
   readonly retina?: boolean | undefined;
+  /** Apply Blue/Yellow colorblind diff palette overrides. */
+  readonly colorblindDiff?: boolean | undefined;
 }
 
 /**
  * Project any runtime `GeneratedTheme` (including arbitrary custom `ThemeSeed`
  * values or wide-gamut `"LCH"` / `"P3"` formats) into an inline CSS custom
- * property map targeting StyleX's compiled `noirColors`, `noirElevation`, and
- * `noirBorder` CSS variables.
+ * property map targeting StyleX's compiled `noirColors`, `noirElevation`,
+ * `noirBorder`, and `noirDiff` CSS variables.
  */
 export function applyGeneratedThemeToStyle(
   theme: GeneratedTheme,
@@ -3485,6 +4188,18 @@ export function applyGeneratedThemeToStyle(
     );
     if (!varName) continue;
     vars[varName] = retina ? value[RETINA_MEDIA] : value.default;
+  }
+
+  const diffOverrides = options?.colorblindDiff
+    ? toNoirColorblindDiffOverrides(theme, resolvedFormat)
+    : toNoirDiffOverrides(theme, resolvedFormat);
+  for (const [key, value] of Object.entries(diffOverrides)) {
+    const varName = extractStylexVarName(
+      (noirDiff as unknown as Record<string, unknown>)[key],
+    );
+    if (varName) {
+      vars[varName] = value;
+    }
   }
 
   return vars;

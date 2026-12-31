@@ -64,7 +64,8 @@ export type UiKitComponentId =
   | "timeline-messages"
   | "composer-context-strip"
   | "composer-model-effort-picker"
-  | "chat-composer";
+  | "chat-composer"
+  | "diff-viewer";
 
 export interface UiKitRegistryEntry {
   readonly id: UiKitComponentId;
@@ -303,6 +304,14 @@ export const UI_KIT_REGISTRY: readonly UiKitRegistryEntry[] = [
     platforms: ["dom"],
     summary:
       "Double-framed Coder Noir chat input card with auto-growing textarea, send/stop/queue controls, attachments, slash & file mention popovers, and drag-and-drop highlight.",
+  },
+  {
+    id: "diff-viewer",
+    name: "DiffViewer",
+    category: "chat",
+    platforms: ["dom"],
+    summary:
+      "Accessible StyleX unified & split diff viewer with opaque word-diff highlights, APCA-solved gutters, dual-guarded find matches, Blue/Yellow colorblind mode, and -45deg diagonal hatch overlay.",
   },
 ] as const;
 
@@ -985,4 +994,28 @@ export interface ThemeScopeContractProps {
   readonly seed?: ThemeSeed | undefined;
   readonly format?: ColorFormat | "auto" | undefined;
   readonly testId?: string | undefined;
+}
+
+export type DiffViewMode = "unified" | "split";
+
+export interface DiffViewerProps {
+  readonly diff: string;
+  readonly filePath?: string | undefined;
+  readonly viewMode?: DiffViewMode | undefined;
+  readonly defaultViewMode?: DiffViewMode | undefined;
+  readonly onViewModeChange?: ((mode: DiffViewMode) => void) | undefined;
+  readonly showViewModeToggle?: boolean | undefined;
+  readonly showLineNumbers?: boolean | undefined;
+  readonly inlineWordDiff?: boolean | undefined;
+  readonly detectMovedLines?: boolean | undefined;
+  readonly findQuery?: string | undefined;
+  readonly activeMatchIndex?: number | undefined;
+  readonly onMatchCountChange?: ((count: number) => void) | undefined;
+  readonly colorblind?: boolean | undefined;
+  readonly differentiateWithoutColor?: boolean | undefined;
+  readonly fontSizePx?: number | undefined;
+  readonly lineHeightPx?: number | undefined;
+  readonly emptyMessage?: string | undefined;
+  readonly ariaLabel?: string | undefined;
+  readonly maxHeight?: string | undefined;
 }

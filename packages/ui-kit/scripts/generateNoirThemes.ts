@@ -17,6 +17,8 @@ import {
   resolveThemeScope,
   toNoirBorderOverrides,
   toNoirColorOverrides,
+  toNoirColorblindDiffOverrides,
+  toNoirDiffOverrides,
   toNoirElevationOverrides,
   type GeneratedTheme,
   type NoirThemePresetId,
@@ -85,6 +87,13 @@ function indentObjectLiteral(value: unknown, indent = 2): string {
   return JSON.stringify(value);
 }
 
+const PRESET_COLORBLIND_DIFF_EXPORT: Readonly<Record<NoirThemePresetId, string>> = {
+  dark: "noirColorblindDiffTheme",
+  "dark-hc": "noirHighContrastColorblindDiffTheme",
+  light: "noirLightColorblindDiffTheme",
+  "light-hc": "noirLightHighContrastColorblindDiffTheme",
+};
+
 function renderThemeBundle(
   varBase: string,
   theme: GeneratedTheme,
@@ -93,18 +102,33 @@ function renderThemeBundle(
   const colors = toNoirColorOverrides(theme, "RGB");
   const elevation = toNoirElevationOverrides(theme, "RGB");
   const borders = toNoirBorderOverrides(theme, "RGB");
+  const diff = toNoirDiffOverrides(theme, "RGB");
 
   return [
     `const ${varBase}Colors = stylex.createTheme(noirColors, ${indentObjectLiteral(colors, 2)});`,
     `const ${varBase}Elevation = stylex.createTheme(noirElevation, ${indentObjectLiteral(elevation, 2)});`,
     `const ${varBase}Border = stylex.createTheme(noirBorder, ${indentObjectLiteral(borders, 2)});`,
+    `const ${varBase}Diff = stylex.createTheme(noirDiff, ${indentObjectLiteral(diff, 2)});`,
     "",
     `/** ${docComment} */`,
     `export const ${varBase}Theme: NoirThemeBundle = [`,
     `  ${varBase}Colors,`,
     `  ${varBase}Elevation,`,
     `  ${varBase}Border,`,
+    `  ${varBase}Diff,`,
     `] as const;`,
+  ].join("\n");
+}
+
+function renderColorblindDiffTheme(
+  exportName: string,
+  theme: GeneratedTheme,
+  docComment: string,
+): string {
+  const diff = toNoirColorblindDiffOverrides(theme, "RGB");
+  return [
+    `/** ${docComment} */`,
+    `export const ${exportName}: stylex.Theme<typeof noirDiff> = stylex.createTheme(noirDiff, ${indentObjectLiteral(diff, 2)});`,
   ].join("\n");
 }
 
@@ -119,6 +143,8 @@ import {
   detectColorFormat,
   toNoirBorderOverrides,
   toNoirColorOverrides,
+  toNoirColorblindDiffOverrides,
+  toNoirDiffOverrides,
   toNoirElevationOverrides,
   type ColorFormat,
   type GeneratedTheme,
@@ -128,14 +154,16 @@ import {
 import {
   noirBorder,
   noirColors,
+  noirDiff,
   noirElevation,
 } from "@openagentsinc/design-tokens/tokens.stylex";
 
-/** StyleX theme bundle overriding colors, elevation shadows, and Retina hairline borders. */
+/** StyleX theme bundle overriding colors, elevation shadows, Retina hairline borders, and diff surfaces. */
 export type NoirThemeBundle = readonly [
   stylex.Theme<typeof noirColors>,
   stylex.Theme<typeof noirElevation>,
   stylex.Theme<typeof noirBorder>,
+  stylex.Theme<typeof noirDiff>,
 ];
 
 // ---------------------------------------------------------------------------
@@ -150,6 +178,22 @@ export type NoirThemeBundle = readonly [
         base,
         theme,
         `Coder Noir "${preset}" preset (base L=${theme.seed.base[0]}, contrast=${theme.seed.contrast}).`,
+      ),
+    );
+  }
+
+  sections.push(`// ---------------------------------------------------------------------------
+// Colorblind Blue/Yellow Diff Themes (CVD-safe additions/deletions per preset)
+// ---------------------------------------------------------------------------`);
+
+  for (const preset of PRESET_ORDER) {
+    const theme = generateTheme(NOIR_THEME_SEEDS[preset], "RGB");
+    const exportName = PRESET_COLORBLIND_DIFF_EXPORT[preset];
+    sections.push(
+      renderColorblindDiffTheme(
+        exportName,
+        theme,
+        `Blue/Yellow colorblind diff override theme for Coder Noir "${preset}" preset.`,
       ),
     );
   }
@@ -192,6 +236,13 @@ export type NoirThemeBundle = readonly [
     return `  ${key}: {\n${entries}\n  },`;
   }).join("\n");
 
+  const colorblindMapLines = PRESET_ORDER.map((preset) => {
+    const key = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(preset)
+      ? preset
+      : JSON.stringify(preset);
+    return `  ${key}: ${PRESET_COLORBLIND_DIFF_EXPORT[preset]},`;
+  }).join("\n");
+
   sections.push(`// ---------------------------------------------------------------------------
 // Preset & Scope Lookup Tables
 // ---------------------------------------------------------------------------
@@ -201,6 +252,13 @@ export const NOIR_PRESET_THEMES: Readonly<
   Record<NoirThemePresetId, NoirThemeBundle>
 > = {
 ${presetMapLines}
+};
+
+/** Static Blue/Yellow colorblind diff themes indexed by Coder Noir preset. */
+export const NOIR_COLORBLIND_DIFF_THEMES: Readonly<
+  Record<NoirThemePresetId, stylex.Theme<typeof noirDiff>>
+> = {
+${colorblindMapLines}
 };
 
 /** Static StyleX sub-theme bundles indexed by preset and recursive scope. */
@@ -213,6 +271,13 @@ ${scopedMapLines}
 /** Look up the compiled StyleX theme bundle for a first-party preset. */
 export function getNoirPresetTheme(preset: NoirThemePresetId): NoirThemeBundle {
   return NOIR_PRESET_THEMES[preset];
+}
+
+/** Look up the Blue/Yellow colorblind diff theme for a first-party preset. */
+export function getNoirColorblindDiffTheme(
+  preset: NoirThemePresetId,
+): stylex.Theme<typeof noirDiff> {
+  return NOIR_COLORBLIND_DIFF_THEMES[preset];
 }
 
 /** Look up the compiled StyleX sub-theme bundle for a preset + scope pair. */
@@ -257,13 +322,15 @@ function isRetinaViewport(): boolean {
 export interface ApplyGeneratedThemeOptions {
   /** Override Retina 0.5px hairline resolution (defaults to runtime viewport DPR). */
   readonly retina?: boolean | undefined;
+  /** Apply Blue/Yellow colorblind diff palette overrides. */
+  readonly colorblindDiff?: boolean | undefined;
 }
 
 /**
  * Project any runtime \`GeneratedTheme\` (including arbitrary custom \`ThemeSeed\`
  * values or wide-gamut \`"LCH"\` / \`"P3"\` formats) into an inline CSS custom
- * property map targeting StyleX's compiled \`noirColors\`, \`noirElevation\`, and
- * \`noirBorder\` CSS variables.
+ * property map targeting StyleX's compiled \`noirColors\`, \`noirElevation\`,
+ * \`noirBorder\`, and \`noirDiff\` CSS variables.
  */
 export function applyGeneratedThemeToStyle(
   theme: GeneratedTheme,
@@ -306,6 +373,18 @@ export function applyGeneratedThemeToStyle(
     );
     if (!varName) continue;
     vars[varName] = retina ? value[RETINA_MEDIA] : value.default;
+  }
+
+  const diffOverrides = options?.colorblindDiff
+    ? toNoirColorblindDiffOverrides(theme, resolvedFormat)
+    : toNoirDiffOverrides(theme, resolvedFormat);
+  for (const [key, value] of Object.entries(diffOverrides)) {
+    const varName = extractStylexVarName(
+      (noirDiff as unknown as Record<string, unknown>)[key],
+    );
+    if (varName) {
+      vars[varName] = value;
+    }
   }
 
   return vars;

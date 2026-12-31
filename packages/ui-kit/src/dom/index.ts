@@ -1,11 +1,14 @@
 export {
+  NOIR_COLORBLIND_DIFF_THEMES,
   NOIR_PRESET_THEMES,
   NOIR_SCOPED_SUB_THEMES,
   applyGeneratedThemeToElement,
   applyGeneratedThemeToStyle,
   extractStylexVarName,
+  getNoirColorblindDiffTheme,
   getNoirPresetTheme,
   getNoirScopedSubTheme,
+  noirColorblindDiffTheme,
   noirDarkHcElevatedTheme,
   noirDarkHcFocusTheme,
   noirDarkHcMenuTheme,
@@ -15,7 +18,9 @@ export {
   noirDarkTheme,
   noirElevatedTheme,
   noirFocusTheme,
+  noirHighContrastColorblindDiffTheme,
   noirHighContrastTheme,
+  noirLightColorblindDiffTheme,
   noirLightElevatedTheme,
   noirLightFocusTheme,
   noirLightHcElevatedTheme,
@@ -24,6 +29,7 @@ export {
   noirLightHcSelectedTheme,
   noirLightHcSidebarTheme,
   noirLightHcSubTheme,
+  noirLightHighContrastColorblindDiffTheme,
   noirLightHighContrastTheme,
   noirLightMenuTheme,
   noirLightSelectedTheme,
@@ -223,3 +229,8 @@ export {
   type ChatComposerProps,
   type ComposerSlashCommand,
 } from "./ChatComposer.tsx";
+export {
+  DiffViewer,
+  type DiffViewMode,
+  type DiffViewerProps,
+} from "./DiffViewer.tsx";

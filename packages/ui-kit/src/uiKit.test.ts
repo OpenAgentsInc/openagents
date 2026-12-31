@@ -85,12 +85,12 @@ import {
 } from "./models/index.ts";
 
 describe("@openagentsinc/ui-kit registry & fixtures", () => {
-  it("contains all 29 canonical components with unique ids and names", () => {
-    expect(UI_KIT_REGISTRY.length).toBe(29);
+  it("contains all 30 canonical components with unique ids and names", () => {
+    expect(UI_KIT_REGISTRY.length).toBe(30);
     const ids = new Set(UI_KIT_REGISTRY.map((entry) => entry.id));
     const names = new Set(UI_KIT_REGISTRY.map((entry) => entry.name));
-    expect(ids.size).toBe(29);
-    expect(names.size).toBe(29);
+    expect(ids.size).toBe(30);
+    expect(names.size).toBe(30);
   });
 
   it("exports matching DOM & Native components and fixture entries for every registry item", () => {
@@ -416,6 +416,29 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
     );
     expect(pickerHtml).toContain("Gemini Neon");
     expect(pickerHtml).toContain("Thinking");
+
+    const diffUnifiedHtml = renderToStaticMarkup(
+      createElement(dom.DiffViewer, UI_KIT_FIXTURES["diff-viewer"].default),
+    );
+    expect(diffUnifiedHtml).toContain('data-diff-view-mode="unified"');
+    expect(diffUnifiedHtml).toContain('data-inline-diff="add"');
+
+    const diffSplitHtml = renderToStaticMarkup(
+      createElement(dom.DiffViewer, UI_KIT_FIXTURES["diff-viewer"].split),
+    );
+    expect(diffSplitHtml).toContain('data-diff-view-mode="split"');
+
+    const diffFindHtml = renderToStaticMarkup(
+      createElement(dom.DiffViewer, UI_KIT_FIXTURES["diff-viewer"].findMatches),
+    );
+    expect(diffFindHtml).toContain('data-find-match="active"');
+    expect(diffFindHtml).toContain('data-find-match="passive"');
+
+    const diffA11yHtml = renderToStaticMarkup(
+      createElement(dom.DiffViewer, UI_KIT_FIXTURES["diff-viewer"].colorblindWithHatch),
+    );
+    expect(diffA11yHtml).toContain('data-colorblind="true"');
+    expect(diffA11yHtml).toContain('data-differentiate-without-color="true"');
 
     const composerHtml = renderToStaticMarkup(
       createElement(dom.ChatComposer, UI_KIT_FIXTURES["chat-composer"].streamingQueueMode),
