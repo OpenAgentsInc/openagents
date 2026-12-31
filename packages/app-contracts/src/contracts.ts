@@ -595,6 +595,7 @@ export interface DesktopBridgeApi {
   getAgyStatus(): Promise<AgyStatus>;
   listAcpAgents(): Promise<readonly AcpAgentDescriptor[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
+  pickAttachments(defaultPath?: string): Promise<readonly AgyPromptAttachment[]>;
   inspectWorkspace(cwd: string): Promise<WorkspaceGitInfo>;
   switchGitBranch(
     cwd: string,

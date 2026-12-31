@@ -418,7 +418,9 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
       createElement(dom.ComposerContextStrip, UI_KIT_FIXTURES["composer-context-strip"].combined),
     );
     expect(stripHtml).toContain("Queued");
-    expect(stripHtml).toContain("dashboard-contrast.png");
+    expect(stripHtml).toContain('alt="dashboard-contrast.png"');
+    expect(stripHtml).not.toContain(">dashboard-contrast.png<");
+    expect(stripHtml).toContain(">packages/ui-kit/src/dom/ChatMarkdown.tsx<");
 
     const pickerHtml = renderToStaticMarkup(
       createElement(

@@ -149,12 +149,58 @@ const sx = stylex.create({
     fontSize: noirType.xs,
     whiteSpace: "nowrap",
   },
-  thumb: {
-    width: "24px",
-    height: "24px",
-    objectFit: "cover",
-    borderRadius: "4px",
+  imageChip: {
+    position: "relative",
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "48px",
+    height: "48px",
+    padding: 0,
+    borderRadius: noirRadii.sm,
+    backgroundColor: noirColors.surfaceTintSoft,
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: noirColors.border,
+    overflow: "hidden",
     flexShrink: 0,
+  },
+  imageThumb: {
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
+    display: "block",
+  },
+  imageRemoveBtn: {
+    position: "absolute",
+    top: "3px",
+    right: "3px",
+    width: "18px",
+    height: "18px",
+    padding: 0,
+    borderWidth: 0,
+    borderRadius: noirRadii.pill,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: {
+      default: noirColors.backdrop,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.backdropStrong,
+      },
+    },
+    color: noirColors.ink,
+    cursor: noirCursor.control,
+    fontSize: "12px",
+    lineHeight: 1,
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   removeBtn: {
     borderWidth: 0,
@@ -609,24 +655,42 @@ export function ComposerContextStrip({
             </div>
           ))}
 
-          {attachments.map((att) => (
-            <div key={att.id} role="listitem" {...stylex.props(sx.chip)}>
-              {att.kind === "image" && att.dataUrl ? (
-                <img src={att.dataUrl} alt={att.name} {...stylex.props(sx.thumb)} />
-              ) : null}
-              <span {...stylex.props(sx.chipLabel)}>{att.name}</span>
-              {onRemoveAttachment && (
-                <button
-                  type="button"
-                  {...stylex.props(sx.removeBtn)}
-                  aria-label={`Remove ${att.name}`}
-                  onClick={() => onRemoveAttachment(att.id)}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          ))}
+          {attachments.map((att) =>
+            att.kind === "image" && att.dataUrl ? (
+              <div
+                key={att.id}
+                role="listitem"
+                title={att.name}
+                {...stylex.props(sx.imageChip)}
+              >
+                <img src={att.dataUrl} alt={att.name} {...stylex.props(sx.imageThumb)} />
+                {onRemoveAttachment && (
+                  <button
+                    type="button"
+                    {...stylex.props(sx.imageRemoveBtn)}
+                    aria-label={`Remove ${att.name}`}
+                    onClick={() => onRemoveAttachment(att.id)}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div key={att.id} role="listitem" {...stylex.props(sx.chip)}>
+                <span {...stylex.props(sx.chipLabel)}>{att.name}</span>
+                {onRemoveAttachment && (
+                  <button
+                    type="button"
+                    {...stylex.props(sx.removeBtn)}
+                    aria-label={`Remove ${att.name}`}
+                    onClick={() => onRemoveAttachment(att.id)}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            ),
+          )}
         </div>
       )}
     </div>

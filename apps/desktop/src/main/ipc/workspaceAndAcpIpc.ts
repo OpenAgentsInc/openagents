@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+  AgyPromptAttachment,
   AgyQuestionAnswer,
   AgyStreamEvent,
   AgyTurnRequest,
@@ -225,6 +226,52 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
     });
     if (res.canceled || res.filePaths.length === 0) return null;
     return res.filePaths[0] ?? null;
+  });
+
+  ipc.handle("oa:agy:pickAttachments", async (_event, defaultPath: unknown) => {
+    const win = getMainWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      properties: ["openFile", "multiSelections"],
+      defaultPath: typeof defaultPath === "string" && defaultPath ? defaultPath : undefined,
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+    const attachments: AgyPromptAttachment[] = [];
+    for (const filePath of res.filePaths) {
+      const ext = path.extname(filePath).toLowerCase().replace(".", "");
+      const imageMime =
+        ext === "png"
+          ? "image/png"
+          : ext === "jpg" || ext === "jpeg"
+            ? "image/jpeg"
+            : ext === "webp"
+              ? "image/webp"
+              : ext === "gif"
+                ? "image/gif"
+                : undefined;
+      if (imageMime) {
+        try {
+          const bytes = fs.readFileSync(filePath);
+          attachments.push({
+            id: `pick-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            kind: "image",
+            name: path.basename(filePath),
+            path: filePath,
+            mimeType: imageMime,
+            dataUrl: `data:${imageMime};base64,${bytes.toString("base64")}`,
+          });
+        } catch {
+          // Ignore unreadable image files.
+        }
+      } else {
+        attachments.push({
+          id: `pick-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: "file",
+          name: path.basename(filePath),
+          path: filePath,
+        });
+      }
+    }
+    return attachments;
   });
 
   ipc.handle("oa:workspace:inspect", async (_event, cwd: unknown) =>

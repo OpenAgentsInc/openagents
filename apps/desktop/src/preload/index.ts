@@ -1,6 +1,7 @@
 import type {
   AcpAgentDescriptor,
   AgentPersonaRecord,
+  AgyPromptAttachment,
   AgyQuestionAnswer,
   AgyStatus,
   AgyStreamEvent,
@@ -231,6 +232,11 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
   },
   pickDirectory(defaultPath?: string): Promise<string | null> {
     return ipcRenderer.invoke("oa:agy:pickDirectory", defaultPath) as Promise<string | null>;
+  },
+  pickAttachments(defaultPath?: string): Promise<readonly AgyPromptAttachment[]> {
+    return ipcRenderer.invoke("oa:agy:pickAttachments", defaultPath) as Promise<
+      readonly AgyPromptAttachment[]
+    >;
   },
   inspectWorkspace(cwd: string): Promise<WorkspaceGitInfo> {
     return ipcRenderer.invoke("oa:workspace:inspect", cwd) as Promise<WorkspaceGitInfo>;

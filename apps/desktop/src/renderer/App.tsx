@@ -1589,6 +1589,56 @@ export function DesktopApp({
     }
   }, []);
 
+  const handleAttachFiles = useCallback(async () => {
+    if (desktopApi?.pickAttachments) {
+      const picked = await desktopApi.pickAttachments(activeEffectiveCwd || undefined);
+      if (picked.length > 0) {
+        setAttachments((prev) => [...prev, ...picked]);
+      }
+      composerRef.current?.focus();
+      return;
+    }
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.onchange = () => {
+      const files = Array.from(input.files ?? []);
+      for (const file of files) {
+        if (file.type.startsWith("image/")) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result !== "string") return;
+            setAttachments((prev) => [
+              ...prev,
+              {
+                id: `pick-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                kind: "image",
+                name: file.name,
+                mimeType: file.type,
+                dataUrl: reader.result as string,
+              },
+            ]);
+          };
+          reader.readAsDataURL(file);
+        } else {
+          const filePath = (file as File & { path?: string }).path;
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: `pick-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: "file",
+              name: file.name,
+              ...(filePath ? { path: filePath } : {}),
+              mimeType: file.type || undefined,
+            },
+          ]);
+        }
+      }
+      composerRef.current?.focus();
+    };
+    input.click();
+  }, [desktopApi, activeEffectiveCwd]);
+
   const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragOverComposer(false);
@@ -2767,6 +2817,7 @@ export function DesktopApp({
                 autopilotMode={isAutopilotThread}
                 errorBanner={branchError}
                 attachments={attachments}
+                onAttachFiles={() => void handleAttachFiles()}
                 onRemoveAttachment={(id) =>
                   setAttachments((prev) => prev.filter((item) => item.id !== id))
                 }
