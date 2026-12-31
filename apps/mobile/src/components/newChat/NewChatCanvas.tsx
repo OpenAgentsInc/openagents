@@ -1,4 +1,5 @@
 import { Text, View } from "nitro-ui-renderer";
+import type { HostHarnessDescriptor } from "../../host/hostClient.ts";
 import {
   resolveNewChatCanvasTitle,
   type NewChatRunMode,
@@ -14,6 +15,9 @@ export interface NewChatCanvasProps {
   readonly mode: NewChatRunMode;
   readonly submitting: boolean;
   readonly workspaceSubtitle: string;
+  readonly harnesses?: ReadonlyArray<HostHarnessDescriptor>;
+  readonly selectedHarnessId?: string;
+  readonly onSelectHarness?: (harnessId: string) => void;
   readonly error: string | null;
   readonly showCloudLoginCta: boolean;
   readonly onOpenAccount?: () => void;
@@ -53,6 +57,63 @@ export function NewChatCanvas(props: NewChatCanvasProps) {
       >
         {props.workspaceSubtitle}
       </Text>
+      {props.mode === "local" && props.harnesses && props.harnesses.length > 0 ? (
+        <View
+          layout={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            justifyContent: "center",
+            gap: SPACING.xs,
+            marginTop: SPACING.md,
+          }}
+        >
+          {props.harnesses.map((harness) => {
+            const active = props.selectedHarnessId === harness.id;
+            return (
+              <Pressable
+                key={harness.id}
+                onPress={() => props.onSelectHarness?.(harness.id)}
+                accessibilityTitle={harness.name}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: SPACING.xs,
+                  paddingHorizontal: SPACING.sm,
+                  paddingVertical: SPACING.xs,
+                  borderWidth: 1,
+                }}
+                style={{
+                  background: active ? THEME.surface1 : THEME.surface0,
+                  borderColor: active ? THEME.borderStrong : THEME.separator,
+                  cornerRadius: RADIUS.pill,
+                }}
+              >
+                <View
+                  layout={{ width: 6, height: 6 }}
+                  style={{
+                    background: harness.ready ? THEME.ok : THEME.warn,
+                    cornerRadius: RADIUS.pill,
+                  }}
+                />
+                <Text
+                  color={
+                    active
+                      ? THEME.inkPrimary
+                      : harness.ready
+                        ? THEME.inkSecondary
+                        : THEME.inkMuted
+                  }
+                  font={active ? PSIONIC_FONTS.sans.semibold : PSIONIC_FONTS.sans.medium}
+                  fontSize={12}
+                  numberOfLines={1}
+                >
+                  {harness.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
       {props.error ? (
         <Text
           color={THEME.danger}

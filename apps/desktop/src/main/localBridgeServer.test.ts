@@ -980,4 +980,301 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
       db.close();
     }
   });
+
+  it("supports multi-harness capabilities, session creation, prompt agentId forwarding, and POST /api/session/:id/config", async () => {
+    const db = new DesktopSessionDb(":memory:");
+    const startedTurns: Array<{
+      runId: string;
+      threadId: string;
+      agentId?: string;
+      model?: string;
+      effort?: string;
+      prompt: string;
+    }> = [];
+
+    try {
+      db.saveWorkspaceState(
+        JSON.stringify([
+          {
+            id: "t-desktop-maple-sqlite",
+            title: "Maple SQLite Thread",
+            projectCwd: "/Users/dev/work/openagents",
+            agentId: "maple",
+            model: "deepseek-v4-1-flash-1214",
+            effort: "high",
+            updatedAt: 1_798_744_500_000,
+            messages: [
+              { id: "u1", role: "user", text: "Check build" },
+              { id: "a1", role: "assistant", text: "All green.", streaming: false },
+            ],
+          },
+        ]),
+        "[]",
+      );
+
+      server = new DesktopLocalBridgeServer({
+        bindHost: "127.0.0.1",
+        preferredPort: 0,
+        hostName: "Multi-Harness-Mac",
+        sessionDb: db,
+        handlers: {
+          getAgyStatus: async () => ({
+            installed: true,
+            binaryPath: "/usr/local/bin/agy",
+            version: "1.6.6",
+            defaultCwd: "/Users/dev/work/openagents",
+            models: [{ id: "gemini-4-neon-medium", label: "Gemini Neon (Medium)" }],
+          }),
+          listAcpAgents: async () => [
+            {
+              id: "antigravity",
+              name: "Antigravity",
+              installed: true,
+              ready: true,
+              binaryPath: "/usr/local/bin/agy",
+              version: "1.6.6",
+              defaultModel: "gemini-4-neon-medium",
+              models: [{ id: "gemini-4-neon-medium", label: "Gemini Neon (Medium)" }],
+              supportsEffort: true,
+              statusDetail: "Ready",
+            },
+            {
+              id: "psionic",
+              name: "Psionic Code",
+              installed: true,
+              ready: true,
+              binaryPath: "/app/dist/psionic-acp/index.mjs",
+              version: "0.7.0",
+              defaultModel: "psionic/zeratul",
+              models: [
+                { id: "psionic/zeratul", label: "Zeratul (3-Tier)" },
+                { id: "local/pq4a", label: "PQ4A (Local)" },
+              ],
+              supportsEffort: true,
+              statusDetail: "Ready · 2 models",
+            },
+            {
+              id: "maple",
+              name: "Maple",
+              installed: true,
+              ready: true,
+              binaryPath: "/Applications/Maple Work.app/Contents/MacOS/maple-agent",
+              version: "0.0.35",
+              defaultModel: "deepseek-v4-1-flash-1214",
+              models: [
+                { id: "deepseek-v4-1-flash-1214", label: "DeepSeek V4.1 Flash" },
+                { id: "glm-5-3-flash", label: "GLM 5.3 Flash" },
+                { id: "kimi-k3-1-pro", label: "Kimi K3.1 Pro" },
+              ],
+              supportsEffort: true,
+              statusDetail: "Ready · 3 models",
+            },
+            {
+              id: "droid",
+              name: "Factory Droid",
+              installed: true,
+              ready: false,
+              binaryPath: "/usr/local/bin/droid",
+              version: "0.5.0",
+              defaultModel: null,
+              models: [],
+              supportsEffort: false,
+              statusDetail: "Authentication required",
+            },
+          ],
+          startAgyTurn: async (req, onEvent) => {
+            startedTurns.push({
+              runId: req.runId,
+              threadId: req.threadId,
+              agentId: req.agentId,
+              model: req.model,
+              effort: req.effort,
+              prompt: req.prompt,
+            });
+            setTimeout(() => {
+              onEvent({
+                type: "delta",
+                runId: req.runId,
+                threadId: req.threadId,
+                text: `[${req.agentId}:${req.model}] ${req.prompt}`,
+              });
+              onEvent({
+                type: "done",
+                runId: req.runId,
+                threadId: req.threadId,
+                exitCode: 0,
+              });
+            }, 10);
+            return { ok: true };
+          },
+          cancelAgyTurn: () => true,
+          inspectWorkspace: async (cwd) => ({
+            cwd,
+            isGitRepo: true,
+            repoRoot: cwd,
+            branch: "main",
+            branches: ["main"],
+            dirtyCount: 0,
+            isWorktree: false,
+          }),
+          switchGitBranch: async () => ({ ok: true }),
+          createGitWorktree: async () => ({ ok: true }),
+        },
+      });
+
+      const info = await server.start();
+      const authHeaders = {
+        Authorization: `Bearer ${info.loopbackToken}`,
+        "Content-Type": "application/json",
+      };
+
+      // 1. GET /api/capabilities aggregates models across all harnesses and exposes agents.
+      const capsRes = await fetch(`${info.loopbackUrl}/api/capabilities`, { headers: authHeaders });
+      expect(capsRes.status).toBe(200);
+      const caps = (await capsRes.json()) as {
+        ok: boolean;
+        hostKind: string;
+        models: Array<{ id: string; label: string; provider: string }>;
+        agents: Array<{ id: string; name: string; ready: boolean }>;
+      };
+      expect(caps.ok).toBe(true);
+      expect(caps.hostKind).toBe("openagents-desktop");
+      expect(caps.agents.map((a) => a.id)).toEqual(["antigravity", "psionic", "maple", "droid"]);
+      expect(caps.models).toEqual([
+        { id: "gemini-4-neon-medium", label: "Gemini Neon (Medium)", provider: "antigravity" },
+        { id: "psionic/zeratul", label: "Zeratul (3-Tier)", provider: "psionic" },
+        { id: "local/pq4a", label: "PQ4A (Local)", provider: "psionic" },
+        { id: "deepseek-v4-1-flash-1214", label: "DeepSeek V4.1 Flash", provider: "maple" },
+        { id: "glm-5-3-flash", label: "GLM 5.3 Flash", provider: "maple" },
+        { id: "kimi-k3-1-pro", label: "Kimi K3.1 Pro", provider: "maple" },
+      ]);
+
+      // 2. POST /api/session accepts agentId: "maple" and exposes it on the returned summary.
+      const createRes = await fetch(`${info.loopbackUrl}/api/session`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          title: "Maple Mobile Chat",
+          agentId: "maple",
+          model: "deepseek-v4-1-flash-1214",
+        }),
+      });
+      expect(createRes.status).toBe(200);
+      const created = (await createRes.json()) as {
+        ok: boolean;
+        session: { id: string; agentId: string; model: string };
+      };
+      expect(created.ok).toBe(true);
+      expect(created.session.agentId).toBe("maple");
+      expect(created.session.model).toBe("deepseek-v4-1-flash-1214");
+
+      // 3. POST /api/session/:id/prompt forwards agentId: "maple" into startAgyTurn.
+      const promptRes = await fetch(
+        `${info.loopbackUrl}/api/session/${encodeURIComponent(created.session.id)}/prompt`,
+        {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ prompt: "run maple turn" }),
+        },
+      );
+      expect(promptRes.status).toBe(200);
+      expect(startedTurns).toHaveLength(1);
+      expect(startedTurns[0]).toMatchObject({
+        threadId: created.session.id,
+        agentId: "maple",
+        model: "deepseek-v4-1-flash-1214",
+        prompt: "run maple turn",
+      });
+
+      // 4. POST /api/session/:id/config switches agentId + model + effort and persists it.
+      const configRes = await fetch(
+        `${info.loopbackUrl}/api/session/${encodeURIComponent(created.session.id)}/config`,
+        {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({
+            agentId: "psionic",
+            model: "psionic/zeratul",
+            reasoningEffort: "high",
+            permissionMode: "acceptEdits",
+            title: "Switched to Psionic",
+          }),
+        },
+      );
+      expect(configRes.status).toBe(200);
+      const configured = (await configRes.json()) as {
+        ok: boolean;
+        session: {
+          id: string;
+          agentId: string;
+          model: string;
+          reasoningEffort: string;
+          permissionMode: string;
+          title: string;
+        };
+      };
+      expect(configured.ok).toBe(true);
+      expect(configured.session).toMatchObject({
+        id: created.session.id,
+        agentId: "psionic",
+        model: "psionic/zeratul",
+        reasoningEffort: "high",
+        permissionMode: "acceptEdits",
+        title: "Switched to Psionic",
+      });
+
+      // 5. Subsequent prompt forwards the switched agentId: "psionic" and model.
+      const prompt2Res = await fetch(
+        `${info.loopbackUrl}/api/session/${encodeURIComponent(created.session.id)}/prompt`,
+        {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ prompt: "run psionic turn" }),
+        },
+      );
+      expect(prompt2Res.status).toBe(200);
+      expect(startedTurns).toHaveLength(2);
+      expect(startedTurns[1]).toMatchObject({
+        threadId: created.session.id,
+        agentId: "psionic",
+        model: "psionic/zeratul",
+        effort: "high",
+        prompt: "run psionic turn",
+      });
+
+      // 6. POST /api/session/:id/config also hydrates SQLite-persisted Desktop threads and preserves agentId.
+      const sqliteConfigRes = await fetch(
+        `${info.loopbackUrl}/api/session/t-desktop-maple-sqlite/config`,
+        {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ model: "glm-5-3-flash" }),
+        },
+      );
+      expect(sqliteConfigRes.status).toBe(200);
+      const sqliteConfigured = (await sqliteConfigRes.json()) as {
+        ok: boolean;
+        session: { id: string; agentId: string; model: string };
+      };
+      expect(sqliteConfigured.session).toMatchObject({
+        id: "t-desktop-maple-sqlite",
+        agentId: "maple",
+        model: "glm-5-3-flash",
+      });
+
+      // 7. Unknown session returns 404 on /config.
+      const missingRes = await fetch(`${info.loopbackUrl}/api/session/does-not-exist/config`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ agentId: "maple" }),
+      });
+      expect(missingRes.status).toBe(404);
+    } finally {
+      if (server) {
+        await server.stop();
+        server = null;
+      }
+      db.close();
+    }
+  });
 });

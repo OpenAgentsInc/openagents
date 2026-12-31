@@ -14,11 +14,15 @@ const LEGACY_HOST_STORAGE_KEY = "openagents.paired_host.v1";
 const HOST_CATALOG_STORAGE_KEY = "openagents.host_catalog.v2";
 
 /**
- * Generic loopback fallback probe (`psi service` on :49375).
+ * Generic loopback fallback probes (OpenAgents Desktop LocalBridge on :49377,
+ * then standalone `psi service` daemon on :49375).
  * Real remote/LAN/Tailscale hosts are discovered dynamically via Bonjour `_psionic._tcp`,
  * Keychain multi-host catalog, QR pairing, or manual URL — zero hardcoded personal hostnames.
  */
-export const DEFAULT_PROBE_URLS: ReadonlyArray<string> = ["http://127.0.0.1:49375"];
+export const DEFAULT_PROBE_URLS: ReadonlyArray<string> = [
+  "http://127.0.0.1:49377",
+  "http://127.0.0.1:49375",
+];
 
 export interface HostCatalog {
   readonly activeServerId: string | null;
@@ -48,6 +52,7 @@ export interface RemoteSessionSummary {
   readonly title: string;
   readonly status: string;
   readonly cwd: string;
+  readonly agentId?: string | undefined;
   readonly model: string;
   readonly provider?: string | undefined;
   readonly baseUrl?: string | undefined;
@@ -150,8 +155,22 @@ export interface PsionicSkillSummary {
   readonly enabled: boolean;
 }
 
+export interface HostHarnessDescriptor {
+  readonly id: string;
+  readonly name: string;
+  readonly installed: boolean;
+  readonly ready: boolean;
+  readonly version: string | null;
+  readonly defaultModel: string | null;
+  readonly models: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+  readonly supportsEffort: boolean;
+  readonly statusDetail: string;
+}
+
 export interface PsionicHostCapabilities {
   readonly isPsionicCode: boolean;
+  readonly hostKind?: string | undefined;
+  readonly agents?: ReadonlyArray<HostHarnessDescriptor> | undefined;
   readonly setup: PsionicSetupStatus | null;
   readonly providers: ReadonlyArray<PsionicProviderInfo>;
   readonly plugins: PsionicPluginSnapshot | null;
@@ -774,6 +793,11 @@ export async function sendSessionPrompt(
   prompt: string,
   delivery: "prompt" | "steer" = "prompt",
   images?: ReadonlyArray<PromptImageAttachment>,
+  opts?: {
+    readonly agentId?: string | undefined;
+    readonly model?: string | undefined;
+    readonly effort?: string | undefined;
+  },
 ): Promise<{
   readonly ok: boolean;
   readonly turnNumber?: number | undefined;
@@ -800,6 +824,9 @@ export async function sendSessionPrompt(
         body: JSON.stringify({
           prompt,
           delivery,
+          ...(opts?.agentId ? { agentId: opts.agentId } : {}),
+          ...(opts?.model ? { model: opts.model } : {}),
+          ...(opts?.effort ? { effort: opts.effort } : {}),
           ...(images && images.length > 0
             ? {
                 images: images.map((img) => ({
@@ -930,6 +957,7 @@ export async function createHostSession(
   opts?: {
     readonly title?: string | undefined;
     readonly cwd?: string | undefined;
+    readonly agentId?: string | undefined;
     readonly model?: string | undefined;
     readonly permissionMode?: string | undefined;
     readonly reasoningEffort?: string | undefined;
@@ -959,6 +987,7 @@ export async function createHostSession(
         body: JSON.stringify({
           ...(opts?.title ? { title: opts.title } : {}),
           ...(opts?.cwd ? { cwd: opts.cwd } : {}),
+          ...(opts?.agentId ? { agentId: opts.agentId } : {}),
           ...(opts?.model ? { model: opts.model } : {}),
           permissionMode: opts?.permissionMode ?? "bypassPermissions",
           ...(opts?.reasoningEffort ? { reasoningEffort: opts.reasoningEffort } : {}),
@@ -979,6 +1008,7 @@ export async function createHostSession(
             title: data.title ?? opts?.title ?? "New Chat",
             status: data.status ?? "idle",
             cwd: data.cwd ?? opts?.cwd ?? "~",
+            ...(data.agentId ?? opts?.agentId ? { agentId: data.agentId ?? opts?.agentId } : {}),
             model: data.model ?? opts?.model ?? "psionic/zeratul",
             provider: data.provider,
             baseUrl: data.baseUrl,
@@ -1010,6 +1040,7 @@ export async function configureHostSession(
   host: PairedHostRecord,
   sessionId: string,
   patch: {
+    readonly agentId?: string | undefined;
     readonly model?: string | undefined;
     readonly permissionMode?: string | undefined;
     readonly reasoningEffort?: string | undefined;
@@ -1051,6 +1082,7 @@ export async function configureHostSession(
             title: data.title ?? "Chat",
             status: data.status ?? "idle",
             cwd: data.cwd ?? "~",
+            ...(data.agentId ?? patch.agentId ? { agentId: data.agentId ?? patch.agentId } : {}),
             model: data.model ?? patch.model ?? "psionic/zeratul",
             provider: data.provider,
             baseUrl: data.baseUrl,
@@ -1159,8 +1191,24 @@ function buildAvailableModelsList(
   setup: PsionicSetupStatus | null,
   providers: ReadonlyArray<PsionicProviderInfo>,
   sessionModels?: ReadonlyArray<string>,
+  agents?: ReadonlyArray<HostHarnessDescriptor>,
+  capModels?: ReadonlyArray<{ readonly id?: string | undefined }>,
 ): ReadonlyArray<string> {
   const set = new Set<string>();
+  const readyAgents = (agents ?? []).filter((a) => a.ready);
+  for (const agent of readyAgents) {
+    if (agent.defaultModel) set.add(agent.defaultModel);
+  }
+  for (const agent of readyAgents) {
+    for (const m of agent.models ?? []) {
+      if (m.id) set.add(m.id);
+    }
+  }
+  for (const m of capModels ?? []) {
+    if (typeof m?.id === "string" && m.id.trim().length > 0) {
+      set.add(m.id.trim());
+    }
+  }
   if (setup?.pinnedModel) set.add(setup.pinnedModel);
   for (const p of providers) {
     if (p.defaultModel) set.add(p.defaultModel);
@@ -1184,6 +1232,55 @@ function buildAvailableModelsList(
   return Array.from(set);
 }
 
+interface DesktopCapabilitiesPayload {
+  readonly ok?: boolean | undefined;
+  readonly hostKind?: string | undefined;
+  readonly defaultModel?: string | undefined;
+  readonly models?: ReadonlyArray<{
+    readonly id?: string | undefined;
+    readonly label?: string | undefined;
+    readonly provider?: string | undefined;
+  }> | undefined;
+  readonly agents?: ReadonlyArray<HostHarnessDescriptor> | undefined;
+}
+
+function normalizeHostHarnessDescriptors(
+  raw: ReadonlyArray<HostHarnessDescriptor> | undefined,
+): ReadonlyArray<HostHarnessDescriptor> {
+  if (!Array.isArray(raw)) return [];
+  const out: HostHarnessDescriptor[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry.id !== "string" || entry.id.trim().length === 0) continue;
+    const id = entry.id.trim();
+    const rawModels: ReadonlyArray<{ readonly id?: string; readonly label?: string }> =
+      Array.isArray(entry.models) ? entry.models : [];
+    const models = rawModels
+      .filter(
+        (m): m is { readonly id: string; readonly label?: string } =>
+          Boolean(m && typeof m.id === "string" && m.id.trim().length > 0),
+      )
+      .map((m) => ({
+        id: m.id.trim(),
+        label: typeof m.label === "string" && m.label.trim() ? m.label.trim() : m.id.trim(),
+      }));
+    out.push({
+      id,
+      name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : id,
+      installed: Boolean(entry.installed),
+      ready: Boolean(entry.ready),
+      version: typeof entry.version === "string" ? entry.version : null,
+      defaultModel:
+        typeof entry.defaultModel === "string" && entry.defaultModel.trim()
+          ? entry.defaultModel.trim()
+          : null,
+      models,
+      supportsEffort: Boolean(entry.supportsEffort),
+      statusDetail: typeof entry.statusDetail === "string" ? entry.statusDetail : "",
+    });
+  }
+  return out;
+}
+
 export async function fetchPsionicHostCapabilities(
   host: PairedHostRecord,
 ): Promise<PsionicHostCapabilities> {
@@ -1193,8 +1290,13 @@ export async function fetchPsionicHostCapabilities(
     Authorization: `Bearer ${host.sessionToken}`,
   };
 
-  const [setupRes, providersRes, pluginsRes, daytodayRes, commandsRes, skillsRes] =
+  const [capRes, setupRes, providersRes, pluginsRes, daytodayRes, commandsRes, skillsRes] =
     await Promise.all([
+      fetchJsonWithTimeout<DesktopCapabilitiesPayload>(
+        `${base}/api/capabilities`,
+        { headers },
+        4000,
+      ).catch(() => ({ status: 0, data: null })),
       fetchJsonWithTimeout<PsionicSetupStatus>(`${base}/api/setup/status`, { headers }, 4000).catch(
         () => ({ status: 0, data: null }),
       ),
@@ -1223,6 +1325,13 @@ export async function fetchPsionicHostCapabilities(
       ).catch(() => ({ status: 0, data: null })),
     ]);
 
+  const capData = capRes.status === 200 ? capRes.data : null;
+  const hostKind =
+    typeof capData?.hostKind === "string" && capData.hostKind.trim().length > 0
+      ? capData.hostKind.trim()
+      : undefined;
+  const agents = normalizeHostHarnessDescriptors(capData?.agents);
+
   const setup = setupRes.status === 200 ? setupRes.data : null;
   const providers =
     providersRes.status === 200 && Array.isArray(providersRes.data?.providers)
@@ -1240,13 +1349,21 @@ export async function fetchPsionicHostCapabilities(
   const isPsionicCode = Boolean(setup || plugins || daytoday || providers.length > 0);
   return {
     isPsionicCode,
+    ...(hostKind ? { hostKind } : {}),
+    ...(agents.length > 0 ? { agents } : {}),
     setup,
     providers,
     plugins,
     daytoday,
     commands,
     skills,
-    availableModels: buildAvailableModelsList(setup, providers),
+    availableModels: buildAvailableModelsList(
+      setup,
+      providers,
+      undefined,
+      agents,
+      capData?.models,
+    ),
   };
 }
 

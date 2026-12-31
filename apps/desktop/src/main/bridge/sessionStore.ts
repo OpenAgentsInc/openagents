@@ -65,11 +65,26 @@ export function savePersistedBridgeSessions(options: {
   writeJson0600(sessionsFilePath, Array.from(sessions.values()));
 }
 
+export function inferAgentIdFromModel(model?: string, explicitAgentId?: string): string {
+  if (typeof explicitAgentId === "string" && explicitAgentId.trim().length > 0) {
+    return explicitAgentId.trim();
+  }
+  const normalized = (model ?? "").trim().toLowerCase();
+  if (normalized.startsWith("psionic/") || normalized.startsWith("local/")) {
+    return "psionic";
+  }
+  if (normalized.startsWith("opencode/")) {
+    return "opencode";
+  }
+  return "antigravity";
+}
+
 export function toBridgeSessionSummary(rec: BridgeSessionRecord) {
   return {
     id: rec.id,
     title: rec.title,
     cwd: rec.cwd,
+    agentId: rec.agentId ?? "antigravity",
     model: rec.model,
     status: rec.status,
     createdAt: rec.createdAt,
@@ -108,6 +123,7 @@ interface PersistedDesktopThread {
   readonly title?: string;
   readonly projectCwd?: string;
   readonly worktreePath?: string | null;
+  readonly agentId?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly conversationId?: string;
@@ -256,6 +272,10 @@ function desktopThreadToBridgeSession(
     (typeof thread.model === "string" && thread.model.trim()) ||
     existing?.model ||
     "google/gemini-4-neon";
+  const agentId = inferAgentIdFromModel(
+    model,
+    (typeof thread.agentId === "string" && thread.agentId.trim()) || existing?.agentId,
+  );
   const reasoningEffort = normalizeEffort(
     (typeof thread.effort === "string" && thread.effort.trim()) ||
       existing?.reasoningEffort ||
@@ -277,6 +297,7 @@ function desktopThreadToBridgeSession(
     id,
     title,
     cwd,
+    agentId,
     model,
     status: existing?.status === "running" || lastMsg?.streaming ? "running" : "idle",
     createdAt: existing?.createdAt ?? threadIso,

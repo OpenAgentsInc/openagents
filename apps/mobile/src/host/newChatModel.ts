@@ -1,3 +1,4 @@
+import type { HostHarnessDescriptor } from "./hostClient.ts";
 import { formatShortCwd } from "./shared.ts";
 
 export type NewChatRunMode = "local" | "cloud";
@@ -41,6 +42,45 @@ export function resolveEffectiveLocalModel(
   if (models.length === 0) return defaultModel || DEFAULT_LOCAL_CHAT_MODEL;
   if (defaultModel && models.includes(defaultModel)) return defaultModel;
   return models[0] ?? DEFAULT_LOCAL_CHAT_MODEL;
+}
+
+export function resolveSelectableHarnesses(
+  agents: ReadonlyArray<HostHarnessDescriptor> | undefined,
+): ReadonlyArray<HostHarnessDescriptor> {
+  if (!agents || agents.length === 0) return [];
+  const installed = agents.filter((a) => a.installed);
+  return [...installed].sort((a, b) => {
+    if (a.ready === b.ready) return 0;
+    return a.ready ? -1 : 1;
+  });
+}
+
+export function resolveDefaultHarnessId(
+  agents: ReadonlyArray<HostHarnessDescriptor> | undefined,
+  preferredAgentId?: string | null,
+): string | undefined {
+  const selectable = resolveSelectableHarnesses(agents);
+  if (selectable.length === 0) return undefined;
+  const preferred = preferredAgentId?.trim();
+  if (preferred) {
+    const match = selectable.find((h) => h.id === preferred && h.ready);
+    if (match) return match.id;
+  }
+  return selectable.find((h) => h.ready)?.id;
+}
+
+export function resolveModelForHarness(
+  harness: HostHarnessDescriptor | undefined,
+  availableModels: readonly string[] | undefined,
+  defaultModel: string | undefined,
+): string {
+  if (harness) {
+    const preferred = harness.defaultModel?.trim();
+    if (preferred) return preferred;
+    const firstModel = harness.models[0]?.id?.trim();
+    if (firstModel) return firstModel;
+  }
+  return resolveEffectiveLocalModel(availableModels, defaultModel);
 }
 
 export function resolveNewChatExecutionStrategy(

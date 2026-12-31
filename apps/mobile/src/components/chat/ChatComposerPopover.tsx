@@ -4,6 +4,7 @@ import {
   type AgentPersona,
 } from "../../host/agentPersonas.ts";
 import type {
+  HostHarnessDescriptor,
   PsionicDayToDayState,
   PsionicSlashCommand,
   TBenchWorkbenchCatalogSnapshot,
@@ -28,6 +29,8 @@ import { THEME } from "../../ui/theme.ts";
 
 export function ChatComposerPopover(props: {
   readonly activePopover: Exclude<ChatThreadPopoverKind, null | "more">;
+  readonly harnesses?: ReadonlyArray<HostHarnessDescriptor>;
+  readonly activeHarness?: HostHarnessDescriptor | undefined;
   readonly sessionModel: string;
   readonly availableModels: ReadonlyArray<string>;
   readonly currentPermMode: string;
@@ -47,6 +50,7 @@ export function ChatComposerPopover(props: {
   readonly onOpenConnectApps: () => void;
   readonly onApplyQuickConfig: (
     patch: {
+      readonly agentId?: string;
       readonly model?: string;
       readonly permissionMode?: string;
       readonly reasoningEffort?: string;
@@ -83,19 +87,21 @@ export function ChatComposerPopover(props: {
           numberOfLines={1}
           iosRenderer="core-text"
         >
-          {activePopover === "model"
-            ? "Model"
-            : activePopover === "permission"
-              ? "Permission Mode"
-              : activePopover === "effort"
-                ? "Reasoning Effort"
-                : activePopover === "tbench"
-                  ? "Terminal-Bench"
-                  : activePopover === "attach"
-                    ? "Actions"
-                    : activePopover === "agents"
-                      ? "Mention Agent"
-                      : "Slash Commands"}
+          {activePopover === "harness"
+            ? "Harness"
+            : activePopover === "model"
+              ? "Model"
+              : activePopover === "permission"
+                ? "Permission Mode"
+                : activePopover === "effort"
+                  ? "Reasoning Effort"
+                  : activePopover === "tbench"
+                    ? "Terminal-Bench"
+                    : activePopover === "attach"
+                      ? "Actions"
+                      : activePopover === "agents"
+                        ? "Mention Agent"
+                        : "Slash Commands"}
         </Text>
         <Pressable
           onPress={() => props.onSelectPopover(null)}
@@ -119,6 +125,17 @@ export function ChatComposerPopover(props: {
                 props.onAttachImage();
               },
             },
+            ...(props.harnesses && props.harnesses.length > 0
+              ? [
+                  {
+                    id: "harness",
+                    icon: "cpu",
+                    label: "Harness",
+                    detail: props.activeHarness?.name ?? "Default",
+                    onPress: () => props.onSelectPopover("harness"),
+                  },
+                ]
+              : []),
             {
               id: "model",
               icon: "sparkles",
@@ -226,40 +243,117 @@ export function ChatComposerPopover(props: {
         </View>
       ) : null}
 
-      {activePopover === "model" ? (
-        <View>
-          {props.availableModels.map((m, idx) => {
-            const sel = props.sessionModel === m;
-            return (
-              <View key={m}>
-                {idx > 0 ? (
-                  <View layout={{ height: 1 }} style={{ background: THEME.separator }} />
-                ) : null}
-                <Pressable
-                  onPress={() =>
-                    props.onApplyQuickConfig({ model: m }, `Model → ${formatModelDisplayName(m)}`)
-                  }
-                  layout={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    paddingVertical: SPACING.sm,
-                    minHeight: HIT_TARGET,
-                  }}
-                >
-                  <Text
-                    color={sel ? THEME.accent : THEME.inkPrimary}
-                    font={sel ? PSIONIC_FONTS.sans.semibold : PSIONIC_FONTS.sans.regular}
-                    fontSize={15}
+      {activePopover === "harness" ? (
+        <ScrollView layout={{ maxHeight: 240 }}>
+          <ScrollViewContent>
+            {(props.harnesses ?? []).map((h, idx) => {
+              const sel = props.activeHarness?.id === h.id;
+              const nextModel = h.defaultModel || h.models[0]?.id;
+              return (
+                <View key={h.id}>
+                  {idx > 0 ? (
+                    <View layout={{ height: 1 }} style={{ background: THEME.separator }} />
+                  ) : null}
+                  <Pressable
+                    onPress={() => {
+                      if (!h.ready) return;
+                      props.onApplyQuickConfig(
+                        {
+                          agentId: h.id,
+                          ...(nextModel ? { model: nextModel } : {}),
+                        },
+                        h.name,
+                      );
+                    }}
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: SPACING.sm,
+                      paddingVertical: SPACING.sm,
+                      minHeight: HIT_TARGET,
+                    }}
                   >
-                    {formatModelDisplayName(m)}
-                  </Text>
-                  {sel ? <Icon name="checkmark" size={15} color={THEME.accent} /> : null}
-                </Pressable>
-              </View>
-            );
-          })}
-        </View>
+                    <View layout={{ flexDirection: "row", alignItems: "center", gap: SPACING.sm, flex: 1 }}>
+                      <View
+                        layout={{ width: 6, height: 6 }}
+                        style={{
+                          background: h.ready ? THEME.ok : THEME.warn,
+                          cornerRadius: RADIUS.pill,
+                        }}
+                      />
+                      <View layout={{ flex: 1 }}>
+                        <Text
+                          color={
+                            sel
+                              ? THEME.accent
+                              : h.ready
+                                ? THEME.inkPrimary
+                                : THEME.inkMuted
+                          }
+                          font={sel ? PSIONIC_FONTS.sans.semibold : PSIONIC_FONTS.sans.regular}
+                          fontSize={15}
+                          numberOfLines={1}
+                        >
+                          {h.name}
+                        </Text>
+                        <Text
+                          color={THEME.inkMuted}
+                          font={PSIONIC_FONTS.sans.regular}
+                          fontSize={12}
+                          numberOfLines={1}
+                        >
+                          {h.statusDetail || (h.ready ? "Ready" : "Authentication required")}
+                        </Text>
+                      </View>
+                    </View>
+                    {sel ? <Icon name="checkmark" size={15} color={THEME.accent} /> : null}
+                  </Pressable>
+                </View>
+              );
+            })}
+          </ScrollViewContent>
+        </ScrollView>
+      ) : null}
+
+      {activePopover === "model" ? (
+        <ScrollView layout={{ maxHeight: 260 }}>
+          <ScrollViewContent>
+            {props.availableModels.map((m, idx) => {
+              const sel = props.sessionModel === m;
+              const harnessLabel = props.activeHarness?.models.find((hm) => hm.id === m)?.label;
+              const displayLabel = harnessLabel || formatModelDisplayName(m);
+              return (
+                <View key={m}>
+                  {idx > 0 ? (
+                    <View layout={{ height: 1 }} style={{ background: THEME.separator }} />
+                  ) : null}
+                  <Pressable
+                    onPress={() =>
+                      props.onApplyQuickConfig({ model: m }, `Model → ${displayLabel}`)
+                    }
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingVertical: SPACING.sm,
+                      minHeight: HIT_TARGET,
+                    }}
+                  >
+                    <Text
+                      color={sel ? THEME.accent : THEME.inkPrimary}
+                      font={sel ? PSIONIC_FONTS.sans.semibold : PSIONIC_FONTS.sans.regular}
+                      fontSize={15}
+                    >
+                      {displayLabel}
+                    </Text>
+                    {sel ? <Icon name="checkmark" size={15} color={THEME.accent} /> : null}
+                  </Pressable>
+                </View>
+              );
+            })}
+          </ScrollViewContent>
+        </ScrollView>
       ) : null}
 
       {activePopover === "permission" ? (

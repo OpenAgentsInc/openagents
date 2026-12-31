@@ -52,6 +52,7 @@ export interface BridgeSessionRecord {
   id: string;
   title: string;
   cwd: string;
+  agentId?: string;
   model: string;
   status: "idle" | "running";
   createdAt: string;

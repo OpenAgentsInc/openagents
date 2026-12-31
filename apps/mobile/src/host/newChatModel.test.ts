@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
+import type { HostHarnessDescriptor } from "./hostClient.ts";
 import {
   canSubmitNewChatDraft,
   DEFAULT_LOCAL_CHAT_MODEL,
   isUnauthorizedCloudError,
   repoLabelFromUrl,
   resolveActiveCwd,
+  resolveDefaultHarnessId,
   resolveEffectiveLocalModel,
   resolveInitialNewChatMode,
+  resolveModelForHarness,
   resolveNewChatCanvasTitle,
   resolveNewChatComposerPlaceholder,
   resolveNewChatExecutionStrategy,
   resolveNewChatWorkspaceSubtitle,
+  resolveSelectableHarnesses,
 } from "./newChatModel.ts";
 
 describe("newChatModel", () => {
@@ -171,6 +175,125 @@ describe("newChatModel", () => {
       expect(isUnauthorizedCloudError(new Error("Unauthorized token"))).toBe(true);
       expect(isUnauthorizedCloudError(new Error("Network error"))).toBe(false);
       expect(isUnauthorizedCloudError("401")).toBe(false);
+    });
+  });
+
+  describe("multi-harness selection helpers", () => {
+    const sampleAgents: ReadonlyArray<HostHarnessDescriptor> = [
+      {
+        id: "droid",
+        name: "Factory Droid",
+        installed: true,
+        ready: false,
+        version: "0.5.0",
+        defaultModel: null,
+        models: [],
+        supportsEffort: false,
+        statusDetail: "Authentication required",
+      },
+      {
+        id: "antigravity",
+        name: "Antigravity",
+        installed: true,
+        ready: true,
+        version: "1.6.6",
+        defaultModel: "gemini-4-neon-medium",
+        models: [{ id: "gemini-4-neon-medium", label: "Gemini Neon" }],
+        supportsEffort: true,
+        statusDetail: "Ready",
+      },
+      {
+        id: "psionic",
+        name: "Psionic Code",
+        installed: true,
+        ready: true,
+        version: "0.7.0",
+        defaultModel: "psionic/zeratul",
+        models: [
+          { id: "psionic/zeratul", label: "Zeratul (3-Tier)" },
+          { id: "local/pq4a", label: "PQ4A (Local)" },
+        ],
+        supportsEffort: true,
+        statusDetail: "Ready · 2 models",
+      },
+      {
+        id: "maple",
+        name: "Maple",
+        installed: true,
+        ready: true,
+        version: "0.0.35",
+        defaultModel: "deepseek-v4-1-flash-1214",
+        models: [
+          { id: "deepseek-v4-1-flash-1214", label: "DeepSeek V4.1 Flash" },
+          { id: "glm-5-3-flash", label: "GLM 5.3 Flash" },
+          { id: "kimi-k3-1-pro", label: "Kimi K3.1 Pro" },
+        ],
+        supportsEffort: true,
+        statusDetail: "Ready · 3 models",
+      },
+      {
+        id: "opencode",
+        name: "OpenCode",
+        installed: true,
+        ready: true,
+        version: "1.0.0",
+        defaultModel: null,
+        models: [{ id: "opencode/big-pickle", label: "Big Pickle" }],
+        supportsEffort: false,
+        statusDetail: "Ready",
+      },
+      {
+        id: "uninstalled-cli",
+        name: "Missing Harness",
+        installed: false,
+        ready: false,
+        version: null,
+        defaultModel: null,
+        models: [],
+        supportsEffort: false,
+        statusDetail: "Not installed",
+      },
+    ];
+
+    it("filters installed harnesses and sorts ready harnesses ahead of unauthenticated ones", () => {
+      const selectable = resolveSelectableHarnesses(sampleAgents);
+      expect(selectable.map((h) => h.id)).toEqual([
+        "antigravity",
+        "psionic",
+        "maple",
+        "opencode",
+        "droid",
+      ]);
+      expect(resolveSelectableHarnesses(undefined)).toEqual([]);
+    });
+
+    it("picks preferred ready harness or falls back to the first ready harness", () => {
+      expect(resolveDefaultHarnessId(sampleAgents, "maple")).toBe("maple");
+      expect(resolveDefaultHarnessId(sampleAgents, "psionic")).toBe("psionic");
+      expect(resolveDefaultHarnessId(sampleAgents, "droid")).toBe("antigravity");
+      expect(resolveDefaultHarnessId(sampleAgents)).toBe("antigravity");
+      expect(resolveDefaultHarnessId([sampleAgents[0]!])).toBeUndefined();
+    });
+
+    it("resolves harness defaultModel, first harness model, or fallback local model", () => {
+      const maple = sampleAgents.find((a) => a.id === "maple");
+      const psionic = sampleAgents.find((a) => a.id === "psionic");
+      const opencode = sampleAgents.find((a) => a.id === "opencode");
+      const droid = sampleAgents.find((a) => a.id === "droid");
+
+      expect(resolveModelForHarness(maple, ["psionic/zeratul"], "psionic/zeratul")).toBe(
+        "deepseek-v4-1-flash-1214",
+      );
+      expect(resolveModelForHarness(psionic, ["gemini-4-neon-medium"], "gemini-4-neon-medium")).toBe(
+        "psionic/zeratul",
+      );
+      expect(resolveModelForHarness(opencode, ["psionic/zeratul"], "psionic/zeratul")).toBe(
+        "opencode/big-pickle",
+      );
+      expect(resolveModelForHarness(droid, ["psionic/zeratul"], "psionic/zeratul")).toBe(
+        "psionic/zeratul",
+      );
+      expect(resolveModelForHarness(undefined, ["m1", "m2"], "m2")).toBe("m2");
     });
   });
 });

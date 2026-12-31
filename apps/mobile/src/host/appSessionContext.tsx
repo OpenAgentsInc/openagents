@@ -172,6 +172,7 @@ export interface AppSessionContextValue {
   readonly createAndOpenChat: (
     opts: {
       readonly title?: string;
+      readonly agentId?: string;
       readonly model?: string;
       readonly cwd?: string;
       readonly permissionMode?: string;
@@ -400,6 +401,7 @@ function AppSessionProviderInner(props: {
     async (
       opts: {
         readonly title?: string;
+        readonly agentId?: string;
         readonly model?: string;
         readonly cwd?: string;
         readonly permissionMode?: string;
@@ -411,6 +413,7 @@ function AppSessionProviderInner(props: {
       if (!host) return "Not connected to a host.";
       const res = await createHostSession(host, {
         title: opts.title?.trim() || "New Chat",
+        ...(opts.agentId ? { agentId: opts.agentId } : {}),
         ...(opts.model ? { model: opts.model } : {}),
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
         permissionMode: opts.permissionMode ?? "bypassPermissions",

@@ -22,10 +22,12 @@ import {
   canSubmitNewChatDraft,
   isUnauthorizedCloudError,
   resolveActiveCwd,
-  resolveEffectiveLocalModel,
+  resolveDefaultHarnessId,
   resolveInitialNewChatMode,
+  resolveModelForHarness,
   resolveNewChatExecutionStrategy,
   resolveNewChatWorkspaceSubtitle,
+  resolveSelectableHarnesses,
   type NewChatRunMode,
 } from "./newChatModel.ts";
 
@@ -52,7 +54,27 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [detectedRepoUrl, setDetectedRepoUrl] = useState<string | null>(null);
+  const [selectedHarnessId, setSelectedHarnessId] = useState<string | undefined>(() =>
+    resolveDefaultHarnessId(app.capabilities?.agents),
+  );
   const inputRef = useRef<TextInputRef | null>(null);
+
+  const harnesses = useMemo(
+    () => resolveSelectableHarnesses(app.capabilities?.agents),
+    [app.capabilities?.agents],
+  );
+
+  useEffect(() => {
+    setSelectedHarnessId((prev) => {
+      if (prev && harnesses.some((h) => h.id === prev && h.ready)) return prev;
+      return resolveDefaultHarnessId(app.capabilities?.agents, prev);
+    });
+  }, [app.capabilities?.agents, harnesses]);
+
+  const selectedHarness = useMemo(
+    () => harnesses.find((h) => h.id === selectedHarnessId),
+    [harnesses, selectedHarnessId],
+  );
 
   const activeCwd = useMemo(
     () => resolveActiveCwd(app.prefs.defaultCwd, app.sessions),
@@ -61,8 +83,12 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
 
   const effectiveModel = useMemo(
     () =>
-      resolveEffectiveLocalModel(app.capabilities?.availableModels, app.prefs.defaultModel),
-    [app.capabilities?.availableModels, app.prefs.defaultModel],
+      resolveModelForHarness(
+        selectedHarness,
+        app.capabilities?.availableModels,
+        app.prefs.defaultModel,
+      ),
+    [selectedHarness, app.capabilities?.availableModels, app.prefs.defaultModel],
   );
 
   useEffect(() => {
@@ -151,6 +177,18 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
     setError(null);
   };
 
+  const selectHarness = (harnessId: string) => {
+    const target = harnesses.find((h) => h.id === harnessId);
+    if (!target) return;
+    triggerHaptic("light");
+    if (!target.ready) {
+      setError(`${target.name}: ${target.statusDetail || "Authentication required"}`);
+      return;
+    }
+    setSelectedHarnessId(target.id);
+    setError(null);
+  };
+
   const handleSubmit = async () => {
     const prompt = draft.trim();
     if (!canSubmitNewChatDraft(draft, submitting)) return;
@@ -202,6 +240,7 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
       let createdId: string | null = null;
       const err = await app.createAndOpenChat(
         {
+          ...(selectedHarnessId ? { agentId: selectedHarnessId } : {}),
           model: effectiveModel,
           ...(activeCwd ? { cwd: activeCwd } : {}),
           permissionMode: app.prefs.defaultPermissionMode,
@@ -215,7 +254,10 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
       if (err || !createdId) {
         throw new Error(err ?? "Could not start local chat.");
       }
-      void sendSessionPrompt(host, createdId, prompt);
+      void sendSessionPrompt(host, createdId, prompt, "prompt", undefined, {
+        ...(selectedHarnessId ? { agentId: selectedHarnessId } : {}),
+        model: effectiveModel,
+      });
       options.onCreatedLocalChat(createdId);
     } catch (err) {
       triggerHaptic("error");
@@ -243,6 +285,9 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
     setDraft,
     submitting,
     error,
+    harnesses,
+    selectedHarnessId,
+    selectHarness,
     hasCloudToken: Boolean(cloudConfig.token),
     inputRef,
     workspaceSubtitle,

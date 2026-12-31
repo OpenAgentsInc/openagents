@@ -113,6 +113,8 @@ export function ChatThreadScreen(props: ChatThreadScreenProps) {
         {ctrl.activePopover && ctrl.activePopover !== "more" ? (
           <ChatComposerPopover
             activePopover={ctrl.activePopover}
+            harnesses={ctrl.harnesses}
+            activeHarness={ctrl.activeHarness}
             sessionModel={props.session.model}
             availableModels={ctrl.availableModels}
             currentPermMode={ctrl.currentPermMode}

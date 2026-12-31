@@ -20,6 +20,7 @@ import {
   type TBenchWorkbenchCatalogSnapshot,
 } from "./hostClient.ts";
 import { detectHostRecoveryIssue } from "./hostRecovery.ts";
+import { resolveDefaultHarnessId, resolveSelectableHarnesses } from "./newChatModel.ts";
 import { endLiveTurnProgress, syncLiveTurnProgress } from "./osExtensions.ts";
 import {
   createHostOutboxSender,
@@ -60,6 +61,7 @@ export interface OptimisticPrompt {
 export type ChatThreadPopoverKind =
   | null
   | "more"
+  | "harness"
   | "model"
   | "permission"
   | "effort"
@@ -343,6 +345,7 @@ export function useChatThreadController(props: ChatThreadScreenProps) {
         effectivePrompt,
         delivery,
         attachedNow,
+        props.session.agentId ? { agentId: props.session.agentId } : undefined,
       );
       if (!mountedRef.current) return;
       if (!res.ok) {
@@ -381,6 +384,7 @@ export function useChatThreadController(props: ChatThreadScreenProps) {
       parsed.isTurnRunning,
       pollDeltaTranscript,
       props.host,
+      props.session.agentId,
       props.session.id,
       tbenchEnabled,
     ],
@@ -496,18 +500,47 @@ export function useChatThreadController(props: ChatThreadScreenProps) {
     isStreaming ||
     sendError !== null;
 
+  const harnesses = useMemo(
+    () => resolveSelectableHarnesses(props.capabilities?.agents),
+    [props.capabilities?.agents],
+  );
+
+  const activeHarness = useMemo(() => {
+    if (harnesses.length === 0) return undefined;
+    if (props.session.agentId) {
+      const exact = harnesses.find((h) => h.id === props.session.agentId);
+      if (exact) return exact;
+    }
+    const defaultId = resolveDefaultHarnessId(props.capabilities?.agents);
+    return defaultId ? harnesses.find((h) => h.id === defaultId) : harnesses[0];
+  }, [harnesses, props.capabilities?.agents, props.session.agentId]);
+
   const availableModels = useMemo(() => {
+    if (activeHarness && activeHarness.models.length > 0) {
+      const set = new Set<string>();
+      for (const m of activeHarness.models) {
+        if (m.id) set.add(m.id);
+      }
+      if (activeHarness.defaultModel) set.add(activeHarness.defaultModel);
+      return Array.from(set);
+    }
     const set = new Set<string>();
     for (const m of props.session.availableModels ?? []) set.add(m);
     for (const m of props.capabilities?.availableModels ?? []) set.add(m);
     if (props.session.model) set.add(props.session.model);
     if (set.size === 0) set.add("psionic/zeratul");
     return Array.from(set);
-  }, [props.capabilities?.availableModels, props.session.availableModels, props.session.model]);
+  }, [
+    activeHarness,
+    props.capabilities?.availableModels,
+    props.session.availableModels,
+    props.session.model,
+  ]);
 
   const applyQuickConfig = useCallback(
     async (
       patch: {
+        readonly agentId?: string;
         readonly model?: string;
         readonly permissionMode?: string;
         readonly reasoningEffort?: string;
@@ -613,6 +646,8 @@ export function useChatThreadController(props: ChatThreadScreenProps) {
     activeElapsed,
     displayTitle,
     hasFeedContent,
+    harnesses,
+    activeHarness,
     availableModels,
     currentPermMode,
     currentEffort,

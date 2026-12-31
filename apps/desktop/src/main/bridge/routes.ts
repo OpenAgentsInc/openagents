@@ -20,7 +20,11 @@ import {
   sendJson,
 } from "./httpHelpers.ts";
 import { timingSafeEqualString } from "./networkAndCrypto.ts";
-import { listUnifiedBridgeSessions, resolveUnifiedBridgeSession } from "./sessionStore.ts";
+import {
+  inferAgentIdFromModel,
+  listUnifiedBridgeSessions,
+  resolveUnifiedBridgeSession,
+} from "./sessionStore.ts";
 import {
   type BridgeSessionEventRecord,
   type BridgeSessionRecord,
@@ -230,6 +234,7 @@ export async function handleAcpAndWorkspaceRoutes(
         id: sessionId,
         title: body.prompt.trim().slice(0, 64) || "Desktop chat",
         cwd: body.cwd || ctx.defaultCwd,
+        agentId: inferAgentIdFromModel(body.model, body.agentId),
         model: body.model || "google/gemini-4-neon",
         status: "running",
         createdAt: nowIso,
@@ -246,6 +251,9 @@ export async function handleAcpAndWorkspaceRoutes(
     session.status = "running";
     session.activeRunId = body.runId;
     session.turnCount += 1;
+    if (typeof body.agentId === "string" && body.agentId.trim()) {
+      session.agentId = body.agentId.trim();
+    }
     if (body.model) session.model = body.model;
     if (body.cwd) session.cwd = body.cwd;
     ctx.runToSession.set(body.runId, { sessionId, turnNumber: session.turnCount });
@@ -605,11 +613,21 @@ export async function handleMobileSessionRoutes(
       ctx.handlers.getAgyStatus().catch(() => null),
       ctx.handlers.listAcpAgents().catch(() => []),
     ]);
-    const models = (agyStatus?.models ?? []).map((m) => ({
-      id: m.id,
-      label: m.label,
-      provider: "antigravity",
-    }));
+    const agentModels = agents.flatMap((a) =>
+      a.models.map((m) => ({
+        id: m.id,
+        label: m.label,
+        provider: a.id,
+      })),
+    );
+    const models =
+      agentModels.length > 0
+        ? agentModels
+        : (agyStatus?.models ?? []).map((m) => ({
+            id: m.id,
+            label: m.label,
+            provider: "antigravity",
+          }));
     sendJson(res, 200, {
       ok: true,
       hostKind: "openagents-desktop",
@@ -648,17 +666,21 @@ export async function handleMobileSessionRoutes(
     const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
       title?: string;
       cwd?: string;
+      agentId?: string;
       model?: string;
       permissionMode?: string;
       reasoningEffort?: string;
     };
     const nowIso = new Date().toISOString();
     const id = `oa_sess_${crypto.randomBytes(6).toString("hex")}`;
+    const model = body.model?.trim() || "google/gemini-4-neon";
+    const agentId = inferAgentIdFromModel(model, body.agentId);
     const rec: BridgeSessionRecord = {
       id,
       title: body.title?.trim() || "New chat",
       cwd: body.cwd?.trim() || ctx.defaultCwd,
-      model: body.model?.trim() || "google/gemini-4-neon",
+      agentId,
+      model,
       status: "idle",
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -759,6 +781,7 @@ export async function handleMobileSessionRoutes(
     }
     const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
       prompt?: string;
+      agentId?: string;
       model?: string;
       effort?: string;
     };
@@ -776,6 +799,9 @@ export async function handleMobileSessionRoutes(
     if (session.title === "New chat") {
       session.title = prompt.slice(0, 64);
     }
+    if (typeof body.agentId === "string" && body.agentId.trim()) {
+      session.agentId = body.agentId.trim();
+    }
     if (body.model) session.model = body.model;
     if (body.effort) session.reasoningEffort = normalizeEffort(body.effort);
 
@@ -790,6 +816,7 @@ export async function handleMobileSessionRoutes(
     const turnReq: AgyTurnRequest = {
       runId,
       threadId: sessionId,
+      agentId: session.agentId || inferAgentIdFromModel(session.model),
       prompt,
       cwd: session.cwd,
       model: session.model,
@@ -820,6 +847,54 @@ export async function handleMobileSessionRoutes(
       startSeq: startEv.seq,
       runId,
     });
+    return true;
+  }
+
+  const configMatch = /^\/api\/session\/([^/]+)\/config$/.exec(pathname);
+  if (req.method === "POST" && configMatch && configMatch[1]) {
+    const sessionId = decodeURIComponent(configMatch[1]);
+    let session = ctx.sessions.get(sessionId);
+    if (!session) {
+      const unified = resolveUnifiedBridgeSession({
+        sessionId,
+        sessions: ctx.sessions,
+        sessionDb: ctx.sessionDb,
+        defaultCwd: ctx.defaultCwd,
+      });
+      if (unified) {
+        session = unified;
+        ctx.sessions.set(sessionId, session);
+      }
+    }
+    if (!session) {
+      sendJson(res, 404, { ok: false, error: "Session not found" });
+      return true;
+    }
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      agentId?: string;
+      model?: string;
+      permissionMode?: string;
+      reasoningEffort?: string;
+      title?: string;
+    };
+    if (typeof body.agentId === "string" && body.agentId.trim()) {
+      session.agentId = body.agentId.trim();
+    }
+    if (typeof body.model === "string" && body.model.trim()) {
+      session.model = body.model.trim();
+    }
+    if (typeof body.permissionMode === "string" && body.permissionMode.trim()) {
+      session.permissionMode = body.permissionMode.trim();
+    }
+    if (typeof body.reasoningEffort === "string" && body.reasoningEffort.trim()) {
+      session.reasoningEffort = normalizeEffort(body.reasoningEffort);
+    }
+    if (typeof body.title === "string" && body.title.trim()) {
+      session.title = body.title.trim();
+    }
+    session.updatedAt = new Date().toISOString();
+    ctx.saveSessions();
+    sendJson(res, 200, { ok: true, session: ctx.toSessionSummary(session) });
     return true;
   }
 
