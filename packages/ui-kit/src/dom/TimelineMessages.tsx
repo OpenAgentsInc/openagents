@@ -54,6 +54,11 @@ const sx = stylex.create({
     display: "flex",
     flexDirection: "column",
     gap: noirSpace.lg,
+    width: "100%",
+    maxWidth: "80ch",
+    marginInline: "auto",
+    paddingInline: "24px",
+    boxSizing: "border-box",
     minWidth: 0,
   },
   highlighted: {
@@ -125,7 +130,7 @@ const sx = stylex.create({
     gap: "6px",
     minWidth: 0,
     paddingBlock: "2px",
-    paddingInline: noirSpace.xs,
+    paddingInline: 0,
   },
   assistantProse: {
     minWidth: 0,

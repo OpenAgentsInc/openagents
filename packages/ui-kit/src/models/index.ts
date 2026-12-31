@@ -14,3 +14,4 @@ export * from "./menuLogic.ts";
 export * from "./tooltipLogic.ts";
 export * from "./avatarLogic.ts";
 export * from "./diffViewerLogic.ts";
+export * from "./switchLogic.ts";

@@ -147,7 +147,7 @@ export {
   type ToastProps,
   type ToastTone,
 } from "./Toast.tsx";
-export { Switch, type SwitchProps } from "./Switch.tsx";
+export { Switch, type SwitchProps, type SwitchSize } from "./Switch.tsx";
 export { HairlineRow, type HairlineRowProps } from "./HairlineRow.tsx";
 export { SectionHeader, type SectionHeaderProps } from "./SectionHeader.tsx";
 export { EmptyState, type EmptyStateProps } from "./EmptyState.tsx";

@@ -67,6 +67,7 @@ import {
   formatTodoProgressSummary,
   formatToolVerb,
   isPointInSafeCorridor,
+  isSwitchDragGesture,
   isWithinMenuOpenDeadzone,
   resolveAssistantErrorState,
   resolveAvatarDiameterPx,
@@ -75,10 +76,14 @@ import {
   resolveButtonPaddingPx,
   resolveMenuZIndex,
   resolveRevealLength,
+  resolveSwitchDragChecked,
+  resolveSwitchDragOffsetPx,
+  resolveSwitchMetrics,
   saveSecretToKeychain,
   shortenDisplayPath,
   shouldAcceptCorridorSample,
   stabilizeStreamingMarkdown,
+  SWITCH_SIZE_METRICS,
   validateNewMemoryForm,
   validateNewPersonaForm,
   validateNewRoutineForm,
@@ -610,5 +615,139 @@ describe("@openagentsinc/ui-kit pure models", () => {
       expect(f2).toBeGreaterThan(fWide);
       expect(fWide).toBeGreaterThan(f3);
     }
+  });
+
+  it("computes kinetic Switch metrics, drag-scrub threshold transitions, and DOM size attributes", () => {
+    expect(SWITCH_SIZE_METRICS.normal).toEqual({
+      trackW: 30,
+      trackH: 20,
+      knob: 14,
+      pad: 3,
+      travel: 10,
+      stretch: 2,
+    });
+    expect(SWITCH_SIZE_METRICS.small).toEqual({
+      trackW: 22,
+      trackH: 14,
+      knob: 10,
+      pad: 2,
+      travel: 8,
+      stretch: 1,
+    });
+    expect(resolveSwitchMetrics()).toEqual(SWITCH_SIZE_METRICS.normal);
+    expect(resolveSwitchMetrics("small")).toEqual(SWITCH_SIZE_METRICS.small);
+
+    // Unchecked -> drag right past 35% of 10px (3.5px) toggles on
+    expect(
+      resolveSwitchDragChecked({
+        startX: 100,
+        currentX: 103.4,
+        initialChecked: false,
+        travelPx: 10,
+      }),
+    ).toBe(false);
+    expect(
+      resolveSwitchDragChecked({
+        startX: 100,
+        currentX: 103.5,
+        initialChecked: false,
+        travelPx: 10,
+      }),
+    ).toBe(true);
+    // Dragging left while unchecked stays false
+    expect(
+      resolveSwitchDragChecked({
+        startX: 100,
+        currentX: 90,
+        initialChecked: false,
+        travelPx: 10,
+      }),
+    ).toBe(false);
+
+    // Checked -> drag left past 35% of 8px (2.8px) toggles off
+    expect(
+      resolveSwitchDragChecked({
+        startX: 100,
+        currentX: 97.3,
+        initialChecked: true,
+        travelPx: 8,
+      }),
+    ).toBe(true);
+    expect(
+      resolveSwitchDragChecked({
+        startX: 100,
+        currentX: 97.2,
+        initialChecked: true,
+        travelPx: 8,
+      }),
+    ).toBe(false);
+    // Non-finite or zero travel safely preserves initialChecked
+    expect(
+      resolveSwitchDragChecked({
+        startX: Number.NaN,
+        currentX: 120,
+        initialChecked: true,
+        travelPx: 10,
+      }),
+    ).toBe(true);
+    expect(
+      resolveSwitchDragChecked({
+        startX: 100,
+        currentX: 120,
+        initialChecked: false,
+        travelPx: 0,
+      }),
+    ).toBe(false);
+
+    // Clamped knob translation during stretched drag
+    expect(
+      resolveSwitchDragOffsetPx({
+        startX: 100,
+        currentX: 105,
+        initialChecked: false,
+        travelPx: 10,
+        stretchPx: 2,
+      }),
+    ).toBe(5);
+    expect(
+      resolveSwitchDragOffsetPx({
+        startX: 100,
+        currentX: 130,
+        initialChecked: false,
+        travelPx: 10,
+        stretchPx: 2,
+      }),
+    ).toBe(8);
+    expect(
+      resolveSwitchDragOffsetPx({
+        startX: 100,
+        currentX: 80,
+        initialChecked: true,
+        travelPx: 10,
+        stretchPx: 2,
+      }),
+    ).toBe(0);
+
+    // Drag gesture activation threshold
+    expect(isSwitchDragGesture(100, 102)).toBe(false);
+    expect(isSwitchDragGesture(100, 103)).toBe(true);
+    expect(isSwitchDragGesture(100, 97)).toBe(true);
+
+    // DOM SSR attributes for normal & small Switch and ChatComposer field-sizing
+    const normalHtml = renderToStaticMarkup(
+      createElement(dom.Switch, UI_KIT_FIXTURES["switch"].default),
+    );
+    expect(normalHtml).toContain('role="switch"');
+    expect(normalHtml).toContain('data-size="normal"');
+
+    const smallHtml = renderToStaticMarkup(
+      createElement(dom.Switch, UI_KIT_FIXTURES["switch"].small),
+    );
+    expect(smallHtml).toContain('data-size="small"');
+
+    const composerHtml = renderToStaticMarkup(
+      createElement(dom.ChatComposer, UI_KIT_FIXTURES["chat-composer"].default),
+    );
+    expect(composerHtml).toContain('data-field-sizing="content"');
   });
 });

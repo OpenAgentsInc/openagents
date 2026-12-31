@@ -82,6 +82,12 @@
   transition: none !important;
 }
 
+/* Global drag-disable guard during sash resize and drag-and-drop */
+html.electron-disable-drag,
+html.electron-disable-drag * {
+  -webkit-app-region: no-drag !important;
+}
+
 /* --------------------------------------------------------------------------
  * 2. Sidebar Column (Flush on `--oa-shell-canvas`, 256px..456px)
  * -------------------------------------------------------------------------- */

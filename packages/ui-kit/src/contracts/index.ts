@@ -176,7 +176,8 @@ export const UI_KIT_REGISTRY: readonly UiKitRegistryEntry[] = [
     name: "Switch",
     category: "primitives",
     platforms: ["dom", "native"],
-    summary: "Accessible monochrome boolean toggle with role=\"switch\" semantics.",
+    summary:
+      "Accessible monochrome kinetic boolean toggle with normal/small sizes, pointer-drag scrubbing, and hover/press knob stretch.",
   },
   {
     id: "hairline-row",
@@ -563,10 +564,13 @@ export interface ToastContractProps {
   readonly aboveDialog?: boolean | undefined;
 }
 
+export type SwitchSize = "normal" | "small";
+
 export interface SwitchProps {
   readonly checked: boolean;
   readonly onCheckedChange?: ((checked: boolean) => void) | undefined;
   readonly ariaLabel: string;
+  readonly size?: SwitchSize | undefined;
   readonly disabled?: boolean | undefined;
   readonly id?: string | undefined;
 }

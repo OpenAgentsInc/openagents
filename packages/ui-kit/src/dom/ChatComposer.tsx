@@ -41,14 +41,26 @@ export interface ChatComposerProps extends ChatComposerContractProps {
 }
 
 const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+const NARROW_CONTAINER = "@container (max-width: 768px)";
+const NARROW_VIEWPORT = "@media (max-width: 768px)";
 
 const sx = stylex.create({
+  host: {
+    width: "100%",
+    containerType: "inline-size",
+    minWidth: 0,
+  },
   wrap: {
     display: "flex",
     flexDirection: "column",
     gap: "6px",
     position: "relative",
     zIndex: noirZIndex.elevated,
+    width: "100%",
+    maxWidth: "80ch",
+    marginInline: "auto",
+    paddingInline: noirSpace.lg,
+    boxSizing: "border-box",
     minWidth: 0,
   },
   errorBanner: {
@@ -117,6 +129,11 @@ const sx = stylex.create({
   },
   frame: {
     padding: "4px",
+    marginInline: {
+      default: "-8px",
+      [NARROW_CONTAINER]: "0px",
+      [NARROW_VIEWPORT]: "0px",
+    },
     backgroundColor: noirColors.composerFrame,
     borderRadius: noirRadii.composerFrame,
     borderWidth: noirBorder.thinPixel,
@@ -128,9 +145,9 @@ const sx = stylex.create({
     flexDirection: "column",
     gap: noirSpace.sm,
     paddingTop: noirSpace.md,
-    paddingRight: "14px",
+    paddingRight: noirSpace.md,
     paddingBottom: "10px",
-    paddingLeft: "14px",
+    paddingLeft: noirSpace.md,
     backgroundColor: {
       default: noirColors.composerBg,
       ":focus-within": noirColors.composerBgFocus,
@@ -159,6 +176,7 @@ const sx = stylex.create({
     fontFamily: noirType.sans,
     fontFeatureSettings: '"calt" 0',
     lineHeight: 1.45,
+    scrollPaddingBlock: "0.5lh",
     color: noirColors.ink,
     maxHeight: "180px",
     minHeight: "44px",
@@ -265,10 +283,25 @@ export function ChatComposer({
         ? "Message Autopilot…"
         : "Ask anything, @ to mention, / for actions");
 
-  // Auto-grow textarea height smoothly up to 180px.
+  // Enable native CSS `field-sizing: content` auto-grow where supported.
   useEffect(() => {
     const el = internalTextareaRef.current;
     if (!el) return;
+    el.style.setProperty("field-sizing", "content");
+  }, []);
+
+  // Fallback auto-grow up to 180px on engines without CSS `field-sizing: content`.
+  useEffect(() => {
+    const el = internalTextareaRef.current;
+    if (!el) return;
+    if (
+      typeof CSS !== "undefined" &&
+      typeof CSS.supports === "function" &&
+      CSS.supports("field-sizing", "content")
+    ) {
+      el.style.height = "";
+      return;
+    }
     el.style.height = "auto";
     el.style.height = `${Math.min(180, Math.max(44, el.scrollHeight))}px`;
   }, [value]);
@@ -289,7 +322,8 @@ export function ChatComposer({
   };
 
   return (
-    <div {...stylex.props(sx.wrap)}>
+    <div {...stylex.props(sx.host)}>
+      <div {...stylex.props(sx.wrap)}>
       {errorBanner && (
         <div {...stylex.props(sx.errorBanner)} role="alert">
           {errorBanner}
@@ -398,6 +432,7 @@ export function ChatComposer({
             value={value}
             aria-label={ariaLabel}
             placeholder={effectivePlaceholder}
+            data-field-sizing="content"
             onPaste={onPaste}
             onChange={(e) => onChange?.(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -504,6 +539,7 @@ export function ChatComposer({
             </div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

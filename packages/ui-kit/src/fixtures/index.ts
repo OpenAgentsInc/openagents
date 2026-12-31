@@ -888,6 +888,7 @@ export interface UiKitFixturesCatalog {
   readonly "switch": {
     readonly default: SwitchProps;
     readonly checked: SwitchProps;
+    readonly small: SwitchProps;
     readonly disabled: SwitchProps;
   };
   readonly "hairline-row": {
@@ -1481,6 +1482,11 @@ export const UI_KIT_FIXTURES: UiKitFixturesCatalog = {
     checked: {
       checked: true,
       ariaLabel: "Enable Morning Brief",
+    },
+    small: {
+      checked: false,
+      size: "small",
+      ariaLabel: "Compact sidebar mode",
     },
     disabled: {
       checked: true,

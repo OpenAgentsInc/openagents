@@ -73,6 +73,7 @@ import {
 } from "@openagentsinc/shared/app";
 import { ChatComposer } from "@openagentsinc/ui-kit/dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { DesktopWindowChromeApi } from "../main/windowChromeMath.ts";
 import { ChangesDrawer } from "./ChangesDrawer.tsx";
 import { CloudAgentView } from "./CloudAgentView.tsx";
 import { CommandPalette } from "./CommandPalette.tsx";
@@ -94,6 +95,10 @@ import {
   type TimelineMessage,
   UserTimelineRow,
 } from "./TimelineMessages.tsx";
+import {
+  installWindowChromeWiring,
+  setWindowDragDisabled,
+} from "./windowChromeWiring.ts";
 import "./desktop-sidebar.css";
 
 const SLASH_COMMANDS = [
@@ -115,7 +120,11 @@ function ChangesPanelIcon() {
 
 const AUTOPILOT_THREAD_ID = "autopilot-main";
 
-export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeApi | undefined }) {
+export function DesktopApp({
+  desktopApi,
+}: {
+  readonly desktopApi: (DesktopBridgeApi & Partial<DesktopWindowChromeApi>) | undefined;
+}) {
   // Shared headless Effect `Atom` state from `@openagentsinc/client-runtime`
   const [threads, setThreads] = useAtom(threadsAtom);
   const [projects, setProjects] = useAtom(projectsAtom);
@@ -453,9 +462,35 @@ export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeA
     [setSidebarCustomize],
   );
 
+  // Wire zoom-aware traffic-light geometry, titlebar double-click, and global DnD drag-disable guard.
+  useEffect(() => {
+    const chromeApi = desktopApi ?? window.openAgentsDesktop;
+    return installWindowChromeWiring({ chromeApi });
+  }, [desktopApi]);
+
+  // Suppress native Electron window drag regions whenever resizing panes or dragging files over the composer.
+  useEffect(() => {
+    setWindowDragDisabled(
+      document.documentElement,
+      isResizingSidebar || isResizingSidePanel,
+      "sash-resize",
+    );
+    return () => {
+      setWindowDragDisabled(document.documentElement, false, "sash-resize");
+    };
+  }, [isResizingSidebar, isResizingSidePanel]);
+
+  useEffect(() => {
+    setWindowDragDisabled(document.documentElement, dragOverComposer, "composer-dnd");
+    return () => {
+      setWindowDragDisabled(document.documentElement, false, "composer-dnd");
+    };
+  }, [dragOverComposer]);
+
   const handleStartSidebarResize = useCallback(
     (startX: number) => {
       const initialW = sidebarWidth;
+      setWindowDragDisabled(document.documentElement, true, "sash-resize");
       setIsResizingSidebar(true);
       const onMove = (e: MouseEvent) => {
         const maxViewportAllowed = Math.max(SIDEBAR_MIN_WIDTH, window.innerWidth - 360);
@@ -467,6 +502,7 @@ export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeA
         setSidebarWidth(next);
       };
       const onUp = () => {
+        setWindowDragDisabled(document.documentElement, false, "sash-resize");
         setIsResizingSidebar(false);
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
@@ -480,6 +516,7 @@ export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeA
   const handleStartSidePanelResize = useCallback(
     (startX: number) => {
       const initialW = sidePanelWidth;
+      setWindowDragDisabled(document.documentElement, true, "sash-resize");
       setIsResizingSidePanel(true);
       const onMove = (e: MouseEvent) => {
         const maxAllowed = Math.min(1100, Math.round(window.innerWidth * 0.72));
@@ -487,6 +524,7 @@ export function DesktopApp({ desktopApi }: { readonly desktopApi: DesktopBridgeA
         setSidePanelWidth(next);
       };
       const onUp = () => {
+        setWindowDragDisabled(document.documentElement, false, "sash-resize");
         setIsResizingSidePanel(false);
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);

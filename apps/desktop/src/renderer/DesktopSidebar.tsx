@@ -12,6 +12,7 @@ import type {
   DesktopRuntimeInfo,
 } from "@openagentsinc/app-contracts";
 import { THEME } from "@openagentsinc/design-tokens";
+import { Switch } from "@openagentsinc/ui-kit/dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noirSurfaces } from "./noirThemes.ts";
 
@@ -223,17 +224,12 @@ function ToggleSwitch({
   readonly onToggle: () => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      className="oa-switch"
-      data-checked={checked ? "true" : undefined}
-      onClick={onToggle}
-    >
-      <span className="oa-switch-thumb" />
-    </button>
+    <Switch
+      size="small"
+      checked={checked}
+      ariaLabel={label}
+      onCheckedChange={() => onToggle()}
+    />
   );
 }
 
