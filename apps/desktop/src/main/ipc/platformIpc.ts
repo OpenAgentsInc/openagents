@@ -22,6 +22,7 @@ import type { AutopilotAuditLogStore } from "../autopilotAuditLog.ts";
 import type { AutopilotNotificationGate } from "../autopilotPresence.ts";
 import type { DesktopAutopilotRuntime } from "../autopilotRuntime.ts";
 import type { createTrustedIpc } from "../desktopIpc.ts";
+import type { DesktopDevMainReloader } from "../devMainReloader.ts";
 import type { DesktopDocumentStore } from "../documentStore.ts";
 import type { DesktopLocalBridgeServer } from "../localBridgeServer.ts";
 import type { DesktopOpenTunnelManager } from "../openTunnelManager.ts";
@@ -110,6 +111,7 @@ export interface PlatformIpcDeps {
   readonly localBridge: DesktopLocalBridgeServer;
   readonly localBridgeReady: Promise<LocalBridgeInfo>;
   readonly openTunnelManager: DesktopOpenTunnelManager;
+  readonly devMainReloader: DesktopDevMainReloader;
   readonly showDesktopNotification: (title: string, body: string) => void;
 }
 
@@ -126,6 +128,7 @@ export function registerPlatformIpc(deps: PlatformIpcDeps): void {
     localBridge,
     localBridgeReady,
     openTunnelManager,
+    devMainReloader,
     showDesktopNotification,
   } = deps;
 
@@ -427,6 +430,14 @@ export function registerPlatformIpc(deps: PlatformIpcDeps): void {
 
   ipc.handle("oa:desktop:checkForUpdates", async () => {
     return checkDesktopUpdates();
+  });
+
+  ipc.handle("oa:desktop:getDevMainStatus", async () => {
+    return devMainReloader.checkNow();
+  });
+
+  ipc.handle("oa:desktop:reloadFromMain", async () => {
+    return devMainReloader.reload();
   });
 
   ipc.on("oa:desktop:openNewWindow", () => {

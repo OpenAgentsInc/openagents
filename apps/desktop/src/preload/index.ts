@@ -18,6 +18,8 @@ import type {
   DesktopAuthResult,
   DesktopAuthSession,
   DesktopBridgeApi,
+  DesktopDevMainReloadResult,
+  DesktopDevMainStatus,
   DesktopMenuCommand,
   DesktopRuntimeInfo,
   DesktopUpdateStatus,
@@ -390,6 +392,18 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
   },
   checkForUpdates(): Promise<DesktopUpdateStatus> {
     return ipcRenderer.invoke("oa:desktop:checkForUpdates") as Promise<DesktopUpdateStatus>;
+  },
+  getDevMainStatus(): Promise<DesktopDevMainStatus> {
+    return ipcRenderer.invoke("oa:desktop:getDevMainStatus") as Promise<DesktopDevMainStatus>;
+  },
+  reloadFromMain(): Promise<DesktopDevMainReloadResult> {
+    return ipcRenderer.invoke("oa:desktop:reloadFromMain") as Promise<DesktopDevMainReloadResult>;
+  },
+  onDevMainStatus(listener: (status: DesktopDevMainStatus) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, payload: DesktopDevMainStatus) =>
+      listener(payload);
+    ipcRenderer.on("oa:desktop:devMainStatus", handler);
+    return () => ipcRenderer.removeListener("oa:desktop:devMainStatus", handler);
   },
   openNewWindow(): void {
     ipcRenderer.send("oa:desktop:openNewWindow");

@@ -9,6 +9,7 @@ import type {
 import type {
   CloudAgentSummary,
   DesktopAuthSession,
+  DesktopDevMainStatus,
   DesktopRuntimeInfo,
 } from "@openagentsinc/app-contracts";
 import { THEME } from "@openagentsinc/design-tokens";
@@ -19,6 +20,101 @@ import { noirSurfaces } from "./noirThemes.ts";
 export type SidebarThreadItem = SidebarThreadSummary;
 
 const DEFAULT_VISIBLE_PER_PROJECT = 5;
+
+const devUpdateStyles = stylex.create({
+  card: {
+    flexShrink: 0,
+    marginTop: 6,
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: "var(--oa-card-edge)",
+    backgroundColor: "rgba(255, 255, 255, 0.03)",
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+  },
+  cardError: {
+    borderColor: "rgba(232, 114, 114, 0.35)",
+  },
+  row: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    minWidth: 0,
+  },
+  meta: {
+    display: "flex",
+    alignItems: "center",
+    gap: 7,
+    minWidth: 0,
+    flex: 1,
+  },
+  dot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    flexShrink: 0,
+    backgroundColor: "var(--oa-sb-warn)",
+    boxShadow: "0 0 6px rgba(232, 192, 114, 0.4)",
+  },
+  dotBusy: {
+    backgroundColor: "var(--oa-sb-accent)",
+    boxShadow: "0 0 6px rgba(237, 237, 237, 0.45)",
+  },
+  dotError: {
+    backgroundColor: "var(--oa-sb-err)",
+    boxShadow: "none",
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: 500,
+    color: "var(--oa-sb-ink)",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  reloadBtn: {
+    flexShrink: 0,
+    height: 24,
+    paddingTop: 0,
+    paddingBottom: 0,
+    paddingLeft: 9,
+    paddingRight: 9,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderStyle: "solid",
+    borderColor: {
+      default: "var(--oa-card-edge-strong)",
+      ":hover": "rgba(237, 237, 237, 0.35)",
+    },
+    backgroundColor: {
+      default: "var(--oa-onyx-raised)",
+      ":hover": "rgba(255, 255, 255, 0.14)",
+    },
+    color: "var(--oa-sb-ink)",
+    fontSize: 12,
+    fontWeight: 500,
+    cursor: "var(--oa-cursor-control, default)",
+  },
+  reloadBtnDisabled: {
+    opacity: 0.45,
+    cursor: "default",
+  },
+  errorText: {
+    fontSize: 11,
+    lineHeight: "15px",
+    color: "var(--oa-sb-err)",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+});
 
 function formatRelativeTime(timestampMs: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
@@ -486,6 +582,8 @@ export function DesktopSidebar({
   canGoForward,
   runtimeInfo,
   authSession,
+  devMainStatus,
+  onReloadFromMain,
   onToggleCollapse,
   onUpdateCustomize,
   onGoBack,
@@ -520,6 +618,8 @@ export function DesktopSidebar({
   readonly canGoForward: boolean;
   readonly runtimeInfo: DesktopRuntimeInfo | null;
   readonly authSession?: DesktopAuthSession | null;
+  readonly devMainStatus?: DesktopDevMainStatus | null;
+  readonly onReloadFromMain?: () => void;
   readonly onToggleCollapse: () => void;
   readonly onUpdateCustomize: (patch: Partial<SidebarCustomizePrefs>) => void;
   readonly onGoBack: () => void;
@@ -1245,6 +1345,86 @@ export function DesktopSidebar({
               </div>
               <div className="oa-sb-scroll-hairline-bottom" aria-hidden="true" />
             </div>
+
+            {/* Development-only main-branch update indicator (strictly hidden in production) */}
+            {devMainStatus?.enabled && (devMainStatus.stale || devMainStatus.phase !== "idle") && (() => {
+              const isBusy =
+                devMainStatus.phase === "pulling" ||
+                devMainStatus.phase === "installing" ||
+                devMainStatus.phase === "building" ||
+                devMainStatus.phase === "relaunching";
+              const isError = devMainStatus.phase === "error";
+              return (
+                <div
+                  {...stylex.props(devUpdateStyles.card, isError && devUpdateStyles.cardError)}
+                  data-dev-main-update="true"
+                  data-phase={devMainStatus.phase}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <div {...stylex.props(devUpdateStyles.row)}>
+                    <div
+                      {...stylex.props(devUpdateStyles.meta)}
+                      title={
+                        isError
+                          ? devMainStatus.error || "Reload failed"
+                          : [
+                              `${devMainStatus.aheadCount} ${devMainStatus.aheadCount === 1 ? "commit" : "commits"} ahead on main`,
+                              devMainStatus.latestCommit
+                                ? `(${devMainStatus.latestCommit.slice(0, 7)})`
+                                : "",
+                              devMainStatus.latestSubject
+                                ? `— ${devMainStatus.latestSubject}`
+                                : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")
+                      }
+                    >
+                      <span
+                        {...stylex.props(
+                          devUpdateStyles.dot,
+                          isBusy && devUpdateStyles.dotBusy,
+                          isError && devUpdateStyles.dotError,
+                        )}
+                        data-phase={devMainStatus.phase}
+                      />
+                      <span {...stylex.props(devUpdateStyles.label)}>
+                        {devMainStatus.phase === "pulling"
+                          ? "Pulling main…"
+                          : devMainStatus.phase === "installing"
+                            ? "Installing…"
+                            : devMainStatus.phase === "building"
+                              ? "Building…"
+                              : devMainStatus.phase === "relaunching"
+                                ? "Reopening…"
+                                : isError
+                                  ? "Reload failed"
+                                  : "Update on main"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      {...stylex.props(
+                        devUpdateStyles.reloadBtn,
+                        isBusy && devUpdateStyles.reloadBtnDisabled,
+                      )}
+                      disabled={isBusy}
+                      onClick={() => {
+                        onReloadFromMain?.();
+                      }}
+                    >
+                      Reload
+                    </button>
+                  </div>
+                  {isError && devMainStatus.error && (
+                    <div {...stylex.props(devUpdateStyles.errorText)} title={devMainStatus.error}>
+                      {devMainStatus.error}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Quiet Settings Footer (`⚙ Settings` left + Connect Apps icon bottom-right) */}
             <div className="oa-sb-footer">

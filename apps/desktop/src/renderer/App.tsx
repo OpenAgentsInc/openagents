@@ -59,6 +59,7 @@ import {
   DEFAULT_CLOUD_AGENT_URL,
   type DesktopAuthSession,
   type DesktopBridgeApi,
+  type DesktopDevMainStatus,
   type DesktopRuntimeInfo,
   getPlatformBridge,
   type ImportedAntigravityConversation,
@@ -166,6 +167,7 @@ export function DesktopApp({
     readonly index: number;
   }>({ stack: [], index: -1 });
   const [runtimeInfo, setRuntimeInfo] = useState<DesktopRuntimeInfo | null>(null);
+  const [devMainStatus, setDevMainStatus] = useState<DesktopDevMainStatus | null>(null);
   const [branchBusy, setBranchBusy] = useState(false);
   const [branchError, setBranchError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<readonly AgyPromptAttachment[]>([]);
@@ -566,6 +568,34 @@ export function DesktopApp({
       if (bridge) setLocalBridgeInfo(bridge);
     });
   }, [desktopApi, setLocalBridgeInfo]);
+
+  // Development-only main-branch staleness indicator & safe rebuild/relaunch subscription.
+  useEffect(() => {
+    if (!desktopApi?.getDevMainStatus) return;
+    let cancelled = false;
+    void desktopApi
+      .getDevMainStatus()
+      .then((status) => {
+        if (!cancelled) setDevMainStatus(status);
+      })
+      .catch(() => {
+        // Ignore outside Electron dev checkout.
+      });
+    const unsubscribe = desktopApi.onDevMainStatus?.((status) => {
+      if (!cancelled) setDevMainStatus(status);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [desktopApi]);
+
+  const handleReloadFromMain = useCallback(() => {
+    if (!desktopApi?.reloadFromMain) return;
+    void desktopApi.reloadFromMain().catch(() => {
+      // Failure state is pushed via `onDevMainStatus`; keep app open.
+    });
+  }, [desktopApi]);
 
   const handleSignIn = useCallback(async () => {
     if (!desktopApi || signingIn) return;
@@ -2396,6 +2426,8 @@ export function DesktopApp({
             canGoForward={canGoForward}
             runtimeInfo={runtimeInfo}
             authSession={authSession}
+            devMainStatus={devMainStatus}
+            onReloadFromMain={handleReloadFromMain}
             onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
             onUpdateCustomize={handleUpdateCustomize}
             onGoBack={handleGoBack}

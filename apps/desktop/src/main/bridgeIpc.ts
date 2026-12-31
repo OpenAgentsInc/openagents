@@ -37,6 +37,7 @@ import {
   type IpcSenderLike,
   registerWindowChromeIpc,
 } from "./desktopIpc.ts";
+import { DesktopDevMainReloader } from "./devMainReloader.ts";
 import { DesktopDocumentStore } from "./documentStore.ts";
 import { registerAutopilotAndAuthIpc } from "./ipc/autopilotAndAuthIpc.ts";
 import { registerPlatformIpc } from "./ipc/platformIpc.ts";
@@ -335,6 +336,25 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
     },
   });
 
+  const devMainReloader = new DesktopDevMainReloader({
+    isPackaged: app.isPackaged,
+    onStatusChange: (status) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+          win.webContents.send("oa:desktop:devMainStatus", status);
+        }
+      }
+    },
+    quitApp: () => {
+      app.quit();
+    },
+  });
+  devMainReloader.start();
+  const onDevMainWindowFocus = (): void => {
+    devMainReloader.notifyWindowFocused();
+  };
+  app.on("browser-window-focus", onDevMainWindowFocus);
+
   registerPlatformIpc({
     ipc,
     getMainWindow: ctx.getMainWindow,
@@ -347,6 +367,7 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
     localBridge,
     localBridgeReady,
     openTunnelManager,
+    devMainReloader,
     showDesktopNotification,
   });
 
@@ -378,6 +399,8 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
 
   app.on("will-quit", () => {
     ipc.dispose();
+    app.removeListener("browser-window-focus", onDevMainWindowFocus);
+    devMainReloader.stop();
     powerMonitor.removeListener("resume", onPowerResume);
     routineCoordinator.stop();
     autopilotRuntime.stopScheduler();

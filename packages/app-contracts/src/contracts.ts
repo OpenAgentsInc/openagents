@@ -581,6 +581,33 @@ export interface AutopilotConfig {
   readonly maskNotificationsDuringScreenShare?: boolean | undefined;
 }
 
+export type DesktopDevMainReloadPhase =
+  | "idle"
+  | "pulling"
+  | "installing"
+  | "building"
+  | "relaunching"
+  | "error";
+
+export interface DesktopDevMainStatus {
+  readonly enabled: boolean;
+  readonly stale: boolean;
+  readonly branch?: string | undefined;
+  readonly bootCommit?: string | undefined;
+  readonly latestCommit?: string | undefined;
+  readonly latestSubject?: string | undefined;
+  readonly aheadCount: number;
+  readonly needsPull: boolean;
+  readonly phase: DesktopDevMainReloadPhase;
+  readonly error?: string | undefined;
+  readonly checkedAt?: number | undefined;
+}
+
+export interface DesktopDevMainReloadResult {
+  readonly ok: boolean;
+  readonly error?: string | undefined;
+}
+
 export interface DesktopBridgeApi {
   readonly bridge: PlatformBridge;
   getSecureItem?(key: string): string | undefined;
@@ -663,6 +690,9 @@ export interface DesktopBridgeApi {
     readonly threadId?: string | undefined;
   }): void;
   checkForUpdates(): Promise<DesktopUpdateStatus>;
+  getDevMainStatus(): Promise<DesktopDevMainStatus>;
+  reloadFromMain(): Promise<DesktopDevMainReloadResult>;
+  onDevMainStatus(listener: (status: DesktopDevMainStatus) => void): () => void;
   openNewWindow(): void;
   onMenuCommand(listener: (command: DesktopMenuCommand) => void): () => void;
   loadSqliteWorkspaceState(): Promise<{
