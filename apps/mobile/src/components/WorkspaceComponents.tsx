@@ -25,7 +25,7 @@ export function PullRequestCard() {
         feat: native OABridge Keychain + Bonjour & Tailscale zero-code Mac connection
       </Text>
       <Text color={THEME.inkMuted} font={PSIONIC_FONTS.mono.regular} fontSize={11}>
-        OpenAgentsInc/app · feat/tailnet-bridge → main
+        OpenAgentsInc/openagents · feat/tailnet-bridge → main
       </Text>
     </View>
   );

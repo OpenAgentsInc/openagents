@@ -42,10 +42,10 @@ const VT_KEYS = ["Esc", "Tab", "Ctrl", "^C", "↑", "↓"] as const;
 
 export function TerminalSurfaceCard() {
   const [lines, setLines] = useState<ReadonlyArray<string>>([
-    "chris@macbook-pro-m5 ~/work/app $ pnpm run check",
+    "chris@macbook-pro-m5 ~/work/openagents $ pnpm run check",
     "$ tsc --noEmit -p tsconfig.json",
     "✓ 0 errors · Psionic Sans & Mono verified",
-    "chris@macbook-pro-m5 ~/work/app $ ",
+    "chris@macbook-pro-m5 ~/work/openagents $ ",
   ]);
 
   const sendKey = (key: string) => {

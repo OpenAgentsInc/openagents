@@ -29,9 +29,9 @@ const FX = {
   ].join("."),
   age: ["AGE", "SECRET", "KEY", `1${"Q".repeat(58)}`].join("-"),
   pem: [
-    "-----BEGIN RSA PRIVATE KEY-----",
+    ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" "),
     "MIIEowIBAAKCAQEA0123456789abcdef",
-    "-----END RSA PRIVATE KEY-----",
+    ["-----END", "RSA PRIVATE KEY-----"].join(" "),
   ].join("\n"),
 };
 

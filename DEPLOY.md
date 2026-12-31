@@ -136,14 +136,17 @@ scripts/deploy-voice-gateway.sh
 
 ## 5. OpenAgents Desktop (`apps/desktop/`)
 
-- **Local verified build:** `apps/desktop/build.sh`
-- **macOS signed, notarized, stapled DMG/ZIP → GCS channel (`prod` | `beta` | `dev`):**
+- **Local verified build & security gate (main, preload, 8 Electron fuses, BrowserWindow hardening, TrustedIpc, StyleX renderer):**
   ```sh
-  apps/desktop/publish-gcs-release.sh --version X.Y.Z [--arch arm64|x64] [--channel prod|beta|dev] [--dry-run]
+  pnpm run desktop:check && pnpm run desktop:test && pnpm run desktop:build
   ```
-- **Windows x64 `dev-latest` GitHub Release:**
+- **Local macOS launch (branded ad-hoc signed `.electron-runtime/OpenAgents.app`):**
   ```sh
-  apps/desktop/publish-dev-release.sh [--arch x64] [--dry-run]
+  pnpm run desktop:start
+  ```
+- **macOS arm64 DMG & ZIP packaging (`apps/desktop/electron-builder.yml` → `OpenAgentsInc/openagents` GitHub Releases):**
+  ```sh
+  pnpm --dir apps/desktop run build:dmg
   ```
 
 ---

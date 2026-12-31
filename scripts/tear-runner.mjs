@@ -152,8 +152,17 @@ function runTear(args, opts = {}) {
   return res
 }
 
-function cmdRun(extraArgs) {
-  const res = runTear(["test", ...CORE_SUITES, "--fixed", "--schedule", "pct", "--runs", "25", ...extraArgs])
+function loadSuiteManifestFile(manifestPath) {
+  const absPath = path.isAbsolute(manifestPath) ? manifestPath : path.resolve(ROOT, manifestPath)
+  const parsed = JSON.parse(fs.readFileSync(absPath, "utf8"))
+  const model = Array.isArray(parsed?.model) ? dedupeSuites([], parsed.model) : []
+  const system = Array.isArray(parsed?.system) ? dedupeSuites([], parsed.system) : []
+  const browser = Array.isArray(parsed?.browser) ? dedupeSuites([], parsed.browser) : []
+  return { model, system, browser, core: [...model, ...system] }
+}
+
+function cmdRun(extraArgs, suites = CORE_SUITES) {
+  const res = runTear(["test", ...suites, "--fixed", "--schedule", "pct", "--runs", "25", ...extraArgs])
   process.exit(res.status ?? 1)
 }
 
@@ -168,8 +177,7 @@ function cmdUi(extraArgs) {
   }
 }
 
-function cmdPlanted(extraArgs) {
-  const suites = [...CORE_SUITES, ...BROWSER_SUITES]
+function cmdPlanted(extraArgs, suites = [...CORE_SUITES, ...BROWSER_SUITES]) {
   let failures = 0
   for (const suite of suites) {
     const res = runTear(
@@ -283,16 +291,55 @@ const isMain =
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
 if (isMain) {
-  const [subcmd = "run", ...rest] = process.argv.slice(2)
+  const rawArgs = process.argv.slice(2)
+  let subcmd = "run"
+  let manifestPath = null
+  let plantedFlag = false
+  const rest = []
+
+  const SUBCOMMANDS = new Set(["run", "ui", "planted", "determinism", "soak", "--help", "-h", "help"])
+  let startIdx = 0
+  if (rawArgs.length > 0 && SUBCOMMANDS.has(rawArgs[0])) {
+    subcmd = rawArgs[0]
+    startIdx = 1
+  } else if (rawArgs.length > 0 && !rawArgs[0].startsWith("-")) {
+    subcmd = rawArgs[0]
+    startIdx = 1
+  }
+
+  for (let i = startIdx; i < rawArgs.length; i += 1) {
+    const arg = rawArgs[i]
+    if (arg === "--manifest" && i + 1 < rawArgs.length) {
+      manifestPath = rawArgs[i + 1]
+      i += 1
+      continue
+    }
+    if (arg.startsWith("--manifest=")) {
+      manifestPath = arg.slice("--manifest=".length)
+      continue
+    }
+    if (arg === "--planted") {
+      plantedFlag = true
+      continue
+    }
+    rest.push(arg)
+  }
+
+  if (plantedFlag && subcmd === "run") {
+    subcmd = "planted"
+  }
+
+  const manifestSuites = manifestPath ? loadSuiteManifestFile(manifestPath) : null
+
   switch (subcmd) {
     case "run":
-      cmdRun(rest)
+      cmdRun(rest, manifestSuites ? manifestSuites.core : CORE_SUITES)
       break
     case "ui":
       cmdUi(rest)
       break
     case "planted":
-      cmdPlanted(rest)
+      cmdPlanted(rest, manifestSuites ? [...manifestSuites.core, ...manifestSuites.browser] : [...CORE_SUITES, ...BROWSER_SUITES])
       break
     case "determinism":
       cmdDeterminism()
@@ -304,7 +351,7 @@ if (isMain) {
     case "-h":
     case "help":
       console.log(
-        `Usage: node scripts/tear-runner.mjs <run|ui|planted|determinism|soak> [extra-tear-args]\n` +
+        `Usage: node scripts/tear-runner.mjs [run|ui|planted|determinism|soak] [--manifest <path>] [--planted] [extra-tear-args]\n` +
           `Registered suites: model=${MODEL_SUITES.length}, system=${SYSTEM_SUITES.length}, browser=${BROWSER_SUITES.length}`
       )
       process.exit(0)

@@ -6,7 +6,7 @@ import type { DesktopUpdateStatus } from "@openagentsinc/app-contracts";
  * When packaged via `electron-builder`, checks the latest release tag cleanly without
  * crashing unpacked dev launches or introducing third-party telemetry.
  */
-const RELEASES_API_URL = "https://api.github.com/repos/OpenAgentsInc/app/releases/latest";
+const RELEASES_API_URL = "https://api.github.com/repos/OpenAgentsInc/openagents/releases/latest";
 
 function compareSemver(a: string, b: string): number {
   const pa = a.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
