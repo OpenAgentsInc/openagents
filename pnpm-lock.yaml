@@ -236,16 +236,16 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@anomaly/tear-browser':
         specifier: 'catalog:'
-        version: 0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
+        version: 0.4.0(@anomaly/tear@0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
       '@cloudflare/oxlint-config':
         specifier: 'catalog:'
-        version: 0.2.0(oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
+        version: 0.2.0(oxlint@1.97.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2))
       '@effect/doctest':
         specifier: catalog:effect
-        version: 4.2.0(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@effect/language-service':
         specifier: catalog:effect
         version: 0.87.5
@@ -263,13 +263,13 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   apps/coalesce-site:
     dependencies:
@@ -297,7 +297,7 @@ importers:
     devDependencies:
       '@tailwindcss/vite':
         specifier: 'catalog:'
-        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))
+        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -309,10 +309,10 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
 
   apps/desktop:
     dependencies:
@@ -427,10 +427,10 @@ importers:
         version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   apps/effuse-site:
     dependencies:
@@ -452,7 +452,7 @@ importers:
     devDependencies:
       '@tailwindcss/vite':
         specifier: 'catalog:'
-        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))
+        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -464,13 +464,194 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
+  apps/mobile:
+    dependencies:
+      '@effect/atom-react':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(react@19.3.0)(scheduler@0.28.0)
+      '@openagentsinc/app-contracts':
+        specifier: workspace:*
+        version: link:../../packages/app-contracts
+      '@openagentsinc/client-runtime':
+        specifier: workspace:*
+        version: link:../../packages/client-runtime
+      '@openagentsinc/design-tokens':
+        specifier: workspace:*
+        version: link:../../packages/design-tokens
+      '@openagentsinc/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@openagentsinc/wallet':
+        specifier: workspace:*
+        version: link:../../packages/wallet
+      app-oabridge:
+        specifier: workspace:*
+        version: link:Modules/OABridge
+      app-oaconnectors:
+        specifier: workspace:*
+        version: link:Modules/OAConnectors
+      app-oaextensions:
+        specifier: workspace:*
+        version: link:Modules/OAExtensions
+      app-oafenix:
+        specifier: workspace:*
+        version: link:Modules/OAFenix
+      app-oahighlights:
+        specifier: workspace:*
+        version: link:Modules/OAHighlights
+      app-oahostlink:
+        specifier: workspace:*
+        version: link:Modules/OAHostLink
+      app-oalocalai:
+        specifier: workspace:*
+        version: link:Modules/OALocalAI
+      app-oamarkdown:
+        specifier: workspace:*
+        version: link:Modules/OAMarkdown
+      app-oapush:
+        specifier: workspace:*
+        version: link:Modules/OAPush
+      app-oasparkwallet:
+        specifier: workspace:*
+        version: link:Modules/OASparkWallet
+      app-oauikit:
+        specifier: workspace:*
+        version: link:Modules/OAUIKit
+      app-oavoice:
+        specifier: workspace:*
+        version: link:Modules/OAVoice
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      nitro-networking:
+        specifier: 0.6.1
+        version: 0.6.1
+      nitro-ui-cli:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=837dcbae331b28604fe8e029c655dcb2fd9a143afb8b396012551b5ef9ce2855)(@oxc-project/types@0.162.0)(@types/react@19.3.4)
+      nitro-ui-core:
+        specifier: 0.6.1
+        version: 0.6.1
+      nitro-ui-glass:
+        specifier: 0.6.1
+        version: 0.6.1(@types/react@19.3.4)
+      nitro-ui-navigation:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=f0d92a657bdac9ec450e0dd8e585e273bf5624d971811246ecb51ebacabe58fc)(@types/react@19.3.4)
+      nitro-ui-renderer:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=6d757759985b0a5dff18800cda000339ccad509b83645e3812d25faa9bcbeaca)(@types/react@19.3.4)
+      nitro-ui-runtime:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
+      react:
+        specifier: 19.3.0
+        version: 19.3.0
+    devDependencies:
+      '@anomaly/tear':
+        specifier: 'catalog:'
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@effect/vitest':
+        specifier: catalog:effect
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      '@types/react':
+        specifier: ~19.3.0
+        version: 19.3.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
+  apps/mobile/Modules/OABridge:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OAConnectors:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OAExtensions:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OAFenix:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OAHighlights:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OAHostLink:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OALocalAI:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OAMarkdown:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      nitro-ui-renderer:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=6d757759985b0a5dff18800cda000339ccad509b83645e3812d25faa9bcbeaca)(@types/react@19.3.4)
+
+  apps/mobile/Modules/OAPush:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OASparkWallet:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile/Modules/OAUIKit:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      nitro-ui-renderer:
+        specifier: 0.6.1
+        version: 0.6.1(patch_hash=6d757759985b0a5dff18800cda000339ccad509b83645e3812d25faa9bcbeaca)(@types/react@19.3.4)
+
+  apps/mobile/Modules/OAVoice:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
 
   apps/peon-site:
     dependencies:
@@ -495,16 +676,16 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
 
   apps/psionic-code:
     dependencies:
       '@effect/platform-node':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0)
       '@effect/sql-sqlite-bun':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)
@@ -532,10 +713,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@openagentsinc/trace-seller':
         specifier: workspace:*
         version: link:../../packages/trace-seller
@@ -550,7 +731,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   apps/psionic-mobile:
     dependencies:
@@ -572,7 +753,7 @@ importers:
     devDependencies:
       '@tailwindcss/vite':
         specifier: 'catalog:'
-        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))
+        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -584,13 +765,13 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   apps/psionic-mobile-nitro:
     dependencies:
@@ -660,7 +841,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -672,10 +853,10 @@ importers:
         version: 5.9.3
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   apps/psionic-mobile-nitro/Modules/PsiFenix:
     dependencies:
@@ -805,10 +986,10 @@ importers:
     dependencies:
       '@effect/platform-node':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0)
       '@effect/ui-devtools':
         specifier: catalog:effect
-        version: 4.2.0(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(effect@4.2.0)
+        version: 4.2.0(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(effect@4.2.0)
       '@floating-ui/dom':
         specifier: ^1.8.0
         version: 1.8.0
@@ -854,16 +1035,16 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@anomaly/tear-browser':
         specifier: 'catalog:'
-        version: 0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
+        version: 0.4.0(@anomaly/tear@0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@tailwindcss/vite':
         specifier: 'catalog:'
-        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))
+        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -878,13 +1059,13 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   apps/zeratul-site:
     dependencies:
@@ -909,16 +1090,16 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
 
   packages/agent:
     dependencies:
       '@effect/platform-node':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0)
       '@effect/sql-sqlite-bun':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)
@@ -952,7 +1133,7 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@openagentsinc/effuse':
         specifier: workspace:*
         version: link:../effuse
@@ -961,7 +1142,7 @@ importers:
         version: 24.19.4
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/app-contracts:
     dependencies:
@@ -977,7 +1158,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/client-runtime:
     dependencies:
@@ -993,10 +1174,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1005,7 +1186,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/coalesce:
     dependencies:
@@ -1021,10 +1202,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1033,7 +1214,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/coalesce-cli:
     dependencies:
@@ -1061,7 +1242,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/coalesce-zeron-gpu: {}
 
@@ -1079,13 +1260,13 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/effect-acp:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1097,13 +1278,13 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/effuse:
     dependencies:
@@ -1113,10 +1294,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1125,7 +1306,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/effuse-cli:
     dependencies:
@@ -1144,7 +1325,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/peon:
     dependencies:
@@ -1154,7 +1335,7 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1163,7 +1344,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/shared:
     dependencies:
@@ -1179,7 +1360,7 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1188,7 +1369,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/trace-seller:
     dependencies:
@@ -1197,7 +1378,7 @@ importers:
         version: 0.32.0
       '@effect/platform-node':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0)
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1210,10 +1391,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1222,7 +1403,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/ui:
     dependencies:
@@ -1244,10 +1425,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@anomaly/tear-browser':
         specifier: 'catalog:'
-        version: 0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
+        version: 0.4.0(@anomaly/tear@0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1256,13 +1437,13 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/ui-kit:
     dependencies:
@@ -1299,7 +1480,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/voice:
     dependencies:
@@ -1309,10 +1490,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1324,13 +1505,13 @@ importers:
         version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       vite-plus:
         specifier: 'catalog:'
-        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+        version: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/wallet:
     dependencies:
@@ -1339,7 +1520,7 @@ importers:
         version: 0.32.0
       '@effect/platform-node':
         specifier: 4.2.0
-        version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0)
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1349,10 +1530,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+        version: 4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1361,7 +1542,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
 packages:
 
@@ -1725,20 +1906,8 @@ packages:
     cpu: [ppc64]
     os: [aix]
 
-  '@esbuild/aix-ppc64@0.28.2':
-    resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
-    engines: {node: '>=18'}
-    cpu: [ppc64]
-    os: [aix]
-
   '@esbuild/android-arm64@0.25.12':
     resolution: {integrity: sha512-6AAmLG7zwD1Z159jCKPvAxZd4y/VTO0VkprYy+3N2FtJ8+BQWFXU+OxARIwA46c5tdD9SsKGZ/1ocqBS/gAKHg==}
-    engines: {node: '>=18'}
-    cpu: [arm64]
-    os: [android]
-
-  '@esbuild/android-arm64@0.28.2':
-    resolution: {integrity: sha512-5YfKeeI8qWfBZIX+u2xZC3Zlb3Os/gLS2sbEKM+I4ZOcsWmHS2WLysCcQZDAFRslDUU5Oiq44gf6PYN1vGwG5A==}
     engines: {node: '>=18'}
     cpu: [arm64]
     os: [android]
@@ -1749,20 +1918,8 @@ packages:
     cpu: [arm]
     os: [android]
 
-  '@esbuild/android-arm@0.28.2':
-    resolution: {integrity: sha512-kXXoiPVVGQcnIYGOeaovwOURpniDBpSq4A03qkQ+BMQqtGG6HYap3xne9C1O1yo4TR3qxlCX5IqqmX6fFo2Lqg==}
-    engines: {node: '>=18'}
-    cpu: [arm]
-    os: [android]
-
   '@esbuild/android-x64@0.25.12':
     resolution: {integrity: sha512-5jbb+2hhDHx5phYR2By8GTWEzn6I9UqR11Kwf22iKbNpYrsmRB18aX/9ivc5cabcUiAT/wM+YIZ6SG9QO6a8kg==}
-    engines: {node: '>=18'}
-    cpu: [x64]
-    os: [android]
-
-  '@esbuild/android-x64@0.28.2':
-    resolution: {integrity: sha512-O387ite7SzUyCcy3JQX4P4bLtEA7bLLkx+esve5JHnyYfNTxcVpXZo9jhdB0lTKN44gztELTdU7nS8Nr16Fs1Q==}
     engines: {node: '>=18'}
     cpu: [x64]
     os: [android]
@@ -1773,20 +1930,8 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
-  '@esbuild/darwin-arm64@0.28.2':
-    resolution: {integrity: sha512-n4KqkOQrraxHJcgjM1RvwbigfQKIKJVpM7xp+KsxiyUSrRdIXnt73VhrPAx0fV44hgfmIVKjxMN9J1t5jySVkw==}
-    engines: {node: '>=18'}
-    cpu: [arm64]
-    os: [darwin]
-
   '@esbuild/darwin-x64@0.25.12':
     resolution: {integrity: sha512-HQ9ka4Kx21qHXwtlTUVbKJOAnmG1ipXhdWTmNXiPzPfWKpXqASVcWdnf2bnL73wgjNrFXAa3yYvBSd9pzfEIpA==}
-    engines: {node: '>=18'}
-    cpu: [x64]
-    os: [darwin]
-
-  '@esbuild/darwin-x64@0.28.2':
-    resolution: {integrity: sha512-uq6suIWYP37qzGddBKPw5QEQPi6HiLGsO7UmkpfyaYNQ3D+rN6w6WfwH+nuqcGXWvawGwxOEroO4YGnFh95azw==}
     engines: {node: '>=18'}
     cpu: [x64]
     os: [darwin]
@@ -1797,20 +1942,8 @@ packages:
     cpu: [arm64]
     os: [freebsd]
 
-  '@esbuild/freebsd-arm64@0.28.2':
-    resolution: {integrity: sha512-n+I0BTSRIoy+d6RPKnEVwql5UwBJolytvY4mAOIEJorKlqgPII8ix6slVVrfZ5Tnj7glIZvloylbB/EJPMWEXw==}
-    engines: {node: '>=18'}
-    cpu: [arm64]
-    os: [freebsd]
-
   '@esbuild/freebsd-x64@0.25.12':
     resolution: {integrity: sha512-TGbO26Yw2xsHzxtbVFGEXBFH0FRAP7gtcPE7P5yP7wGy7cXK2oO7RyOhL5NLiqTlBh47XhmIUXuGciXEqYFfBQ==}
-    engines: {node: '>=18'}
-    cpu: [x64]
-    os: [freebsd]
-
-  '@esbuild/freebsd-x64@0.28.2':
-    resolution: {integrity: sha512-78XJTJkvPs0kz2w61301PJjXl4g7q3JqiYMZ/M/yVI73EHBrCRTgkhu9oqG7vPqq+a/yadEW8aD+agKlk5xrmg==}
     engines: {node: '>=18'}
     cpu: [x64]
     os: [freebsd]
@@ -1821,20 +1954,8 @@ packages:
     cpu: [arm64]
     os: [linux]
 
-  '@esbuild/linux-arm64@0.28.2':
-    resolution: {integrity: sha512-pW4AC0P3it8c7do9MVM4p51FzHzdM/TZrerurgRcHJ2WTa1VQ1CIq18xncfpBJw4ojkiZZrKW2yIBWBP92j6Ug==}
-    engines: {node: '>=18'}
-    cpu: [arm64]
-    os: [linux]
-
   '@esbuild/linux-arm@0.25.12':
     resolution: {integrity: sha512-lPDGyC1JPDou8kGcywY0YILzWlhhnRjdof3UlcoqYmS9El818LLfJJc3PXXgZHrHCAKs/Z2SeZtDJr5MrkxtOw==}
-    engines: {node: '>=18'}
-    cpu: [arm]
-    os: [linux]
-
-  '@esbuild/linux-arm@0.28.2':
-    resolution: {integrity: sha512-XlDnu2q5yoqems+xay6wSAcg9DDD7K9RLKZEBOMZm3ckNpJBvOX20tSfby8KfrrhINDyv9V2YVZKY/SpoGJI8w==}
     engines: {node: '>=18'}
     cpu: [arm]
     os: [linux]
@@ -1845,20 +1966,8 @@ packages:
     cpu: [ia32]
     os: [linux]
 
-  '@esbuild/linux-ia32@0.28.2':
-    resolution: {integrity: sha512-CYbnj78HsIeA+DhgUKgFCfvNsTHFhMMrinUrMZpDXJXKN8T3XViTZ/+wtHeVxEWY8ewSzTFN+nRmSwO2tZaLUQ==}
-    engines: {node: '>=18'}
-    cpu: [ia32]
-    os: [linux]
-
   '@esbuild/linux-loong64@0.25.12':
     resolution: {integrity: sha512-h///Lr5a9rib/v1GGqXVGzjL4TMvVTv+s1DPoxQdz7l/AYv6LDSxdIwzxkrPW438oUXiDtwM10o9PmwS/6Z0Ng==}
-    engines: {node: '>=18'}
-    cpu: [loong64]
-    os: [linux]
-
-  '@esbuild/linux-loong64@0.28.2':
-    resolution: {integrity: sha512-buwkd8nsph4R+ajRvw0qM5Hja/TXQow3ptzWO2EbG/cqcIkHloRrdlBtQlshyYGTNFvfkfJ5tpPLVkY4DtsPfQ==}
     engines: {node: '>=18'}
     cpu: [loong64]
     os: [linux]
@@ -1869,20 +1978,8 @@ packages:
     cpu: [mips64el]
     os: [linux]
 
-  '@esbuild/linux-mips64el@0.28.2':
-    resolution: {integrity: sha512-ZVykbDyk7519VwiNb9Lcj9m8XM6v5V9uKPvrEMkkEedVewf+0itkhahp4HDpgERXhwLRpWFypsGbG/J8s0QjJA==}
-    engines: {node: '>=18'}
-    cpu: [mips64el]
-    os: [linux]
-
   '@esbuild/linux-ppc64@0.25.12':
     resolution: {integrity: sha512-9meM/lRXxMi5PSUqEXRCtVjEZBGwB7P/D4yT8UG/mwIdze2aV4Vo6U5gD3+RsoHXKkHCfSxZKzmDssVlRj1QQA==}
-    engines: {node: '>=18'}
-    cpu: [ppc64]
-    os: [linux]
-
-  '@esbuild/linux-ppc64@0.28.2':
-    resolution: {integrity: sha512-CAXl+Dtd9UUuJd8pKKdwh6MLm3MUMiqMPmhZ3tTSXPqfyQ3vDl6R5hZdZ/kYojK4ofXtdfSv1tFq8XzWx3heNQ==}
     engines: {node: '>=18'}
     cpu: [ppc64]
     os: [linux]
@@ -1893,20 +1990,8 @@ packages:
     cpu: [riscv64]
     os: [linux]
 
-  '@esbuild/linux-riscv64@0.28.2':
-    resolution: {integrity: sha512-GeXCej4IQtU1B+QlDV8W/RRvbzI3O/Stss+/bCXv4lZls5WGRtu2a+3JkA3i4qIUlMXpcHebWpF8AkJhATowuA==}
-    engines: {node: '>=18'}
-    cpu: [riscv64]
-    os: [linux]
-
   '@esbuild/linux-s390x@0.25.12':
     resolution: {integrity: sha512-MsKncOcgTNvdtiISc/jZs/Zf8d0cl/t3gYWX8J9ubBnVOwlk65UIEEvgBORTiljloIWnBzLs4qhzPkJcitIzIg==}
-    engines: {node: '>=18'}
-    cpu: [s390x]
-    os: [linux]
-
-  '@esbuild/linux-s390x@0.28.2':
-    resolution: {integrity: sha512-3H1weTYZPxt/WOhByszQZybS9w5lKzUn1FDMsgEChbHWQwHYQQRfBxgCcZvPhjHfKyJjIievvMmEUawJrdY9Dg==}
     engines: {node: '>=18'}
     cpu: [s390x]
     os: [linux]
@@ -1917,20 +2002,8 @@ packages:
     cpu: [x64]
     os: [linux]
 
-  '@esbuild/linux-x64@0.28.2':
-    resolution: {integrity: sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ==}
-    engines: {node: '>=18'}
-    cpu: [x64]
-    os: [linux]
-
   '@esbuild/netbsd-arm64@0.25.12':
     resolution: {integrity: sha512-xXwcTq4GhRM7J9A8Gv5boanHhRa/Q9KLVmcyXHCTaM4wKfIpWkdXiMog/KsnxzJ0A1+nD+zoecuzqPmCRyBGjg==}
-    engines: {node: '>=18'}
-    cpu: [arm64]
-    os: [netbsd]
-
-  '@esbuild/netbsd-arm64@0.28.2':
-    resolution: {integrity: sha512-sSATRjPeDBg3pdgHoQfoYBob11Kk1FGa9lui5RIHZCoCkJa9QKlvl3/vKz2usCmYYjs7ymJR/2Nnsqe+Hjt5nw==}
     engines: {node: '>=18'}
     cpu: [arm64]
     os: [netbsd]
@@ -1941,20 +2014,8 @@ packages:
     cpu: [x64]
     os: [netbsd]
 
-  '@esbuild/netbsd-x64@0.28.2':
-    resolution: {integrity: sha512-lqnzCV+mM0gIADaKihiCg6ifgfU2L3h5E33rNQBN1Y4MaVGnzryzmvvf7UHxprpQdE8hpqLolJ9Rl+SkIRDpyw==}
-    engines: {node: '>=18'}
-    cpu: [x64]
-    os: [netbsd]
-
   '@esbuild/openbsd-arm64@0.25.12':
     resolution: {integrity: sha512-fF96T6KsBo/pkQI950FARU9apGNTSlZGsv1jZBAlcLL1MLjLNIWPBkj5NlSz8aAzYKg+eNqknrUJ24QBybeR5A==}
-    engines: {node: '>=18'}
-    cpu: [arm64]
-    os: [openbsd]
-
-  '@esbuild/openbsd-arm64@0.28.2':
-    resolution: {integrity: sha512-AL2qJILH7lNjrDmCQDvdxMfAUIv8KMNZOvrwAQ8i8//ntL9FflhOyMJ8OZSMBb8/AWXe3/5v5S20y3zCoZWKoQ==}
     engines: {node: '>=18'}
     cpu: [arm64]
     os: [openbsd]
@@ -1965,20 +2026,8 @@ packages:
     cpu: [x64]
     os: [openbsd]
 
-  '@esbuild/openbsd-x64@0.28.2':
-    resolution: {integrity: sha512-QtiuPytchRyC4rwUKhexJdQKvDuZ6hWloi3igqPQNUJCS1/v9EiO3UTOXR6A3FoMo4fnAKbWJdqaIwhOzh8qEw==}
-    engines: {node: '>=18'}
-    cpu: [x64]
-    os: [openbsd]
-
   '@esbuild/openharmony-arm64@0.25.12':
     resolution: {integrity: sha512-rm0YWsqUSRrjncSXGA7Zv78Nbnw4XL6/dzr20cyrQf7ZmRcsovpcRBdhD43Nuk3y7XIoW2OxMVvwuRvk9XdASg==}
-    engines: {node: '>=18'}
-    cpu: [arm64]
-    os: [openharmony]
-
-  '@esbuild/openharmony-arm64@0.28.2':
-    resolution: {integrity: sha512-WkhYDmpTjLvGlScA1rwjRUmhl4k8oXR3cIbtqWmELgU/dFeHHlEllxDvdWcNJV9rbzCexB5vz8gtNewWLgCT7Q==}
     engines: {node: '>=18'}
     cpu: [arm64]
     os: [openharmony]
@@ -1989,20 +2038,8 @@ packages:
     cpu: [x64]
     os: [sunos]
 
-  '@esbuild/sunos-x64@0.28.2':
-    resolution: {integrity: sha512-GPMSkTOtMnv2U2F8gxe4Io6qmVs+YKyp832Etqqxr0hFngmXQ3rzwytelm3GIn7T4VviRUlf3sOgBOiTdvaf7g==}
-    engines: {node: '>=18'}
-    cpu: [x64]
-    os: [sunos]
-
   '@esbuild/win32-arm64@0.25.12':
     resolution: {integrity: sha512-rMmLrur64A7+DKlnSuwqUdRKyd3UE7oPJZmnljqEptesKM8wx9J8gx5u0+9Pq0fQQW8vqeKebwNXdfOyP+8Bsg==}
-    engines: {node: '>=18'}
-    cpu: [arm64]
-    os: [win32]
-
-  '@esbuild/win32-arm64@0.28.2':
-    resolution: {integrity: sha512-PIhhEkE9uPBleRBrQEJpUn7MBnibZzbGzYWPmY3x+YoVg/95zbjB4CxPPOQ8l5tYYM4mMaCthF8/1DIfBQQyWQ==}
     engines: {node: '>=18'}
     cpu: [arm64]
     os: [win32]
@@ -2013,20 +2050,8 @@ packages:
     cpu: [ia32]
     os: [win32]
 
-  '@esbuild/win32-ia32@0.28.2':
-    resolution: {integrity: sha512-YmJbfTlvU7Sdn9BB+4PRES4oB6pxgS37MAONj+hBr/cpXS1aBPKXxNnDbu+QCWPj0o9dgyxeq79g6c5P8KeuYA==}
-    engines: {node: '>=18'}
-    cpu: [ia32]
-    os: [win32]
-
   '@esbuild/win32-x64@0.25.12':
     resolution: {integrity: sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA==}
-    engines: {node: '>=18'}
-    cpu: [x64]
-    os: [win32]
-
-  '@esbuild/win32-x64@0.28.2':
-    resolution: {integrity: sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g==}
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
@@ -2207,10 +2232,6 @@ packages:
         optional: true
       vite-plus:
         optional: true
-
-  '@opentelemetry/api@1.9.0':
-    resolution: {integrity: sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg==}
-    engines: {node: '>=8.0.0'}
 
   '@opentui/core-darwin-arm64@0.9.18':
     resolution: {integrity: sha512-vH+Lyc1TJAOW/thgE4Jm78CvOYlfkBYEsgI2JUjjAFUmTlxQyh7aNRwSGQwW/rkF5fc6LxYNa9o3hxx42Gui/g==}
@@ -3752,11 +3773,6 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  esbuild@0.28.2:
-    resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
-    engines: {node: '>=18'}
-    hasBin: true
-
   escalade@3.2.0:
     resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
     engines: {node: '>=6'}
@@ -4945,9 +4961,9 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@anomaly/tear-browser@0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))':
+  '@anomaly/tear-browser@0.4.0(@anomaly/tear@0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))':
     dependencies:
-      '@anomaly/tear': 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@anomaly/tear': 0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       playwright-core: 1.62.1
 
   '@anomaly/tear-cli-darwin-arm64@0.4.0':
@@ -4968,7 +4984,7 @@ snapshots:
   '@anomaly/tear-cli-win32-x64@0.4.0':
     optional: true
 
-  '@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)':
+  '@anomaly/tear@0.4.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)':
     optionalDependencies:
       '@anomaly/tear-cli-darwin-arm64': 0.4.0
       '@anomaly/tear-cli-darwin-x64': 0.4.0
@@ -4978,7 +4994,11 @@ snapshots:
       '@anomaly/tear-cli-win32-x64': 0.4.0
       effect: 4.2.0
       typescript: 5.9.3
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+      vitest: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+    transitivePeerDependencies:
+      - '@vitest/browser-preview'
+      - '@vitest/ui'
+      - vite
 
   '@babel/code-frame@7.29.20':
     dependencies:
@@ -5121,13 +5141,13 @@ snapshots:
 
   '@breeztech/breez-sdk-spark@0.32.0': {}
 
-  '@cloudflare/oxlint-config@0.2.0(oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))':
+  '@cloudflare/oxlint-config@0.2.0(oxlint@1.97.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2))':
     dependencies:
-      '@nkzw/oxlint-config': 4.1.0(oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
+      '@nkzw/oxlint-config': 4.1.0(oxlint@1.97.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2))
     optionalDependencies:
-      oxlint: 1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
+      oxlint: 1.97.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2))
       tsrs: 7.1.0-rc.1
-      vite-plus: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+      vite-plus: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
     transitivePeerDependencies:
       - eslint
       - eslint-plugin-perfectionist
@@ -5257,12 +5277,15 @@ snapshots:
       react: 19.3.0
       scheduler: 0.28.0
 
-  '@effect/doctest@4.2.0(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)':
+  '@effect/doctest@4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)':
     dependencies:
       effect: 4.2.0
       rolldown: 1.3.4
-      vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+      vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
+      vitest: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+    transitivePeerDependencies:
+      - '@vitest/browser-preview'
+      - '@vitest/ui'
 
   '@effect/language-service@0.87.5': {}
 
@@ -5275,11 +5298,11 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))':
+  '@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0)':
     dependencies:
       '@effect/platform-node-shared': 4.2.0(effect@4.2.0)
       effect: 4.2.0
-      redis: 6.4.0(@opentelemetry/api@1.9.0)
+      redis: 6.4.0
       undici: 8.14.0
     transitivePeerDependencies:
       - bufferutil
@@ -5324,16 +5347,20 @@ snapshots:
       '@effect/tsgo-win32-arm64': 0.76.2
       '@effect/tsgo-win32-x64': 0.76.2
 
-  '@effect/ui-devtools@4.2.0(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(effect@4.2.0)':
+  '@effect/ui-devtools@4.2.0(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(effect@4.2.0)':
     dependencies:
       effect: 4.2.0
     optionalDependencies:
-      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0)
 
-  '@effect/vitest@4.2.0(effect@4.2.0)(vitest@5.1.2)':
+  '@effect/vitest@4.2.0(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(effect@4.2.0)(vitest@5.1.2)':
     dependencies:
       effect: 4.2.0
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+      vitest: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+    transitivePeerDependencies:
+      - '@vitest/browser-preview'
+      - '@vitest/ui'
+      - vite
 
   '@electron/get@2.0.3':
     dependencies:
@@ -5352,157 +5379,79 @@ snapshots:
   '@esbuild/aix-ppc64@0.25.12':
     optional: true
 
-  '@esbuild/aix-ppc64@0.28.2':
-    optional: true
-
   '@esbuild/android-arm64@0.25.12':
-    optional: true
-
-  '@esbuild/android-arm64@0.28.2':
     optional: true
 
   '@esbuild/android-arm@0.25.12':
     optional: true
 
-  '@esbuild/android-arm@0.28.2':
-    optional: true
-
   '@esbuild/android-x64@0.25.12':
-    optional: true
-
-  '@esbuild/android-x64@0.28.2':
     optional: true
 
   '@esbuild/darwin-arm64@0.25.12':
     optional: true
 
-  '@esbuild/darwin-arm64@0.28.2':
-    optional: true
-
   '@esbuild/darwin-x64@0.25.12':
-    optional: true
-
-  '@esbuild/darwin-x64@0.28.2':
     optional: true
 
   '@esbuild/freebsd-arm64@0.25.12':
     optional: true
 
-  '@esbuild/freebsd-arm64@0.28.2':
-    optional: true
-
   '@esbuild/freebsd-x64@0.25.12':
-    optional: true
-
-  '@esbuild/freebsd-x64@0.28.2':
     optional: true
 
   '@esbuild/linux-arm64@0.25.12':
     optional: true
 
-  '@esbuild/linux-arm64@0.28.2':
-    optional: true
-
   '@esbuild/linux-arm@0.25.12':
-    optional: true
-
-  '@esbuild/linux-arm@0.28.2':
     optional: true
 
   '@esbuild/linux-ia32@0.25.12':
     optional: true
 
-  '@esbuild/linux-ia32@0.28.2':
-    optional: true
-
   '@esbuild/linux-loong64@0.25.12':
-    optional: true
-
-  '@esbuild/linux-loong64@0.28.2':
     optional: true
 
   '@esbuild/linux-mips64el@0.25.12':
     optional: true
 
-  '@esbuild/linux-mips64el@0.28.2':
-    optional: true
-
   '@esbuild/linux-ppc64@0.25.12':
-    optional: true
-
-  '@esbuild/linux-ppc64@0.28.2':
     optional: true
 
   '@esbuild/linux-riscv64@0.25.12':
     optional: true
 
-  '@esbuild/linux-riscv64@0.28.2':
-    optional: true
-
   '@esbuild/linux-s390x@0.25.12':
-    optional: true
-
-  '@esbuild/linux-s390x@0.28.2':
     optional: true
 
   '@esbuild/linux-x64@0.25.12':
     optional: true
 
-  '@esbuild/linux-x64@0.28.2':
-    optional: true
-
   '@esbuild/netbsd-arm64@0.25.12':
-    optional: true
-
-  '@esbuild/netbsd-arm64@0.28.2':
     optional: true
 
   '@esbuild/netbsd-x64@0.25.12':
     optional: true
 
-  '@esbuild/netbsd-x64@0.28.2':
-    optional: true
-
   '@esbuild/openbsd-arm64@0.25.12':
-    optional: true
-
-  '@esbuild/openbsd-arm64@0.28.2':
     optional: true
 
   '@esbuild/openbsd-x64@0.25.12':
     optional: true
 
-  '@esbuild/openbsd-x64@0.28.2':
-    optional: true
-
   '@esbuild/openharmony-arm64@0.25.12':
-    optional: true
-
-  '@esbuild/openharmony-arm64@0.28.2':
     optional: true
 
   '@esbuild/sunos-x64@0.25.12':
     optional: true
 
-  '@esbuild/sunos-x64@0.28.2':
-    optional: true
-
   '@esbuild/win32-arm64@0.25.12':
-    optional: true
-
-  '@esbuild/win32-arm64@0.28.2':
     optional: true
 
   '@esbuild/win32-ia32@0.25.12':
     optional: true
 
-  '@esbuild/win32-ia32@0.28.2':
-    optional: true
-
   '@esbuild/win32-x64@0.25.12':
-    optional: true
-
-  '@esbuild/win32-x64@0.28.2':
     optional: true
 
   '@floating-ui/core@1.8.0':
@@ -5664,19 +5613,16 @@ snapshots:
 
   '@nkzw/eslint-plugin@3.0.0': {}
 
-  '@nkzw/oxlint-config@4.1.0(oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))':
+  '@nkzw/oxlint-config@4.1.0(oxlint@1.97.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2))':
     dependencies:
       '@nkzw/eslint-plugin': 3.0.0
       eslint-plugin-no-only-tests: 3.4.0
     optionalDependencies:
-      oxlint: 1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
+      oxlint: 1.97.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2))
       tsrs: 7.1.0-rc.1
-      vite-plus: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+      vite-plus: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
     transitivePeerDependencies:
       - eslint
-
-  '@opentelemetry/api@1.9.0':
-    optional: true
 
   '@opentui/core-darwin-arm64@0.9.18':
     optional: true
@@ -5938,25 +5884,23 @@ snapshots:
     dependencies:
       nanoid: 3.3.20
 
-  '@redis/bloom@6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.0))':
+  '@redis/bloom@6.4.0(@redis/client@6.4.0)':
     dependencies:
-      '@redis/client': 6.4.0(@opentelemetry/api@1.9.0)
+      '@redis/client': 6.4.0
 
-  '@redis/client@6.4.0(@opentelemetry/api@1.9.0)':
-    optionalDependencies:
-      '@opentelemetry/api': 1.9.0
+  '@redis/client@6.4.0': {}
 
-  '@redis/json@6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.0))':
+  '@redis/json@6.4.0(@redis/client@6.4.0)':
     dependencies:
-      '@redis/client': 6.4.0(@opentelemetry/api@1.9.0)
+      '@redis/client': 6.4.0
 
-  '@redis/search@6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.0))':
+  '@redis/search@6.4.0(@redis/client@6.4.0)':
     dependencies:
-      '@redis/client': 6.4.0(@opentelemetry/api@1.9.0)
+      '@redis/client': 6.4.0
 
-  '@redis/time-series@6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.0))':
+  '@redis/time-series@6.4.0(@redis/client@6.4.0)':
     dependencies:
-      '@redis/client': 6.4.0(@opentelemetry/api@1.9.0)
+      '@redis/client': 6.4.0
 
   '@rolldown/binding-android-arm-eabi@1.3.4':
     optional: true
@@ -6213,12 +6157,12 @@ snapshots:
       '@tailwindcss/oxide-win32-arm64-msvc': 4.3.5
       '@tailwindcss/oxide-win32-x64-msvc': 4.3.5
 
-  '@tailwindcss/vite@4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))':
+  '@tailwindcss/vite@4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))':
     dependencies:
       '@tailwindcss/node': 4.3.5
       '@tailwindcss/oxide': 4.3.5
       tailwindcss: 4.3.5
-      vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+      vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
 
   '@testing-library/dom@10.4.2':
     dependencies:
@@ -6458,61 +6402,34 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@vitest/browser-preview@5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)':
+  '@vitest/browser-preview@5.1.2(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)':
     dependencies:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.14(@testing-library/dom@10.4.2)
-      '@vitest/browser': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+      '@vitest/browser': 5.1.2(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
+      vitest: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
     transitivePeerDependencies:
+      - '@vitest/ui'
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser-preview@5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)':
-    dependencies:
-      '@testing-library/dom': 10.4.2
-      '@testing-library/user-event': 14.6.14(@testing-library/dom@10.4.2)
-      '@vitest/browser': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
-    transitivePeerDependencies:
-      - bufferutil
-      - msw
-      - utf-8-validate
-      - vite
-
-  '@vitest/browser@5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)':
+  '@vitest/browser@5.1.2(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)':
     dependencies:
       '@blazediff/core': 1.10.0
       '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))
-      '@vitest/ui': 5.1.2(vitest@5.1.2)
+      '@vitest/ui': 5.1.2(@vitest/browser-preview@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
       '@vitest/utils': 5.1.2
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+      vitest: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
       ws: 8.23.1
     transitivePeerDependencies:
-      - bufferutil
-      - msw
-      - utf-8-validate
-      - vite
-
-  '@vitest/browser@5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)':
-    dependencies:
-      '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))
-      '@vitest/ui': 5.1.2(vitest@5.1.2)
-      '@vitest/utils': 5.1.2
-      magic-string: 1.4.5
-      pngjs: 7.0.0
-      sirv: 3.0.2
-      tinyrainbow: 3.2.0
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
-      ws: 8.23.1
-    transitivePeerDependencies:
+      - '@vitest/browser-preview'
+      - '@vitest/ui'
       - bufferutil
       - msw
       - utf-8-validate
@@ -6543,15 +6460,6 @@ snapshots:
     optionalDependencies:
       vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
 
-  '@vitest/mocker@5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))':
-    dependencies:
-      '@jridgewell/trace-mapping': 0.3.31
-      '@vitest/spy': 5.1.2
-      estree-walker: 3.0.3
-      magic-string: 1.4.5
-    optionalDependencies:
-      vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
-
   '@vitest/pretty-format@3.2.4':
     dependencies:
       tinyrainbow: 2.0.0
@@ -6573,7 +6481,7 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@vitest/ui@5.1.2(vitest@5.1.2)':
+  '@vitest/ui@5.1.2(@vitest/browser-preview@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)':
     dependencies:
       '@vitest/utils': 5.1.2
       fflate: 0.8.3
@@ -6581,7 +6489,10 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+      vitest: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+    transitivePeerDependencies:
+      - '@vitest/browser-preview'
+      - vite
 
   '@vitest/utils@3.2.4':
     dependencies:
@@ -6614,32 +6525,6 @@ snapshots:
       '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.10.0
       '@voidzero-dev/vite-plus-win32-x64-msvc': 1.10.0
       esbuild: 0.25.12
-      fsevents: 2.3.3
-      jiti: 2.7.0
-      napi-windows-process-start-time: 0.1.0
-      typescript: 5.9.3
-    transitivePeerDependencies:
-      - '@yuku-toolchain/wasm'
-
-  '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)':
-    dependencies:
-      '@oxc-project/runtime': 0.162.0
-      '@oxc-project/types': 0.162.0
-      lightningcss: 1.33.0
-      postcss: 8.5.34
-      tsrs: 7.1.0-rc.1
-      yuku: 0.30.1
-    optionalDependencies:
-      '@types/node': 24.19.4
-      '@voidzero-dev/vite-plus-darwin-arm64': 1.10.0
-      '@voidzero-dev/vite-plus-darwin-x64': 1.10.0
-      '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.10.0
-      '@voidzero-dev/vite-plus-linux-arm64-musl': 1.10.0
-      '@voidzero-dev/vite-plus-linux-x64-gnu': 1.10.0
-      '@voidzero-dev/vite-plus-linux-x64-musl': 1.10.0
-      '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.10.0
-      '@voidzero-dev/vite-plus-win32-x64-msvc': 1.10.0
-      esbuild: 0.28.2
       fsevents: 2.3.3
       jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
@@ -6959,36 +6844,6 @@ snapshots:
       '@esbuild/win32-arm64': 0.25.12
       '@esbuild/win32-ia32': 0.25.12
       '@esbuild/win32-x64': 0.25.12
-
-  esbuild@0.28.2:
-    optionalDependencies:
-      '@esbuild/aix-ppc64': 0.28.2
-      '@esbuild/android-arm': 0.28.2
-      '@esbuild/android-arm64': 0.28.2
-      '@esbuild/android-x64': 0.28.2
-      '@esbuild/darwin-arm64': 0.28.2
-      '@esbuild/darwin-x64': 0.28.2
-      '@esbuild/freebsd-arm64': 0.28.2
-      '@esbuild/freebsd-x64': 0.28.2
-      '@esbuild/linux-arm': 0.28.2
-      '@esbuild/linux-arm64': 0.28.2
-      '@esbuild/linux-ia32': 0.28.2
-      '@esbuild/linux-loong64': 0.28.2
-      '@esbuild/linux-mips64el': 0.28.2
-      '@esbuild/linux-ppc64': 0.28.2
-      '@esbuild/linux-riscv64': 0.28.2
-      '@esbuild/linux-s390x': 0.28.2
-      '@esbuild/linux-x64': 0.28.2
-      '@esbuild/netbsd-arm64': 0.28.2
-      '@esbuild/netbsd-x64': 0.28.2
-      '@esbuild/openbsd-arm64': 0.28.2
-      '@esbuild/openbsd-x64': 0.28.2
-      '@esbuild/openharmony-arm64': 0.28.2
-      '@esbuild/sunos-x64': 0.28.2
-      '@esbuild/win32-arm64': 0.28.2
-      '@esbuild/win32-ia32': 0.28.2
-      '@esbuild/win32-x64': 0.28.2
-    optional: true
 
   escalade@3.2.0: {}
 
@@ -7583,7 +7438,7 @@ snapshots:
       '@oxc-project/types': 0.162.0
       rolldown: 1.3.4
 
-  oxfmt@0.82.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)):
+  oxfmt@0.82.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -7606,34 +7461,9 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.82.0
       '@oxfmt/binding-win32-ia32-msvc': 0.82.0
       '@oxfmt/binding-win32-x64-msvc': 0.82.0
-      vite-plus: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+      vite-plus: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
 
-  oxfmt@0.82.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)):
-    dependencies:
-      tinypool: 2.2.0
-    optionalDependencies:
-      '@oxfmt/binding-android-arm-eabi': 0.82.0
-      '@oxfmt/binding-android-arm64': 0.82.0
-      '@oxfmt/binding-darwin-arm64': 0.82.0
-      '@oxfmt/binding-darwin-x64': 0.82.0
-      '@oxfmt/binding-freebsd-x64': 0.82.0
-      '@oxfmt/binding-linux-arm-gnueabihf': 0.82.0
-      '@oxfmt/binding-linux-arm-musleabihf': 0.82.0
-      '@oxfmt/binding-linux-arm64-gnu': 0.82.0
-      '@oxfmt/binding-linux-arm64-musl': 0.82.0
-      '@oxfmt/binding-linux-ppc64-gnu': 0.82.0
-      '@oxfmt/binding-linux-riscv64-gnu': 0.82.0
-      '@oxfmt/binding-linux-riscv64-musl': 0.82.0
-      '@oxfmt/binding-linux-s390x-gnu': 0.82.0
-      '@oxfmt/binding-linux-x64-gnu': 0.82.0
-      '@oxfmt/binding-linux-x64-musl': 0.82.0
-      '@oxfmt/binding-openharmony-arm64': 0.82.0
-      '@oxfmt/binding-win32-arm64-msvc': 0.82.0
-      '@oxfmt/binding-win32-ia32-msvc': 0.82.0
-      '@oxfmt/binding-win32-x64-msvc': 0.82.0
-      vite-plus: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
-
-  oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)):
+  oxlint@1.97.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.97.0
       '@oxlint/binding-android-arm64': 1.97.0
@@ -7654,30 +7484,7 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.97.0
       '@oxlint/binding-win32-ia32-msvc': 1.97.0
       '@oxlint/binding-win32-x64-msvc': 1.97.0
-      vite-plus: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
-
-  oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)):
-    optionalDependencies:
-      '@oxlint/binding-android-arm-eabi': 1.97.0
-      '@oxlint/binding-android-arm64': 1.97.0
-      '@oxlint/binding-darwin-arm64': 1.97.0
-      '@oxlint/binding-darwin-x64': 1.97.0
-      '@oxlint/binding-freebsd-x64': 1.97.0
-      '@oxlint/binding-linux-arm-gnueabihf': 1.97.0
-      '@oxlint/binding-linux-arm-musleabihf': 1.97.0
-      '@oxlint/binding-linux-arm64-gnu': 1.97.0
-      '@oxlint/binding-linux-arm64-musl': 1.97.0
-      '@oxlint/binding-linux-ppc64-gnu': 1.97.0
-      '@oxlint/binding-linux-riscv64-gnu': 1.97.0
-      '@oxlint/binding-linux-riscv64-musl': 1.97.0
-      '@oxlint/binding-linux-s390x-gnu': 1.97.0
-      '@oxlint/binding-linux-x64-gnu': 1.97.0
-      '@oxlint/binding-linux-x64-musl': 1.97.0
-      '@oxlint/binding-openharmony-arm64': 1.97.0
-      '@oxlint/binding-win32-arm64-msvc': 1.97.0
-      '@oxlint/binding-win32-ia32-msvc': 1.97.0
-      '@oxlint/binding-win32-x64-msvc': 1.97.0
-      vite-plus: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+      vite-plus: 1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2)
 
   p-cancelable@2.1.1: {}
 
@@ -7800,13 +7607,13 @@ snapshots:
       indent-string: 4.0.0
       strip-indent: 3.0.0
 
-  redis@6.4.0(@opentelemetry/api@1.9.0):
+  redis@6.4.0:
     dependencies:
-      '@redis/bloom': 6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.0))
-      '@redis/client': 6.4.0(@opentelemetry/api@1.9.0)
-      '@redis/json': 6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.0))
-      '@redis/search': 6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.0))
-      '@redis/time-series': 6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.9.0))
+      '@redis/bloom': 6.4.0(@redis/client@6.4.0)
+      '@redis/client': 6.4.0
+      '@redis/json': 6.4.0(@redis/client@6.4.0)
+      '@redis/search': 6.4.0(@redis/client@6.4.0)
+      '@redis/time-series': 6.4.0(@redis/client@6.4.0)
     transitivePeerDependencies:
       - '@node-rs/xxhash'
       - '@opentelemetry/api'
@@ -8157,23 +7964,23 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.4
 
-  vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3):
+  vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2):
     dependencies:
       '@oxc-project/runtime': 0.162.0
       '@oxc-project/types': 0.162.0
       '@oxlint/plugins': 1.97.0
-      '@vitest/browser': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
-      '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
+      '@vitest/browser': 5.1.2(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
+      '@vitest/browser-preview': 5.1.2(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
       '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))
       '@vitest/pretty-format': 5.1.2
       '@vitest/snapshot': 5.1.2
       '@vitest/spy': 5.1.2
       '@vitest/utils': 5.1.2
-      oxfmt: 0.82.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
-      oxlint: 1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
+      oxfmt: 0.82.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2))
+      oxlint: 1.97.0(vite-plus@1.10.0(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)(vitest@5.1.2))
       tsrs: 7.1.0-rc.1
       vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+      vitest: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
     optionalDependencies:
       '@voidzero-dev/vite-plus-darwin-arm64': 1.10.0
       '@voidzero-dev/vite-plus-darwin-x64': 1.10.0
@@ -8190,6 +7997,7 @@ snapshots:
       - '@opentelemetry/api'
       - '@types/node'
       - '@vitejs/devtools'
+      - '@vitest/browser-preview'
       - '@vitest/coverage-istanbul'
       - '@vitest/coverage-v8'
       - '@vitest/ui'
@@ -8216,72 +8024,12 @@ snapshots:
       - unplugin-unused
       - unrun
       - utf-8-validate
+      - vite
+      - vitest
       - vue-tsc
       - yaml
 
-  vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3):
-    dependencies:
-      '@oxc-project/runtime': 0.162.0
-      '@oxc-project/types': 0.162.0
-      '@oxlint/plugins': 1.97.0
-      '@vitest/browser': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
-      '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
-      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))
-      '@vitest/pretty-format': 5.1.2
-      '@vitest/snapshot': 5.1.2
-      '@vitest/spy': 5.1.2
-      '@vitest/utils': 5.1.2
-      oxfmt: 0.82.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
-      oxlint: 1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
-      tsrs: 7.1.0-rc.1
-      vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
-      vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
-    optionalDependencies:
-      '@voidzero-dev/vite-plus-darwin-arm64': 1.10.0
-      '@voidzero-dev/vite-plus-darwin-x64': 1.10.0
-      '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.10.0
-      '@voidzero-dev/vite-plus-linux-arm64-musl': 1.10.0
-      '@voidzero-dev/vite-plus-linux-x64-gnu': 1.10.0
-      '@voidzero-dev/vite-plus-linux-x64-musl': 1.10.0
-      '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.10.0
-      '@voidzero-dev/vite-plus-win32-x64-msvc': 1.10.0
-    transitivePeerDependencies:
-      - '@arethetypeswrong/core'
-      - '@astrojs/compiler-rs'
-      - '@edge-runtime/vm'
-      - '@opentelemetry/api'
-      - '@types/node'
-      - '@vitejs/devtools'
-      - '@vitest/coverage-istanbul'
-      - '@vitest/coverage-v8'
-      - '@vitest/ui'
-      - '@volar/typescript'
-      - '@vue/language-core'
-      - '@yuku-toolchain/wasm'
-      - bufferutil
-      - esbuild
-      - happy-dom
-      - jiti
-      - jsdom
-      - less
-      - msw
-      - oxlint-tsgolint
-      - publint
-      - sass
-      - sass-embedded
-      - stylus
-      - sugarss
-      - svelte
-      - terser
-      - tsx
-      - typescript
-      - unplugin-unused
-      - unrun
-      - utf-8-validate
-      - vue-tsc
-      - yaml
-
-  vitest@5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4):
+  vitest@5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))
@@ -8298,35 +8046,9 @@ snapshots:
       vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
       why-is-node-running: 3.2.1
     optionalDependencies:
-      '@opentelemetry/api': 1.9.0
       '@types/node': 24.19.4
-      '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
-      '@vitest/ui': 5.1.2(vitest@5.1.2)
-      happy-dom: 21.0.4
-    transitivePeerDependencies:
-      - msw
-
-  vitest@5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4):
-    dependencies:
-      '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))
-      chai: 6.3.0
-      es-module-lexer: 2.3.2
-      expect-type: 1.4.0
-      magic-string: 1.4.5
-      obug: 3.0.0
-      picomatch: 4.0.7
-      std-env: 4.3.0
-      tinybench: 6.2.5
-      tinyexec: 1.4.0
-      tinyglobby: 0.2.17
-      vite: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
-      why-is-node-running: 3.2.1
-    optionalDependencies:
-      '@opentelemetry/api': 1.9.0
-      '@types/node': 24.19.4
-      '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
-      '@vitest/ui': 5.1.2(vitest@5.1.2)
+      '@vitest/browser-preview': 5.1.2(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
+      '@vitest/ui': 5.1.2(@vitest/browser-preview@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(vitest@5.1.2)
       happy-dom: 21.0.4
     transitivePeerDependencies:
       - msw

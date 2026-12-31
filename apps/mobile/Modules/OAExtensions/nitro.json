@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oaextensions"],
+  "apple": {
+    "moduleName": "OAExtensions"
+  },
+  "android": {
+    "namespace": ["oaextensions"],
+    "cxxLibName": "OAExtensions"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

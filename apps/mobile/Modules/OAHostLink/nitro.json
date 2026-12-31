@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oahostlink"],
+  "apple": {
+    "moduleName": "OAHostLink"
+  },
+  "android": {
+    "namespace": ["oahostlink"],
+    "cxxLibName": "OAHostLink"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

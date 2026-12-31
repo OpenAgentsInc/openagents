@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The OpenAgents mark (power symbol), optically centered in the 72 dp safe zone
+  to match the historical OpenAgentsInc/onyx AppIcon balance (zero excess bottom space).
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.18"
+        android:scaleY="1.18"
+        android:translateX="16.24"
+        android:translateY="18.03">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M20.611 15.921A20.5 20.5 0 1 0 43.389 15.921A2.5 2.5 0 0 0 40.611 20.079A15.5 15.5 0 1 1 23.389 20.079A2.5 2.5 0 0 0 20.611 15.921ZM29.5 10A2.5 2.5 0 0 1 34.5 10V32A2.5 2.5 0 0 1 29.5 32Z" />
+    </group>
+</vector>

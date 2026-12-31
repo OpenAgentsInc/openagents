@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oahighlights"],
+  "apple": {
+    "moduleName": "OAHighlights"
+  },
+  "android": {
+    "namespace": ["oahighlights"],
+    "cxxLibName": "OAHighlights"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/lexer"]
+}

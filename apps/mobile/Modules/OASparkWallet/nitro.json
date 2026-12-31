@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oasparkwallet"],
+  "apple": {
+    "moduleName": "OASparkWallet"
+  },
+  "android": {
+    "namespace": ["oasparkwallet"],
+    "cxxLibName": "OASparkWallet"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oauikit"],
+  "apple": {
+    "moduleName": "OAUIKit"
+  },
+  "android": {
+    "namespace": ["oauikit"],
+    "cxxLibName": "OAUIKit"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

@@ -1,0 +1,102 @@
+#authority;
+#run_steps 100000000;
+
+// #authority In-Process Apple FoundationModels Policy & Recap Bounds (#15055).
+//   1. Non-gate law: ONLY `op == "generate"` and `op == "availability"` AND a closed
+//      positive recap-only `kind` allowlist are admitted; safety gates, approval gates,
+//      routing, classification, policy, and calibration requests are hard-rejected.
+//   2. Prompt and token caps (`<= 16,384` UTF-8 bytes, `1..256` recap tokens) so recaps
+//      never contend with interactive UI or Jetsam headroom.
+
+AFMI_MAX_PROMPT_BYTES :: 16384;
+AFMI_DEFAULT_TOKENS   :: 96;
+AFMI_MAX_TOKENS       :: 256;
+
+afmi_schema_id :: () -> string #export_c #pure {
+  return "oa.psionic.apple-fm-inproc.v1";
+}
+
+afmi_admit_op :: (op: string) -> bool #export_c #effects(reads) #stack_bound(1024) {
+  return op == "generate" || op == "availability";
+}
+
+afmi_admit_kind :: (kind: string) -> bool #export_c #effects(reads) #stack_bound(1024) {
+  return kind == ""
+    || kind == "recap"
+    || kind == "thread_recap"
+    || kind == "status_recap"
+    || kind == "diff_recap"
+    || kind == "notification_digest"
+    || kind == "handoff_summary";
+}
+
+afmi_clamp_recap_tokens :: (requested_tokens: s64) -> s64 #export_c #pure #stack_bound(1024) {
+  if requested_tokens <= 0 { return AFMI_DEFAULT_TOKENS; }
+  if requested_tokens > AFMI_MAX_TOKENS { return AFMI_MAX_TOKENS; } // mutant: equivalent // equal when requested_tokens == AFMI_MAX_TOKENS
+  return requested_tokens;
+}
+
+afmi_admit_recap_request :: (
+  op: string,
+  prompt_bytes: s64,
+  thermal_state: s32
+) -> bool #export_c #effects(reads) #stack_bound(1024) {
+  if !afmi_admit_op(op) { return false; }
+  if thermal_state < 0 || thermal_state >= 2 { return false; }
+  if op == "availability" { return prompt_bytes == 0; }
+  return prompt_bytes > 0 && prompt_bytes <= AFMI_MAX_PROMPT_BYTES;
+}
+
+afmi_admit_recap_kind_request :: (
+  op: string,
+  kind: string,
+  prompt_bytes: s64,
+  thermal_state: s32
+) -> bool #export_c #effects(reads) #stack_bound(1024) {
+  return afmi_admit_kind(kind) && afmi_admit_recap_request(op, prompt_bytes, thermal_state);
+}
+
+#test "apple-fm-inproc enforces strict non-gate op and kind allowlists, prompt bounds, and thermal safety" {
+  #assert afmi_schema_id() == "oa.psionic.apple-fm-inproc.v1";
+  #assert afmi_admit_op("generate");
+  #assert afmi_admit_op("availability");
+  #assert !afmi_admit_op("");
+  #assert !afmi_admit_op("safety_gate");
+  #assert !afmi_admit_op("gate");
+  #assert !afmi_admit_op("route");
+  #assert !afmi_admit_op("classify");
+
+  #assert afmi_admit_kind("");
+  #assert afmi_admit_kind("recap");
+  #assert afmi_admit_kind("thread_recap");
+  #assert afmi_admit_kind("status_recap");
+  #assert afmi_admit_kind("diff_recap");
+  #assert afmi_admit_kind("notification_digest");
+  #assert afmi_admit_kind("handoff_summary");
+  #assert !afmi_admit_kind("safety-gate");
+  #assert !afmi_admit_kind("approval-gate");
+  #assert !afmi_admit_kind("routing");
+  #assert !afmi_admit_kind("safety");
+  #assert !afmi_admit_kind("calibration");
+  #assert !afmi_admit_kind("policy");
+
+  #assert afmi_clamp_recap_tokens(-5) == 96;
+  #assert afmi_clamp_recap_tokens(0) == 96;
+  #assert afmi_clamp_recap_tokens(1) == 1;
+  #assert afmi_clamp_recap_tokens(256) == 256;
+  #assert afmi_clamp_recap_tokens(257) == 256;
+
+  #assert afmi_admit_recap_request("availability", 0, 0);
+  #assert !afmi_admit_recap_request("availability", 1, 0);
+  #assert afmi_admit_recap_request("generate", 1, 1);
+  #assert afmi_admit_recap_request("generate", 16384, 0);
+  #assert !afmi_admit_recap_request("generate", 0, 0);
+  #assert !afmi_admit_recap_request("generate", 16385, 0);
+  #assert !afmi_admit_recap_request("generate", 128, -1);
+  #assert !afmi_admit_recap_request("generate", 128, 2);
+  #assert !afmi_admit_recap_request("safety_gate", 128, 0);
+
+  #assert afmi_admit_recap_kind_request("generate", "thread_recap", 128, 0);
+  #assert !afmi_admit_recap_kind_request("generate", "safety-gate", 128, 0);
+  #assert !afmi_admit_recap_kind_request("generate", "thread_recap", 0, 0);
+}

@@ -1,0 +1,176 @@
+import { describe, expect, it } from "vitest";
+import {
+  canSubmitNewChatDraft,
+  DEFAULT_LOCAL_CHAT_MODEL,
+  isUnauthorizedCloudError,
+  repoLabelFromUrl,
+  resolveActiveCwd,
+  resolveEffectiveLocalModel,
+  resolveInitialNewChatMode,
+  resolveNewChatCanvasTitle,
+  resolveNewChatComposerPlaceholder,
+  resolveNewChatExecutionStrategy,
+  resolveNewChatWorkspaceSubtitle,
+} from "./newChatModel.ts";
+
+describe("newChatModel", () => {
+  describe("repoLabelFromUrl", () => {
+    it("strips protocol, .git suffix, and trailing slashes", () => {
+      expect(repoLabelFromUrl("https://github.com/OpenAgentsInc/openagents.git")).toBe(
+        "github.com/OpenAgentsInc/openagents",
+      );
+      expect(repoLabelFromUrl("  http://github.com/org/repo///  ")).toBe("github.com/org/repo");
+    });
+
+    it("returns null for empty or nullish inputs", () => {
+      expect(repoLabelFromUrl(null)).toBeNull();
+      expect(repoLabelFromUrl(undefined)).toBeNull();
+      expect(repoLabelFromUrl("   ")).toBeNull();
+      expect(repoLabelFromUrl("https://")).toBeNull();
+    });
+  });
+
+  describe("resolveInitialNewChatMode", () => {
+    it("honors explicit initialMode over connection state", () => {
+      expect(
+        resolveInitialNewChatMode({
+          initialMode: "local",
+          hasHost: false,
+          hasCloudToken: true,
+        }),
+      ).toBe("local");
+      expect(
+        resolveInitialNewChatMode({
+          initialMode: "cloud",
+          hasHost: true,
+          hasCloudToken: false,
+        }),
+      ).toBe("cloud");
+    });
+
+    it("defaults to cloud when no host is paired and a cloud token exists", () => {
+      expect(
+        resolveInitialNewChatMode({
+          hasHost: false,
+          hasCloudToken: true,
+        }),
+      ).toBe("cloud");
+    });
+
+    it("defaults to local when a host is paired or no cloud token exists", () => {
+      expect(resolveInitialNewChatMode({ hasHost: true, hasCloudToken: true })).toBe("local");
+      expect(resolveInitialNewChatMode({ hasHost: false, hasCloudToken: false })).toBe("local");
+    });
+  });
+
+  describe("resolveActiveCwd", () => {
+    it("prefers defaultCwd when present", () => {
+      expect(resolveActiveCwd("/Users/dev/work", [{ cwd: "/Users/dev/other" }])).toBe(
+        "/Users/dev/work",
+      );
+    });
+
+    it("falls back to the first session with a non-empty cwd", () => {
+      expect(
+        resolveActiveCwd("", [{ cwd: "" }, { cwd: "   " }, { cwd: "/Users/dev/app" }]),
+      ).toBe("/Users/dev/app");
+      expect(resolveActiveCwd(undefined, [{ cwd: null }])).toBe("");
+    });
+  });
+
+  describe("resolveEffectiveLocalModel", () => {
+    it("uses defaultModel or fallback when no available models are advertised", () => {
+      expect(resolveEffectiveLocalModel([], "custom/model")).toBe("custom/model");
+      expect(resolveEffectiveLocalModel(undefined, "")).toBe(DEFAULT_LOCAL_CHAT_MODEL);
+    });
+
+    it("keeps defaultModel when available, otherwise picks the first available model", () => {
+      expect(resolveEffectiveLocalModel(["m1", "m2"], "m2")).toBe("m2");
+      expect(resolveEffectiveLocalModel(["m1", "m2"], "missing")).toBe("m1");
+    });
+  });
+
+  describe("resolveNewChatExecutionStrategy", () => {
+    it("accepts zeratul-crafted and defaults all other values to kv-append", () => {
+      expect(resolveNewChatExecutionStrategy("zeratul-crafted")).toBe("zeratul-crafted");
+      expect(resolveNewChatExecutionStrategy("kv-append")).toBe("kv-append");
+      expect(resolveNewChatExecutionStrategy(undefined)).toBe("kv-append");
+      expect(resolveNewChatExecutionStrategy("unknown")).toBe("kv-append");
+    });
+  });
+
+  describe("resolveNewChatWorkspaceSubtitle", () => {
+    it("formats cloud mode subtitle from repo URL or Sandbox fallback", () => {
+      expect(
+        resolveNewChatWorkspaceSubtitle({
+          mode: "cloud",
+          detectedRepoUrl: "https://github.com/OpenAgentsInc/app.git",
+          activeCwd: "/Users/dev/app",
+          hostName: "MacBook",
+        }),
+      ).toBe("github.com/OpenAgentsInc/app");
+      expect(
+        resolveNewChatWorkspaceSubtitle({
+          mode: "cloud",
+          detectedRepoUrl: null,
+          activeCwd: "/Users/dev/app",
+          hostName: "MacBook",
+        }),
+      ).toBe("Sandbox");
+    });
+
+    it("formats local mode subtitle from cwd, hostName, or default fallback", () => {
+      expect(
+        resolveNewChatWorkspaceSubtitle({
+          mode: "local",
+          detectedRepoUrl: null,
+          activeCwd: "/Users/dev/work/app",
+          hostName: "MacBook",
+        }),
+      ).toBe("work/app");
+      expect(
+        resolveNewChatWorkspaceSubtitle({
+          mode: "local",
+          detectedRepoUrl: null,
+          activeCwd: "",
+          hostName: "MacBook",
+        }),
+      ).toBe("MacBook");
+      expect(
+        resolveNewChatWorkspaceSubtitle({
+          mode: "local",
+          detectedRepoUrl: null,
+          activeCwd: "",
+          hostName: null,
+        }),
+      ).toBe("Local computer");
+    });
+  });
+
+  describe("titles, placeholders, and submit guards", () => {
+    it("returns expected canvas titles for idle and submitting states", () => {
+      expect(resolveNewChatCanvasTitle("local", false)).toBe("New Local Chat");
+      expect(resolveNewChatCanvasTitle("cloud", false)).toBe("New Cloud Chat");
+      expect(resolveNewChatCanvasTitle("local", true)).toBe("Starting chat…");
+      expect(resolveNewChatCanvasTitle("cloud", true)).toBe("Starting sandbox…");
+    });
+
+    it("returns expected composer placeholder per mode", () => {
+      expect(resolveNewChatComposerPlaceholder("local")).toBe("Message…");
+      expect(resolveNewChatComposerPlaceholder("cloud")).toBe("Message cloud agent…");
+    });
+
+    it("gates submission on non-empty trimmed draft and non-submitting state", () => {
+      expect(canSubmitNewChatDraft("hello", false)).toBe(true);
+      expect(canSubmitNewChatDraft("   ", false)).toBe(false);
+      expect(canSubmitNewChatDraft("hello", true)).toBe(false);
+    });
+
+    it("detects 401 and unauthorized cloud errors", () => {
+      expect(isUnauthorizedCloudError(new Error("HTTP 401"))).toBe(true);
+      expect(isUnauthorizedCloudError(new Error("Unauthorized token"))).toBe(true);
+      expect(isUnauthorizedCloudError(new Error("Network error"))).toBe(false);
+      expect(isUnauthorizedCloudError("401")).toBe(false);
+    });
+  });
+});

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oafenix"],
+  "apple": {
+    "moduleName": "OAFenix"
+  },
+  "android": {
+    "namespace": ["oafenix"],
+    "cxxLibName": "OAFenix"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/vendor-native"]
+}

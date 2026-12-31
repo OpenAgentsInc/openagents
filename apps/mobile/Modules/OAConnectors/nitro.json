@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oaconnectors"],
+  "apple": {
+    "moduleName": "OAConnectors"
+  },
+  "android": {
+    "namespace": ["oaconnectors"],
+    "cxxLibName": "OAConnectors"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

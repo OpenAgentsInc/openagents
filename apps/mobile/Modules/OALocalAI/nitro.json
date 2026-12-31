@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oalocalai"],
+  "apple": {
+    "moduleName": "OALocalAI"
+  },
+  "android": {
+    "namespace": ["oalocalai"],
+    "cxxLibName": "OALocalAI"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/vendor-native", "**/coax"]
+}

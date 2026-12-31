@@ -1,0 +1,11 @@
+{
+  "name": "OpenAgents",
+  "modules": ["Modules/*", "node_modules/nitro-ui-glass"],
+  "ios": {
+    "project": "ios/OpenAgents.xcodeproj",
+    "scheme": "OpenAgents"
+  },
+  "bundler": {
+    "plugins": ["./bundler/stripImportMetaEnv.ts"]
+  }
+}

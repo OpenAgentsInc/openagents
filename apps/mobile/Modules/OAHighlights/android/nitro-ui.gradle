@@ -1,0 +1,3 @@
+// Native C++ wasm2c lexer sources and linking are configured in android/nitro-ui.cmake.
+dependencies {
+}

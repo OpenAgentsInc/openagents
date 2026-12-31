@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oavoice"],
+  "apple": {
+    "moduleName": "OAVoice"
+  },
+  "android": {
+    "namespace": ["oavoice"],
+    "cxxLibName": "OAVoice"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

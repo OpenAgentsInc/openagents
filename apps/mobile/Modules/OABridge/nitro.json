@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oabridge"],
+  "apple": {
+    "moduleName": "OABridge"
+  },
+  "android": {
+    "namespace": ["oabridge"],
+    "cxxLibName": "OABridge"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

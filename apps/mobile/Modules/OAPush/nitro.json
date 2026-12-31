@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["oapush"],
+  "apple": {
+    "moduleName": "OAPush"
+  },
+  "android": {
+    "namespace": ["oapush"],
+    "cxxLibName": "OAPush"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

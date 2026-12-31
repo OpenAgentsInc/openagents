@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleDisplayName</key>
+	<string>OpenAgents</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>openagents</string>
+				<string>com.openagents.app</string>
+			</array>
+		</dict>
+	</array>
+	<!-- ATS Policy (Issue #8): Arbitrary cleartext loads are strictly omitted.
+	     Local networking is permitted for Bonjour/LAN/loopback hosts, and only
+	     WireGuard-encrypted Tailscale MagicDNS (*.ts.net) is exempted with
+	     Ed25519 host-proof pinning enforced before bearer auth. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>ts.net</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSExceptionMinimumTLSVersion</key>
+				<string>TLSv1.2</string>
+			</dict>
+		</dict>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_nitroui._tcp</string>
+		<string>_psionic._tcp</string>
+	</array>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Allow OpenAgents to read upcoming calendar events on demand when you ask.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Allow OpenAgents to read upcoming calendar events on demand when you ask.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Allow OpenAgents to use your camera to scan QR codes and attach photos.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Allow OpenAgents to look up specific contacts on demand when you ask.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find OpenAgents dev servers and local hosts on your network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Allow OpenAgents to use your microphone for voice dictation.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Allow OpenAgents to attach photos from your library to chat messages.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Allow OpenAgents to save images and videos to your photo library.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Allow OpenAgents to read your reminders on demand when you ask.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Allow OpenAgents to read your reminders on demand when you ask.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Allow OpenAgents to transcribe your voice dictation on device.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>PsionicSans-Variable.ttf</string>
+		<string>PsionicMono-Variable.ttf</string>
+	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
+</dict>
+</plist>

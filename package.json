@@ -15,6 +15,8 @@
     "desktop:test": "pnpm --dir apps/desktop test",
     "desktop:build": "pnpm --dir apps/desktop build",
     "desktop:start": "pnpm --dir apps/desktop start",
+    "mobile:check": "pnpm --dir apps/mobile check",
+    "mobile:test": "pnpm --dir apps/mobile test",
     "storybook:dev": "pnpm --dir apps/storybook dev",
     "storybook:build": "pnpm --dir apps/storybook build",
     "verify:design": "node scripts/verify-design.mjs",

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<network-security-config>
+  <!-- Strict TLS everywhere by default; zero user-installed CA trust and zero global cleartext. -->
+  <base-config cleartextTrafficPermitted="false">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+  <!-- Cleartext restricted strictly to loopback, mDNS LAN (*.local), and WireGuard Tailnet (*.ts.net). -->
+  <domain-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+    <domain includeSubdomains="false">localhost</domain>
+    <domain includeSubdomains="false">127.0.0.1</domain>
+    <domain includeSubdomains="false">10.0.2.2</domain>
+    <domain includeSubdomains="true">local</domain>
+    <domain includeSubdomains="true">ts.net</domain>
+  </domain-config>
+</network-security-config>
