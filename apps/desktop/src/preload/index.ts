@@ -1,6 +1,8 @@
 import type {
   AcpAgentDescriptor,
   AcpHarnessConfigPatch,
+  AcpHarnessInstallProgress,
+  AcpHarnessInstallResult,
   ActiveAcpRunSnapshot,
   AgentPersonaRecord,
   AgyPromptAttachment,
@@ -249,6 +251,20 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
       "oa:acp:saveHarnessConfig",
       patch,
     ) as Promise<readonly AcpAgentDescriptor[]>;
+  },
+  installAcpHarness(agentId: string): Promise<AcpHarnessInstallResult> {
+    return ipcRenderer.invoke(
+      "oa:acp:installHarness",
+      agentId,
+    ) as Promise<AcpHarnessInstallResult>;
+  },
+  onAcpHarnessInstallProgress(
+    listener: (progress: AcpHarnessInstallProgress) => void,
+  ): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, progress: AcpHarnessInstallProgress) =>
+      listener(progress);
+    ipcRenderer.on("oa:acp:installProgress", handler);
+    return () => ipcRenderer.removeListener("oa:acp:installProgress", handler);
   },
   listActiveAcpRuns(): Promise<readonly ActiveAcpRunSnapshot[]> {
     return ipcRenderer.invoke("oa:acp:listActiveRuns") as Promise<

@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import type {
   AcpHarnessConfigPatch,
+  AcpHarnessInstallProgress,
+  AcpHarnessInstallResult,
   AgyPromptAttachment,
   AgyQuestionAnswer,
   AgyStreamEvent,
@@ -11,8 +13,9 @@ import type {
   WorkspaceFileReadResult,
   WorkspaceFileWriteResult,
 } from "@openagentsinc/app-contracts";
-import { type BrowserWindow, dialog } from "electron";
+import { BrowserWindow, dialog } from "electron";
 import type { DesktopAcpManager } from "../acpBridge.ts";
+import { installAcpHarnessBinary } from "../acp/harnessInstaller.ts";
 import type { DesktopAgyManager } from "../agyBridge.ts";
 import {
   importAntigravityConversation,
@@ -254,6 +257,68 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
     };
     return acpManager.saveHarnessConfig(patch);
   });
+
+  ipc.handle(
+    "oa:acp:installHarness",
+    async (_event, rawAgentId: unknown): Promise<AcpHarnessInstallResult> => {
+      const agentId = typeof rawAgentId === "string" ? rawAgentId.trim() : "";
+      if (!agentId) {
+        return {
+          ok: false,
+          agentId: "",
+          agents: await acpManager.listAgents(false),
+          message: "Harness agentId is required.",
+          error: "Harness agentId is required.",
+        };
+      }
+
+      const emitProgress = (progress: AcpHarnessInstallProgress) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+            win.webContents.send("oa:acp:installProgress", progress);
+          }
+        }
+      };
+
+      const installRes = await installAcpHarnessBinary(agentId, {
+        onProgress: emitProgress,
+      });
+
+      emitProgress({
+        agentId,
+        stage: "probing",
+        percent: 97,
+        message: "Re-probing installed harness…",
+      });
+      const agents = await acpManager.listAgents(true);
+      const refreshed = agents.find((a) => a.id === agentId);
+
+      emitProgress({
+        agentId,
+        stage: installRes.ok ? "done" : "error",
+        percent: installRes.ok ? 100 : undefined,
+        message: installRes.ok
+          ? refreshed?.ready
+            ? `${refreshed.name} is installed and ready.`
+            : installRes.message
+          : (installRes.error ?? installRes.message),
+      });
+
+      return {
+        ok: installRes.ok,
+        agentId,
+        binaryPath: refreshed?.binaryPath ?? installRes.binaryPath,
+        version: refreshed?.version ?? installRes.version,
+        agents,
+        message:
+          installRes.ok && refreshed?.ready
+            ? `${refreshed.name} is installed and ready.`
+            : installRes.message,
+        ...(installRes.error ? { error: installRes.error } : {}),
+        ...(installRes.logTail ? { logTail: installRes.logTail } : {}),
+      };
+    },
+  );
 
   ipc.handle("oa:acp:listActiveRuns", async () => acpManager.getActiveRuns());
 

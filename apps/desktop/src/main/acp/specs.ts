@@ -184,6 +184,7 @@ export function getAcpAgentSpecs(): readonly AcpAgentSpec[] {
       command: "claude-agent-acp",
       args: [],
       candidatePaths: [
+        path.join(home, ".openagents", "bin", "claude-agent-acp"),
         path.join(home, ".local", "bin", "claude-agent-acp"),
         "/opt/homebrew/bin/claude-agent-acp",
         "/usr/local/bin/claude-agent-acp",
@@ -197,6 +198,7 @@ export function getAcpAgentSpecs(): readonly AcpAgentSpec[] {
       command: "codex-acp",
       args: [],
       candidatePaths: [
+        path.join(home, ".openagents", "bin", "codex-acp"),
         path.join(home, ".local", "bin", "codex-acp"),
         "/opt/homebrew/bin/codex-acp",
         "/usr/local/bin/codex-acp",
@@ -211,6 +213,7 @@ export function getAcpAgentSpecs(): readonly AcpAgentSpec[] {
       args: ["acp"],
       candidatePaths: [
         process.env.MAPLE_AGENT_BIN ?? "",
+        path.join(home, ".openagents", "bin", "maple-agent"),
         path.join(home, ".local", "bin", "maple-agent"),
         "/opt/homebrew/bin/maple-agent",
         "/usr/local/bin/maple-agent",

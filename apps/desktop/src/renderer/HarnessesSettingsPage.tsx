@@ -1,5 +1,9 @@
 import * as stylex from "@stylexjs/stylex";
-import type { AcpAgentDescriptor, DesktopBridgeApi } from "@openagentsinc/app-contracts";
+import type {
+  AcpAgentDescriptor,
+  AcpHarnessInstallProgress,
+  DesktopBridgeApi,
+} from "@openagentsinc/app-contracts";
 import { THEME } from "@openagentsinc/design-tokens";
 import {
   noirColors,
@@ -373,6 +377,62 @@ const sx = stylex.create({
     fontSize: noirType.xs,
     color: noirColors.inkSecondary,
   },
+  installProgressBox: {
+    paddingBlock: "10px",
+    paddingInline: "12px",
+    borderRadius: noirRadii.sm,
+    backgroundColor: noirColors.surfaceTintFaint,
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: noirColors.border,
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+  },
+  installProgressBoxError: {
+    borderColor: "rgba(248, 113, 113, 0.35)",
+    backgroundColor: "rgba(248, 113, 113, 0.06)",
+  },
+  installProgressHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: noirSpace.sm,
+    fontSize: noirType.xs,
+    color: noirColors.ink,
+  },
+  installProgressTrack: {
+    width: "100%",
+    height: "4px",
+    borderRadius: noirRadii.pill,
+    backgroundColor: noirColors.borderSubtle,
+    overflow: "hidden",
+  },
+  installProgressFill: {
+    height: "100%",
+    borderRadius: noirRadii.pill,
+    backgroundColor: noirColors.ink,
+    transitionProperty: "width",
+    transitionDuration: "160ms",
+    transitionTimingFunction: "ease-out",
+  },
+  installLogPre: {
+    margin: 0,
+    paddingBlock: "6px",
+    paddingInline: "8px",
+    borderRadius: noirRadii.sm,
+    backgroundColor: noirColors.composerBg,
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: noirColors.borderSubtle,
+    fontSize: "11px",
+    lineHeight: 1.45,
+    color: noirColors.inkSecondary,
+    maxHeight: "128px",
+    overflowY: "auto",
+    whiteSpace: "pre-wrap",
+    wordBreak: "break-word",
+  },
 });
 
 export interface HarnessesSettingsPageProps {
@@ -410,12 +470,37 @@ export function HarnessesSettingsPage({
 
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [busyAgentId, setBusyAgentId] = useState<string | null>(null);
+  const [installingAgentId, setInstallingAgentId] = useState<string | null>(null);
+  const [installProgressByAgent, setInstallProgressByAgent] = useState<
+    Readonly<Record<string, AcpHarnessInstallProgress>>
+  >({});
+  const [installLogsByAgent, setInstallLogsByAgent] = useState<
+    Readonly<Record<string, readonly string[]>>
+  >({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [feedbackByAgent, setFeedbackByAgent] = useState<Readonly<Record<string, string>>>({});
   const [binaryDrafts, setBinaryDrafts] = useState<Readonly<Record<string, string>>>({});
   const [envKeyDrafts, setEnvKeyDrafts] = useState<Readonly<Record<string, string>>>({});
   const [envValDrafts, setEnvValDrafts] = useState<Readonly<Record<string, string>>>({});
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    const subscribe = desktopApi?.onAcpHarnessInstallProgress;
+    if (!subscribe) return;
+    return subscribe((progress) => {
+      setInstallProgressByAgent((prev) => ({
+        ...prev,
+        [progress.agentId]: progress,
+      }));
+      if (progress.logLine) {
+        setInstallLogsByAgent((prev) => {
+          const existing = prev[progress.agentId] ?? [];
+          const next = [...existing, progress.logLine!].slice(-25);
+          return { ...prev, [progress.agentId]: next };
+        });
+      }
+    });
+  }, [desktopApi]);
 
   useEffect(() => {
     if (!focusedHarnessId) return;
@@ -461,6 +546,60 @@ export function HarnessesSettingsPage({
       setRefreshingAll(false);
     }
   }, [desktopApi, onAgentsUpdated, refreshingAll]);
+
+  const handleInstallHarness = useCallback(
+    async (agentId: string, agentName: string) => {
+      if (!desktopApi?.installAcpHarness || installingAgentId) return;
+      setInstallingAgentId(agentId);
+      setExpandedIds((prev) => ({ ...prev, [agentId]: true }));
+      setInstallLogsByAgent((prev) => ({ ...prev, [agentId]: [] }));
+      setInstallProgressByAgent((prev) => ({
+        ...prev,
+        [agentId]: {
+          agentId,
+          stage: "starting",
+          percent: 4,
+          message: `Starting ${agentName} installation…`,
+        },
+      }));
+      setFeedbackByAgent((prev) => ({ ...prev, [agentId]: "" }));
+      try {
+        const res = await desktopApi.installAcpHarness(agentId);
+        if (res.agents.length > 0) {
+          onAgentsUpdated(res.agents);
+        }
+        if (res.logTail) {
+          setInstallLogsByAgent((prev) => ({
+            ...prev,
+            [agentId]: res.logTail!.split("\n").filter(Boolean),
+          }));
+        }
+        setInstallProgressByAgent((prev) => ({
+          ...prev,
+          [agentId]: {
+            agentId,
+            stage: res.ok ? "done" : "error",
+            percent: res.ok ? 100 : undefined,
+            message: res.ok ? res.message : (res.error ?? res.message),
+          },
+        }));
+        setFeedbackByAgent((prev) => ({
+          ...prev,
+          [agentId]: res.ok ? res.message : (res.error ?? res.message),
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `Failed to install ${agentName}.`;
+        setInstallProgressByAgent((prev) => ({
+          ...prev,
+          [agentId]: { agentId, stage: "error", message: msg },
+        }));
+        setFeedbackByAgent((prev) => ({ ...prev, [agentId]: msg }));
+      } finally {
+        setInstallingAgentId(null);
+      }
+    },
+    [desktopApi, installingAgentId, onAgentsUpdated],
+  );
 
   const handleSaveBinaryPath = useCallback(
     async (agentId: string, nextPath: string | null) => {
@@ -598,7 +737,13 @@ export function HarnessesSettingsPage({
             const catalog = getHarnessCatalogEntry(agent);
             const expanded = Boolean(expandedIds[agent.id]);
             const focused = focusedHarnessId === agent.id;
-            const busy = busyAgentId === agent.id || refreshingAll;
+            const installing = installingAgentId === agent.id;
+            const busy = busyAgentId === agent.id || refreshingAll || installing;
+            const canInstall =
+              Boolean(catalog.canInstallInApp && desktopApi?.installAcpHarness) &&
+              agent.transportKind !== "utility-process";
+            const installProgress = installProgressByAgent[agent.id];
+            const installLogs = installLogsByAgent[agent.id] ?? [];
             const commandStr = formatHarnessCommand(agent) || catalog.defaultCommand;
             const configuredKeys = agent.configuredEnvKeys ?? [];
             const binaryDraft = binaryDrafts[agent.id] ?? agent.customBinaryPath ?? "";
@@ -708,14 +853,38 @@ export function HarnessesSettingsPage({
                     )}
 
                     <div {...stylex.props(sx.actionsRow)}>
+                      {canInstall && !agent.installed && (
+                        <button
+                          type="button"
+                          className="oa-cta-primary"
+                          disabled={busy || Boolean(installingAgentId)}
+                          title={catalog.installDescription}
+                          onClick={() => void handleInstallHarness(agent.id, agent.name)}
+                        >
+                          {installing ? `Installing ${agent.name}…` : `Install ${agent.name}`}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         className="oa-cta-secondary"
                         disabled={busy || !desktopApi}
                         onClick={() => void handleRefreshAll()}
                       >
-                        {busy ? "Testing…" : "Test & refresh"}
+                        {busy && !installing ? "Testing…" : "Test & refresh"}
                       </button>
+
+                      {canInstall && agent.installed && (
+                        <button
+                          type="button"
+                          className="oa-cta-secondary"
+                          disabled={busy || Boolean(installingAgentId)}
+                          title={catalog.installDescription}
+                          onClick={() => void handleInstallHarness(agent.id, agent.name)}
+                        >
+                          {installing ? "Updating…" : "Update"}
+                        </button>
+                      )}
 
                       {agent.ready && onSelectHarnessInChat && (
                         <button
@@ -757,6 +926,37 @@ export function HarnessesSettingsPage({
                         </button>
                       )}
                     </div>
+
+                    {installProgress && (
+                      <div
+                        data-harness-install-progress={agent.id}
+                        {...stylex.props(
+                          sx.installProgressBox,
+                          installProgress.stage === "error" && sx.installProgressBoxError,
+                        )}
+                      >
+                        <div {...stylex.props(sx.installProgressHeader)}>
+                          <span>{installProgress.message}</span>
+                          {typeof installProgress.percent === "number" && (
+                            <span className="mono">{installProgress.percent}%</span>
+                          )}
+                        </div>
+                        {typeof installProgress.percent === "number" &&
+                          installProgress.stage !== "error" && (
+                            <div {...stylex.props(sx.installProgressTrack)}>
+                              <div
+                                {...stylex.props(sx.installProgressFill)}
+                                style={{ width: `${Math.max(4, Math.min(100, installProgress.percent))}%` }}
+                              />
+                            </div>
+                          )}
+                        {installLogs.length > 0 && (
+                          <pre className={`mono ${stylex.props(sx.installLogPre).className ?? ""}`}>
+                            {installLogs.slice(-8).join("\n")}
+                          </pre>
+                        )}
+                      </div>
+                    )}
 
                     <div {...stylex.props(sx.detailsGrid)}>
                       <div {...stylex.props(sx.detailItem)}>

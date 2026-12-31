@@ -150,6 +150,35 @@ export interface AcpHarnessConfigPatch {
   readonly env?: Readonly<Record<string, string | null>> | undefined;
 }
 
+export type AcpHarnessInstallStage =
+  | "starting"
+  | "downloading"
+  | "verifying"
+  | "extracting"
+  | "installing"
+  | "probing"
+  | "done"
+  | "error";
+
+export interface AcpHarnessInstallProgress {
+  readonly agentId: string;
+  readonly stage: AcpHarnessInstallStage;
+  readonly message: string;
+  readonly percent?: number | undefined;
+  readonly logLine?: string | undefined;
+}
+
+export interface AcpHarnessInstallResult {
+  readonly ok: boolean;
+  readonly agentId: string;
+  readonly binaryPath?: string | null | undefined;
+  readonly version?: string | null | undefined;
+  readonly agents: readonly AcpAgentDescriptor[];
+  readonly message: string;
+  readonly error?: string | undefined;
+  readonly logTail?: string | undefined;
+}
+
 export interface AgyStatus {
   readonly installed: boolean;
   readonly binaryPath: string | null;
@@ -662,6 +691,10 @@ export interface DesktopBridgeApi {
   getAgyStatus(): Promise<AgyStatus>;
   listAcpAgents(forceRefresh?: boolean): Promise<readonly AcpAgentDescriptor[]>;
   saveAcpHarnessConfig?(patch: AcpHarnessConfigPatch): Promise<readonly AcpAgentDescriptor[]>;
+  installAcpHarness?(agentId: string): Promise<AcpHarnessInstallResult>;
+  onAcpHarnessInstallProgress?(
+    listener: (progress: AcpHarnessInstallProgress) => void,
+  ): () => void;
   listActiveAcpRuns(): Promise<readonly ActiveAcpRunSnapshot[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;
   pickAttachments(defaultPath?: string): Promise<readonly AgyPromptAttachment[]>;

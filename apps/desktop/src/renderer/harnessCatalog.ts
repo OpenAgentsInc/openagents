@@ -8,6 +8,8 @@ export interface HarnessCatalogEntry {
   readonly docsUrl?: string | undefined;
   readonly installCommand?: string | undefined;
   readonly authCommand?: string | undefined;
+  readonly canInstallInApp?: boolean | undefined;
+  readonly installDescription?: string | undefined;
   readonly recommendedEnvKeys: readonly string[];
   readonly defaultCommand: string;
 }
@@ -19,6 +21,8 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
     docsUrl: "https://openagents.com/docs",
     installCommand: "brew install antigravity",
     authCommand: "agy login",
+    canInstallInApp: true,
+    installDescription: "Installs the Google Antigravity CLI via Homebrew.",
     recommendedEnvKeys: ["AGY_BIN"],
     defaultCommand: "agy acp",
   },
@@ -28,6 +32,8 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
     docsUrl: "https://openagents.com/docs",
     installCommand: "npm install -g psionic-code",
     authCommand: "psionic-code login",
+    canInstallInApp: true,
+    installDescription: "Installs the Psionic Code CLI into OpenAgents' managed harness bin.",
     recommendedEnvKeys: ["OPENAGENTS_API_KEY"],
     defaultCommand: "psionic-code acp",
   },
@@ -37,6 +43,8 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
     docsUrl: "https://opencode.ai/docs",
     installCommand: "curl -fsSL https://opencode.ai/install | bash",
     authCommand: "opencode auth login",
+    canInstallInApp: true,
+    installDescription: "Runs the official OpenCode installer into ~/.opencode/bin.",
     recommendedEnvKeys: ["OPENAI_API_KEY", "OPENROUTER_API_KEY"],
     defaultCommand: "opencode acp",
   },
@@ -46,6 +54,8 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
     docsUrl: "https://docs.factory.ai/cli/getting-started/overview",
     installCommand: "curl -fsSL https://app.factory.ai/cli | sh",
     authCommand: "droid",
+    canInstallInApp: true,
+    installDescription: "Runs the official Factory Droid installer into ~/.local/bin.",
     recommendedEnvKeys: ["FACTORY_API_KEY"],
     defaultCommand: "droid exec --output-format acp",
   },
@@ -53,8 +63,11 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
     id: "claude",
     summary: "External ACP bridge for Claude Code (`claude-agent-acp`).",
     docsUrl: "https://agentclientprotocol.com",
-    installCommand: "npm install -g @zed-industries/claude-code-acp",
+    installCommand: "npm install -g @agentclientprotocol/claude-agent-acp",
     authCommand: "claude",
+    canInstallInApp: true,
+    installDescription:
+      "Installs @agentclientprotocol/claude-agent-acp into ~/.openagents/bin (no sudo required).",
     recommendedEnvKeys: ["ANTHROPIC_API_KEY"],
     defaultCommand: "claude-agent-acp",
   },
@@ -62,8 +75,11 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
     id: "codex",
     summary: "OpenAI Codex ACP agent bridge (`codex-acp`).",
     docsUrl: "https://developers.openai.com/codex/cli",
-    installCommand: "npm install -g @zed-industries/codex-acp",
+    installCommand: "npm install -g @agentclientprotocol/codex-acp",
     authCommand: "codex login",
+    canInstallInApp: true,
+    installDescription:
+      "Installs @agentclientprotocol/codex-acp into ~/.openagents/bin (no sudo required).",
     recommendedEnvKeys: ["OPENAI_API_KEY"],
     defaultCommand: "codex-acp",
   },
@@ -73,6 +89,9 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
       "Maple coding agent (`maple-agent acp`) using your signed-in Maple consumer subscription.",
     docsUrl: "https://maple.ai",
     authCommand: "maple-agent login",
+    canInstallInApp: true,
+    installDescription:
+      "Downloads the official SHA-256-verified Maple Work package and links `maple-agent`.",
     recommendedEnvKeys: ["MAPLE_AGENT_BIN"],
     defaultCommand: "maple-agent acp",
   },

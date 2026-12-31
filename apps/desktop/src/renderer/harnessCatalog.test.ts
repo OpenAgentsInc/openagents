@@ -68,11 +68,25 @@ describe("harnessCatalog", () => {
     expect(mapleEntry.defaultCommand).toBe("maple-agent acp");
     expect(mapleEntry.authCommand).toBe("maple-agent login");
     expect(mapleEntry.docsUrl).toBe("https://maple.ai");
+    expect(mapleEntry.canInstallInApp).toBe(true);
     expect(mapleEntry.recommendedEnvKeys).toContain("MAPLE_AGENT_BIN");
+
+    const codexEntry = getHarnessCatalogEntry(
+      makeAgent({ id: "codex", name: "Codex", command: "codex-acp", args: [] }),
+    );
+    expect(codexEntry.canInstallInApp).toBe(true);
+    expect(codexEntry.installCommand).toBe("npm install -g @agentclientprotocol/codex-acp");
+
+    const claudeEntry = getHarnessCatalogEntry(
+      makeAgent({ id: "claude", name: "Claude Code", command: "claude-agent-acp", args: [] }),
+    );
+    expect(claudeEntry.canInstallInApp).toBe(true);
+    expect(claudeEntry.installCommand).toBe("npm install -g @agentclientprotocol/claude-agent-acp");
 
     const custom = makeAgent({ id: "custom-cli", name: "Custom CLI", command: "custom", args: ["acp"] });
     const fallback = getHarnessCatalogEntry(custom);
     expect(fallback.defaultCommand).toBe("custom acp");
+    expect(fallback.canInstallInApp).toBeUndefined();
     expect(fallback.recommendedEnvKeys).toEqual([]);
   });
 });
