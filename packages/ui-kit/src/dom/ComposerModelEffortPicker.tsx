@@ -270,18 +270,10 @@ const sx = stylex.create({
   effortHead: {
     display: "flex",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: noirSpace.sm,
     fontSize: noirType.sm,
     fontWeight: 500,
     color: noirColors.inkSecondary,
     minHeight: "39px",
-  },
-  effortHeadModel: {
-    color: noirColors.inkSecondary,
-    whiteSpace: "nowrap",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
   },
   list: {
     flex: 1,
@@ -654,7 +646,6 @@ export function ComposerModelEffortPicker({
             <div {...stylex.props(sx.col)}>
               <div {...stylex.props(sx.head, sx.effortHead)}>
                 <span>Thinking</span>
-                <span {...stylex.props(sx.effortHeadModel)}>{activeFamily.label}</span>
               </div>
               <div {...stylex.props(sx.list)} role="radiogroup" aria-label="Thinking level">
                 {supportsEffort ? (

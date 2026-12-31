@@ -429,7 +429,7 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
       ),
     );
     expect(pickerHtml).toContain("Gemini Neon");
-    expect(pickerHtml).toContain("Thinking");
+    expect(pickerHtml).toContain("<span>Thinking</span></div>");
 
     const configurablePickerHtml = renderToStaticMarkup(
       createElement(dom.ComposerModelEffortPicker, {
