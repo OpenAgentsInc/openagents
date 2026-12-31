@@ -85,12 +85,12 @@ import {
 } from "./models/index.ts";
 
 describe("@openagentsinc/ui-kit registry & fixtures", () => {
-  it("contains all 28 canonical components with unique ids and names", () => {
-    expect(UI_KIT_REGISTRY.length).toBe(28);
+  it("contains all 29 canonical components with unique ids and names", () => {
+    expect(UI_KIT_REGISTRY.length).toBe(29);
     const ids = new Set(UI_KIT_REGISTRY.map((entry) => entry.id));
     const names = new Set(UI_KIT_REGISTRY.map((entry) => entry.name));
-    expect(ids.size).toBe(28);
-    expect(names.size).toBe(28);
+    expect(ids.size).toBe(29);
+    expect(names.size).toBe(29);
   });
 
   it("exports matching DOM & Native components and fixture entries for every registry item", () => {

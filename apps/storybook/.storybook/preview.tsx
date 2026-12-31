@@ -1,14 +1,15 @@
 import "./preview.css";
 import * as stylex from "@stylexjs/stylex";
+import type { NoirThemePresetId } from "@openagentsinc/design-tokens";
 import { noirColors, noirSpace, noirType } from "@openagentsinc/design-tokens/tokens.stylex";
-import { noirHighContrastTheme } from "@openagentsinc/ui-kit/dom";
+import { ThemeScope } from "@openagentsinc/ui-kit/dom";
 import type { Preview } from "@storybook/react-vite";
 
 const stageSx = stylex.create({
   stage: {
     minHeight: "100vh",
     padding: noirSpace.xl,
-    backgroundColor: "#000000",
+    backgroundColor: noirColors.bg,
     color: noirColors.ink,
     fontFamily: noirType.sans,
   },
@@ -18,23 +19,39 @@ const stageSx = stylex.create({
   },
 });
 
+function resolveThemePreset(raw: unknown): NoirThemePresetId {
+  switch (raw) {
+    case "dark":
+    case "dark-hc":
+    case "light":
+    case "light-hc":
+      return raw;
+    case "high-contrast":
+      return "dark-hc";
+    default:
+      return "dark";
+  }
+}
+
 const preview: Preview = {
   globalTypes: {
     theme: {
       name: "Theme",
-      description: "Coder Noir surface contrast preset",
+      description: "Coder Noir perceptual CIE LCH theme preset",
       toolbar: {
         icon: "contrast",
         items: [
-          { value: "default", title: "Coder Noir (Default)" },
-          { value: "high-contrast", title: "Coder Noir (High Contrast)" },
+          { value: "dark", title: "Coder Noir Dark" },
+          { value: "dark-hc", title: "Coder Noir Dark (High Contrast)" },
+          { value: "light", title: "Coder Noir Light" },
+          { value: "light-hc", title: "Coder Noir Light (High Contrast)" },
         ],
         dynamicTitle: true,
       },
     },
   },
   initialGlobals: {
-    theme: "default",
+    theme: "dark",
   },
   parameters: {
     layout: "fullscreen",
@@ -42,6 +59,7 @@ const preview: Preview = {
       options: {
         oled: { name: "OLED Black", value: "#000000" },
         obsidian: { name: "Coder Noir Canvas", value: "#0A0A0A" },
+        paper: { name: "Coder Noir Light", value: "#FAFAFB" },
       },
     },
     viewport: {
@@ -66,18 +84,15 @@ const preview: Preview = {
   },
   decorators: [
     (Story, context) => {
-      const highContrast = context.globals["theme"] === "high-contrast";
+      const preset = resolveThemePreset(context.globals["theme"]);
       return (
-        <div
-          {...stylex.props(
-            highContrast ? noirHighContrastTheme : null,
-            stageSx.stage,
-          )}
-        >
-          <div {...stylex.props(stageSx.frame)}>
-            <Story />
+        <ThemeScope preset={preset}>
+          <div {...stylex.props(stageSx.stage)}>
+            <div {...stylex.props(stageSx.frame)}>
+              <Story />
+            </div>
           </div>
-        </div>
+        </ThemeScope>
       );
     },
   ],

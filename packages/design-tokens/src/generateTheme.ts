@@ -48,7 +48,29 @@ export interface ThemeContrastScales {
   readonly lightAlphaBorderMultiplier: number;
 }
 
-/** Exact 42-key override map matching `noirColors` in `tokens.stylex.ts`. */
+/** Retina 2x media query matching `packages/design-tokens/src/tokens.stylex.ts`. */
+export const RETINA_MEDIA =
+  "@media (min-device-pixel-ratio: 2), (min-resolution: 192dpi)" as const;
+
+/** First-party Coder Noir preset identifiers. */
+export type NoirThemePresetId = "dark" | "dark-hc" | "light" | "light-hc";
+
+/** Scoped recursive sub-theme surface identifiers. */
+export type NoirThemeScope =
+  | "elevated"
+  | "sub"
+  | "sidebar"
+  | "menu"
+  | "selected"
+  | "focus";
+
+/** Responsive CSS value override supporting Retina `@media` hairline boosts. */
+export type ResponsiveThemeValue = {
+  readonly default: string;
+  readonly [RETINA_MEDIA]: string;
+};
+
+/** Exact 59-key override map matching `noirColors` in `tokens.stylex.ts`. */
 export interface NoirColorOverrides {
   readonly shell: string;
   readonly bg: string;
@@ -74,10 +96,23 @@ export interface NoirColorOverrides {
   readonly specular: string;
 
   readonly hover: string;
+  readonly hoverSubtle: string;
+  readonly hoverStrong: string;
   readonly rowSelected: string;
   readonly wash: string;
   readonly selection: string;
   readonly focusRing: string;
+
+  readonly backdrop: string;
+  readonly backdropStrong: string;
+  readonly shadowTint: string;
+  readonly surfaceTintFaint: string;
+  readonly surfaceTintSubtle: string;
+  readonly surfaceTintSoft: string;
+  readonly surfaceTint: string;
+  readonly surfaceActive: string;
+  readonly chipBorder: string;
+  readonly chipBorderHover: string;
 
   readonly accent: string;
   readonly accentHover: string;
@@ -89,17 +124,45 @@ export interface NoirColorOverrides {
   readonly successBorder: string;
   readonly danger: string;
   readonly dangerBg: string;
+  readonly dangerBgHover: string;
   readonly dangerBorder: string;
   readonly warning: string;
   readonly warningBg: string;
   readonly warningBorder: string;
+  readonly warningTint: string;
+  readonly warningTintHover: string;
   readonly blue: string;
+  readonly blueBg: string;
+  readonly blueBorder: string;
   readonly cyan: string;
   readonly magenta: string;
   readonly punctuation: string;
 }
 
-/** Raw CIE LCH palette covering every `noirColors` slot plus extended status slots. */
+/** Exact 6-key override map matching `noirElevation` in `tokens.stylex.ts`. */
+export interface NoirElevationOverrides {
+  readonly shadowFocus: string;
+  readonly shadowBorder: ResponsiveThemeValue;
+  readonly shadowLow: string;
+  readonly shadowMedium: string;
+  readonly shadowHigh: string;
+  readonly shadowInset: string;
+}
+
+/** Exact 9-key override map matching `noirBorder` in `tokens.stylex.ts`. */
+export interface NoirBorderOverrides {
+  readonly thinPixel: ResponsiveThemeValue;
+  readonly borderFaintThin: ResponsiveThemeValue;
+  readonly borderThin: ResponsiveThemeValue;
+  readonly borderSolidThin: ResponsiveThemeValue;
+  readonly borderStrongThin: ResponsiveThemeValue;
+  readonly borderFaintAlphaThin: ResponsiveThemeValue;
+  readonly borderAlphaThin: ResponsiveThemeValue;
+  readonly borderSolidAlphaThin: ResponsiveThemeValue;
+  readonly borderStrongAlphaThin: ResponsiveThemeValue;
+}
+
+/** Raw CIE LCH palette covering every `noirColors` slot plus extended status aliases. */
 export interface GeneratedLchColors {
   readonly shell: LchColor;
   readonly bg: LchColor;
@@ -125,10 +188,23 @@ export interface GeneratedLchColors {
   readonly specular: LchColor;
 
   readonly hover: LchColor;
+  readonly hoverSubtle: LchColor;
+  readonly hoverStrong: LchColor;
   readonly rowSelected: LchColor;
   readonly wash: LchColor;
   readonly selection: LchColor;
   readonly focusRing: LchColor;
+
+  readonly backdrop: LchColor;
+  readonly backdropStrong: LchColor;
+  readonly shadowTint: LchColor;
+  readonly surfaceTintFaint: LchColor;
+  readonly surfaceTintSubtle: LchColor;
+  readonly surfaceTintSoft: LchColor;
+  readonly surfaceTint: LchColor;
+  readonly surfaceActive: LchColor;
+  readonly chipBorder: LchColor;
+  readonly chipBorderHover: LchColor;
 
   readonly accent: LchColor;
   readonly accentHover: LchColor;
@@ -140,14 +216,19 @@ export interface GeneratedLchColors {
   readonly successBorder: LchColor;
   readonly danger: LchColor;
   readonly dangerBg: LchColor;
+  readonly dangerBgHover: LchColor;
   readonly dangerBorder: LchColor;
   readonly warning: LchColor;
   readonly warningBg: LchColor;
   readonly warningBorder: LchColor;
+  readonly warningTint: LchColor;
+  readonly warningTintHover: LchColor;
   readonly info: LchColor;
   readonly infoBg: LchColor;
   readonly infoBorder: LchColor;
   readonly blue: LchColor;
+  readonly blueBg: LchColor;
+  readonly blueBorder: LchColor;
   readonly cyan: LchColor;
   readonly magenta: LchColor;
   readonly punctuation: LchColor;
@@ -168,14 +249,21 @@ export interface NoirElevationTokens {
 export interface NoirBorderTokens {
   readonly borderSubtleThin: string;
   readonly borderThin: string;
+  readonly borderSolidThin: string;
   readonly borderStrongThin: string;
   readonly cardEdgeThin: string;
   readonly cardEdgeStrongThin: string;
   readonly lch: {
     readonly borderSubtleThin: LchColor;
     readonly borderThin: LchColor;
+    readonly borderSolid: LchColor;
+    readonly borderSolidThin: LchColor;
     readonly borderStrongThin: LchColor;
+    readonly borderFaintAlpha: LchColor;
+    readonly borderFaintAlphaThin: LchColor;
     readonly cardEdgeThin: LchColor;
+    readonly borderSolidAlpha: LchColor;
+    readonly borderSolidAlphaThin: LchColor;
     readonly cardEdgeStrongThin: LchColor;
   };
 }
@@ -286,6 +374,35 @@ export const CODER_NOIR_LIGHT_HC_SEED: ThemeSeed = {
   accent: [12, 0, 0],
   contrast: 90,
 };
+
+/** Canonical map of all 4 first-party Coder Noir preset seeds. */
+export const NOIR_THEME_SEEDS: Readonly<Record<NoirThemePresetId, ThemeSeed>> = {
+  dark: CODER_NOIR_DARK_SEED,
+  "dark-hc": CODER_NOIR_DARK_HC_SEED,
+  light: CODER_NOIR_LIGHT_SEED,
+  "light-hc": CODER_NOIR_LIGHT_HC_SEED,
+};
+
+/** Resolve a named recursive sub-theme scope from any `GeneratedTheme`. */
+export function resolveThemeScope(
+  theme: GeneratedTheme,
+  scope: NoirThemeScope,
+): GeneratedTheme {
+  switch (scope) {
+    case "elevated":
+      return theme.elevatedTheme();
+    case "sub":
+      return theme.subTheme();
+    case "sidebar":
+      return theme.sidebarTheme();
+    case "menu":
+      return theme.menuTheme();
+    case "selected":
+      return theme.selectedTheme();
+    case "focus":
+      return theme.focusTheme();
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -481,7 +598,7 @@ function buildShadowString(
 }
 
 /**
- * Projects a `GeneratedTheme` into the exact 42-key override map expected by
+ * Projects a `GeneratedTheme` into the exact 59-key override map expected by
  * `stylex.createTheme(noirColors, ...)`.
  */
 export function toNoirColorOverrides(
@@ -515,10 +632,23 @@ export function toNoirColorOverrides(
     specular: f(c.specular),
 
     hover: f(c.hover),
+    hoverSubtle: f(c.hoverSubtle),
+    hoverStrong: f(c.hoverStrong),
     rowSelected: f(c.rowSelected),
     wash: f(c.wash),
     selection: f(c.selection),
     focusRing: f(c.focusRing),
+
+    backdrop: f(c.backdrop),
+    backdropStrong: f(c.backdropStrong),
+    shadowTint: f(c.shadowTint),
+    surfaceTintFaint: f(c.surfaceTintFaint),
+    surfaceTintSubtle: f(c.surfaceTintSubtle),
+    surfaceTintSoft: f(c.surfaceTintSoft),
+    surfaceTint: f(c.surfaceTint),
+    surfaceActive: f(c.surfaceActive),
+    chipBorder: f(c.chipBorder),
+    chipBorderHover: f(c.chipBorderHover),
 
     accent: f(c.accent),
     accentHover: f(c.accentHover),
@@ -530,14 +660,129 @@ export function toNoirColorOverrides(
     successBorder: f(c.successBorder),
     danger: f(c.danger),
     dangerBg: f(c.dangerBg),
+    dangerBgHover: f(c.dangerBgHover),
     dangerBorder: f(c.dangerBorder),
     warning: f(c.warning),
     warningBg: f(c.warningBg),
     warningBorder: f(c.warningBorder),
+    warningTint: f(c.warningTint),
+    warningTintHover: f(c.warningTintHover),
     blue: f(c.blue),
+    blueBg: f(c.blueBg),
+    blueBorder: f(c.blueBorder),
     cyan: f(c.cyan),
     magenta: f(c.magenta),
     punctuation: f(c.punctuation),
+  };
+}
+
+/**
+ * Projects a `GeneratedTheme` into the exact 6-key override map expected by
+ * `stylex.createTheme(noirElevation, ...)`, including Retina hairline border shadows.
+ */
+export function toNoirElevationOverrides(
+  theme: GeneratedTheme,
+  format: ColorFormat = theme.format,
+): NoirElevationOverrides {
+  const c = theme.lch;
+  const shadowColor = theme.elevation.shadowColor;
+  const alphaBoost = theme.elevation.shadowAlphaBoost;
+  const shadowBaseScale = theme.isDark ? 1 : 0.36;
+  const f = (color: LchColor): string => toCss(format, color);
+
+  const shadowCss = (baseAlpha: number): string =>
+    f(
+      adjustTo(shadowColor, {
+        a: clamp(baseAlpha * shadowBaseScale * alphaBoost, 0.03, 0.92),
+      }),
+    );
+
+  const insetEdge = f(
+    adjustTo(c.ink, {
+      a: clamp(
+        0.06 * theme.scales.s * theme.scales.lightAlphaBorderMultiplier,
+        0.02,
+        0.35,
+      ),
+    }),
+  );
+
+  return {
+    shadowFocus: `0 0 0 1px ${f(c.focusRing)}`,
+    shadowBorder: {
+      default: `0 0 0 1px ${f(c.border)}`,
+      [RETINA_MEDIA]: `0 0 0 0.5px ${f(theme.borders.lch.borderThin)}`,
+    },
+    shadowLow: `0px 0.5px 1px 1px ${shadowCss(0.3)}`,
+    shadowMedium: [
+      `0 3px 8px ${shadowCss(0.5)}`,
+      `0 2px 5px ${shadowCss(0.4)}`,
+      `0 1px 1px ${shadowCss(0.3)}`,
+    ].join(", "),
+    shadowHigh: [
+      `0 4px 40px ${shadowCss(0.65)}`,
+      `0 3px 20px ${shadowCss(0.55)}`,
+      `0 3px 12px ${shadowCss(0.45)}`,
+      `0 2px 8px ${shadowCss(0.38)}`,
+      `0 1px 1px ${shadowCss(0.3)}`,
+    ].join(", "),
+    shadowInset: [
+      `inset 0 1px 3px ${shadowCss(0.55)}`,
+      `inset 0 1px 1px ${shadowCss(0.4)}`,
+      `inset 0 0 0 1px ${insetEdge}`,
+    ].join(", "),
+  };
+}
+
+/**
+ * Projects a `GeneratedTheme` into the exact 9-key override map expected by
+ * `stylex.createTheme(noirBorder, ...)`, preserving Retina `@media` 0.5px boosts.
+ */
+export function toNoirBorderOverrides(
+  theme: GeneratedTheme,
+  format: ColorFormat = theme.format,
+): NoirBorderOverrides {
+  const c = theme.lch;
+  const b = theme.borders.lch;
+  const f = (color: LchColor): string => toCss(format, color);
+
+  return {
+    thinPixel: {
+      default: "1px",
+      [RETINA_MEDIA]: "0.5px",
+    },
+    borderFaintThin: {
+      default: f(c.borderSubtle),
+      [RETINA_MEDIA]: f(b.borderSubtleThin),
+    },
+    borderThin: {
+      default: f(c.border),
+      [RETINA_MEDIA]: f(b.borderThin),
+    },
+    borderSolidThin: {
+      default: f(b.borderSolid),
+      [RETINA_MEDIA]: f(b.borderSolidThin),
+    },
+    borderStrongThin: {
+      default: f(c.borderStrong),
+      [RETINA_MEDIA]: f(b.borderStrongThin),
+    },
+    borderFaintAlphaThin: {
+      default: f(b.borderFaintAlpha),
+      [RETINA_MEDIA]: f(b.borderFaintAlphaThin),
+    },
+    borderAlphaThin: {
+      default: f(c.cardEdge),
+      [RETINA_MEDIA]: f(b.cardEdgeThin),
+    },
+    borderSolidAlphaThin: {
+      default: f(b.borderSolidAlpha),
+      [RETINA_MEDIA]: f(b.borderSolidAlphaThin),
+    },
+    borderStrongAlphaThin: {
+      default: f(c.cardEdgeStrong),
+      [RETINA_MEDIA]: f(b.cardEdgeStrongThin),
+    },
   };
 }
 
@@ -695,10 +940,16 @@ export function generateTheme(
   });
 
   // -------------------------------------------------------------------------
-  // 4. Interactive states & Accent
+  // 4. Interactive states, Overlays, Surface Tints & Accent
   // -------------------------------------------------------------------------
   const hover = adjustTo(ink, {
     a: clamp(0.08 * u * lightAlphaBorderMultiplier, 0.04, 0.22),
+  });
+  const hoverSubtle = adjustTo(ink, {
+    a: clamp(0.06 * u * lightAlphaBorderMultiplier, 0.03, 0.18),
+  });
+  const hoverStrong = adjustTo(ink, {
+    a: clamp(0.16 * u * lightAlphaBorderMultiplier, 0.08, 0.34),
   });
   const rowSelected = raised;
   const wash = adjustTo(ink, {
@@ -709,6 +960,43 @@ export function generateTheme(
   });
   const focusRing = adjustTo(ink, {
     a: clamp(0.6 + (f - 1) * 0.12, 0.55, 0.95),
+  });
+
+  const shadowColor: LchColor = isDark
+    ? [0, 0, 0]
+    : clampChroma([12, Math.min(baseC * 0.5, 4), baseH], "RGB");
+  const backdropBase: LchColor = isDark
+    ? shell
+    : clampChroma([4, Math.min(baseC * 0.25, 2), baseH], "RGB");
+  const backdrop = adjustTo(backdropBase, {
+    a: clamp((isDark ? 0.72 : 0.42) * shadowAlphaBoost, 0.35, 0.88),
+  });
+  const backdropStrong = adjustTo(backdropBase, {
+    a: clamp((isDark ? 0.86 : 0.58) * shadowAlphaBoost, 0.45, 0.94),
+  });
+  const shadowTint = adjustTo(shadowColor, {
+    a: clamp((isDark ? 0.72 : 0.24) * shadowAlphaBoost, 0.14, 0.92),
+  });
+  const surfaceTintFaint = adjustTo(ink, {
+    a: clamp(0.025 * s * lightAlphaBorderMultiplier, 0.015, 0.12),
+  });
+  const surfaceTintSubtle = adjustTo(ink, {
+    a: clamp(0.045 * s * lightAlphaBorderMultiplier, 0.025, 0.18),
+  });
+  const surfaceTintSoft = adjustTo(ink, {
+    a: clamp(0.055 * s * lightAlphaBorderMultiplier, 0.03, 0.22),
+  });
+  const surfaceTint = adjustTo(ink, {
+    a: clamp(0.065 * s * lightAlphaBorderMultiplier, 0.035, 0.25),
+  });
+  const surfaceActive = adjustTo(ink, {
+    a: clamp(0.12 * u * lightAlphaBorderMultiplier, 0.06, 0.32),
+  });
+  const chipBorder = adjustTo(ink, {
+    a: clamp(0.25 * alphaBorderScale, 0.12, 0.92),
+  });
+  const chipBorderHover = adjustTo(ink, {
+    a: clamp(0.45 * alphaBorderScale, 0.22, 0.98),
   });
 
   const accent = clampChroma(normalizedSeed.accent, "RGB");
@@ -815,6 +1103,16 @@ export function generateTheme(
   const warningBorder = makeStatusBorder(statusHue.warning, 28);
   const infoBorder = makeStatusBorder(statusHue.info, 26);
 
+  const dangerBgHover = adjustTo(danger, {
+    a: clamp((isDark ? 0.25 : 0.18) * u, 0.12, 0.42),
+  });
+  const warningTint = adjustTo(warning, {
+    a: clamp((isDark ? 0.14 : 0.16) * u, 0.08, 0.34),
+  });
+  const warningTintHover = adjustTo(warning, {
+    a: clamp((isDark ? 0.24 : 0.26) * u, 0.14, 0.46),
+  });
+
   const lchColors: GeneratedLchColors = {
     shell,
     bg,
@@ -840,10 +1138,23 @@ export function generateTheme(
     specular,
 
     hover,
+    hoverSubtle,
+    hoverStrong,
     rowSelected,
     wash,
     selection,
     focusRing,
+
+    backdrop,
+    backdropStrong,
+    shadowTint,
+    surfaceTintFaint,
+    surfaceTintSubtle,
+    surfaceTintSoft,
+    surfaceTint,
+    surfaceActive,
+    chipBorder,
+    chipBorderHover,
 
     accent,
     accentHover,
@@ -855,14 +1166,19 @@ export function generateTheme(
     successBorder,
     danger,
     dangerBg,
+    dangerBgHover,
     dangerBorder,
     warning,
     warningBg,
     warningBorder,
+    warningTint,
+    warningTintHover,
     info,
     infoBg,
     infoBorder,
     blue,
+    blueBg: infoBg,
+    blueBorder: infoBorder,
     cyan,
     magenta,
     punctuation,
@@ -877,11 +1193,29 @@ export function generateTheme(
     return clampChroma([clamp(baseL + delta * mult, 0, 100), b[1], b[2]], "RGB");
   };
 
+  const borderSolid = clampChroma(
+    [clamp(baseL + dir * 19.8 * f, 0, 100), borderChroma, baseH],
+    "RGB",
+  );
   const borderSubtleThin = boostBorderL(borderSubtle, 2.0, 1.25); // +100% dark
   const borderThin = boostBorderL(border, 1.75, 1.2); // +75% dark
+  const borderSolidThin = boostBorderL(borderSolid, 1.62, 1.18); // +62% dark
   const borderStrongThin = boostBorderL(borderStrong, 1.5, 1.15); // +50% dark
+
+  const borderFaintAlpha = adjustTo(ink, {
+    a: clamp(0.08 * alphaBorderScale, 0.02, 0.78),
+  });
+  const borderFaintAlphaThin = adjustTo(borderFaintAlpha, {
+    a: clamp((borderFaintAlpha[3] ?? 1) * (isDark ? 1.75 : 1.25), 0.03, 0.9),
+  });
   const cardEdgeThin = adjustTo(cardEdge, {
     a: clamp((cardEdge[3] ?? 1) * (isDark ? 1.75 : 1.25), 0.04, 0.95),
+  });
+  const borderSolidAlpha = adjustTo(ink, {
+    a: clamp(0.16 * alphaBorderScale, 0.04, 0.88),
+  });
+  const borderSolidAlphaThin = adjustTo(borderSolidAlpha, {
+    a: clamp((borderSolidAlpha[3] ?? 1) * (isDark ? 1.62 : 1.22), 0.06, 0.96),
   });
   const cardEdgeStrongThin = adjustTo(cardEdgeStrong, {
     a: clamp((cardEdgeStrong[3] ?? 1) * (isDark ? 1.5 : 1.2), 0.08, 1),
@@ -890,14 +1224,21 @@ export function generateTheme(
   const borders: NoirBorderTokens = {
     borderSubtleThin: toCss(format, borderSubtleThin),
     borderThin: toCss(format, borderThin),
+    borderSolidThin: toCss(format, borderSolidThin),
     borderStrongThin: toCss(format, borderStrongThin),
     cardEdgeThin: toCss(format, cardEdgeThin),
     cardEdgeStrongThin: toCss(format, cardEdgeStrongThin),
     lch: {
       borderSubtleThin,
       borderThin,
+      borderSolid,
+      borderSolidThin,
       borderStrongThin,
+      borderFaintAlpha,
+      borderFaintAlphaThin,
       cardEdgeThin,
+      borderSolidAlpha,
+      borderSolidAlphaThin,
       cardEdgeStrongThin,
     },
   };
@@ -905,9 +1246,6 @@ export function generateTheme(
   // -------------------------------------------------------------------------
   // 7. Elevation shadows (`noirElevation`, scaled by shadowAlphaBoost `_`)
   // -------------------------------------------------------------------------
-  const shadowColor: LchColor = isDark
-    ? [0, 0, 0]
-    : clampChroma([12, Math.min(baseC * 0.5, 4), baseH], "RGB");
   const shadowBaseScale = isDark ? 1 : 0.42;
 
   const elevation: NoirElevationTokens = {

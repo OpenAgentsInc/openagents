@@ -38,11 +38,15 @@ import {
   CODER_NOIR_DARK_SEED,
   CODER_NOIR_LIGHT_HC_SEED,
   CODER_NOIR_LIGHT_SEED,
+  RETINA_MEDIA,
   generateTheme,
+  resolveThemeScope,
+  toNoirBorderOverrides,
   toNoirColorOverrides,
+  toNoirElevationOverrides,
   type ThemeSeed,
 } from "./generateTheme.ts";
-import type { noirColors } from "./tokens.stylex.ts";
+import type { noirBorder, noirColors, noirElevation } from "./tokens.stylex.ts";
 
 const ALL_PRESETS: readonly (readonly [string, ThemeSeed])[] = [
   ["Coder Noir Dark", CODER_NOIR_DARK_SEED],
@@ -566,38 +570,78 @@ describe("generateTheme: presets, contrast curves, sub-themes & accessibility", 
     }
   });
 
-  it("projects exact 42-key noirColors overrides compatible with stylex.createTheme across RGB, P3, and LCH formats", () => {
+  it("projects 100% key-parity overrides for noirColors, noirElevation, and noirBorder across RGB, P3, and LCH formats", () => {
     const tokensSrc = fs.readFileSync(
       path.join(path.dirname(fileURLToPath(import.meta.url)), "tokens.stylex.ts"),
       "utf8",
     );
-    const blockMatch = /export const noirColors = stylex\.defineVars\(\{([\s\S]*?)\}\);/.exec(
-      tokensSrc,
-    );
-    expect(blockMatch).not.toBeNull();
-    const expectedKeys = [...blockMatch![1]!.matchAll(/^\s*([a-zA-Z0-9_]+):/gm)]
-      .map((m) => m[1]!)
-      .sort();
-    expect(expectedKeys).toHaveLength(42);
+    const extractDefineVarsKeys = (varName: string): string[] => {
+      const blockRe = new RegExp(
+        `export const ${varName} = stylex\\.defineVars\\(\\{([\\s\\S]*?)\\n\\}\\);`,
+      );
+      const match = blockRe.exec(tokensSrc);
+      expect(match, `Missing ${varName} block in tokens.stylex.ts`).not.toBeNull();
+      return [...match![1]!.matchAll(/^  ([a-zA-Z0-9_]+):/gm)]
+        .map((m) => m[1]!)
+        .sort();
+    };
+
+    const expectedColorKeys = extractDefineVarsKeys("noirColors");
+    const expectedElevationKeys = extractDefineVarsKeys("noirElevation");
+    const expectedBorderKeys = extractDefineVarsKeys("noirBorder");
+    expect(expectedColorKeys.length).toBeGreaterThanOrEqual(59);
+    expect(expectedElevationKeys).toHaveLength(6);
+    expect(expectedBorderKeys).toHaveLength(9);
 
     const dark = generateTheme(CODER_NOIR_DARK_SEED);
 
     const rgbOverrides = toNoirColorOverrides(dark, "RGB");
     // Compile-time verification that overrides match stylex.createTheme(noirColors, ...)
-    const _stylexCompat: Parameters<
+    const _stylexColorsCompat: Parameters<
       typeof stylex.createTheme<typeof noirColors>
     >[1] = rgbOverrides;
-    expect(_stylexCompat).toBe(rgbOverrides);
-    expect(Object.keys(rgbOverrides).sort()).toEqual(expectedKeys);
+    expect(_stylexColorsCompat).toBe(rgbOverrides);
+    expect(Object.keys(rgbOverrides).sort()).toEqual(expectedColorKeys);
     expect(rgbOverrides.bg).toMatch(/^#[0-9a-f]{6}$/);
     expect(rgbOverrides.cardEdge).toMatch(/^rgba\(/);
+    expect(rgbOverrides.backdrop).toMatch(/^rgba\(/);
+    expect(rgbOverrides.blueBg).toMatch(/^#[0-9a-f]{6}$/);
 
     const p3Overrides = toNoirColorOverrides(dark, "P3");
-    expect(Object.keys(p3Overrides).sort()).toEqual(expectedKeys);
+    expect(Object.keys(p3Overrides).sort()).toEqual(expectedColorKeys);
     expect(p3Overrides.bg).toMatch(/^color\(display-p3 /);
 
     const lchOverrides = toNoirColorOverrides(dark, "LCH");
-    expect(Object.keys(lchOverrides).sort()).toEqual(expectedKeys);
+    expect(Object.keys(lchOverrides).sort()).toEqual(expectedColorKeys);
     expect(lchOverrides.bg).toMatch(/^lch\(/);
+
+    // Elevation overrides (6 keys + Retina shadowBorder)
+    const elevationOverrides = toNoirElevationOverrides(dark, "RGB");
+    const _stylexElevationCompat: Parameters<
+      typeof stylex.createTheme<typeof noirElevation>
+    >[1] = elevationOverrides;
+    expect(_stylexElevationCompat).toBe(elevationOverrides);
+    expect(Object.keys(elevationOverrides).sort()).toEqual(expectedElevationKeys);
+    expect(elevationOverrides.shadowBorder.default).toMatch(/^0 0 0 1px #/);
+    expect(elevationOverrides.shadowBorder[RETINA_MEDIA]).toMatch(/^0 0 0 0\.5px #/);
+
+    // Border overrides (9 keys + Retina hairline media query)
+    const borderOverrides = toNoirBorderOverrides(dark, "RGB");
+    const _stylexBorderCompat: Parameters<
+      typeof stylex.createTheme<typeof noirBorder>
+    >[1] = borderOverrides;
+    expect(_stylexBorderCompat).toBe(borderOverrides);
+    expect(Object.keys(borderOverrides).sort()).toEqual(expectedBorderKeys);
+    expect(borderOverrides.thinPixel.default).toBe("1px");
+    expect(borderOverrides.thinPixel[RETINA_MEDIA]).toBe("0.5px");
+    expect(borderOverrides.borderThin[RETINA_MEDIA]).toMatch(/^#[0-9a-f]{6}$/);
+
+    // resolveThemeScope matches direct sub-theme methods
+    expect(resolveThemeScope(dark, "elevated")).toBe(dark.elevatedTheme());
+    expect(resolveThemeScope(dark, "sub")).toBe(dark.subTheme());
+    expect(resolveThemeScope(dark, "sidebar")).toBe(dark.sidebarTheme());
+    expect(resolveThemeScope(dark, "menu")).toBe(dark.menuTheme());
+    expect(resolveThemeScope(dark, "selected")).toBe(dark.selectedTheme());
+    expect(resolveThemeScope(dark, "focus")).toBe(dark.focusTheme());
   });
 });

@@ -21,6 +21,12 @@ import type {
   WorkspaceGitInfo,
 } from "@openagentsinc/app-contracts";
 import type {
+  ColorFormat,
+  NoirThemePresetId,
+  NoirThemeScope,
+  ThemeSeed,
+} from "@openagentsinc/design-tokens";
+import type {
   AgyModelFamily,
   RoutineOfferDirective,
   SecretRequestDirective,
@@ -40,6 +46,7 @@ export type UiKitComponentId =
   | "checkbox"
   | "avatar"
   | "toast"
+  | "theme-scope"
   | "switch"
   | "hairline-row"
   | "section-header"
@@ -153,6 +160,14 @@ export const UI_KIT_REGISTRY: readonly UiKitRegistryEntry[] = [
     platforms: ["dom"],
     summary:
       "384px notification toast with 16px status icon, 24px negative-margin close button, and dialog-aware z-index elevation.",
+  },
+  {
+    id: "theme-scope",
+    name: "ThemeScope",
+    category: "primitives",
+    platforms: ["dom"],
+    summary:
+      "Zero-layout display: contents StyleX theme boundary for Coder Noir Dark/Dark-HC/Light/Light-HC presets, recursive sub-theme scopes, and custom CIE LCH seeds.",
   },
   // Core primitives
   {
@@ -962,4 +977,12 @@ export interface ChatComposerContractProps {
   readonly showEnvToggle?: boolean | undefined;
   readonly onChangeEnvMode?: ((mode: "local" | "cloud") => void) | undefined;
   readonly dragOver?: boolean | undefined;
+}
+
+export interface ThemeScopeContractProps {
+  readonly preset?: NoirThemePresetId | undefined;
+  readonly scope?: NoirThemeScope | undefined;
+  readonly seed?: ThemeSeed | undefined;
+  readonly format?: ColorFormat | "auto" | undefined;
+  readonly testId?: string | undefined;
 }

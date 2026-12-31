@@ -39,6 +39,7 @@ import type {
   SelectContractProps,
   SwitchProps,
   TextareaContractProps,
+  ThemeScopeContractProps,
   TimelineMessage,
   TimelineMessagesProps,
   ToastContractProps,
@@ -846,6 +847,20 @@ export interface UiKitFixturesCatalog {
     readonly danger: ToastContractProps;
     readonly aboveDialog: ToastContractProps;
   };
+  readonly "theme-scope": {
+    readonly default: ThemeScopeContractProps;
+    readonly dark: ThemeScopeContractProps;
+    readonly darkHighContrast: ThemeScopeContractProps;
+    readonly light: ThemeScopeContractProps;
+    readonly lightHighContrast: ThemeScopeContractProps;
+    readonly elevated: ThemeScopeContractProps;
+    readonly sub: ThemeScopeContractProps;
+    readonly sidebar: ThemeScopeContractProps;
+    readonly menu: ThemeScopeContractProps;
+    readonly selected: ThemeScopeContractProps;
+    readonly focus: ThemeScopeContractProps;
+    readonly customSeed: ThemeScopeContractProps;
+  };
   readonly "switch": {
     readonly default: SwitchProps;
     readonly checked: SwitchProps;
@@ -1380,6 +1395,49 @@ export const UI_KIT_FIXTURES: UiKitFixturesCatalog = {
       aboveDialog: true,
       dismissible: true,
       onClose: NOOP,
+    },
+  },
+  "theme-scope": {
+    default: {
+      preset: "dark",
+    },
+    dark: {
+      preset: "dark",
+    },
+    darkHighContrast: {
+      preset: "dark-hc",
+    },
+    light: {
+      preset: "light",
+    },
+    lightHighContrast: {
+      preset: "light-hc",
+    },
+    elevated: {
+      scope: "elevated",
+    },
+    sub: {
+      scope: "sub",
+    },
+    sidebar: {
+      scope: "sidebar",
+    },
+    menu: {
+      scope: "menu",
+    },
+    selected: {
+      scope: "selected",
+    },
+    focus: {
+      scope: "focus",
+    },
+    customSeed: {
+      seed: {
+        base: [8, 4, 245],
+        accent: [76, 36, 198],
+        contrast: 36,
+      },
+      format: "RGB",
     },
   },
   "switch": {
