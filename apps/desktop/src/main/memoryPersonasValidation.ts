@@ -14,7 +14,7 @@ const VALID_MEMORY_CATEGORIES = new Set<MemoryCategory>([
   "fact",
 ]);
 
-const VALID_HARNESSES = new Set(["psionic-code", "antigravity", "opencode", "droid"]);
+const VALID_HARNESSES = new Set(["psionic-code", "antigravity", "opencode", "droid", "maple"]);
 
 export interface SyncListOptions {
   readonly includeDeleted?: boolean;
@@ -79,7 +79,7 @@ function normalizeExecutionTarget(raw: unknown): RoutineExecutionTarget | undefi
         : undefined;
     const harness =
       typeof obj.harness === "string" && VALID_HARNESSES.has(obj.harness)
-        ? (obj.harness as "psionic-code" | "antigravity" | "opencode" | "droid")
+        ? (obj.harness as "psionic-code" | "antigravity" | "opencode" | "droid" | "maple")
         : undefined;
     const cwd =
       typeof obj.cwd === "string" && obj.cwd.trim() ? obj.cwd.trim().slice(0, 1000) : undefined;

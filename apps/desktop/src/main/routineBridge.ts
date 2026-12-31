@@ -24,7 +24,7 @@ import type { DesktopSessionDb } from "./sessionDb.ts";
 export const MORNING_BRIEF_ROUTINE_ID = "autopilot-morning-brief";
 
 const VALID_APPROVAL_POLICIES = new Set<RoutineApprovalPolicy>(["auto", "always", "once"]);
-const VALID_HARNESSES = new Set(["psionic-code", "antigravity", "opencode", "droid"]);
+const VALID_HARNESSES = new Set(["psionic-code", "antigravity", "opencode", "droid", "maple"]);
 
 /**
  * Resolves the host's local IANA timezone with a safe UTC fallback.
@@ -120,7 +120,7 @@ function normalizeTarget(raw: unknown): RoutineExecutionTarget | null {
   if (t.kind === "paired-desktop") {
     const harness =
       typeof t.harness === "string" && VALID_HARNESSES.has(t.harness)
-        ? (t.harness as "psionic-code" | "antigravity" | "opencode" | "droid")
+        ? (t.harness as "psionic-code" | "antigravity" | "opencode" | "droid" | "maple")
         : undefined;
     return {
       kind: "paired-desktop",

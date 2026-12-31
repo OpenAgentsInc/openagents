@@ -10,8 +10,10 @@ import {
 } from "../src/delegates/delegationAdvisor.ts"
 import {
   createGenericAcpHarnessAdapter,
+  createMapleAcpHarnessConfig,
   loadConfiguredGenericAcpHarnesses,
-  resolveDelegationHarnessesFilePath
+  resolveDelegationHarnessesFilePath,
+  resolveMapleAgentBinaryPath
 } from "../src/delegates/genericAcpHarness.ts"
 import { AcpWarmProcessPool } from "../src/delegates/antigravityPool.ts"
 import { ChatSession } from "../src/chat/session.ts"
@@ -217,5 +219,102 @@ describe("Phase 4 (#14823): System One Complexity Advisor & Extensible Generic A
     await Effect.runPromise(host.dispose())
     await Effect.runPromise(pool.disposeAll())
     expect(pool.getActiveCount()).toBe(0)
+  })
+
+  it("resolves maple-agent binary paths and auto-registers maple-acp delegate harness when installed", async () => {
+    const cwd = makeTempDir("psionic-maple-cwd-")
+    const homeDir = makeTempDir("psionic-maple-home-")
+    const localBinDir = path.join(homeDir, ".local", "bin")
+    fs.mkdirSync(localBinDir, { recursive: true })
+    const mockMapleBin = path.join(localBinDir, "maple-agent")
+    const mockMapleCode = `#!/usr/bin/env node
+const readline = require("node:readline");
+if (process.argv[2] !== "acp") process.exit(2);
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(msg) { process.stdout.write(JSON.stringify(msg) + "\\n"); }
+rl.on("line", (line) => {
+  const t = line.trim();
+  if (!t) return;
+  const msg = JSON.parse(t);
+  const { id, method, params } = msg;
+  if (method === "initialize") {
+    send({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentInfo: { name: "maple", version: "0.0.35" } } });
+    return;
+  }
+  if (method === "session/new") {
+    send({ jsonrpc: "2.0", id, result: { sessionId: "maple-sub-1", configOptions: [] } });
+    return;
+  }
+  if (method === "session/prompt") {
+    const text = (params.prompt && params.prompt[0] && params.prompt[0].text) || "";
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Maple ACP handled: " + text } } } });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  send({ jsonrpc: "2.0", id, result: {} });
+});
+`
+    fs.writeFileSync(mockMapleBin, mockMapleCode, { mode: 0o755 })
+
+    expect(resolveMapleAgentBinaryPath({ homeDir, env: { PATH: "" } })).toBe(mockMapleBin)
+    expect(
+      resolveMapleAgentBinaryPath({ homeDir, env: { MAPLE_AGENT_BIN: mockMapleBin, PATH: "" } })
+    ).toBe(mockMapleBin)
+
+    const cfg = createMapleAcpHarnessConfig(mockMapleBin)
+    expect(cfg).toEqual({
+      id: "maple-acp",
+      displayName: "Maple",
+      command: mockMapleBin,
+      args: ["acp"],
+      billingSource: "maple-subscription"
+    })
+
+    const pool = new AcpWarmProcessPool()
+    const direct = createGenericAcpHarnessAdapter(cfg, { pool })
+    const directAvail = await Effect.runPromise(direct.probeAvailability())
+    expect(directAvail.ready).toBe(true)
+    expect(directAvail.harness).toBe("maple-acp")
+
+    const session = new ChatSession(
+      LOCAL_ENDPOINT,
+      undefined,
+      [],
+      "local",
+      undefined,
+      undefined,
+      cwd,
+      undefined,
+      { homeDir, bare: true, permissionMode: "bypassPermissions" }
+    )
+    const host = session.getDelegationHost()!
+
+    host.store.update(
+      "session",
+      {
+        statement: "Escalate to maple-acp.",
+        defaults: { escalateHarness: { harness: "maple-acp", model: "glm-5-3" } },
+        guardrails: { allowExternalHarness: true }
+      },
+      { updatedBy: "user" }
+    )
+
+    const agentTool = session.getTools().find((t) => t.name === "agent")!
+    const output = await Effect.runPromise(
+      agentTool.executeRaw(
+        JSON.stringify({
+          description: "Run Maple ACP delegate",
+          prompt: "Check Maple subscription path",
+          tier: "escalate"
+        }),
+        { cwd, sessionId: "s-maple", agentId: "leader" } as never
+      )
+    )
+    expect(output.ok).toBe(true)
+    expect(output.content).toContain('harness="maple-acp"')
+    expect(output.content).toContain("Maple ACP handled: Check Maple subscription path")
+
+    await Effect.runPromise(host.dispose())
+    await Effect.runPromise(pool.disposeAll())
   })
 })

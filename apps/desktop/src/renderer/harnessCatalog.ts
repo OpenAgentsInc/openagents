@@ -67,6 +67,15 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
     recommendedEnvKeys: ["OPENAI_API_KEY"],
     defaultCommand: "codex-acp",
   },
+  maple: {
+    id: "maple",
+    summary:
+      "Maple coding agent (`maple-agent acp`) using your signed-in Maple consumer subscription.",
+    docsUrl: "https://maple.ai",
+    authCommand: "maple-agent login",
+    recommendedEnvKeys: ["MAPLE_AGENT_BIN"],
+    defaultCommand: "maple-agent acp",
+  },
 };
 
 export function getHarnessCatalogEntry(agent: AcpAgentDescriptor): HarnessCatalogEntry {

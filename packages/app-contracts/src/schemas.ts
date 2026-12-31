@@ -74,7 +74,8 @@ export const RoutineHarnessSchema = Schema.Literals([
   "psionic-code",
   "antigravity",
   "opencode",
-  "droid"
+  "droid",
+  "maple"
 ])
 
 export const RoutineExecutionTargetSchema = Schema.Union([

@@ -139,7 +139,13 @@ export const DEFAULT_DELEGATION_POLICY: DelegationPolicy = {
     maxSubagentSpendUsd: DEFAULT_PAID_SUBAGENT_CAP_USD,
     confirmBeforePaidEscalation: "first-in-session",
     blockEscalationOnSensitiveData: true,
-    preferredBillingOrder: ["local-free", "antigravity-quota", "openagents-credits", "byok"]
+    preferredBillingOrder: [
+      "local-free",
+      "antigravity-quota",
+      "maple-subscription",
+      "openagents-credits",
+      "byok"
+    ]
   },
   updatedAt: "1970-01-01T00:00:00.000Z",
   updatedBy: "default",

@@ -36,6 +36,7 @@ export const KNOWN_PROBE_CLIS: ReadonlyArray<KnownProbeCliSpec> = [
   { id: "codex-acp", command: "codex", registryAgentId: "codex-acp" },
   { id: "gemini", command: "gemini", registryAgentId: "gemini" },
   { id: "antigravity", command: "agy", presetId: "antigravity" },
+  { id: "maple", command: "maple-agent", presetId: "maple" },
   { id: "opencode", command: "opencode", registryAgentId: "opencode" },
   { id: "goose", command: "goose", registryAgentId: "goose" },
   { id: "kiro", command: "kiro", registryAgentId: "kiro" },
@@ -102,12 +103,28 @@ export const findExecutableOnPath = (
     }
     managedAgyCandidates.push(path.join(homeDir, ".gemini", "bin", clean))
   }
+  const mapleAppCandidates: Array<string> = []
+  if (clean === "maple-agent") {
+    const explicitBin =
+      opts?.pathEnv === undefined ? process.env["MAPLE_AGENT_BIN"]?.trim() ?? "" : ""
+    if (explicitBin) mapleAppCandidates.push(explicitBin)
+    mapleAppCandidates.push(
+      "/Applications/Maple Work.app/Contents/MacOS/maple-agent",
+      ...(homeDir
+        ? [path.join(homeDir, "Applications", "Maple Work.app", "Contents", "MacOS", "maple-agent")]
+        : []),
+      "/Applications/Maple Work Dev.app/Contents/MacOS/maple-agent",
+      "/Applications/Maple Agent.app/Contents/MacOS/maple-agent",
+      ...(homeDir ? [path.join(homeDir, ".local", "maple-agent.app", "AppRun")] : [])
+    )
+  }
   const candidates = [
     ...managedAgyCandidates,
     ...dirs.map((d) => path.join(d, clean)),
     ...(homeDir ? [path.join(homeDir, ".local", "bin", clean)] : []),
     `/opt/homebrew/bin/${clean}`,
-    `/usr/local/bin/${clean}`
+    `/usr/local/bin/${clean}`,
+    ...mapleAppCandidates
   ]
   for (const candidate of candidates) {
     const found = checkFile(candidate)

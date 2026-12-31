@@ -468,6 +468,14 @@ export const KNOWN_AGENT_EXTENSIONS: Readonly<Record<string, KnownAgentExtension
     },
     supportsMultiInstance: true,
     notes: "Google Antigravity coding agent over ACP (`agy acp --stdio --process-per-session`)."
+  },
+  maple: {
+    id: "maple",
+    displayName: "Maple",
+    defaultCommand: "maple-agent",
+    defaultArgs: ["acp"],
+    supportsMultiInstance: true,
+    notes: "Local Maple ACP agent (`maple-agent acp`) using a signed-in Maple consumer subscription."
   }
 }
 
@@ -579,6 +587,19 @@ export const BUILTIN_RUNTIME_PRESETS: ReadonlyArray<BuiltinRuntimePreset> = [
     defaultTransportConfig: {
       kind: "acp_stdio",
       command: "openclaw",
+      args: ["acp"]
+    }
+  },
+  {
+    id: "maple",
+    name: "Maple (Local ACP)",
+    description: "Run Maple (`maple-agent acp`) locally using your signed-in Maple consumer subscription.",
+    kind: "acp_local",
+    hostScope: "desktop",
+    supportsMultiInstance: true,
+    defaultTransportConfig: {
+      kind: "acp_stdio",
+      command: "maple-agent",
       args: ["acp"]
     }
   },

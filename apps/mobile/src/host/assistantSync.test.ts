@@ -724,6 +724,29 @@ describe("assistantSync (Mobile offline-first sync host)", () => {
       expect(ran.run?.status).toBe("succeeded");
       expect(ran.state.routines[0]?.lastRunStatus).toBe("succeeded");
       expect(ran.state.routines[0]?.lastRunAt).toBe(1_700_004_105_000);
+
+      const mapleRoutine = await createAndSyncRoutine(
+        {
+          id: "routine-maple",
+          title: "Maple Sub Check",
+          target: { kind: "paired-desktop", harness: "maple", cwd: "/Users/dev/app" },
+          cronExpression: "0 9 * * *",
+          timezone: "UTC",
+          prompt: "Summarize overnight commits.",
+          enabled: true,
+          approvalPolicy: "auto",
+        },
+        {
+          host: PAIRED_HOST,
+          storage: adapter,
+          fetchImpl,
+          now: () => 1_700_004_160_000,
+        },
+      );
+      expect(mapleRoutine.ok).toBe(true);
+      expect(
+        loadAssistantSyncState(adapter).routines.find((r) => r.id === "routine-maple")?.target,
+      ).toEqual({ kind: "paired-desktop", harness: "maple", cwd: "/Users/dev/app" });
     });
   });
 

@@ -34,6 +34,7 @@ export const SubagentBillingSource = Schema.Literals([
   "local-free",
   "openagents-credits",
   "antigravity-quota",
+  "maple-subscription",
   "byok"
 ])
 export type SubagentBillingSource = typeof SubagentBillingSource.Type
@@ -231,6 +232,9 @@ export function normalizeHarnessTargetAlias(raw: string): SubagentHarnessId {
     lower === "agy-acp"
   ) {
     return "antigravity-acp"
+  }
+  if (lower === "maple" || lower === "maple-acp" || lower === "maple-agent") {
+    return "maple-acp"
   }
   return raw.trim()
 }

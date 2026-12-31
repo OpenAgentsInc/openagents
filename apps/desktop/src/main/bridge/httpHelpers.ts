@@ -16,7 +16,7 @@ const VALID_MEMORY_CATEGORIES = new Set<MemoryCategory>([
   "work",
   "fact",
 ]);
-const VALID_HARNESSES = new Set(["psionic-code", "antigravity", "opencode", "droid"]);
+const VALID_HARNESSES = new Set(["psionic-code", "antigravity", "opencode", "droid", "maple"]);
 
 function normalizeMemoryScope(raw: unknown): MemoryScope | null {
   if (typeof raw !== "string") return null;
@@ -50,7 +50,7 @@ function normalizeExecutionTarget(raw: unknown): RoutineExecutionTarget | undefi
       typeof obj.hostId === "string" && obj.hostId.trim() ? obj.hostId.trim() : undefined;
     const harness =
       typeof obj.harness === "string" && VALID_HARNESSES.has(obj.harness)
-        ? (obj.harness as "psionic-code" | "antigravity" | "opencode" | "droid")
+        ? (obj.harness as "psionic-code" | "antigravity" | "opencode" | "droid" | "maple")
         : undefined;
     const cwd = typeof obj.cwd === "string" && obj.cwd.trim() ? obj.cwd.trim() : undefined;
     return {

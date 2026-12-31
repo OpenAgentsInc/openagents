@@ -49,7 +49,12 @@ import {
   type AcpExtendedDispatchInput,
   type AcpExtendedSessionHandle
 } from "../delegates/antigravityHarnessAdapter.ts"
-import { loadConfiguredGenericAcpHarnesses } from "../delegates/genericAcpHarness.ts"
+import {
+  createGenericAcpHarnessAdapter,
+  createMapleAcpHarnessConfig,
+  loadConfiguredGenericAcpHarnesses,
+  resolveMapleAgentBinaryPath
+} from "../delegates/genericAcpHarness.ts"
 import type {
   CreateSessionDelegationHostOptions,
   DelegatesCapabilities,
@@ -330,6 +335,21 @@ function makeSessionDelegationHost(
   })) {
     if (!registry.has(genericAdapter.id)) {
       registry.register(genericAdapter)
+    }
+  }
+  if (!registry.has("maple-acp")) {
+    const mapleBinaryPath = resolveMapleAgentBinaryPath({
+      homeDir: options.homeDir,
+      env: options.env
+    })
+    if (mapleBinaryPath) {
+      registry.register(
+        createGenericAcpHarnessAdapter(createMapleAcpHarnessConfig(mapleBinaryPath), {
+          pool: antigravityController.pool,
+          env: options.env,
+          homeDir: options.homeDir
+        })
+      )
     }
   }
   if (options.extraHarnesses) {
@@ -995,6 +1015,7 @@ export const delegatesCapabilities: DelegatesCapabilities = {
     if (!lower || lower === "psionic-local") return ""
     if (lower === "psionic-cloud") return "Ψ "
     if (lower === "antigravity-acp") return "Antigravity · "
+    if (lower === "maple-acp") return "Maple · "
     return `${harness!.trim()} · `
   },
 

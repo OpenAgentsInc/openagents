@@ -14,6 +14,7 @@ import {
   extractAcpPlanSteps,
   extractAcpToolCall,
   extractAntigravityFocus,
+  getAcpAgentSpecs,
   isAntigravityChildToolCall,
   parseAcpElicitationRequest,
   resolveRelativeToolTarget,
@@ -469,6 +470,9 @@ function runTurnAndWait(
     readonly threadId: string;
     readonly prompt: string;
     readonly agentId?: string;
+    readonly model?: string;
+    readonly effort?: "none" | "low" | "medium" | "high" | "xhigh";
+    readonly conversationId?: string;
     readonly cwd?: string;
   },
   onEachEvent?: (event: AgyStreamEvent) => void,
@@ -481,6 +485,9 @@ function runTurnAndWait(
         threadId: req.threadId,
         prompt: req.prompt,
         agentId: req.agentId ?? "fake",
+        model: req.model,
+        effort: req.effort,
+        conversationId: req.conversationId,
         cwd: req.cwd,
       },
       (event) => {
@@ -801,5 +808,217 @@ describe("AcpStdioConnection & DesktopAcpManager lifecycle resilience", () => {
 
   it("defaults session/prompt idle timeout to null so long scheduled Autopilot loops are never killed", () => {
     expect(DEFAULT_PROMPT_IDLE_TIMEOUT_MS).toBeNull();
+  });
+
+  it("registers Maple (maple-agent acp) and executes a full probe, config confirmation, streaming turn, and session/load resume E2E", async () => {
+    const mapleSpec = getAcpAgentSpecs().find((s) => s.id === "maple");
+    expect(mapleSpec).toBeDefined();
+    expect(mapleSpec?.name).toBe("Maple");
+    expect(mapleSpec?.command).toBe("maple-agent");
+    expect(mapleSpec?.args).toEqual(["acp"]);
+    expect(mapleSpec?.supportsEffort).toBe(true);
+    expect(mapleSpec?.candidatePaths).toContain(
+      "/Applications/Maple Work.app/Contents/MacOS/maple-agent",
+    );
+    expect(mapleSpec?.candidatePaths).toContain(
+      path.join(os.homedir(), ".local", "maple-agent.app", "AppRun"),
+    );
+
+    const mockMapleBin = path.join(tmpDir, "maple-agent");
+    const mockMapleScript = `#!/usr/bin/env node
+const readline = require("node:readline");
+if (process.argv[2] !== "acp") {
+  process.stderr.write("expected acp subcommand\\n");
+  process.exit(2);
+}
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let currentModel = "deepseek-v4-1-flash-1214";
+let currentThought = "medium";
+let loadedSessionId = null;
+const availableModels = [
+  "deepseek-v4-1-flash-1214",
+  "glm-5-3",
+  "kimi-k3-1-pro",
+  "inkling-2-small-uncensored"
+];
+function configOptions() {
+  return [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      currentValue: currentModel,
+      options: availableModels.map((m) => ({ value: m, name: m }))
+    },
+    {
+      id: "thought_level",
+      name: "Thinking",
+      category: "thought_level",
+      currentValue: currentThought,
+      options: ["low", "medium", "high"].map((lvl) => ({ value: lvl, name: lvl }))
+    }
+  ];
+}
+function send(msg) { process.stdout.write(JSON.stringify(msg) + "\\n"); }
+rl.on("line", (line) => {
+  const t = line.trim();
+  if (!t) return;
+  const msg = JSON.parse(t);
+  const { id, method, params } = msg;
+  if (method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: 1,
+        _meta: { steering: { supported: true } },
+        agentInfo: { name: "maple", version: "0.0.35" },
+        agentCapabilities: { loadSession: true }
+      }
+    });
+    return;
+  }
+  if (method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        sessionId: "maple-sess-1",
+        models: {
+          currentModelId: currentModel,
+          availableModels: availableModels.map((m) => ({ modelId: m, name: m }))
+        },
+        configOptions: configOptions()
+      }
+    });
+    return;
+  }
+  if (method === "session/load") {
+    loadedSessionId = params.sessionId;
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        sessionId: params.sessionId,
+        models: {
+          currentModelId: currentModel,
+          availableModels: availableModels.map((m) => ({ modelId: m, name: m }))
+        },
+        configOptions: configOptions()
+      }
+    });
+    return;
+  }
+  if (method === "session/set_config_option") {
+    if (params.configId === "model" && availableModels.includes(params.value)) {
+      currentModel = params.value;
+    }
+    if (params.configId === "thought_level") {
+      currentThought = params.value;
+    }
+    send({ jsonrpc: "2.0", id, result: { configOptions: configOptions() } });
+    return;
+  }
+  if (method === "session/prompt") {
+    const leaked = Boolean(process.env.OA_SESSION_SECRET || process.env.OPENAGENTS_API_KEY);
+    const promptText = (params.prompt && params.prompt[0] && params.prompt[0].text) || "";
+    const reply = JSON.stringify({
+      model: currentModel,
+      thought: currentThought,
+      loadedSessionId,
+      leaked,
+      prompt: promptText
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } }
+      }
+    });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  send({ jsonrpc: "2.0", id, result: {} });
+});
+`;
+    fs.writeFileSync(mockMapleBin, mockMapleScript, { mode: 0o755 });
+
+    const prevSessionSecret = process.env.OA_SESSION_SECRET;
+    const prevApiKey = process.env.OPENAGENTS_API_KEY;
+    process.env.OA_SESSION_SECRET = "should-not-leak-to-maple";
+    process.env.OPENAGENTS_API_KEY = "oa_test_should_not_leak";
+
+    try {
+      const manager = new DesktopAcpManager({
+        specs: [mapleSpec!],
+        resolveExecutable: (spec) => (spec.id === "maple" ? mockMapleBin : null),
+        killGraceMs: 200,
+      });
+      activeManagers.push(manager);
+
+      const agents = await manager.listAgents(true);
+      expect(agents).toHaveLength(1);
+      expect(agents[0]).toMatchObject({
+        id: "maple",
+        name: "Maple",
+        installed: true,
+        ready: true,
+        version: "0.0.35",
+        defaultModel: "deepseek-v4-1-flash-1214",
+        supportsEffort: true,
+      });
+      expect(agents[0]?.models.map((m) => m.id)).toEqual([
+        "deepseek-v4-1-flash-1214",
+        "glm-5-3",
+        "kimi-k3-1-pro",
+        "inkling-2-small-uncensored",
+      ]);
+
+      const turn1Events = await runTurnAndWait(manager, {
+        runId: "maple-run-1",
+        threadId: "maple-thread-1",
+        agentId: "maple",
+        model: "glm-5-3",
+        effort: "high",
+        prompt: "hello maple",
+        cwd: tmpDir,
+      });
+      const turn1Result = turn1Events.find((e) => e.type === "result") as
+        | Extract<AgyStreamEvent, { type: "result" }>
+        | undefined;
+      expect(turn1Result?.conversationId).toBe("maple-sess-1");
+      expect(JSON.parse(turn1Result?.response ?? "{}")).toEqual({
+        model: "glm-5-3",
+        thought: "high",
+        loadedSessionId: null,
+        leaked: false,
+        prompt: "hello maple",
+      });
+
+      // Cold resume on a new thread id exercises session/load with prior conversationId.
+      const turn2Events = await runTurnAndWait(manager, {
+        runId: "maple-run-2",
+        threadId: "maple-thread-resumed",
+        conversationId: "maple-sess-1",
+        agentId: "maple",
+        prompt: "follow up",
+        cwd: tmpDir,
+      });
+      const turn2Result = turn2Events.find((e) => e.type === "result") as
+        | Extract<AgyStreamEvent, { type: "result" }>
+        | undefined;
+      expect(JSON.parse(turn2Result?.response ?? "{}")).toMatchObject({
+        loadedSessionId: "maple-sess-1",
+        leaked: false,
+        prompt: "follow up",
+      });
+    } finally {
+      if (prevSessionSecret === undefined) delete process.env.OA_SESSION_SECRET;
+      else process.env.OA_SESSION_SECRET = prevSessionSecret;
+      if (prevApiKey === undefined) delete process.env.OPENAGENTS_API_KEY;
+      else process.env.OPENAGENTS_API_KEY = prevApiKey;
+    }
   });
 });

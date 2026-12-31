@@ -56,6 +56,20 @@ describe("harnessCatalog", () => {
     expect(entry.recommendedEnvKeys).toContain("FACTORY_API_KEY");
     expect(entry.installCommand).toBeTruthy();
 
+    const maple = makeAgent({
+      id: "maple",
+      name: "Maple",
+      command: "maple-agent",
+      args: ["acp"],
+      supportsEffort: true,
+    });
+    expect(formatHarnessCommand(maple)).toBe("maple-agent acp");
+    const mapleEntry = getHarnessCatalogEntry(maple);
+    expect(mapleEntry.defaultCommand).toBe("maple-agent acp");
+    expect(mapleEntry.authCommand).toBe("maple-agent login");
+    expect(mapleEntry.docsUrl).toBe("https://maple.ai");
+    expect(mapleEntry.recommendedEnvKeys).toContain("MAPLE_AGENT_BIN");
+
     const custom = makeAgent({ id: "custom-cli", name: "Custom CLI", command: "custom", args: ["acp"] });
     const fallback = getHarnessCatalogEntry(custom);
     expect(fallback.defaultCommand).toBe("custom acp");

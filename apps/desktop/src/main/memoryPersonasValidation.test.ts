@@ -101,6 +101,18 @@ describe("memoryPersonasValidation", () => {
       updatedAt: 1_700_000_000_000,
     });
 
+    const maplePersona = normalizePersonaRecordForIpc({
+      id: "persona-maple",
+      name: "Maple Assistant",
+      defaultTarget: { kind: "paired-desktop", harness: "maple", cwd: "/Users/dev/work" },
+      updatedAt: 1_700_000_000_001,
+    });
+    expect(maplePersona?.defaultTarget).toEqual({
+      kind: "paired-desktop",
+      harness: "maple",
+      cwd: "/Users/dev/work",
+    });
+
     expect(
       normalizePersonaRecordForIpc({
         id: "persona-bad-target",

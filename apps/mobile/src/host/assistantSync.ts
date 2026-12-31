@@ -212,7 +212,8 @@ function sanitizeTarget(value: unknown): RoutineExecutionTarget | null {
       obj.harness === "psionic-code" ||
       obj.harness === "antigravity" ||
       obj.harness === "opencode" ||
-      obj.harness === "droid"
+      obj.harness === "droid" ||
+      obj.harness === "maple"
         ? obj.harness
         : undefined;
     return {

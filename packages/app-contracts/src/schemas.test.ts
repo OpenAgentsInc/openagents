@@ -36,6 +36,16 @@ describe("@openagentsinc/app-contracts Effect v4 Schemas & v1 golden fixtures", 
     expect(syncDecoded).toEqual(fixture.record)
     expect(effectDecoded).toEqual(syncDecoded)
     expect(syncDecoded.target.kind).toBe("paired-desktop")
+
+    const mapleRoutine = Schema.decodeUnknownSync(RoutineRecordSchema)({
+      ...(fixture.record as Record<string, unknown>),
+      target: { kind: "paired-desktop", harness: "maple", cwd: "/Users/dev/work" }
+    })
+    expect(mapleRoutine.target).toEqual({
+      kind: "paired-desktop",
+      harness: "maple",
+      cwd: "/Users/dev/work"
+    })
   })
 
   it("decodes frozen v1 MemoryRecord fixtures (global, project:*, agent:* + tombstone)", async () => {

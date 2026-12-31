@@ -204,6 +204,24 @@ export function getAcpAgentSpecs(): readonly AcpAgentSpec[] {
       supportsEffort: true,
       preferredMode: "bypassPermissions",
     },
+    {
+      id: "maple",
+      name: "Maple",
+      command: "maple-agent",
+      args: ["acp"],
+      candidatePaths: [
+        process.env.MAPLE_AGENT_BIN ?? "",
+        path.join(home, ".local", "bin", "maple-agent"),
+        "/opt/homebrew/bin/maple-agent",
+        "/usr/local/bin/maple-agent",
+        "/Applications/Maple Work.app/Contents/MacOS/maple-agent",
+        path.join(home, "Applications", "Maple Work.app", "Contents", "MacOS", "maple-agent"),
+        "/Applications/Maple Work Dev.app/Contents/MacOS/maple-agent",
+        "/Applications/Maple Agent.app/Contents/MacOS/maple-agent",
+        path.join(home, ".local", "maple-agent.app", "AppRun"),
+      ],
+      supportsEffort: true,
+    },
   ];
 }
 

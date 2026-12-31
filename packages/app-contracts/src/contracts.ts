@@ -905,7 +905,7 @@ export type RoutineExecutionTarget =
   | {
       readonly kind: "paired-desktop";
       readonly hostId?: string | undefined;
-      readonly harness?: "psionic-code" | "antigravity" | "opencode" | "droid" | undefined;
+      readonly harness?: "psionic-code" | "antigravity" | "opencode" | "droid" | "maple" | undefined;
       readonly cwd?: string | undefined;
     }
   | { readonly kind: "auto-hybrid"; readonly preferredHostId?: string | undefined };

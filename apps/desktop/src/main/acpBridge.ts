@@ -87,6 +87,22 @@ const DEFAULT_CRASH_WINDOW_MS = 60_000;
 const DEFAULT_MAX_CRASHES_IN_WINDOW = 3;
 const DEFAULT_CANCEL_GRACE_MS = 5_000;
 
+function extractConfirmedConfigOptionValue(
+  response: Record<string, unknown>,
+  configId: string,
+): string | null {
+  const options = response.configOptions;
+  if (!Array.isArray(options)) return null;
+  for (const item of options) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    if (rec.id === configId && typeof rec.currentValue === "string" && rec.currentValue.trim()) {
+      return rec.currentValue.trim();
+    }
+  }
+  return null;
+}
+
 interface WarmThreadSession {
   readonly agentId: string;
   readonly cwd: string;
@@ -212,10 +228,19 @@ export class DesktopAcpManager {
 
   private buildAgentEnv(spec: AcpAgentSpec): NodeJS.ProcessEnv {
     const customEnv = this.configStore.getConfig(spec.id).env;
+    const baseEnv: NodeJS.ProcessEnv =
+      spec.id === "maple"
+        ? (() => {
+            const scrubbed: NodeJS.ProcessEnv = { ...this.env };
+            delete scrubbed.OA_SESSION_SECRET;
+            delete scrubbed.OPENAGENTS_API_KEY;
+            return scrubbed;
+          })()
+        : this.env;
     if (!customEnv || Object.keys(customEnv).length === 0) {
-      return this.env;
+      return baseEnv;
     }
-    return { ...this.env, ...customEnv };
+    return { ...baseEnv, ...customEnv };
   }
 
   async probeAgent(spec: AcpAgentSpec): Promise<AcpAgentDescriptor> {
@@ -392,12 +417,13 @@ export class DesktopAcpManager {
       desiredModel !== session.currentModel
     ) {
       try {
-        await session.conn.request(
+        const res = await session.conn.request(
           "session/set_config_option",
           { sessionId: session.sessionId, configId: "model", value: desiredModel },
           8000,
         );
-        session.currentModel = desiredModel;
+        const confirmed = extractConfirmedConfigOptionValue(res, "model");
+        session.currentModel = confirmed ?? desiredModel;
       } catch (err) {
         if (!session.conn.isAlive()) throw err;
       }
@@ -412,12 +438,13 @@ export class DesktopAcpManager {
       const effortValue =
         effortConfigId === "reasoning_effort" && req.effort === "none" ? "off" : req.effort;
       try {
-        await session.conn.request(
+        const res = await session.conn.request(
           "session/set_config_option",
           { sessionId: session.sessionId, configId: effortConfigId, value: effortValue },
           5000,
         );
-        session.currentEffort = req.effort;
+        const confirmed = extractConfirmedConfigOptionValue(res, effortConfigId);
+        session.currentEffort = confirmed ?? req.effort;
       } catch (err) {
         if (!session.conn.isAlive()) throw err;
       }

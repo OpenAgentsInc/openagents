@@ -33,6 +33,7 @@ import { RUNTIME_ROUTE_SPECS, RuntimeRoutes } from "../server/routes/runtimeRout
 import {
   AcpRegistryAgent,
   AcpRegistryCatalog,
+  BUILTIN_RUNTIME_PRESETS,
   defaultCapabilitiesForRuntimeKind,
   NATIVE_OPENAGENTS_RUNTIME_ID,
   nativeRuntimeIdForProviderAccount,
@@ -40,6 +41,8 @@ import {
   type AgentRuntimeRecord,
   type ResolvedRuntimeLaunchSpec
 } from "@openagentsinc/shared/agent-runtimes.ts"
+import { DEFAULT_AUTH_META_BY_RUNTIME } from "../mcp/runtimeAuthMeta.ts"
+import { findExecutableOnPath, KNOWN_PROBE_CLIS } from "../server/RuntimeHealthProbe.ts"
 import {
   assertRuntimeAllowedByPolicy,
   isRuntimeAllowedByPolicy
@@ -467,6 +470,37 @@ describe("Official ACP Registry Service, Bundled Snapshot & SHA-256 Installer (#
 
     const hermesExt = resolveKnownAgentExtension("hermes", { profile: "ops" })
     expect(hermesExt?.args).toEqual(["acp", "-p", "ops"])
+
+    // 5. Maple local ACP preset, extension, probe CLI, and auth metadata
+    const mapleExt = resolveKnownAgentExtension("maple")
+    expect(mapleExt?.command).toBe("maple-agent")
+    expect(mapleExt?.args).toEqual(["acp"])
+    expect(BUILTIN_RUNTIME_PRESETS.find((p) => p.id === "maple")).toMatchObject({
+      id: "maple",
+      kind: "acp_local",
+      hostScope: "desktop",
+      defaultTransportConfig: { kind: "acp_stdio", command: "maple-agent", args: ["acp"] }
+    })
+    expect(KNOWN_PROBE_CLIS.find((c) => c.id === "maple")).toEqual({
+      id: "maple",
+      command: "maple-agent",
+      presetId: "maple"
+    })
+    expect(DEFAULT_AUTH_META_BY_RUNTIME["maple"]).toMatchObject({
+      envKeys: [],
+      terminalCommand: "maple-agent",
+      terminalArgs: ["login"]
+    })
+    const mapleAppPath = "/Applications/Maple Work.app/Contents/MacOS/maple-agent"
+    expect(
+      findExecutableOnPath("maple-agent", {
+        pathEnv: "",
+        homeDir: "/Users/tester",
+        existsSync: (p) => p === mapleAppPath,
+        statSync: () => ({ isFile: () => true }),
+        accessSync: () => undefined
+      })
+    ).toBe(mapleAppPath)
 
     // 5. OpenClaw local preset (`openclaw acp`)
     const openclawLaunch = await Effect.runPromise(

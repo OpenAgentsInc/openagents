@@ -295,6 +295,50 @@ export function createGenericAcpHarnessAdapter(
   }
 }
 
+export function resolveMapleAgentBinaryPath(options: {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly homeDir?: string | undefined
+} = {}): string | null {
+  const env = options.env ?? process.env
+  const home = path.resolve(options.homeDir ?? os.homedir())
+  const explicit = env["MAPLE_AGENT_BIN"]?.trim() ?? ""
+  const candidates: Array<string> = [
+    ...(explicit ? [explicit] : []),
+    ...((env["PATH"] ?? "")
+      .split(path.delimiter)
+      .filter((dir) => dir.length > 0)
+      .map((dir) => path.join(dir, "maple-agent"))),
+    path.join(home, ".local", "bin", "maple-agent"),
+    "/opt/homebrew/bin/maple-agent",
+    "/usr/local/bin/maple-agent",
+    "/Applications/Maple Work.app/Contents/MacOS/maple-agent",
+    path.join(home, "Applications", "Maple Work.app", "Contents", "MacOS", "maple-agent"),
+    "/Applications/Maple Work Dev.app/Contents/MacOS/maple-agent",
+    "/Applications/Maple Agent.app/Contents/MacOS/maple-agent",
+    path.join(home, ".local", "maple-agent.app", "AppRun")
+  ]
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      return candidate
+    } catch {
+      // try next candidate
+    }
+  }
+  return null
+}
+
+export function createMapleAcpHarnessConfig(binaryPath = "maple-agent"): GenericAcpHarnessConfig {
+  return {
+    id: "maple-acp",
+    displayName: "Maple",
+    command: binaryPath,
+    args: ["acp"],
+    billingSource: "maple-subscription"
+  }
+}
+
 export function loadConfiguredGenericAcpHarnesses(options: {
   readonly homeDir?: string | undefined
   readonly pool?: AcpWarmProcessPool | undefined
