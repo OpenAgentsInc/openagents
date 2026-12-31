@@ -36,7 +36,6 @@ export const LEGACY_OVERSIZED_MOBILE_SCREENS = new Set([
   "AntigravityScreen.tsx",
   "AntigravityThreadScreen.tsx",
   "ChatThreadScreen.tsx",
-  "ComponentLibraryScreen.tsx",
   "ConnectAppsSheet.tsx",
   "WelcomeOnboardingScreen.tsx",
 ]);

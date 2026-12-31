@@ -148,13 +148,13 @@ scripts/deploy-voice-gateway.sh
 
 ---
 
-## 6. Psionic Code Mobile (`apps/psionic-mobile/ios/` — TestFlight)
+## 6. OpenAgents Mobile (`apps/mobile/ios/` — TestFlight)
 
-Archives `com.openagents.psioniccode` (`MARKETING_VERSION` + `CURRENT_PROJECT_VERSION` in `apps/psionic-mobile/ios/project.yml`, `ITSAppUsesNonExemptEncryption = false`), provisions `"Psionic Code App Store"`, exports the signed IPA, and uploads to App Store Connect / TestFlight:
+Archives `com.openagents.app` (`ITSAppUsesNonExemptEncryption = false`, bundled `PsionicSans`/`PsionicMono`), provisions `"OpenAgents App Store"`, exports the signed IPA, and uploads to App Store Connect / TestFlight (internal testing only):
 
 ```sh
-apps/psionic-mobile/ios/release.sh /tmp/psionic-mobile-release-$(date +%s)
-python3 apps/psionic-mobile/ios/tools/app_store.py status --version 0.6.0 --build 1
+apps/mobile/ios/release.sh /tmp/openagents-mobile-release-$(date +%s)
+python3 apps/mobile/ios/tools/app_store.py status --version 1.0.0 --build 1
 ```
 
 ---

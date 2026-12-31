@@ -8,17 +8,17 @@ Every Psionic Code client surface MUST open straight into an interactive, focuse
 
 - **Desktop (`apps/psionic-desktop`, macOS Metal + Linux OpenGL):** Defaults `DesktopLaunchConfig.screen` to `.minimalChat` (`mode = .live`) with `revealAnim = 1.0` on Frame 0, zero onboarding spinner gate, immediate `composerField` first-responder focus, lazy onboarding backdrop/pipeline and workbench demo seeding, deferred off-main-thread Fenix OARP1 pack hydration, cached `2×` TTF descriptor/memory loading, precompiled shaders, and zero-drop prompt queuing during background Zeratul daemon bootstrap.
 - **OpenTUI CLI (`apps/psionic-code`):** Paints the welcome header and focuses `composerController` on Frame 1 with zero boot spinner, overlaps TUI module graph loading with session context preparation, defers background endpoint hydration off the initial keystroke path, and measures real cold OS PTY `interactivePromptReadyMs`, `firstKeystrokeEchoMs`, `cliVersionMedianMs`, `cliHelpMedianMs`, and `StartupProfiler` `phasesMs`.
-- **Mobile (`apps/psionic-mobile`, iOS Metal + Android Vulkan/Coax):** Mounts `PureGpuZeratulViewController` / `PureGpuZeratulHost.WorkbenchView` directly with `webViewMounted = false`, `initialRevealAnim = 1.0`, zero splash/loader gate, and sub-8.33 ms (`120 Hz`) keystroke-to-pixel P95 latency (`PureGpuMobilePerfBench.swift` / `PureGpuMobilePerfBench.kt`).
+- **Mobile (`apps/mobile`, Nitro UI `0.6.1` iOS + Android):** Boots directly into interactive Coder Noir mobile surfaces with thin Swift/Kotlin OS shells (`<= 3,000 LOC` enforced by `pnpm run check:thin-shells`) and `@openagentsinc/ui-kit/native` components.
 
-All three surfaces are enforced monotonically against `docs/audits/psionic-perf-baseline.json` by `scripts/psionic-perf-guard.mjs` so cold-start and input latency only ratchet faster, never slower.
+Cold-start and input latency invariants are enforced monotonically against `docs/audits/psionic-perf-baseline.json` by `scripts/psionic-perf-guard.mjs` so TUI cold-start and input latency only ratchet faster, never slower.
 
-Checks: `pnpm perf:psionic:all`, `pnpm perf:psionic:check`, `pnpm --dir apps/psionic-desktop test`, `node --test scripts/tests/psionic-perf-guard.test.mjs`, and `bash scripts/pre-push-perf.sh --all`.
+Checks: `pnpm perf:psionic:check`, `node --test scripts/tests/psionic-perf-guard.test.mjs`, and `pnpm run mobile:check && pnpm run mobile:test`.
 
-## Psionic Code defaults to allow-all (`bypassPermissions`) across TUI, daemon, and Mobile
+## Psionic Code defaults to allow-all (`bypassPermissions`) across TUI, daemon, Desktop, and Mobile
 
-Every Psionic Code surface (`apps/psionic-code/src/server/sessionDriver.ts`, `packages/agent/src/server/defaultDriver.ts`, and `apps/psionic-mobile/src/{workspaceControls,zeratulMode,App}.ts`) defaults new sessions, initial UI state (`activePermissionMode: "allow-all"`), composer chips (`Allow all`), and unset/unknown wire `permissionMode` fallbacks (`wirePermissionToUi(undefined) === "allow-all"`, `uiPermissionToWire("allow-all") === "bypassPermissions"`) strictly to `bypassPermissions` so agents never interrupt the user with tool/bash permission prompts out of the box. Explicit user selection of `auto-edit` (`acceptEdits`), `plan`, or `ask` remains supported when opted in.
+Every OpenAgents surface (`apps/psionic-code/src/server/sessionDriver.ts`, `packages/agent/src/server/defaultDriver.ts`, `apps/desktop`, and `apps/mobile`) defaults new sessions, initial UI state (`activePermissionMode: "allow-all"`), composer chips (`Allow all`), and unset/unknown wire `permissionMode` fallbacks (`wirePermissionToUi(undefined) === "allow-all"`, `uiPermissionToWire("allow-all") === "bypassPermissions"`) strictly to `bypassPermissions` so agents never interrupt the user with tool/bash permission prompts out of the box. Explicit user selection of `auto-edit` (`acceptEdits`), `plan`, or `ask` remains supported when opted in.
 
-Checks: `pnpm --dir apps/psionic-mobile test` (`tests/workspaceControls.test.ts`, `tests/stage3RepairCoherence.test.ts`) and `pnpm --dir apps/psionic-code check`.
+Checks: `pnpm run mobile:test`, `pnpm run desktop:test`, and `pnpm --dir apps/psionic-code check`.
 
 ## Session-history readers treat foreign conversations as bounded inert data
 
@@ -123,12 +123,11 @@ Checks: `pnpm exec tear test packages/agent/src/server/__tests__/unifiedLoopback
 
 Checks: `./vendor/coax/coax/bin/coax mutate runtime/local/kernels/gguf-header.coax --library --native`, `./vendor/coax/coax/bin/coax mutate runtime/local/kernels/secret-scrub.coax --library --native`, `./vendor/coax/coax/bin/coax mutate runtime/local/kernels/fuzzy-kernel.coax --library --native`, `pnpm --dir packages/shared exec vitest run tests/coax-leaf-kernels.pbt.test.ts`, `pnpm --dir packages/agent exec vitest run tests/gguf-inspector.test.ts`, and `pnpm exec tear test packages/shared/src/__tests__/coaxLeafKernels.tear.ts --fixed --schedule pct --runs 25`.
 
-## Psionic Code Mobile runs Pure-GPU Tier-3 Zeratul steady state (`0` `WebContent`/WebView processes) and retires legacy Full Mode (`#15079`, `#15080`)
+## OpenAgents Mobile runs Nitro UI `0.6.1` with thin OS shells (`<= 3,000 LOC`/OS) and `@openagentsinc/ui-kit/native` parity
 
-- **Zero-WebKit / zero-WebView cold boot & paired Zeratul steady state (`PureGpuPairViewController.swift`, `PureGpuZeratulViewController.swift`, `PureGpuPairHost.kt`, `PureGpuZeratulHost.kt`).** Unpaired cold boot mounts `pair_scene.coax` (`CoalesceSceneHost` Metal/Vulkan) and paired steady state mounts `zeratul_scene.coax` + `fenwick.coax` (`120 Hz` `pmc_voice` in-process feed, CoreText / `StaticLayout` tiled glyph atlas, transparent native `UITextView` / `EditText` `InputAirlock`, and VoiceOver / TalkBack `A11yAirlock`) with `0` `WKWebView` / `android.webkit.WebView` processes in steady state (`<= 1.5 ms` GPU/frame, `<= 150 ms` background GPU drain). `SFSafariViewController`, Chrome Custom Tabs, or lazy `MobileWebViewController` / `WebView` instantiate strictly when opening an external OAuth flow or explicit localhost/classic-web preview.
-- **`O(log N)` Fenwick scroll-anchoring & `ui-mode-v2` coercion (`fenwick.coax`, `zeratulMode.ts`).** Variable-height turn indexing (`fenwick_prefix`, `fenwick_first_visible`) strictly separates user intent (`is_following_tail`) from viewport geometry (`at_bottom`) across software-keyboard springs and streaming deltas; retired `apps/psionic-mobile/src/composerBar.ts` remains deleted while legacy persisted `"full"` coerces to `"zeratul"` (`psionic.mobile.uiMode.v2`) and preserves `allow-all` (`bypassPermissions`) default.
+- **Native UIKit/AndroidX Nitro UI steady state (`apps/mobile/`):** Consolidates mobile onto Nitro UI `0.6.1` with thin Nitrogen native modules (`apps/mobile/Modules/OA*`), zero `WKWebView` / `android.webkit.WebView` chat chrome, and `@openagentsinc/ui-kit/native` components driven by the exact same contracts, pure models, and fixtures as Desktop & Storybook.
 
-Checks: `./vendor/coax/coax/bin/coax test vendor/coax/coax/lib/ui3d/fenwick.coax`, `./vendor/coax/coax/bin/coax test vendor/coax/coax/lib/ui3d/zeratul_scene.coax`, `pnpm exec tear test packages/coalesce/tests/zeratulPureGpuWorkbench.tear.ts --fixed --schedule pct --runs 25`, and `pnpm --dir apps/psionic-mobile test`.
+Checks: `pnpm run check:thin-shells`, `pnpm run verify:ui-kit`, `pnpm run verify:design`, and `pnpm run mobile:check && pnpm run mobile:test`.
 
 ## OpenAgents Web runs 100% on Effuse SQL (`PostgreSQL 17` / `SQLite`), `/_effuse/ws` live queries, and `/api/sync/*` RPCs with zero Convex/Confect packages (`#15139`)
 

@@ -1,6 +1,6 @@
 # Darklit UI Contract (Mandatory for Every Surface)
 
-Before designing, building, or modifying ANY OpenAgents UI (`apps/web/`, `apps/psionic-desktop/`, `apps/psionic-mobile/`, `packages/ui/`), read [`docs/design/DESIGN-BIBLE.md`](../../docs/design/DESIGN-BIBLE.md) and [`docs/design/COPY-AND-ICON-PLAYBOOK.md`](../../docs/design/COPY-AND-ICON-PLAYBOOK.md).
+Before designing, building, or modifying ANY OpenAgents UI (`apps/web/`, `apps/desktop/`, `apps/mobile/`, `packages/ui-kit/`, `packages/ui/`), read [`docs/design/DESIGN-BIBLE.md`](../../docs/design/DESIGN-BIBLE.md) and [`docs/design/COPY-AND-ICON-PLAYBOOK.md`](../../docs/design/COPY-AND-ICON-PLAYBOOK.md).
 
 ## Hard Bans (Zero Exceptions)
 

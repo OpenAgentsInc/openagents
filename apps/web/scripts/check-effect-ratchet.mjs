@@ -160,7 +160,9 @@ const isSwallowedCallback = (fnNode) => {
 const PSIONIC_CODE_OWNED_PREFIXES = [
   "apps/psionic-code/",
   "apps/desktop/",
-  "apps/psionic-mobile/",
+  "apps/mobile/",
+  "apps/storybook/",
+  "packages/ui-kit/",
   "apps/effuse-site/",
   "apps/coalesce-site/",
   "packages/effuse/",

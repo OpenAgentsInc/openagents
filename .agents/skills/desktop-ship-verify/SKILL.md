@@ -1,9 +1,9 @@
 ---
 name: desktop-ship-verify
 description: >-
-  Use when building, packaging, shipping, or verifying changes to Psionic Code
-  Desktop (apps/psionic-desktop/ Coalesce Pure-GPU), Psionic Code Mobile
-  (apps/psionic-mobile/), OpenAgents Web (apps/web/), or shared packages (packages/@openagentsinc/*).
+  Use when building, packaging, shipping, or verifying changes to OpenAgents
+  Desktop (apps/desktop/ Electron + StyleX), OpenAgents Mobile
+  (apps/mobile/ Nitro UI), OpenAgents Web (apps/web/), or shared packages (packages/@openagentsinc/*).
 ---
 
 # OpenAgents Desktop, Mobile & Web Ship & Verification Runbook
@@ -23,10 +23,12 @@ git fetch origin main && git rev-parse --short origin/main
   pnpm check:packages
   pnpm test:packages
   ```
-- Run Coalesce Tier-3 Pure-GPU Desktop build & offscreen self-test:
+- Run Desktop, Mobile, UI Kit, and Storybook gates:
   ```sh
-  pnpm --dir apps/psionic-desktop build
-  pnpm --dir apps/psionic-desktop self-test
+  pnpm run desktop:check && pnpm run desktop:test && pnpm run desktop:build
+  pnpm run mobile:check && pnpm run mobile:test
+  pnpm run verify:ui-kit && pnpm run verify:design && pnpm run verify:cleanroom
+  pnpm run storybook:build
   ```
 - Run `apps/web/` verification gate:
   ```sh

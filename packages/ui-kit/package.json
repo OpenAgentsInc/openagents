@@ -1,7 +1,7 @@
 {
   "name": "@openagentsinc/ui-kit",
   "version": "0.1.0",
-  "description": "Canonical cross-platform OpenAgents UI kit: platform-neutral contracts, pure models, shared story fixtures, and Coder Noir StyleX DOM components.",
+  "description": "Canonical cross-platform OpenAgents UI kit: platform-neutral contracts, pure models, shared story fixtures, StyleX DOM components, and Nitro UI native components.",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
@@ -10,7 +10,8 @@
     "./contracts": "./src/contracts/index.ts",
     "./models": "./src/models/index.ts",
     "./fixtures": "./src/fixtures/index.ts",
-    "./dom": "./src/dom/index.ts"
+    "./dom": "./src/dom/index.ts",
+    "./native": "./src/native/index.ts"
   },
   "dependencies": {
     "@openagentsinc/app-contracts": "workspace:*",
@@ -20,10 +21,24 @@
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
+  "peerDependencies": {
+    "nitro-ui-core": "0.6.1",
+    "nitro-ui-renderer": "0.6.1"
+  },
+  "peerDependenciesMeta": {
+    "nitro-ui-core": {
+      "optional": true
+    },
+    "nitro-ui-renderer": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/node": "catalog:",
     "@types/react": "~19.3.0",
     "@types/react-dom": "~19.3.0",
+    "nitro-ui-core": "0.6.1",
+    "nitro-ui-renderer": "0.6.1",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },

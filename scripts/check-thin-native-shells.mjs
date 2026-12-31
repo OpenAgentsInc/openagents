@@ -4,9 +4,9 @@
  *
  * Enforces OpenAgents' Cross-Platform Coalesce & Coax-First Stack Law (`f14f24521d`):
  *   - Measures non-generated LOC across the active native mobile OS shells:
- *       1. mobile_ios     (`apps/psionic-mobile/ios/Sources/*.swift`)
- *       2. mobile_android (`apps/psionic-mobile/android/app/src/main/**\/*.kt`)
- *     (Legacy `apps/psionic-desktop` was retired in favor of Electron `apps/desktop`.)
+ *       1. mobile_ios     (`apps/mobile/ios/**\/*.swift`)
+ *       2. mobile_android (`apps/mobile/android/app/src/main/**\/*.kt`)
+ *     (Legacy desktop and mobile prototypes were retired in favor of `apps/desktop` and `apps/mobile`.)
  *   - `--check`   Fails closed if any OS shell exceeds its recorded monotonic ceiling in
  *                 `docs/audits/native-shell-loc-baseline.json`, OR if net-new native additions
  *                 introduce forbidden business logic (hardcoded plugin catalogs, slash-command
@@ -30,16 +30,16 @@ export const DEFAULT_BASELINE_PATH = path.join(REPO_ROOT, "docs", "audits", "nat
 export const NATIVE_SHELL_SPECS = Object.freeze([
   {
     id: "mobile_ios",
-    label: "Psionic Mobile (iOS Swift)",
-    relDir: "apps/psionic-mobile/ios/Sources",
+    label: "OpenAgents Mobile (iOS Swift)",
+    relDir: "apps/mobile/ios",
     extensions: [".swift"],
     recursive: true,
     targetCeilingLoc: 3000
   },
   {
     id: "mobile_android",
-    label: "Psionic Mobile (Android Kotlin)",
-    relDir: "apps/psionic-mobile/android/app/src/main",
+    label: "OpenAgents Mobile (Android Kotlin)",
+    relDir: "apps/mobile/android/app/src/main",
     extensions: [".kt"],
     recursive: true,
     targetCeilingLoc: 3000

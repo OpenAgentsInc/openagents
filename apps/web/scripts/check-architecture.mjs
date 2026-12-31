@@ -1040,12 +1040,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/wallet/src/sparkWallet.ts": 1840,
   "apps/coalesce-site/src/App.ts": 1847,
   "apps/effuse-site/src/App.ts": 1681,
-  "apps/psionic-mobile/src/App.ts": 17795,
-  "apps/psionic-mobile/src/bridge.ts": 2387,
-  "apps/psionic-mobile/src/inboxShelves.ts": 1875,
-  "apps/psionic-mobile/src/screenAtlas.ts": 1660,
-  "apps/psionic-mobile/src/workspaceControls.ts": 1709,
-  "apps/psionic-mobile/src/zealotGym.ts": 3250,
   "apps/web/src/client/app/commands.ts": 1553,
   "apps/web/src/client/app/update/authAndConversationHandlers.ts": 1509,
   "apps/web/src/client/pages/tassadarPlaygrounds.ts": 1557,
@@ -1107,7 +1101,8 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
         GENERATED_STANDALONE_BUNDLES.has(rel) ||
         rel.startsWith("apps/psionic-code/") ||
         rel.startsWith("apps/desktop/") ||
-        rel.startsWith("apps/psionic-mobile/") ||
+        rel.startsWith("apps/mobile/") ||
+        rel.startsWith("apps/storybook/") ||
         rel.startsWith("apps/effuse-site/") ||
         rel.startsWith("apps/coalesce-site/") ||
         rel.startsWith("packages/effuse/") ||

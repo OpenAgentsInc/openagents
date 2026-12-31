@@ -9,9 +9,6 @@ packages:
   - 'apps/mobile'
   - 'apps/mobile/Modules/*'
   - 'apps/storybook'
-  - 'apps/psionic-mobile'
-  - 'apps/psionic-mobile-nitro'
-  - 'apps/psionic-mobile-nitro/Modules/*'
   - 'packages/*'
 
 catalog:

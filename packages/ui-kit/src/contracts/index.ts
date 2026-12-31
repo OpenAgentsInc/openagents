@@ -133,28 +133,28 @@ export const UI_KIT_REGISTRY: readonly UiKitRegistryEntry[] = [
     id: "memory-panel",
     name: "MemoryPanel",
     category: "autopilot",
-    platforms: ["dom"],
+    platforms: ["dom", "native"],
     summary: "Searchable, category-filtered Autopilot memory manager with inline edit and secret guard.",
   },
   {
     id: "routines-panel",
     name: "RoutinesPanel",
     category: "autopilot",
-    platforms: ["dom"],
+    platforms: ["dom", "native"],
     summary: "Scheduled routines list with run history, preset catalog, and live run triggers.",
   },
   {
     id: "personas-panel",
     name: "PersonasPanel",
     category: "autopilot",
-    platforms: ["dom"],
+    platforms: ["dom", "native"],
     summary: "Custom Autopilot persona manager with default indicator and secret guard.",
   },
   {
     id: "audit-log-panel",
     name: "AuditLogPanel",
     category: "autopilot",
-    platforms: ["dom"],
+    platforms: ["dom", "native"],
     summary: "Chronological Autopilot activity log with status filtering and refresh control.",
   },
   // Core Chat components
@@ -178,7 +178,7 @@ export const UI_KIT_REGISTRY: readonly UiKitRegistryEntry[] = [
     id: "composer-context-strip",
     name: "ComposerContextStrip",
     category: "chat",
-    platforms: ["dom"],
+    platforms: ["dom", "native"],
     summary:
       "Composer attachment chips, active workspace context badges, and queued follow-up prompts with edit/remove/send-now controls.",
   },
@@ -268,6 +268,7 @@ export interface ErrorBoundaryFallbackContext {
   readonly error: Error;
   readonly formattedError: string;
   readonly reset: () => void;
+  readonly goHome?: (() => void) | undefined;
 }
 
 export interface ErrorBoundaryContractProps {
@@ -276,7 +277,9 @@ export interface ErrorBoundaryContractProps {
   readonly resetKeys?: readonly unknown[] | undefined;
   readonly showReload?: boolean | undefined;
   readonly resetLabel?: string | undefined;
+  readonly goHomeLabel?: string | undefined;
   readonly onReset?: (() => void) | undefined;
+  readonly onGoHome?: (() => void) | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +287,10 @@ export interface ErrorBoundaryContractProps {
 // ---------------------------------------------------------------------------
 
 export type SecretStoreWriter = Pick<DesktopBridgeApi, "setSecureItem">;
+
+export interface NativeSecretStoreWriter {
+  readonly setSecureItem?: ((key: string, value: string) => void | boolean) | undefined;
+}
 
 export type SaveSecretResult =
   | {
@@ -301,6 +308,7 @@ export interface SecretRequestCardProps {
   readonly directive: SecretRequestDirective;
   readonly onProvided?: ((key: string) => void) | undefined;
   readonly desktopApi?: SecretStoreWriter | null | undefined;
+  readonly writer?: NativeSecretStoreWriter | null | undefined;
   readonly initialSaved?: boolean | undefined;
   readonly initialError?: string | undefined;
 }
@@ -319,6 +327,9 @@ export type EnableRoutineOfferResult =
 
 export interface OfferRoutineCardProps {
   readonly offer: RoutineOfferDirective;
+  readonly onEnableRoutine?:
+    | ((routine: RoutineRecord) => Promise<RoutineRecord | void> | RoutineRecord | void)
+    | undefined;
   readonly onEnabled?: ((routine: RoutineRecord) => void) | undefined;
   readonly onDismiss?: (() => void) | undefined;
   readonly desktopApi?: RoutineUpsertWriter | null | undefined;

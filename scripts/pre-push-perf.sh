@@ -51,13 +51,13 @@ if [[ "$force_all" -eq 1 ]]; then
   run_mobile=1
 else
   changed="$(git diff --name-only "${base_ref}...HEAD" 2>/dev/null || git diff --name-only HEAD~1..HEAD 2>/dev/null || true)"
-  if [[ -d apps/psionic-desktop ]] && printf '%s\n' "$changed" | grep -Eq '^(apps/psionic-desktop/|packages/ui/native/|apps/psionic-mobile/ios/Sources/RepoPackWorkspace\.swift|scripts/psionic-perf-guard\.mjs|docs/audits/psionic-perf-baseline\.json)'; then
+  if [[ -d apps/psionic-desktop ]] && printf '%s\n' "$changed" | grep -Eq '^(apps/psionic-desktop/|packages/ui/native/|scripts/psionic-perf-guard\.mjs|docs/audits/psionic-perf-baseline\.json)'; then
     run_desktop=1
   fi
   if printf '%s\n' "$changed" | grep -Eq '^(apps/psionic-code/src/(cli|cliArgs|index|telemetry/startupProfiler|tui/)|scripts/psionic-perf-guard\.mjs|docs/audits/psionic-perf-baseline\.json)'; then
     run_tui=1
   fi
-  if printf '%s\n' "$changed" | grep -Eq '^(apps/psionic-mobile/(ios/Sources/|android/app/src/main/)|scripts/psionic-perf-guard\.mjs|docs/audits/psionic-perf-baseline\.json)'; then
+  if [[ -f apps/mobile/ios/Sources/PureGpuMobilePerfBench.swift ]] && printf '%s\n' "$changed" | grep -Eq '^(apps/mobile/(ios/|android/app/src/main/)|scripts/psionic-perf-guard\.mjs|docs/audits/psionic-perf-baseline\.json)'; then
     run_mobile=1
   fi
 fi

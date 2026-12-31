@@ -1,7 +1,10 @@
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import {
+  HairlineRow as UiKitHairlineRow,
+  NativePressable,
+} from "@openagentsinc/ui-kit/native";
 import { Text, View } from "nitro-ui-renderer";
 import { PSIONIC_FONTS } from "../ui/fonts.ts";
-import { Pressable } from "../ui/Pressable.tsx";
 import { HIT_TARGET, SCREEN_MARGIN, SPACING } from "../ui/spacing.ts";
 import { THEME } from "../ui/theme.ts";
 
@@ -14,7 +17,7 @@ export function TextAction(props: {
   readonly onPress: () => void;
 }) {
   return (
-    <Pressable
+    <NativePressable
       onPress={props.onPress}
       disabled={props.disabled}
       accessibilityTitle={props.accessibilityTitle}
@@ -35,7 +38,7 @@ export function TextAction(props: {
       >
         {props.label}
       </Text>
-    </Pressable>
+    </NativePressable>
   );
 }
 
@@ -48,61 +51,17 @@ export function HairlineRow(props: {
   readonly trailing: ReactNode;
 }) {
   return (
-    <Fragment>
-      {props.index > 0 ? (
-        <View
-          layout={{ height: 1, marginLeft: SCREEN_MARGIN.feed }}
-          style={{ background: THEME.separator }}
-        />
-      ) : null}
-      <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: SPACING.sm,
-          paddingHorizontal: SCREEN_MARGIN.feed,
-          paddingVertical: SPACING.sm,
-          minHeight: HIT_TARGET,
-        }}
-      >
-        <View layout={{ flex: 1, gap: SPACING.xxs }}>
-          {props.multilineTitle ? (
-            <Text
-              color={THEME.inkPrimary}
-              font={PSIONIC_FONTS.sans.regular}
-              fontSize={15}
-              lineHeight={21}
-              numberOfLines={2}
-            >
-              {props.title}
-            </Text>
-          ) : (
-            <Text
-              color={THEME.inkPrimary}
-              font={PSIONIC_FONTS.sans.medium}
-              fontSize={15}
-              numberOfLines={1}
-              iosRenderer="core-text"
-            >
-              {props.title}
-            </Text>
-          )}
-          <Text
-            color={props.subtitleTone === "secondary" ? THEME.inkSecondary : THEME.inkMuted}
-            font={PSIONIC_FONTS.sans.regular}
-            fontSize={13}
-            numberOfLines={1}
-            iosRenderer="core-text"
-          >
-            {props.subtitle}
-          </Text>
-        </View>
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: SPACING.sm }}>
-          {props.trailing}
-        </View>
-      </View>
-    </Fragment>
+    <View layout={{ paddingHorizontal: SCREEN_MARGIN.feed }}>
+      <UiKitHairlineRow
+        title={props.title}
+        subtitle={props.subtitleTone === "secondary" ? props.subtitle : undefined}
+        meta={props.subtitleTone === "secondary" ? undefined : props.subtitle}
+        multilineTitle={props.multilineTitle}
+        showTopDivider={props.index > 0}
+        showBottomDivider={false}
+        trailing={props.trailing}
+      />
+    </View>
   );
 }
 

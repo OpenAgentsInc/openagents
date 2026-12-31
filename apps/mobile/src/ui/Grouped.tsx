@@ -1,4 +1,5 @@
 import { Children, Fragment, isValidElement, type ReactNode } from "react";
+import { Switch } from "@openagentsinc/ui-kit/native";
 import { Text, View } from "nitro-ui-renderer";
 import { PSIONIC_FONTS } from "./fonts.ts";
 import { Icon } from "./Icon.tsx";
@@ -133,31 +134,13 @@ export function GroupedRow(props: {
 export function TogglePill(props: {
   readonly value: boolean;
   readonly onToggle: (next: boolean) => void;
+  readonly ariaLabel?: string;
 }) {
   return (
-    <Pressable
-      onPress={() => props.onToggle(!props.value)}
-      layout={{
-        width: 46,
-        height: 26,
-        padding: 3,
-        justifyContent: "center",
-        alignItems: props.value ? "flex-end" : "flex-start",
-        borderWidth: 1,
-      }}
-      style={{
-        background: props.value ? THEME.accentBg : THEME.surface2,
-        borderColor: props.value ? THEME.accent : THEME.borderStrong,
-        cornerRadius: RADIUS.pill,
-      }}
-    >
-      <View
-        layout={{ width: 18, height: 18 }}
-        style={{
-          background: props.value ? THEME.accent : THEME.inkMuted,
-          cornerRadius: RADIUS.pill,
-        }}
-      />
-    </Pressable>
+    <Switch
+      checked={props.value}
+      onCheckedChange={props.onToggle}
+      ariaLabel={props.ariaLabel ?? "Toggle setting"}
+    />
   );
 }

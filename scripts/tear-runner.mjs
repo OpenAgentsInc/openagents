@@ -102,13 +102,6 @@ const BASE_MODEL_SUITES = [
   "packages/agent/src/server/__tests__/sessionHostRestart.tear.ts",
   "apps/psionic-code/tests/tear/rewind-task-retirement.tear.ts",
   "apps/psionic-code/tests/tear/acp-ask-question-steer.tear.ts",
-  "apps/psionic-mobile/tests/otaSupervisor.tear.ts",
-  "apps/psionic-mobile/tests/hybridWorkspaceSync.tear.ts",
-  "apps/psionic-mobile/tests/shiftGuard.tear.ts",
-  "apps/psionic-mobile/tests/outboxEditDrain.tear.ts",
-  "apps/psionic-mobile/tests/ptyReconnect.tear.ts",
-  "apps/psionic-mobile/tests/zealotGymLifecycle.tear.ts",
-  "apps/psionic-mobile/tests/voiceDictationLifecycle.tear.ts",
   "packages/agent/tests/daveTraceBroker.tear.ts",
   "packages/agent/tests/uiJarvisPolicy.tear.ts",
   "packages/agent/tests/runBudgetLedger.tear.ts",
@@ -138,8 +131,7 @@ const BASE_BROWSER_SUITES = [
   "packages/ui/tests/ZealotTrainingExplorer.tear.tsx",
   "packages/ui/tests/ArcadeSuite.tear.tsx",
   "apps/web/src/tests/tear/chatWorkspace.tear.tsx",
-  "apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx",
-  "apps/psionic-mobile/tests/diffViewReview.tear.tsx"
+  "apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx"
 ]
 
 export const BROWSER_SUITES = dedupeSuites(BASE_BROWSER_SUITES, MODULAR_SUITES.browser)

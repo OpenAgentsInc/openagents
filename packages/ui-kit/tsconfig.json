@@ -2,6 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "jsx": "react-jsx",
+    "exactOptionalPropertyTypes": false,
+    "erasableSyntaxOnly": false,
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "vitest.config.ts"]

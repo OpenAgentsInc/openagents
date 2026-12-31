@@ -6,7 +6,7 @@
  *   - Desktop (`apps/psionic-desktop`): macOS Metal & Linux OpenGL headless `--perf-bench`
  *   - OpenTUI (`apps/psionic-code`): cold `--version` / `--help` + real OS PTY `interactivePromptReadyMs`
  *     & `firstKeystrokeEchoMs`
- *   - Mobile (`apps/psionic-mobile`): cold iOS Simulator Metal `--perf-bench` (`PureGpuZeratulViewController`)
+ *   - Mobile (`apps/mobile`): Nitro UI iOS/Android app (legacy Pure-GPU mobile perf-bench retired)
  *
  * Enforces:
  *   1. Zero-loader / zero-splash / instant-typing truth invariants (`psionic.perf-receipt.v1`, 0 tolerance)
@@ -37,16 +37,16 @@ export const DESKTOP_MACOS_BINARY = path.join(
   "PsionicCodeDesktop"
 )
 export const DESKTOP_LINUX_BINARY = path.join(DESKTOP_APP_DIR, "build", "linux", "PsionicCodeDesktop")
-export const MOBILE_IOS_DIR = path.join(REPO_ROOT, "apps", "psionic-mobile", "ios")
+export const MOBILE_IOS_DIR = path.join(REPO_ROOT, "apps", "mobile", "ios")
 export const MOBILE_SIM_APP = path.join(
   MOBILE_IOS_DIR,
   "build",
   "Build",
   "Products",
   "Debug-iphonesimulator",
-  "PsionicMobile.app"
+  "OpenAgents.app"
 )
-export const MOBILE_BUNDLE_ID = "com.openagents.psioniccode"
+export const MOBILE_BUNDLE_ID = "com.openagents.app"
 
 export const VALID_RECEIPT_SCHEMAS = new Set(["psionic.perf-receipt.v1", "desktop-perf-receipt/1"])
 
@@ -1002,6 +1002,16 @@ export function hasStagedMobileModelWeights(env = process.env, homedir = os.home
 }
 
 function ensureMobileSimAppReady(forceBuild, explicitMobileSurface) {
+  const perfBenchSource = path.join(MOBILE_IOS_DIR, "Sources", "PureGpuMobilePerfBench.swift")
+  if (!fs.existsSync(perfBenchSource)) {
+    return {
+      ready: false,
+      retired: true,
+      udid: "",
+      deviceName: "",
+      reason: "Legacy Pure-GPU mobile perf-bench retired (consolidated onto apps/mobile Nitro UI)"
+    }
+  }
   const sim = discoverBootedIosSimulatorUdid(explicitMobileSurface)
   if (!sim.udid) {
     return { ready: false, udid: "", deviceName: "", reason: sim.reason }
@@ -1054,7 +1064,7 @@ function parseMobileConsoleReceipt(rawText) {
 }
 
 function collectMobileSamples(sampleCount, udid) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-mobile-perf-"))
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "openagents-mobile-perf-"))
   try {
     const runOnce = (idx) => {
       // Ensure app is completely terminated so every sample is a true cold process spawn
@@ -1342,7 +1352,7 @@ function main() {
     const explicitMobile = resolveExplicitMobileRequirement(opts.surface, process.env)
     const prep = ensureMobileSimAppReady(opts.build, explicitMobile)
     if (!prep.ready) {
-      if (!explicitMobile) {
+      if (prep.retired || !explicitMobile) {
         if (!opts.json) {
           console.log(`psionic-perf-guard: skipping iOS Simulator mobile bench (${prep.reason})`)
         }

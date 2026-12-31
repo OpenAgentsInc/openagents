@@ -1,15 +1,23 @@
 #!/usr/bin/env node
 /**
- * OpenAgents `@openagentsinc/ui-kit` Parity, Story Coverage, & StyleX CI Gate.
+ * OpenAgents `@openagentsinc/ui-kit` DOM + Native Parity, Story Coverage, & StyleX CI Gate.
  *
  * Enforces:
- *   1. Every component in `UI_KIT_REGISTRY` (`packages/ui-kit/src/contracts/index.ts`) has:
- *      - a matching export in `packages/ui-kit/src/dom/index.ts` (when `"dom"` is in `platforms`),
+ *   1. Every component in `UI_KIT_REGISTRY` (`packages/ui-kit/src/contracts/index.ts`) declares
+ *      non-empty `platforms` (`"dom"` and/or `"native"`) and has:
+ *      - a matching export in `packages/ui-kit/src/dom/index.ts` and `src/dom/<Name>.tsx`
+ *        (when `"dom"` is in `platforms`),
+ *      - a matching export in `packages/ui-kit/src/native/index.ts` and `src/native/<Name>.tsx`
+ *        (when `"native"` is in `platforms`),
  *      - a matching fixture entry in `UI_KIT_FIXTURES` (`packages/ui-kit/src/fixtures/index.ts`),
- *      - a `*.stories.tsx` file referencing the component and `@openagentsinc/ui-kit/fixtures`.
+ *      - a `*.stories.tsx` file referencing the component and `@openagentsinc/ui-kit/fixtures`
+ *        (when `"dom"` is in `platforms`).
  *   2. Every `.tsx` component file in `packages/ui-kit/src/dom/` imports `@stylexjs/stylex`,
  *      uses `stylex.props(`, has zero `{...stylex.props(...)}` + `className`/`style` overrides,
  *      and contains zero banned internal UI jargon.
+ *   3. Every `.tsx` component file in `packages/ui-kit/src/native/` is pure Nitro UI:
+ *      zero `@stylexjs/stylex` or `react-dom` imports, zero DOM HTML intrinsic JSX tags,
+ *      and zero banned internal UI jargon.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -23,6 +31,8 @@ import {
 
 const SCRIPT_DIR = path.dirname(url.fileURLToPath(import.meta.url));
 export const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
+
+const ALLOWED_PLATFORMS = new Set(["dom", "native"]);
 
 function parseSource(source, filename) {
   return ts.createSourceFile(
@@ -121,14 +131,19 @@ export function extractUiKitRegistry(source, relPath = "packages/ui-kit/src/cont
 }
 
 /**
- * Extracts exported value symbol names from `packages/ui-kit/src/dom/index.ts`.
+ * Extracts exported value symbol names from an index barrel (`src/dom/index.ts` or `src/native/index.ts`).
  */
 export function extractExportedNames(source, relPath = "packages/ui-kit/src/dom/index.ts") {
   const sf = parseSource(source, relPath);
   const names = new Set();
 
   for (const stmt of sf.statements) {
-    if (ts.isExportDeclaration(stmt) && !stmt.isTypeOnly && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+    if (
+      ts.isExportDeclaration(stmt) &&
+      !stmt.isTypeOnly &&
+      stmt.exportClause &&
+      ts.isNamedExports(stmt.exportClause)
+    ) {
       for (const spec of stmt.exportClause.elements) {
         if (!spec.isTypeOnly) {
           names.add(spec.name.text);
@@ -184,13 +199,60 @@ export function extractFixtureKeys(source, relPath = "packages/ui-kit/src/fixtur
   return keys;
 }
 
+/**
+ * Audits a native Nitro UI `.tsx` component file for forbidden DOM / StyleX leakage:
+ *   - zero `@stylexjs/stylex`, `react-dom`, or `tokens.stylex` imports
+ *   - zero lowercase HTML intrinsic JSX tags (`<div>`, `<span>`, `<button>`, `<input>`, etc.)
+ */
+export function findNativeDomLeakViolations(source, relPath) {
+  const sf = parseSource(source, relPath);
+  const violations = [];
+
+  function lineCol(node) {
+    const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+    return `${relPath}:${line + 1}:${character + 1}`;
+  }
+
+  function visit(node) {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      const spec = node.moduleSpecifier.text;
+      if (
+        spec === "@stylexjs/stylex" ||
+        spec === "react-dom" ||
+        spec.startsWith("react-dom/") ||
+        spec.includes("tokens.stylex") ||
+        spec.includes("/dom/")
+      ) {
+        violations.push(
+          `${lineCol(node)}: Native Nitro UI component must not import DOM/StyleX module '${spec}'.`,
+        );
+      }
+    } else if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      if (ts.isIdentifier(node.tagName) && /^[a-z]/.test(node.tagName.text)) {
+        violations.push(
+          `${lineCol(node)}: Native Nitro UI component must not render DOM HTML tag '<${node.tagName.text}>'.`,
+        );
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sf);
+  return violations;
+}
+
 export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
   const violations = [];
 
   const contractsPath = path.join(repoRoot, "packages/ui-kit/src/contracts/index.ts");
   const domIndexPath = path.join(repoRoot, "packages/ui-kit/src/dom/index.ts");
+  const nativeIndexPath = path.join(repoRoot, "packages/ui-kit/src/native/index.ts");
   const fixturesPath = path.join(repoRoot, "packages/ui-kit/src/fixtures/index.ts");
   const domDir = path.join(repoRoot, "packages/ui-kit/src/dom");
+  const nativeDir = path.join(repoRoot, "packages/ui-kit/src/native");
 
   for (const required of [contractsPath, domIndexPath, fixturesPath]) {
     if (!fs.existsSync(required)) {
@@ -200,23 +262,22 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
   }
 
   if (violations.length > 0) {
-    // Enforce zero banned jargon in UI kit model & fixture `.ts` files
-  for (const subDir of ["models", "fixtures"]) {
-    const tsFiles = walkFiles(
-      path.join(repoRoot, "packages/ui-kit/src", subDir),
-      (_full, name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
-    );
-    for (const full of tsFiles) {
-      const rel = path.relative(repoRoot, full).split(path.sep).join("/");
-      const src = fs.readFileSync(full, "utf8");
-      violations.push(...findUiModelStringJargonViolations(src, rel));
+    for (const subDir of ["models", "fixtures"]) {
+      const tsFiles = walkFiles(
+        path.join(repoRoot, "packages/ui-kit/src", subDir),
+        (_full, name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
+      );
+      for (const full of tsFiles) {
+        const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+        const src = fs.readFileSync(full, "utf8");
+        violations.push(...findUiModelStringJargonViolations(src, rel));
+      }
     }
-  }
 
-  return {
+    return {
       ok: false,
       violations,
-      stats: { registryCount: 0, domTsxCount: 0, storyFileCount: 0 },
+      stats: { registryCount: 0, domTsxCount: 0, nativeTsxCount: 0, storyFileCount: 0 },
     };
   }
 
@@ -232,6 +293,7 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
 
   const seenIds = new Set();
   const seenNames = new Set();
+  let requiresNative = false;
   for (const entry of registry) {
     if (seenIds.has(entry.id)) {
       violations.push(
@@ -245,12 +307,42 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
       );
     }
     seenNames.add(entry.name);
+
+    if (!entry.platforms || entry.platforms.length === 0) {
+      violations.push(
+        `packages/ui-kit/src/contracts/index.ts: Registry component '${entry.id}' must declare at least one supported platform ('dom' and/or 'native').`,
+      );
+    } else {
+      for (const platform of entry.platforms) {
+        if (!ALLOWED_PLATFORMS.has(platform)) {
+          violations.push(
+            `packages/ui-kit/src/contracts/index.ts: Registry component '${entry.id}' declares unsupported platform '${platform}'.`,
+          );
+        }
+      }
+      if (entry.platforms.includes("native")) {
+        requiresNative = true;
+      }
+    }
   }
 
   const domExports = extractExportedNames(
     fs.readFileSync(domIndexPath, "utf8"),
     "packages/ui-kit/src/dom/index.ts",
   );
+  const nativeExports = fs.existsSync(nativeIndexPath)
+    ? extractExportedNames(
+        fs.readFileSync(nativeIndexPath, "utf8"),
+        "packages/ui-kit/src/native/index.ts",
+      )
+    : new Set();
+
+  if (requiresNative && !fs.existsSync(nativeIndexPath)) {
+    violations.push(
+      "packages/ui-kit/src/native/index.ts: Required @openagentsinc/ui-kit/native barrel is missing.",
+    );
+  }
+
   const fixtureKeys = extractFixtureKeys(
     fs.readFileSync(fixturesPath, "utf8"),
     "packages/ui-kit/src/fixtures/index.ts",
@@ -274,10 +366,31 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
   }));
 
   for (const entry of registry) {
-    if (entry.platforms.includes("dom") && !domExports.has(entry.name)) {
-      violations.push(
-        `packages/ui-kit/src/dom/index.ts: Missing DOM export '${entry.name}' for registry component '${entry.id}'.`,
-      );
+    if (entry.platforms.includes("dom")) {
+      if (!domExports.has(entry.name)) {
+        violations.push(
+          `packages/ui-kit/src/dom/index.ts: Missing DOM export '${entry.name}' for registry component '${entry.id}'.`,
+        );
+      }
+      const domComponentFile = path.join(domDir, `${entry.name}.tsx`);
+      if (!fs.existsSync(domComponentFile)) {
+        violations.push(
+          `packages/ui-kit/src/dom/${entry.name}.tsx: Missing DOM component module for '${entry.id}'.`,
+        );
+      }
+    }
+    if (entry.platforms.includes("native")) {
+      if (!nativeExports.has(entry.name)) {
+        violations.push(
+          `packages/ui-kit/src/native/index.ts: Missing Native export '${entry.name}' for registry component '${entry.id}'.`,
+        );
+      }
+      const nativeComponentFile = path.join(nativeDir, `${entry.name}.tsx`);
+      if (!fs.existsSync(nativeComponentFile)) {
+        violations.push(
+          `packages/ui-kit/src/native/${entry.name}.tsx: Missing Native Nitro UI component module for '${entry.id}'.`,
+        );
+      }
     }
     if (!fixtureKeys.has(entry.id)) {
       violations.push(
@@ -317,6 +430,19 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
     violations.push(...findUiJargonViolations(src, rel));
   }
 
+  // Enforce pure Nitro UI (zero StyleX/DOM imports, zero HTML tags, zero banned jargon) on every Native .tsx component
+  const nativeTsxFiles = walkFiles(
+    nativeDir,
+    (_full, name) =>
+      name.endsWith(".tsx") && !name.endsWith(".test.tsx") && !name.endsWith(".stories.tsx"),
+  );
+  for (const full of nativeTsxFiles) {
+    const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+    const src = fs.readFileSync(full, "utf8");
+    violations.push(...findNativeDomLeakViolations(src, rel));
+    violations.push(...findUiJargonViolations(src, rel));
+  }
+
   // Enforce zero banned jargon in UI kit model & fixture `.ts` files
   for (const subDir of ["models", "fixtures"]) {
     const tsFiles = walkFiles(
@@ -336,6 +462,7 @@ export function runUiKitAudit(repoRoot = DEFAULT_REPO_ROOT) {
     stats: {
       registryCount: registry.length,
       domTsxCount: domTsxFiles.length,
+      nativeTsxCount: nativeTsxFiles.length,
       storyFileCount: storyFiles.length,
     },
   };
@@ -354,6 +481,6 @@ if (
     process.exit(1);
   }
   console.log(
-    `[verify-ui-kit] OK: ${result.stats.registryCount} registry components, ${result.stats.domTsxCount} StyleX DOM TSX files, and ${result.stats.storyFileCount} Storybook stories verified.`,
+    `[verify-ui-kit] OK: ${result.stats.registryCount} registry components, ${result.stats.domTsxCount} StyleX DOM TSX files, ${result.stats.nativeTsxCount} Nitro UI Native TSX files, and ${result.stats.storyFileCount} Storybook stories verified.`,
   );
 }

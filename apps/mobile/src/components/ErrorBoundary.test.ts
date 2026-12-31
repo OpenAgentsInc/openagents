@@ -1,7 +1,21 @@
 import { createElement, isValidElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("nitro-ui-core", () => ({
+  Platform: { OS: "ios" },
+}));
+
 vi.mock("nitro-ui-renderer", () => ({
+  GestureRecognizerState: { Began: 1 },
+  TapGestureRecognizer: class {
+    isEnabled = true;
+    onTap?: () => void;
+  },
+  LongPressGestureRecognizer: class {
+    isEnabled = true;
+    minimumPressDuration = 0.45;
+    onLongPress?: () => void;
+  },
   View: (props: Record<string, unknown>) => createElement("NitroView", props),
   Text: (props: Record<string, unknown>) => createElement("NitroText", props),
 }));

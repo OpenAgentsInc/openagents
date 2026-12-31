@@ -12,8 +12,40 @@ vi.mock("@stylexjs/stylex", () => ({
   }),
 }));
 
+vi.mock("nitro-ui-core", () => ({
+  Platform: { OS: "ios" },
+}));
+
+vi.mock("nitro-ui-renderer", () => ({
+  GestureRecognizerState: { Began: 1 },
+  TapGestureRecognizer: class {
+    isEnabled = true;
+    onTap?: () => void;
+  },
+  LongPressGestureRecognizer: class {
+    isEnabled = true;
+    minimumPressDuration = 0.45;
+    onLongPress?: () => void;
+  },
+  View: (props: Record<string, unknown>) =>
+    createElement("div", { "data-nitro": "View" }, props.children as never),
+  Text: (props: Record<string, unknown>) =>
+    createElement("span", { "data-nitro": "Text" }, props.children as never),
+  TextInput: (props: Record<string, unknown>) =>
+    createElement("input", {
+      "data-nitro": "TextInput",
+      placeholder: props.placeholder as string | undefined,
+      defaultValue: props.defaultValue as string | undefined,
+    }),
+  ScrollView: (props: Record<string, unknown>) =>
+    createElement("div", { "data-nitro": "ScrollView" }, props.children as never),
+  ScrollViewContent: (props: Record<string, unknown>) =>
+    createElement("div", { "data-nitro": "ScrollViewContent" }, props.children as never),
+}));
+
 import { UI_KIT_REGISTRY } from "./contracts/index.ts";
 import * as dom from "./dom/index.ts";
+import * as nativeUi from "./native/index.ts";
 import { UI_KIT_FIXTURES } from "./fixtures/index.ts";
 import {
   advanceStreamCursor,
@@ -49,13 +81,98 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
     expect(names.size).toBe(18);
   });
 
-  it("exports a matching DOM component and fixture entry for every registry item", () => {
+  it("exports matching DOM & Native components and fixture entries for every registry item", () => {
+    const nativeEntries = UI_KIT_REGISTRY.filter((entry) => entry.platforms.includes("native"));
+    expect(nativeEntries.length).toBe(14);
     for (const entry of UI_KIT_REGISTRY) {
-      expect(typeof (dom as Record<string, unknown>)[entry.name]).toBe("function");
+      if (entry.platforms.includes("dom")) {
+        expect(typeof (dom as Record<string, unknown>)[entry.name]).toBe("function");
+      }
+      if (entry.platforms.includes("native")) {
+        expect(typeof (nativeUi as Record<string, unknown>)[entry.name]).toBe("function");
+      }
       const fixtureGroup = UI_KIT_FIXTURES[entry.id];
       expect(fixtureGroup).toBeDefined();
       expect("default" in fixtureGroup).toBe(true);
     }
+  });
+
+  it("renders all 14 Native Nitro UI components cleanly from their shared fixtures", () => {
+    expect(
+      renderToStaticMarkup(createElement(nativeUi.Switch, UI_KIT_FIXTURES["switch"].checked)),
+    ).toContain("Enable Morning Brief");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.HairlineRow, UI_KIT_FIXTURES["hairline-row"].default),
+      ),
+    ).toContain("Morning Brief");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.SectionHeader, UI_KIT_FIXTURES["section-header"].default),
+      ),
+    ).toContain("Add memory");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.EmptyState, UI_KIT_FIXTURES["empty-state"].default),
+      ),
+    ).toContain("No saved memories yet.");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.FilterTabs, UI_KIT_FIXTURES["filter-tabs"].default),
+      ),
+    ).toContain("Preferences");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.SearchInput, UI_KIT_FIXTURES["search-input"].default),
+      ),
+    ).toContain("Search memories");
+    expect(
+      renderToStaticMarkup(
+        createElement(
+          nativeUi.ErrorBoundary,
+          { scope: UI_KIT_FIXTURES["error-boundary"].default.scope },
+          createElement("span", null, UI_KIT_FIXTURES["error-boundary"].default.healthyLabel),
+        ),
+      ),
+    ).toContain("Conversation stream healthy");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.SecretRequestCard, UI_KIT_FIXTURES["secret-request-card"].default),
+      ),
+    ).toContain("Save to Keychain");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.OfferRoutineCard, UI_KIT_FIXTURES["offer-routine-card"].default),
+      ),
+    ).toContain("Enable routine");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.MemoryPanel, UI_KIT_FIXTURES["memory-panel"].default),
+      ),
+    ).toContain("Keep morning briefs");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.RoutinesPanel, UI_KIT_FIXTURES["routines-panel"].default),
+      ),
+    ).toContain("PR Review Watch");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.PersonasPanel, UI_KIT_FIXTURES["personas-panel"].default),
+      ),
+    ).toContain("Chief of Staff");
+    expect(
+      renderToStaticMarkup(
+        createElement(nativeUi.AuditLogPanel, UI_KIT_FIXTURES["audit-log-panel"].default),
+      ),
+    ).toContain("Morning Brief");
+    expect(
+      renderToStaticMarkup(
+        createElement(
+          nativeUi.ComposerContextStrip,
+          UI_KIT_FIXTURES["composer-context-strip"].combined,
+        ),
+      ),
+    ).toContain("Queued");
   });
 
   it("renders all 18 DOM components cleanly from their default fixtures via SSR", () => {

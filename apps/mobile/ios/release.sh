@@ -34,7 +34,7 @@ fi
 
 mkdir -p "$out"
 
-asc_tool="${OPENAGENTS_ASC_TOOL:-$HOME/work/openagents/apps/psionic-mobile/ios/tools/app_store.py}"
+asc_tool="${OPENAGENTS_ASC_TOOL:-$ios_dir/tools/app_store.py}"
 [[ -f "$asc_tool" ]] || { echo "Missing app_store.py helper at $asc_tool" >&2; exit 1; }
 
 echo "==> [1/5] Type-checking & preparing Nitro UI native packages..."

@@ -12,6 +12,7 @@ vi.mock("react", async (importOriginal) => {
     ],
     useRef: <T,>(initial: T): { current: T } => ({ current: initial }),
     useEffect: vi.fn(),
+    useLayoutEffect: vi.fn(),
     useMemo: <T,>(factory: () => T): T => factory(),
   };
 });
@@ -31,7 +32,21 @@ vi.mock("app-oabridge", () => ({
   },
 }));
 
+vi.mock("nitro-ui-core", () => ({
+  Platform: { OS: "ios" },
+}));
+
 vi.mock("nitro-ui-renderer", () => ({
+  GestureRecognizerState: { Began: 1 },
+  TapGestureRecognizer: class {
+    isEnabled = true;
+    onTap?: () => void;
+  },
+  LongPressGestureRecognizer: class {
+    isEnabled = true;
+    minimumPressDuration = 0.45;
+    onLongPress?: () => void;
+  },
   View: (props: Record<string, unknown>) => createElement("NitroView", props),
   Text: (props: Record<string, unknown>) => createElement("NitroText", props),
   TextInput: (props: Record<string, unknown>) => createElement("NitroTextInput", props),
@@ -83,6 +98,9 @@ function collectText(node: ReactNode): string[] {
   if (typeof node === "string" || typeof node === "number") return [String(node)];
   if (Array.isArray(node)) return node.flatMap(collectText);
   if (isValidElement(node)) {
+    if (typeof node.type === "function") {
+      return collectText((node.type as (p: unknown) => ReactNode)(node.props));
+    }
     const props = node.props as {
       children?: ReactNode;
       placeholder?: string;

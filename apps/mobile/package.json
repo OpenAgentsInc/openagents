@@ -21,6 +21,7 @@
     "@openagentsinc/client-runtime": "workspace:*",
     "@openagentsinc/design-tokens": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
+    "@openagentsinc/ui-kit": "workspace:*",
     "@openagentsinc/wallet": "workspace:*",
     "app-oabridge": "workspace:*",
     "app-oaconnectors": "workspace:*",
