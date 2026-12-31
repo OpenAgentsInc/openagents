@@ -9,12 +9,13 @@ import type {
 } from "@openagentsinc/app-contracts";
 import {
   app,
-  type BrowserWindow,
+  BrowserWindow,
   ipcMain,
   Notification,
   powerMonitor,
   safeStorage,
   shell,
+  systemPreferences,
 } from "electron";
 import { DesktopAcpManager } from "./acpBridge.ts";
 import { DesktopAgyManager } from "./agyBridge.ts";
@@ -30,7 +31,11 @@ import { AutopilotNotificationGate } from "./autopilotPresence.ts";
 import { AUTOPILOT_THREAD_ID, DesktopAutopilotRuntime } from "./autopilotRuntime.ts";
 import { getDesktopCloudAgentConfig } from "./cloudAgentMain.ts";
 import { DesktopAuthManager } from "./desktopAuth.ts";
-import { createTrustedIpc, type IpcSenderLike } from "./desktopIpc.ts";
+import {
+  createTrustedIpc,
+  type IpcSenderLike,
+  registerWindowChromeIpc,
+} from "./desktopIpc.ts";
 import { DesktopDocumentStore } from "./documentStore.ts";
 import { registerAutopilotAndAuthIpc } from "./ipc/autopilotAndAuthIpc.ts";
 import { registerPlatformIpc } from "./ipc/platformIpc.ts";
@@ -376,5 +381,17 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
     authManager.cancelSignIn();
     acpManager.disposeAll();
     sessionDb.close();
+  });
+
+  registerWindowChromeIpc(ipc, {
+    resolveWindow: (event) => {
+      const senderWindow = BrowserWindow.fromWebContents(
+        event.sender as unknown as Electron.WebContents,
+      );
+      return senderWindow ?? ctx.getMainWindow();
+    },
+    platform: process.platform,
+    getMacDoubleClickAction: () =>
+      systemPreferences.getUserDefault("AppleActionOnDoubleClick", "string"),
   });
 }

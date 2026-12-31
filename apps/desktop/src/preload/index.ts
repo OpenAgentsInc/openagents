@@ -34,6 +34,23 @@ import type {
   WorkspaceGitInfo,
 } from "@openagentsinc/app-contracts";
 import { contextBridge, ipcRenderer } from "electron";
+import {
+  DEFAULT_DESKTOP_BOOT_STATE,
+  DESKTOP_CHROME_IPC_CHANNELS,
+  parseDesktopBootStateArgv,
+  type DesktopBootState,
+  type DesktopNativeThemeSnapshot,
+  type DesktopWindowChromeApi,
+  type TitlebarDoubleClickResult,
+  type TrafficLightPositionUpdateInput,
+  type TrafficLightPositionUpdateResult,
+} from "../main/windowChromeMath.ts";
+
+const bootState: Readonly<DesktopBootState> = Object.freeze(
+  parseDesktopBootStateArgv(
+    typeof process !== "undefined" && Array.isArray(process.argv) ? process.argv : [],
+  ) ?? { ...DEFAULT_DESKTOP_BOOT_STATE },
+);
 
 let onForegroundCallback: (() => void) | undefined;
 let onBackgroundCallback: (() => void) | undefined;
@@ -100,8 +117,36 @@ const bridge: PlatformBridge = {
   },
 };
 
-const api: DesktopBridgeApi = {
+const api: DesktopBridgeApi & DesktopWindowChromeApi = {
   bridge,
+  bootState,
+  updateTrafficLightPosition(
+    input: TrafficLightPositionUpdateInput,
+  ): Promise<TrafficLightPositionUpdateResult> {
+    return ipcRenderer.invoke(
+      DESKTOP_CHROME_IPC_CHANNELS.updateTrafficLightPosition,
+      input,
+    ) as Promise<TrafficLightPositionUpdateResult>;
+  },
+  titlebarDoubleClick(): Promise<TitlebarDoubleClickResult> {
+    return ipcRenderer.invoke(
+      DESKTOP_CHROME_IPC_CHANNELS.titlebarDoubleClick,
+    ) as Promise<TitlebarDoubleClickResult>;
+  },
+  onNativeThemeChanged(
+    listener: (snapshot: DesktopNativeThemeSnapshot) => void,
+  ): () => void {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: DesktopNativeThemeSnapshot,
+    ) => {
+      listener(payload);
+    };
+    ipcRenderer.on(DESKTOP_CHROME_IPC_CHANNELS.nativeThemeChanged, handler);
+    return () => {
+      ipcRenderer.removeListener(DESKTOP_CHROME_IPC_CHANNELS.nativeThemeChanged, handler);
+    };
+  },
   getSecureItem(key: string): string | undefined {
     const val = ipcRenderer.sendSync("oa:bridge:getSecureItem", key);
     return typeof val === "string" ? val : undefined;

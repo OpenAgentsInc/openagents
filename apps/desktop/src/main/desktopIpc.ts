@@ -1,5 +1,13 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  computeTrafficLightSafeZoneX,
+  computeTrafficLightY,
+  DESKTOP_CHROME_IPC_CHANNELS,
+  validateTrafficLightPositionInput,
+  type TitlebarDoubleClickResult,
+  type TrafficLightPositionUpdateResult,
+} from "./windowChromeMath.ts";
 
 export interface IpcSenderFrameLike {
   readonly url: string;
@@ -251,4 +259,105 @@ export function createTrustedIpc(
       }
     },
   };
+}
+
+export interface ChromeControllableWindow {
+  isDestroyed(): boolean;
+  isMaximized(): boolean;
+  minimize(): void;
+  maximize(): void;
+  unmaximize(): void;
+  setWindowButtonPosition?: ((position: { x: number; y: number } | null) => void) | undefined;
+  readonly webContents?: { readonly getZoomFactor?: () => number } | undefined;
+}
+
+export interface WindowChromeIpcOptions {
+  readonly resolveWindow: (event: IpcEventLike) => ChromeControllableWindow | null;
+  readonly platform?: NodeJS.Platform;
+  readonly getMacDoubleClickAction?: () => string;
+}
+
+/**
+ * Registers hardened window-chrome IPC handlers through `TrustedIpc`:
+ * - `window:updateTrafficLightPosition`: validates finite bounded geometry & zoom, updates macOS
+ *   traffic-light button position, and returns `{ y, safeZoneX }`.
+ * - `window:titlebarDoubleClick`: respects macOS `AppleActionOnDoubleClick` user default
+ *   (`"Minimize"`, `"Maximize"`, `"None"`).
+ */
+export function registerWindowChromeIpc(
+  ipc: TrustedIpc,
+  options: WindowChromeIpcOptions,
+): void {
+  const platform = options.platform ?? process.platform;
+
+  ipc.handle(
+    DESKTOP_CHROME_IPC_CHANNELS.updateTrafficLightPosition,
+    (event, rawInput: unknown): TrafficLightPositionUpdateResult => {
+      const win = options.resolveWindow(event);
+      const fallbackZoom =
+        win && !win.isDestroyed() ? (win.webContents?.getZoomFactor?.() ?? 1) : 1;
+
+      const validated = validateTrafficLightPositionInput(rawInput, fallbackZoom);
+      if (!validated) {
+        throw new RangeError("Invalid traffic light position payload.");
+      }
+
+      const y = computeTrafficLightY({
+        headerHeight: validated.headerHeight,
+        marginTop: validated.marginTop,
+        zoomFactor: validated.zoomFactor,
+      });
+      const safeZoneX = computeTrafficLightSafeZoneX({
+        x: validated.x,
+        zoomFactor: validated.zoomFactor,
+      });
+
+      if (
+        platform === "darwin" &&
+        win &&
+        !win.isDestroyed() &&
+        typeof win.setWindowButtonPosition === "function"
+      ) {
+        win.setWindowButtonPosition({ x: Math.round(validated.x), y });
+      }
+
+      return { y, safeZoneX };
+    },
+  );
+
+  ipc.handle(
+    DESKTOP_CHROME_IPC_CHANNELS.titlebarDoubleClick,
+    (event): TitlebarDoubleClickResult => {
+      const win = options.resolveWindow(event);
+      if (!win || win.isDestroyed()) {
+        return { action: "none" };
+      }
+
+      let preference: "Minimize" | "Maximize" | "None" = "Maximize";
+      if (platform === "darwin" && options.getMacDoubleClickAction) {
+        try {
+          const rawPref = options.getMacDoubleClickAction();
+          if (rawPref === "Minimize" || rawPref === "Maximize" || rawPref === "None") {
+            preference = rawPref;
+          }
+        } catch {
+          preference = "Maximize";
+        }
+      }
+
+      if (preference === "None") {
+        return { action: "none" };
+      }
+      if (preference === "Minimize") {
+        win.minimize();
+        return { action: "minimize" };
+      }
+      if (win.isMaximized()) {
+        win.unmaximize();
+        return { action: "unmaximize" };
+      }
+      win.maximize();
+      return { action: "maximize" };
+    },
+  );
 }

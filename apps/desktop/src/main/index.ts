@@ -7,8 +7,10 @@ import {
   Menu,
   type MenuItemConstructorOptions,
   nativeImage,
+  nativeTheme,
   screen,
   shell,
+  systemPreferences,
   Tray,
 } from "electron";
 import { registerBridgeIpc } from "./bridgeIpc.ts";
@@ -20,6 +22,17 @@ import {
   RendererRecoveryCircuitBreaker,
 } from "./crashRecovery.ts";
 import { validateExternalUrl } from "./urlGuard.ts";
+import {
+  computeTrafficLightSafeZoneX,
+  computeTrafficLightY,
+  DEFAULT_DESKTOP_BACKGROUND_COLOR,
+  DEFAULT_DESKTOP_THEME_PRESET,
+  DEFAULT_HEADER_HEIGHT,
+  DEFAULT_TRAFFIC_LIGHT_X,
+  DESKTOP_CHROME_IPC_CHANNELS,
+  serializeDesktopBootState,
+  type DesktopNativeThemeSnapshot,
+} from "./windowChromeMath.ts";
 import {
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
@@ -58,6 +71,40 @@ function getWindowStateStore(): WindowStateStore {
 
 function resolveDesktopResource(filename: string): string {
   return path.join(__dirname, "../../resources", filename);
+}
+
+function readShouldDifferentiateWithoutColor(): boolean {
+  const extendedTheme = nativeTheme as typeof nativeTheme & {
+    readonly shouldDifferentiateWithoutColor?: boolean;
+  };
+  if (typeof extendedTheme.shouldDifferentiateWithoutColor === "boolean") {
+    return extendedTheme.shouldDifferentiateWithoutColor;
+  }
+  if (process.platform === "darwin") {
+    try {
+      return Boolean(systemPreferences.getUserDefault("differentiateWithoutColor", "boolean"));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function getNativeThemeSnapshot(): DesktopNativeThemeSnapshot {
+  return {
+    shouldUseHighContrastColors: Boolean(nativeTheme.shouldUseHighContrastColors),
+    shouldDifferentiateWithoutColor: readShouldDifferentiateWithoutColor(),
+    shouldUseDarkColors: Boolean(nativeTheme.shouldUseDarkColors),
+  };
+}
+
+function handleNativeThemeUpdated(): void {
+  const snapshot = getNativeThemeSnapshot();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(DESKTOP_CHROME_IPC_CHANNELS.nativeThemeChanged, snapshot);
+    }
+  }
 }
 
 function sendMenuCommand(command: DesktopMenuCommand): void {
@@ -197,6 +244,23 @@ function createMainWindow(offsetForSecondary = false): BrowserWindow {
     minHeight: MIN_WINDOW_HEIGHT,
     offset: offsetForSecondary ? { x: 28, y: 28 } : undefined,
   });
+  const initialTrafficLightX = DEFAULT_TRAFFIC_LIGHT_X;
+  const initialTrafficLightY = computeTrafficLightY({
+    headerHeight: DEFAULT_HEADER_HEIGHT,
+    marginTop: 0,
+    zoomFactor: 1,
+  });
+  const initialSafeZoneX = computeTrafficLightSafeZoneX({
+    x: initialTrafficLightX,
+    zoomFactor: 1,
+  });
+  const bootStateArg = serializeDesktopBootState({
+    ...getNativeThemeSnapshot(),
+    backgroundColor: DEFAULT_DESKTOP_BACKGROUND_COLOR,
+    themePreset: DEFAULT_DESKTOP_THEME_PRESET,
+    trafficLightSafeZoneX: initialSafeZoneX,
+  });
+
   const win = new BrowserWindow({
     x: saved.x,
     y: saved.y,
@@ -204,13 +268,17 @@ function createMainWindow(offsetForSecondary = false): BrowserWindow {
     height: saved.height,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    backgroundColor: "#050505",
+    backgroundColor: DEFAULT_DESKTOP_BACKGROUND_COLOR,
     title: "OpenAgents",
     icon: windowIcon.isEmpty() ? undefined : windowIcon,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    trafficLightPosition: process.platform === "darwin" ? { x: 14, y: 13 } : undefined,
+    trafficLightPosition:
+      process.platform === "darwin"
+        ? { x: initialTrafficLightX, y: initialTrafficLightY }
+        : undefined,
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.cjs"),
+      additionalArguments: [bootStateArg],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -324,6 +392,7 @@ app.whenReady().then(() => {
     }
   }
   setupApplicationMenu();
+  nativeTheme.on("updated", handleNativeThemeUpdated);
   registerBridgeIpc({
     getMainWindow: () => BrowserWindow.getFocusedWindow() ?? mainWindow,
     isTrustedWebContents: (sender) => trustedWebContentsIds.has(sender.id),
@@ -358,6 +427,7 @@ app.whenReady().then(() => {
 });
 
 app.on("will-quit", () => {
+  nativeTheme.removeListener("updated", handleNativeThemeUpdated);
   globalShortcut.unregisterAll();
 });
 

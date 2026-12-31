@@ -5,11 +5,14 @@ import {
   DesktopIpcUntrustedSenderError,
   isTrustedSender,
   isTrustedSenderFrameUrl,
+  registerWindowChromeIpc,
+  type ChromeControllableWindow,
   type IpcEventLike,
   type IpcMainLike,
   type IpcSenderFrameLike,
   type TrustedSenderOptions,
 } from "./desktopIpc.ts";
+import { DESKTOP_CHROME_IPC_CHANNELS } from "./windowChromeMath.ts";
 
 const RENDERER_DIR = "/Applications/OpenAgents.app/Contents/Resources/app.asar/dist/renderer";
 const RENDERER_INDEX_URL = pathToFileURL(`${RENDERER_DIR}/index.html`).toString();
@@ -221,5 +224,150 @@ describe("verifyTrustedSender / createTrustedIpc", () => {
     expect(mock.handlers.size).toBe(0);
     expect(mock.listeners.get("ch:o")?.size).toBe(0);
     expect(mock.listeners.get("ch:s")?.size).toBe(0);
+  });
+});
+
+describe("registerWindowChromeIpc", () => {
+  const baseOptions = (): TrustedSenderOptions => ({
+    isTrustedWebContents: (sender) => sender.id === 1,
+    frameUrlPolicy: { rendererDir: RENDERER_DIR },
+  });
+
+  function makeMockWindow(initial?: {
+    maximized?: boolean;
+    destroyed?: boolean;
+    zoomFactor?: number;
+  }) {
+    let maximized = Boolean(initial?.maximized);
+    const setWindowButtonPosition = vi.fn();
+    const minimize = vi.fn();
+    const maximize = vi.fn(() => {
+      maximized = true;
+    });
+    const unmaximize = vi.fn(() => {
+      maximized = false;
+    });
+
+    const win: ChromeControllableWindow = {
+      isDestroyed: () => Boolean(initial?.destroyed),
+      isMaximized: () => maximized,
+      minimize,
+      maximize,
+      unmaximize,
+      setWindowButtonPosition,
+      webContents: {
+        getZoomFactor: () => initial?.zoomFactor ?? 1,
+      },
+    };
+
+    return { win, setWindowButtonPosition, minimize, maximize, unmaximize };
+  }
+
+  it("validates payload, updates macOS traffic-light position, and returns { y, safeZoneX }", () => {
+    const mock = createMockIpcMain();
+    const ipc = createTrustedIpc(mock.ipcMain, baseOptions());
+    const { win, setWindowButtonPosition } = makeMockWindow({ zoomFactor: 1.25 });
+
+    registerWindowChromeIpc(ipc, {
+      resolveWindow: () => win,
+      platform: "darwin",
+    });
+
+    const res = mock.invoke(
+      DESKTOP_CHROME_IPC_CHANNELS.updateTrafficLightPosition,
+      makeEvent({ senderId: 1 }),
+      { x: 14, headerHeight: 40, marginTop: 0, zoomFactor: 1.25 },
+    );
+
+    expect(res).toEqual({ y: 18, safeZoneX: 62.4 });
+    expect(setWindowButtonPosition).toHaveBeenCalledWith({ x: 14, y: 18 });
+
+    // Rejects invalid / out-of-bounds payloads
+    expect(() =>
+      mock.invoke(
+        DESKTOP_CHROME_IPC_CHANNELS.updateTrafficLightPosition,
+        makeEvent({ senderId: 1 }),
+        { x: -10, headerHeight: 40, marginTop: 0, zoomFactor: 1 },
+      ),
+    ).toThrow(RangeError);
+
+    expect(() =>
+      mock.invoke(
+        DESKTOP_CHROME_IPC_CHANNELS.updateTrafficLightPosition,
+        makeEvent({ senderId: 1 }),
+        { x: 14, headerHeight: 40, marginTop: 0, zoomFactor: Number.POSITIVE_INFINITY },
+      ),
+    ).toThrow(RangeError);
+
+    // Rejects untrusted sender
+    expect(() =>
+      mock.invoke(
+        DESKTOP_CHROME_IPC_CHANNELS.updateTrafficLightPosition,
+        makeEvent({ senderId: 999 }),
+        { x: 14, headerHeight: 40, marginTop: 0, zoomFactor: 1 },
+      ),
+    ).toThrow(DesktopIpcUntrustedSenderError);
+  });
+
+  it("skips setWindowButtonPosition on non-macOS platforms while returning { y, safeZoneX }", () => {
+    const mock = createMockIpcMain();
+    const ipc = createTrustedIpc(mock.ipcMain, baseOptions());
+    const { win, setWindowButtonPosition } = makeMockWindow();
+
+    registerWindowChromeIpc(ipc, {
+      resolveWindow: () => win,
+      platform: "linux",
+    });
+
+    const res = mock.invoke(
+      DESKTOP_CHROME_IPC_CHANNELS.updateTrafficLightPosition,
+      makeEvent({ senderId: 1 }),
+      { x: 14, headerHeight: 40, marginTop: 0, zoomFactor: 1 },
+    );
+
+    expect(res).toEqual({ y: 13, safeZoneX: 78 });
+    expect(setWindowButtonPosition).not.toHaveBeenCalled();
+  });
+
+  it("handles window:titlebarDoubleClick according to macOS AppleActionOnDoubleClick", () => {
+    const mock = createMockIpcMain();
+    const ipc = createTrustedIpc(mock.ipcMain, baseOptions());
+    const { win, minimize, maximize, unmaximize } = makeMockWindow({ maximized: false });
+
+    let macPref = "Minimize";
+    registerWindowChromeIpc(ipc, {
+      resolveWindow: () => win,
+      platform: "darwin",
+      getMacDoubleClickAction: () => macPref,
+    });
+
+    expect(
+      mock.invoke(DESKTOP_CHROME_IPC_CHANNELS.titlebarDoubleClick, makeEvent({ senderId: 1 })),
+    ).toEqual({ action: "minimize" });
+    expect(minimize).toHaveBeenCalledTimes(1);
+
+    macPref = "Maximize";
+    expect(
+      mock.invoke(DESKTOP_CHROME_IPC_CHANNELS.titlebarDoubleClick, makeEvent({ senderId: 1 })),
+    ).toEqual({ action: "maximize" });
+    expect(maximize).toHaveBeenCalledTimes(1);
+
+    expect(
+      mock.invoke(DESKTOP_CHROME_IPC_CHANNELS.titlebarDoubleClick, makeEvent({ senderId: 1 })),
+    ).toEqual({ action: "unmaximize" });
+    expect(unmaximize).toHaveBeenCalledTimes(1);
+
+    macPref = "None";
+    expect(
+      mock.invoke(DESKTOP_CHROME_IPC_CHANNELS.titlebarDoubleClick, makeEvent({ senderId: 1 })),
+    ).toEqual({ action: "none" });
+    expect(minimize).toHaveBeenCalledTimes(1);
+    expect(maximize).toHaveBeenCalledTimes(1);
+    expect(unmaximize).toHaveBeenCalledTimes(1);
+
+    // Rejects untrusted sender
+    expect(() =>
+      mock.invoke(DESKTOP_CHROME_IPC_CHANNELS.titlebarDoubleClick, makeEvent({ senderId: 999 })),
+    ).toThrow(DesktopIpcUntrustedSenderError);
   });
 });
