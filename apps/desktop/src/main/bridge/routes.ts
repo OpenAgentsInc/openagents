@@ -1,0 +1,849 @@
+import crypto from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type {
+  AgentPersonaRecord,
+  AgyStreamEvent,
+  AgyTurnRequest,
+  BridgeHealthPayload,
+  LocalBridgeInfo,
+  MemoryRecord,
+} from "@openagentsinc/app-contracts";
+import type { DesktopSessionDb } from "../sessionDb.ts";
+import {
+  computeSyncCursor,
+  normalizeEffort,
+  normalizeMemoryRecord,
+  normalizePersonaRecord,
+  parseSyncQuery,
+  readJsonBody,
+  sanitizeBridgeErrorMessage,
+  sendJson,
+} from "./httpHelpers.ts";
+import { timingSafeEqualString } from "./networkAndCrypto.ts";
+import {
+  type BridgeSessionEventRecord,
+  type BridgeSessionRecord,
+  type LocalBridgeHandlers,
+  type PairedDeviceToken,
+  SESSION_TTL_MS,
+} from "./types.ts";
+
+export interface PublicBridgeRouteContext {
+  readonly serverId: string;
+  readonly hostName: string;
+  readonly appVersion: string;
+  readonly startedAtMs: number;
+  readonly activeRunCount: number;
+  readonly totalSessionCount: number;
+  readonly hostPublicKey: string;
+  readonly fingerprint: string;
+  readonly maxBodyBytes: number;
+  readonly pairingCode: string;
+  readonly pairingExpiresAtMs: number;
+  readonly signHostProof: (challenge: string) => string;
+  readonly addPairedToken: (token: PairedDeviceToken) => void;
+  readonly getInfo: () => LocalBridgeInfo;
+}
+
+/**
+ * Handles unauthenticated preflight (`GET /health`, `/api/health`, `/api/info`) and
+ * pairing code redemption (`POST /api/pair/redeem`).
+ */
+export async function handlePublicBridgeRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  ctx: PublicBridgeRouteContext,
+): Promise<boolean> {
+  if (
+    req.method === "GET" &&
+    (pathname === "/health" || pathname === "/api/health" || pathname === "/api/info")
+  ) {
+    const challengeHeader = req.headers["x-psionic-challenge"];
+    const challenge =
+      typeof challengeHeader === "string" && challengeHeader.trim().length > 0
+        ? challengeHeader.trim().slice(0, 128)
+        : crypto.randomBytes(12).toString("hex");
+    const proof = ctx.signHostProof(challenge);
+
+    const payload: BridgeHealthPayload = {
+      id: ctx.serverId,
+      hostName: ctx.hostName,
+      version: ctx.appVersion,
+      pid: process.pid,
+      uptimeMs: Date.now() - ctx.startedAtMs,
+      activeSessions: ctx.activeRunCount,
+      totalSessions: ctx.totalSessionCount,
+      hostPublicKey: ctx.hostPublicKey,
+      fingerprint: ctx.fingerprint,
+      capabilities: ["acp", "workspace-git", "sessions"],
+    };
+    sendJson(res, 200, payload, {
+      "X-Psionic-Server-Id": ctx.serverId,
+      "X-Psionic-Host-Key": ctx.hostPublicKey,
+      "X-Psionic-Host-Proof": proof,
+    });
+    return true;
+  }
+
+  if (req.method === "POST" && pathname === "/api/pair/redeem") {
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      code?: string;
+      deviceName?: string;
+    };
+    const submitted = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+    if (!submitted) {
+      sendJson(res, 400, { ok: false, message: "Pairing code is required." });
+      return true;
+    }
+    if (Date.now() > ctx.pairingExpiresAtMs) {
+      sendJson(res, 401, {
+        ok: false,
+        message: "Pairing code expired. Rotate code on Desktop.",
+      });
+      return true;
+    }
+    if (!timingSafeEqualString(submitted, ctx.pairingCode)) {
+      sendJson(res, 401, { ok: false, message: "Invalid pairing code." });
+      return true;
+    }
+
+    const deviceId = `dev_${crypto.randomBytes(8).toString("hex")}`;
+    const sessionToken = `oa_pair_${crypto.randomBytes(24).toString("hex")}`;
+    const expiresAtMs = Date.now() + SESSION_TTL_MS;
+    const deviceName =
+      typeof body.deviceName === "string" && body.deviceName.trim()
+        ? body.deviceName.trim().slice(0, 80)
+        : "OpenAgents Mobile";
+
+    ctx.addPairedToken({
+      deviceId,
+      deviceName,
+      token: sessionToken,
+      expiresAtMs,
+    });
+
+    const info = ctx.getInfo();
+    sendJson(res, 200, {
+      ok: true,
+      serverId: info.serverId,
+      hostName: info.hostName,
+      version: info.version,
+      deviceId,
+      sessionToken,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      hostPublicKey: info.hostPublicKey,
+      fingerprint: info.fingerprint,
+      candidateUrls: info.candidateUrls,
+    });
+    return true;
+  }
+
+  return false;
+}
+
+export interface BridgeRouteContext {
+  readonly handlers: LocalBridgeHandlers;
+  readonly sessionDb?: DesktopSessionDb;
+  readonly hostName: string;
+  readonly appVersion: string;
+  readonly defaultCwd: string;
+  readonly maxBodyBytes: number;
+  readonly activeRuns: Set<string>;
+  readonly incrementTotalTurns: () => void;
+  readonly sessions: Map<string, BridgeSessionRecord>;
+  readonly runToSession: Map<string, { readonly sessionId: string; readonly turnNumber: number }>;
+  readonly sseClients: Set<ServerResponse>;
+  readonly sessionSseClients: Map<string, Set<ServerResponse>>;
+  readonly appendSessionEvent: (
+    session: BridgeSessionRecord,
+    partial: Omit<BridgeSessionEventRecord, "seq" | "sessionID" | "timestamp">,
+  ) => BridgeSessionEventRecord;
+  readonly saveSessions: () => void;
+  readonly broadcastEvent: (ev: AgyStreamEvent) => void;
+  readonly toSessionSummary: (rec: BridgeSessionRecord) => Record<string, unknown>;
+}
+
+/**
+ * Handles `/api/acp/*`, `/api/cloud-agent/config`, `/api/workspace/*`, and `/api/antigravity/*`.
+ * Returns `true` if a route matched and handled the response.
+ */
+export async function handleAcpAndWorkspaceRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  ctx: BridgeRouteContext,
+): Promise<boolean> {
+  const { pathname } = url;
+
+  if (req.method === "GET" && pathname === "/api/acp/events") {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store",
+      Connection: "keep-alive",
+    });
+    res.write(": connected\n\n");
+    ctx.sseClients.add(res);
+    const cleanupSse = () => {
+      ctx.sseClients.delete(res);
+    };
+    req.on("close", cleanupSse);
+    res.on("close", cleanupSse);
+    res.on("error", cleanupSse);
+    return true;
+  }
+
+  if (req.method === "GET" && pathname === "/api/cloud-agent/config") {
+    if (!ctx.handlers.getCloudAgentConfig) {
+      sendJson(res, 200, { url: "", token: "" });
+      return true;
+    }
+    sendJson(res, 200, await ctx.handlers.getCloudAgentConfig());
+    return true;
+  }
+
+  if (req.method === "GET" && pathname === "/api/acp/status") {
+    sendJson(res, 200, await ctx.handlers.getAgyStatus());
+    return true;
+  }
+
+  if (req.method === "GET" && pathname === "/api/acp/agents") {
+    sendJson(res, 200, await ctx.handlers.listAcpAgents());
+    return true;
+  }
+
+  if (req.method === "POST" && pathname === "/api/acp/turns") {
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as AgyTurnRequest;
+    if (!body || typeof body.runId !== "string" || typeof body.prompt !== "string") {
+      sendJson(res, 400, { ok: false, error: "Invalid turn request" });
+      return true;
+    }
+    ctx.activeRuns.add(body.runId);
+    ctx.incrementTotalTurns();
+
+    const sessionId = body.threadId || `sess_${crypto.randomBytes(6).toString("hex")}`;
+    let session = ctx.sessions.get(sessionId);
+    const nowIso = new Date().toISOString();
+    if (!session) {
+      session = {
+        id: sessionId,
+        title: body.prompt.trim().slice(0, 64) || "Desktop chat",
+        cwd: body.cwd || ctx.defaultCwd,
+        model: body.model || "google/gemini-4-neon",
+        status: "running",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        turnCount: 0,
+        permissionMode: "bypassPermissions",
+        reasoningEffort: body.effort ?? "medium",
+        conversationId: body.conversationId,
+        nextSeq: 1,
+        events: [],
+      };
+      ctx.sessions.set(sessionId, session);
+    }
+    session.status = "running";
+    session.activeRunId = body.runId;
+    session.turnCount += 1;
+    if (body.model) session.model = body.model;
+    if (body.cwd) session.cwd = body.cwd;
+    ctx.runToSession.set(body.runId, { sessionId, turnNumber: session.turnCount });
+    ctx.appendSessionEvent(session, {
+      type: "turn_start",
+      turnNumber: session.turnCount,
+      prompt: body.prompt,
+    });
+    ctx.saveSessions();
+
+    const result = await ctx.handlers.startAgyTurn(body, (ev) => {
+      ctx.broadcastEvent(ev);
+    });
+    if (!result.ok) {
+      ctx.activeRuns.delete(body.runId);
+      session.status = "idle";
+      ctx.runToSession.delete(body.runId);
+    }
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  const cancelMatch = /^\/api\/acp\/turns\/([^/]+)\/cancel$/.exec(pathname);
+  if (req.method === "POST" && cancelMatch && cancelMatch[1]) {
+    const runId = decodeURIComponent(cancelMatch[1]);
+    const ok = ctx.handlers.cancelAgyTurn(runId);
+    if (ok) ctx.activeRuns.delete(runId);
+    sendJson(res, 200, { ok });
+    return true;
+  }
+
+  if (req.method === "POST" && pathname === "/api/workspace/inspect") {
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as { cwd?: string };
+    sendJson(
+      res,
+      200,
+      await ctx.handlers.inspectWorkspace(typeof body.cwd === "string" ? body.cwd : ""),
+    );
+    return true;
+  }
+
+  if (req.method === "POST" && pathname === "/api/workspace/switch-branch") {
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as { cwd?: string; branch?: string };
+    if (typeof body.cwd !== "string" || typeof body.branch !== "string") {
+      sendJson(res, 400, { ok: false, error: "Invalid arguments" });
+      return true;
+    }
+    sendJson(res, 200, await ctx.handlers.switchGitBranch(body.cwd, body.branch));
+    return true;
+  }
+
+  if (req.method === "POST" && pathname === "/api/workspace/create-worktree") {
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      cwd?: string;
+      baseBranch?: string;
+    };
+    if (typeof body.cwd !== "string") {
+      sendJson(res, 400, { ok: false, error: "Invalid cwd" });
+      return true;
+    }
+    sendJson(
+      res,
+      200,
+      await ctx.handlers.createGitWorktree(
+        body.cwd,
+        typeof body.baseBranch === "string" ? body.baseBranch : undefined,
+      ),
+    );
+    return true;
+  }
+
+  if (
+    req.method === "GET" &&
+    pathname === "/api/antigravity/conversations" &&
+    ctx.handlers.listAntigravityConversations
+  ) {
+    const q = url.searchParams.get("q") ?? undefined;
+    const limitRaw = url.searchParams.get("limit");
+    const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined;
+    sendJson(
+      res,
+      200,
+      await ctx.handlers.listAntigravityConversations({
+        query: q,
+        limit: Number.isFinite(limit) ? limit : undefined,
+      }),
+    );
+    return true;
+  }
+
+  if (
+    req.method === "POST" &&
+    pathname === "/api/antigravity/import" &&
+    ctx.handlers.importAntigravityConversation
+  ) {
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as { conversationId?: string };
+    if (typeof body.conversationId !== "string" || !body.conversationId.trim()) {
+      sendJson(res, 400, { ok: false, error: "conversationId is required" });
+      return true;
+    }
+    sendJson(res, 200, await ctx.handlers.importAntigravityConversation(body.conversationId));
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Handles `/api/routines/*`, `/api/memory`, and `/api/personas` mobile sync routes.
+ */
+export async function handleRoutinesMemoryPersonasRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  ctx: BridgeRouteContext,
+): Promise<boolean> {
+  const { pathname } = url;
+
+  if (req.method === "GET" && pathname === "/api/routines" && ctx.handlers.listRoutines) {
+    const routines = await ctx.handlers.listRoutines();
+    sendJson(res, 200, { ok: true, routines });
+    return true;
+  }
+
+  if (req.method === "POST" && pathname === "/api/routines" && ctx.handlers.upsertRoutine) {
+    const body = await readJsonBody(req, ctx.maxBodyBytes);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      sendJson(res, 400, { ok: false, error: "Invalid routine payload" });
+      return true;
+    }
+    const routine = await ctx.handlers.upsertRoutine(body);
+    if (!routine) {
+      sendJson(res, 400, { ok: false, error: "Invalid routine payload" });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, routine });
+    return true;
+  }
+
+  const routineRunNowMatch = /^\/api\/routines\/([^/]+)\/run$/.exec(pathname);
+  if (
+    req.method === "POST" &&
+    routineRunNowMatch &&
+    routineRunNowMatch[1] &&
+    ctx.handlers.runRoutineNow
+  ) {
+    let routineId: string;
+    try {
+      routineId = decodeURIComponent(routineRunNowMatch[1]);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Invalid routine id" });
+      return true;
+    }
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as { bypassGate?: unknown } | null;
+    const bypassGate = Boolean(body && typeof body === "object" && body.bypassGate === true);
+    const run = await ctx.handlers.runRoutineNow(routineId, { bypassGate });
+    if (!run) {
+      sendJson(res, 404, { ok: false, error: "Routine not found" });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, run });
+    return true;
+  }
+
+  const routineRunsMatch = /^\/api\/routines\/([^/]+)\/runs$/.exec(pathname);
+  if (
+    req.method === "GET" &&
+    routineRunsMatch &&
+    routineRunsMatch[1] &&
+    ctx.handlers.listRoutineRuns
+  ) {
+    let routineId: string;
+    try {
+      routineId = decodeURIComponent(routineRunsMatch[1]);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Invalid routine id" });
+      return true;
+    }
+    const limitRaw = url.searchParams.get("limit");
+    const parsedLimit = limitRaw ? Number.parseInt(limitRaw, 10) : 50;
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(200, parsedLimit)) : 50;
+    const runs = await ctx.handlers.listRoutineRuns(routineId, limit);
+    sendJson(res, 200, { ok: true, runs });
+    return true;
+  }
+
+  const singleRoutineMatch = /^\/api\/routines\/([^/]+)$/.exec(pathname);
+  if (singleRoutineMatch && singleRoutineMatch[1]) {
+    let routineId: string;
+    try {
+      routineId = decodeURIComponent(singleRoutineMatch[1]);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Invalid routine id" });
+      return true;
+    }
+    if (req.method === "GET" && ctx.handlers.listRoutines) {
+      const routines = await ctx.handlers.listRoutines();
+      const routine = routines.find((r) => r.id === routineId);
+      if (!routine) {
+        sendJson(res, 404, { ok: false, error: "Routine not found" });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, routine });
+      return true;
+    }
+    if (req.method === "PATCH" && ctx.handlers.listRoutines && ctx.handlers.upsertRoutine) {
+      const routines = await ctx.handlers.listRoutines();
+      const existing = routines.find((r) => r.id === routineId);
+      if (!existing) {
+        sendJson(res, 404, { ok: false, error: "Routine not found" });
+        return true;
+      }
+      const patch = await readJsonBody(req, ctx.maxBodyBytes);
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+        sendJson(res, 400, { ok: false, error: "Invalid routine update" });
+        return true;
+      }
+      const updated = await ctx.handlers.upsertRoutine({
+        ...existing,
+        ...(patch as Record<string, unknown>),
+        id: routineId,
+      });
+      if (!updated) {
+        sendJson(res, 400, { ok: false, error: "Invalid routine update" });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, routine: updated });
+      return true;
+    }
+    if (req.method === "DELETE" && ctx.handlers.deleteRoutine) {
+      const deleted = await ctx.handlers.deleteRoutine(routineId);
+      if (!deleted) {
+        sendJson(res, 404, { ok: false, error: "Routine not found" });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, deleted: true, id: routineId });
+      return true;
+    }
+  }
+
+  const hasMemoryStore = Boolean(ctx.handlers.listMemoryItems || ctx.sessionDb);
+  if (pathname === "/api/memory" && hasMemoryStore) {
+    if (req.method === "GET") {
+      const query = parseSyncQuery(url);
+      const items = ctx.handlers.listMemoryItems
+        ? await ctx.handlers.listMemoryItems(query)
+        : ctx.sessionDb!.listMemoryItems(query);
+      sendJson(res, 200, { ok: true, items, cursor: computeSyncCursor(items) });
+      return true;
+    }
+    if (req.method === "PUT") {
+      const body = await readJsonBody(req, ctx.maxBodyBytes);
+      const rawList = Array.isArray(body)
+        ? body
+        : body && typeof body === "object" && Array.isArray((body as { items?: unknown }).items)
+          ? (body as { items: unknown[] }).items
+          : body && typeof body === "object" && "id" in (body as Record<string, unknown>)
+            ? [body]
+            : null;
+      if (!rawList) {
+        sendJson(res, 400, { ok: false, error: "Invalid memory payload" });
+        return true;
+      }
+      const normalized: MemoryRecord[] = [];
+      for (const entry of rawList) {
+        const rec = normalizeMemoryRecord(entry);
+        if (!rec) {
+          sendJson(res, 400, { ok: false, error: "Invalid memory item" });
+          return true;
+        }
+        normalized.push(rec);
+      }
+      const stored = ctx.handlers.upsertMemoryItems
+        ? await ctx.handlers.upsertMemoryItems(normalized)
+        : ctx.sessionDb!.upsertMemoryItems(normalized);
+      sendJson(res, 200, {
+        ok: true,
+        items: stored,
+        applied: stored.length,
+        cursor: computeSyncCursor(stored),
+      });
+      return true;
+    }
+  }
+
+  const hasPersonasStore = Boolean(ctx.handlers.listPersonas || ctx.sessionDb);
+  if (pathname === "/api/personas" && hasPersonasStore) {
+    if (req.method === "GET") {
+      const query = parseSyncQuery(url);
+      const personas = ctx.handlers.listPersonas
+        ? await ctx.handlers.listPersonas(query)
+        : ctx.sessionDb!.listPersonas(query);
+      sendJson(res, 200, { ok: true, personas, cursor: computeSyncCursor(personas) });
+      return true;
+    }
+    if (req.method === "PUT") {
+      const body = await readJsonBody(req, ctx.maxBodyBytes);
+      const rawList = Array.isArray(body)
+        ? body
+        : body &&
+            typeof body === "object" &&
+            Array.isArray((body as { personas?: unknown }).personas)
+          ? (body as { personas: unknown[] }).personas
+          : body && typeof body === "object" && "id" in (body as Record<string, unknown>)
+            ? [body]
+            : null;
+      if (!rawList) {
+        sendJson(res, 400, { ok: false, error: "Invalid personas payload" });
+        return true;
+      }
+      const normalized: AgentPersonaRecord[] = [];
+      for (const entry of rawList) {
+        const rec = normalizePersonaRecord(entry);
+        if (!rec) {
+          sendJson(res, 400, { ok: false, error: "Invalid persona record" });
+          return true;
+        }
+        normalized.push(rec);
+      }
+      const stored = ctx.handlers.upsertPersonas
+        ? await ctx.handlers.upsertPersonas(normalized)
+        : ctx.sessionDb!.upsertPersonas(normalized);
+      sendJson(res, 200, {
+        ok: true,
+        personas: stored,
+        applied: stored.length,
+        cursor: computeSyncCursor(stored),
+      });
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Handles `/api/capabilities` and `/api/session/*` mobile compatibility routes.
+ */
+export async function handleMobileSessionRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  ctx: BridgeRouteContext,
+): Promise<boolean> {
+  const { pathname } = url;
+
+  if (req.method === "GET" && pathname === "/api/capabilities") {
+    const [agyStatus, agents] = await Promise.all([
+      ctx.handlers.getAgyStatus().catch(() => null),
+      ctx.handlers.listAcpAgents().catch(() => []),
+    ]);
+    const models = (agyStatus?.models ?? []).map((m) => ({
+      id: m.id,
+      label: m.label,
+      provider: "antigravity",
+    }));
+    sendJson(res, 200, {
+      ok: true,
+      hostKind: "openagents-desktop",
+      hostName: ctx.hostName,
+      version: ctx.appVersion,
+      defaultCwd: agyStatus?.defaultCwd ?? ctx.defaultCwd,
+      defaultModel: models[0]?.id ?? "google/gemini-4-neon",
+      models,
+      agents,
+      routines: Boolean(ctx.handlers.listRoutines),
+      memory: Boolean(ctx.handlers.listMemoryItems || ctx.sessionDb),
+      personas: Boolean(ctx.handlers.listPersonas || ctx.sessionDb),
+      plugins: [],
+      skills: [],
+    });
+    return true;
+  }
+
+  if (req.method === "GET" && pathname === "/api/session") {
+    const limitRaw = url.searchParams.get("limit");
+    const limit = limitRaw ? Math.max(1, Math.min(200, Number.parseInt(limitRaw, 10) || 40)) : 40;
+    const sessions = Array.from(ctx.sessions.values())
+      .filter((s) => !s.archived)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(0, limit)
+      .map((s) => ctx.toSessionSummary(s));
+    sendJson(res, 200, { ok: true, sessions });
+    return true;
+  }
+
+  if (req.method === "POST" && pathname === "/api/session") {
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      title?: string;
+      cwd?: string;
+      model?: string;
+      permissionMode?: string;
+      reasoningEffort?: string;
+    };
+    const nowIso = new Date().toISOString();
+    const id = `oa_sess_${crypto.randomBytes(6).toString("hex")}`;
+    const rec: BridgeSessionRecord = {
+      id,
+      title: body.title?.trim() || "New chat",
+      cwd: body.cwd?.trim() || ctx.defaultCwd,
+      model: body.model?.trim() || "google/gemini-4-neon",
+      status: "idle",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      turnCount: 0,
+      permissionMode: body.permissionMode?.trim() || "bypassPermissions",
+      reasoningEffort: normalizeEffort(body.reasoningEffort),
+      nextSeq: 1,
+      events: [],
+    };
+    ctx.sessions.set(id, rec);
+    ctx.saveSessions();
+    sendJson(res, 200, { ok: true, session: ctx.toSessionSummary(rec) });
+    return true;
+  }
+
+  const logMatch = /^\/api\/session\/([^/]+)\/log$/.exec(pathname);
+  if (req.method === "GET" && logMatch && logMatch[1]) {
+    const sessionId = decodeURIComponent(logMatch[1]);
+    const session = ctx.sessions.get(sessionId);
+    if (!session) {
+      sendJson(res, 404, { ok: false, error: "Session not found" });
+      return true;
+    }
+    const afterRaw = url.searchParams.get("after");
+    const afterSeq = afterRaw ? Number.parseInt(afterRaw, 10) || 0 : 0;
+    const follow = url.searchParams.get("follow") === "true";
+
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store",
+      Connection: follow ? "keep-alive" : "close",
+    });
+
+    for (const ev of session.events) {
+      if (ev.seq > afterSeq) {
+        res.write(`id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+      }
+    }
+
+    if (!follow) {
+      res.end();
+      return true;
+    }
+
+    let set = ctx.sessionSseClients.get(sessionId);
+    if (!set) {
+      set = new Set();
+      ctx.sessionSseClients.set(sessionId, set);
+    }
+    set.add(res);
+    const cleanupSessionSse = () => {
+      set?.delete(res);
+    };
+    req.on("close", cleanupSessionSse);
+    res.on("close", cleanupSessionSse);
+    res.on("error", cleanupSessionSse);
+    return true;
+  }
+
+  const promptMatch = /^\/api\/session\/([^/]+)\/prompt$/.exec(pathname);
+  if (req.method === "POST" && promptMatch && promptMatch[1]) {
+    const sessionId = decodeURIComponent(promptMatch[1]);
+    let session = ctx.sessions.get(sessionId);
+    if (!session) {
+      const nowIso = new Date().toISOString();
+      session = {
+        id: sessionId,
+        title: "New chat",
+        cwd: ctx.defaultCwd,
+        model: "google/gemini-4-neon",
+        status: "idle",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        turnCount: 0,
+        permissionMode: "bypassPermissions",
+        reasoningEffort: "medium",
+        nextSeq: 1,
+        events: [],
+      };
+      ctx.sessions.set(sessionId, session);
+    }
+    const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      prompt?: string;
+      model?: string;
+      effort?: string;
+    };
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    if (!prompt) {
+      sendJson(res, 400, { ok: false, error: "Prompt is required" });
+      return true;
+    }
+    const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
+    ctx.activeRuns.add(runId);
+    ctx.incrementTotalTurns();
+    session.turnCount += 1;
+    session.status = "running";
+    session.activeRunId = runId;
+    if (session.title === "New chat") {
+      session.title = prompt.slice(0, 64);
+    }
+    if (body.model) session.model = body.model;
+    if (body.effort) session.reasoningEffort = normalizeEffort(body.effort);
+
+    const startEv = ctx.appendSessionEvent(session, {
+      type: "turn_start",
+      turnNumber: session.turnCount,
+      prompt,
+    });
+    ctx.runToSession.set(runId, { sessionId, turnNumber: session.turnCount });
+    ctx.saveSessions();
+
+    const turnReq: AgyTurnRequest = {
+      runId,
+      threadId: sessionId,
+      prompt,
+      cwd: session.cwd,
+      model: session.model,
+      effort: session.reasoningEffort,
+      ...(session.conversationId ? { conversationId: session.conversationId } : {}),
+    };
+    const result = await ctx.handlers.startAgyTurn(turnReq, (ev) => {
+      ctx.broadcastEvent(ev);
+    });
+    if (!result.ok) {
+      ctx.activeRuns.delete(runId);
+      session.status = "idle";
+      session.activeRunId = undefined;
+      ctx.runToSession.delete(runId);
+      const sanitizedError = sanitizeBridgeErrorMessage(result.error ?? "Failed to start turn");
+      ctx.appendSessionEvent(session, {
+        type: "turn_error",
+        turnNumber: session.turnCount,
+        error: sanitizedError,
+      });
+      ctx.saveSessions();
+      sendJson(res, 500, { ok: false, error: sanitizedError });
+      return true;
+    }
+    sendJson(res, 200, {
+      accepted: true,
+      turnNumber: session.turnCount,
+      startSeq: startEv.seq,
+      runId,
+    });
+    return true;
+  }
+
+  const abortMatch = /^\/api\/session\/([^/]+)\/abort$/.exec(pathname);
+  if (req.method === "POST" && abortMatch && abortMatch[1]) {
+    const sessionId = decodeURIComponent(abortMatch[1]);
+    const session = ctx.sessions.get(sessionId);
+    let interrupted = false;
+    if (session?.activeRunId) {
+      interrupted = ctx.handlers.cancelAgyTurn(session.activeRunId);
+      ctx.activeRuns.delete(session.activeRunId);
+      session.status = "idle";
+      session.activeRunId = undefined;
+      ctx.appendSessionEvent(session, {
+        type: "turn_aborted",
+        turnNumber: session.turnCount,
+      });
+      ctx.saveSessions();
+    }
+    sendJson(res, 200, { ok: true, interrupted });
+    return true;
+  }
+
+  const archiveMatch = /^\/api\/session\/([^/]+)\/archive$/.exec(pathname);
+  if (req.method === "POST" && archiveMatch && archiveMatch[1]) {
+    const sessionId = decodeURIComponent(archiveMatch[1]);
+    const session = ctx.sessions.get(sessionId);
+    if (session) {
+      session.archived = true;
+      ctx.saveSessions();
+    }
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  const singleSessionMatch = /^\/api\/session\/([^/]+)$/.exec(pathname);
+  if (singleSessionMatch && singleSessionMatch[1]) {
+    const sessionId = decodeURIComponent(singleSessionMatch[1]);
+    if (req.method === "GET") {
+      const session = ctx.sessions.get(sessionId);
+      if (!session) {
+        sendJson(res, 404, { ok: false, error: "Session not found" });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, session: ctx.toSessionSummary(session) });
+      return true;
+    }
+    if (req.method === "DELETE") {
+      ctx.sessions.delete(sessionId);
+      ctx.saveSessions();
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+  }
+
+  return false;
+}

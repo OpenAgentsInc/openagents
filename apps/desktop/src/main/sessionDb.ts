@@ -2,12 +2,49 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type {
-  AgentPersonaRecord,
-  MemoryRecord,
-  RoutineRecord,
-  RoutineRunRecord,
+import {
+  type AgentPersonaRecord,
+  AgentPersonaRecordSchema,
+  type MemoryRecord,
+  MemoryRecordSchema,
+  type RoutineRecord,
+  RoutineRecordSchema,
+  type RoutineRunRecord,
+  RoutineRunRecordSchema,
 } from "@openagentsinc/app-contracts";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+
+export class SessionDbError extends Data.TaggedError("SessionDbError")<{
+  readonly operation: string;
+  readonly reason: string;
+  readonly cause?: unknown;
+}> {
+  override get message(): string {
+    return `[SessionDb:${this.operation}] ${this.reason}`;
+  }
+}
+
+const decodeRoutineOption = Schema.decodeUnknownOption(RoutineRecordSchema);
+const decodeRoutineRunOption = Schema.decodeUnknownOption(RoutineRunRecordSchema);
+const decodeMemoryOption = Schema.decodeUnknownOption(MemoryRecordSchema);
+const decodePersonaOption = Schema.decodeUnknownOption(AgentPersonaRecordSchema);
+
+function decodeJsonRow<A>(
+  rawJson: string,
+  decoder: (u: unknown) => Option.Option<A>,
+): A | null {
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    const decoded = decoder(parsed);
+    return Option.isSome(decoded) ? decoded.value : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface SqliteBridgeSessionRow {
   readonly id: string;
@@ -20,6 +57,12 @@ export interface SessionDbRecoveryInfo {
   readonly quarantinedPath: string | null;
   readonly reason: string;
   readonly recoveredAt: number;
+}
+
+export interface LegacySessionDbFiles {
+  readonly threadsJsonPath?: string;
+  readonly projectsJsonPath?: string;
+  readonly bridgeSessionsJsonPath?: string;
 }
 
 const SESSION_DB_SCHEMA_SQL = `
@@ -111,7 +154,6 @@ function isCorruptionError(err: unknown): boolean {
     errstr?: unknown;
     message?: unknown;
   };
-  // SQLite primary result codes: SQLITE_CORRUPT (11), SQLITE_NOTADB (26)
   if (typeof record.errcode === "number") {
     const primary = record.errcode & 0xff;
     if (primary === 11 || primary === 26) return true;
@@ -165,20 +207,15 @@ function quarantineDatabaseFiles(dbPath: string, timestamp: number): string | nu
 }
 
 /**
- * Unified `node:sqlite` (WAL mode) persistence layer for OpenAgents Desktop.
- * Replaces the split `agy-threads.v1.json` (60-thread cap) and `bridge-sessions.v1.json`
- * flat files with a single crash-safe SQLite database shared by Desktop UI and
- * `DesktopLocalBridgeServer` (`/api/session/*`), transparently migrating any legacy JSON files.
+ * Unified `node:sqlite` (WAL mode) persistence layer for OpenAgents Desktop with
+ * `effect/Schema` boundary decoding via `@openagentsinc/app-contracts` and optional
+ * Effect `Scope`-managed lifecycle (`makeDesktopSessionDbScoped`).
  */
 export class DesktopSessionDb {
   readonly #db: DatabaseSync;
   readonly #recoveryInfo: SessionDbRecoveryInfo | null;
 
-  constructor(dbPath: string, legacy?: {
-    readonly threadsJsonPath?: string;
-    readonly projectsJsonPath?: string;
-    readonly bridgeSessionsJsonPath?: string;
-  }) {
+  constructor(dbPath: string, legacy?: LegacySessionDbFiles) {
     const inMemory = isInMemoryDbPath(dbPath);
     if (!inMemory) {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
@@ -254,13 +291,13 @@ export class DesktopSessionDb {
     return this.#recoveryInfo;
   }
 
-  #migrateLegacyFiles(legacy: {
-    readonly threadsJsonPath?: string;
-    readonly projectsJsonPath?: string;
-    readonly bridgeSessionsJsonPath?: string;
-  }): void {
+  #migrateLegacyFiles(legacy: LegacySessionDbFiles): void {
     const now = Date.now();
-    if (legacy.threadsJsonPath && !this.getKv("threads_json") && fs.existsSync(legacy.threadsJsonPath)) {
+    if (
+      legacy.threadsJsonPath &&
+      !this.getKv("threads_json") &&
+      fs.existsSync(legacy.threadsJsonPath)
+    ) {
       try {
         const raw = fs.readFileSync(legacy.threadsJsonPath, "utf8");
         if (raw.trim()) this.setKv("threads_json", raw, now);
@@ -268,7 +305,11 @@ export class DesktopSessionDb {
         // Ignore unreadable legacy file.
       }
     }
-    if (legacy.projectsJsonPath && !this.getKv("projects_json") && fs.existsSync(legacy.projectsJsonPath)) {
+    if (
+      legacy.projectsJsonPath &&
+      !this.getKv("projects_json") &&
+      fs.existsSync(legacy.projectsJsonPath)
+    ) {
       try {
         const raw = fs.readFileSync(legacy.projectsJsonPath, "utf8");
         if (raw.trim()) this.setKv("projects_json", raw, now);
@@ -282,10 +323,16 @@ export class DesktopSessionDb {
       fs.existsSync(legacy.bridgeSessionsJsonPath)
     ) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(legacy.bridgeSessionsJsonPath, "utf8")) as unknown;
+        const parsed = JSON.parse(
+          fs.readFileSync(legacy.bridgeSessionsJsonPath, "utf8"),
+        ) as unknown;
         if (Array.isArray(parsed)) {
           for (const rec of parsed) {
-            if (rec && typeof rec === "object" && typeof (rec as { id?: unknown }).id === "string") {
+            if (
+              rec &&
+              typeof rec === "object" &&
+              typeof (rec as { id?: unknown }).id === "string"
+            ) {
               const id = (rec as { id: string }).id;
               this.upsertBridgeSession(id, JSON.stringify(rec), now);
             }
@@ -314,7 +361,10 @@ export class DesktopSessionDb {
       .run(key, value, updatedAt);
   }
 
-  loadWorkspaceState(): { readonly threadsJson: string | null; readonly projectsJson: string | null } {
+  loadWorkspaceState(): {
+    readonly threadsJson: string | null;
+    readonly projectsJson: string | null;
+  } {
     return {
       threadsJson: this.getKv("threads_json"),
       projectsJson: this.getKv("projects_json"),
@@ -338,7 +388,11 @@ export class DesktopSessionDb {
     const rows = this.#db
       .prepare("SELECT id, payload_json, updated_at FROM bridge_sessions ORDER BY updated_at DESC")
       .all() as Array<{ id: string; payload_json: string; updated_at: number }>;
-    return rows.map((r) => ({ id: r.id, json: r.payload_json, updatedAtMs: Number(r.updated_at) || 0 }));
+    return rows.map((r) => ({
+      id: r.id,
+      json: r.payload_json,
+      updatedAtMs: Number(r.updated_at) || 0,
+    }));
   }
 
   upsertBridgeSession(id: string, payloadJson: string, updatedAtMs = Date.now()): void {
@@ -362,11 +416,8 @@ export class DesktopSessionDb {
     const rows = this.#db.prepare(sql).all() as Array<{ payload_json: string }>;
     const out: RoutineRecord[] = [];
     for (const row of rows) {
-      try {
-        out.push(JSON.parse(row.payload_json) as RoutineRecord);
-      } catch {
-        // Ignore corrupt routine payload.
-      }
+      const decoded = decodeJsonRow(row.payload_json, decodeRoutineOption);
+      if (decoded) out.push(decoded);
     }
     return out;
   }
@@ -376,11 +427,7 @@ export class DesktopSessionDb {
       .prepare("SELECT payload_json FROM routines WHERE id = ?")
       .get(id) as { payload_json?: string } | undefined;
     if (typeof row?.payload_json !== "string") return null;
-    try {
-      return JSON.parse(row.payload_json) as RoutineRecord;
-    } catch {
-      return null;
-    }
+    return decodeJsonRow(row.payload_json, decodeRoutineOption);
   }
 
   upsertRoutine(routine: RoutineRecord): void {
@@ -393,12 +440,7 @@ export class DesktopSessionDb {
            updated_at = excluded.updated_at,
            deleted_at = excluded.deleted_at`,
       )
-      .run(
-        routine.id,
-        JSON.stringify(routine),
-        routine.updatedAt,
-        routine.deletedAt ?? null,
-      );
+      .run(routine.id, JSON.stringify(routine), routine.updatedAt, routine.deletedAt ?? null);
   }
 
   deleteRoutine(id: string, deletedAt = Date.now()): void {
@@ -437,11 +479,8 @@ export class DesktopSessionDb {
       .all(routineId, safeLimit) as Array<{ payload_json: string }>;
     const out: RoutineRunRecord[] = [];
     for (const row of rows) {
-      try {
-        out.push(JSON.parse(row.payload_json) as RoutineRunRecord);
-      } catch {
-        // Ignore corrupt run payload.
-      }
+      const decoded = decodeJsonRow(row.payload_json, decodeRoutineRunOption);
+      if (decoded) out.push(decoded);
     }
     return out;
   }
@@ -469,11 +508,8 @@ export class DesktopSessionDb {
     }
     const out: MemoryRecord[] = [];
     for (const row of rows) {
-      try {
-        out.push(JSON.parse(row.payload_json) as MemoryRecord);
-      } catch {
-        // Ignore corrupt memory payload.
-      }
+      const decoded = decodeJsonRow(row.payload_json, decodeMemoryOption);
+      if (decoded) out.push(decoded);
     }
     return out;
   }
@@ -483,11 +519,7 @@ export class DesktopSessionDb {
       .prepare("SELECT payload_json FROM memory_items WHERE id = ?")
       .get(id) as { payload_json?: string } | undefined;
     if (typeof row?.payload_json !== "string") return null;
-    try {
-      return JSON.parse(row.payload_json) as MemoryRecord;
-    } catch {
-      return null;
-    }
+    return decodeJsonRow(row.payload_json, decodeMemoryOption);
   }
 
   upsertMemoryItem(item: MemoryRecord): MemoryRecord {
@@ -504,12 +536,7 @@ export class DesktopSessionDb {
            updated_at = excluded.updated_at,
            deleted_at = excluded.deleted_at`,
       )
-      .run(
-        item.id,
-        JSON.stringify(item),
-        item.updatedAt,
-        item.deletedAt ?? null,
-      );
+      .run(item.id, JSON.stringify(item), item.updatedAt, item.deletedAt ?? null);
     return item;
   }
 
@@ -564,11 +591,8 @@ export class DesktopSessionDb {
     }
     const out: AgentPersonaRecord[] = [];
     for (const row of rows) {
-      try {
-        out.push(JSON.parse(row.payload_json) as AgentPersonaRecord);
-      } catch {
-        // Ignore corrupt persona payload.
-      }
+      const decoded = decodeJsonRow(row.payload_json, decodePersonaOption);
+      if (decoded) out.push(decoded);
     }
     return out;
   }
@@ -578,11 +602,7 @@ export class DesktopSessionDb {
       .prepare("SELECT payload_json FROM personas WHERE id = ?")
       .get(id) as { payload_json?: string } | undefined;
     if (typeof row?.payload_json !== "string") return null;
-    try {
-      return JSON.parse(row.payload_json) as AgentPersonaRecord;
-    } catch {
-      return null;
-    }
+    return decodeJsonRow(row.payload_json, decodePersonaOption);
   }
 
   upsertPersona(persona: AgentPersonaRecord): AgentPersonaRecord {
@@ -599,12 +619,7 @@ export class DesktopSessionDb {
            updated_at = excluded.updated_at,
            deleted_at = excluded.deleted_at`,
       )
-      .run(
-        persona.id,
-        JSON.stringify(persona),
-        persona.updatedAt,
-        persona.deletedAt ?? null,
-      );
+      .run(persona.id, JSON.stringify(persona), persona.updatedAt, persona.deletedAt ?? null);
     return persona;
   }
 
@@ -644,4 +659,29 @@ export class DesktopSessionDb {
       // Ignore already-closed DB.
     }
   }
+}
+
+/**
+ * Acquires a `DesktopSessionDb` bound to an Effect `Scope` so SQLite WAL handles
+ * close deterministically on scope exit or interruption.
+ */
+export function makeDesktopSessionDbScoped(
+  dbPath: string,
+  legacy?: LegacySessionDbFiles,
+): Effect.Effect<DesktopSessionDb, SessionDbError, Scope.Scope> {
+  return Effect.acquireRelease(
+    Effect.try({
+      try: () => new DesktopSessionDb(dbPath, legacy),
+      catch: (cause) =>
+        new SessionDbError({
+          operation: "open",
+          reason: formatErrorReason(cause),
+          cause,
+        }),
+    }),
+    (db) =>
+      Effect.sync(() => {
+        db.close();
+      }),
+  );
 }

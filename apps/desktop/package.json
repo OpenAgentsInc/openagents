@@ -6,7 +6,7 @@
   "description": "OpenAgents Desktop (Electron) sharing @openagentsinc/{app-contracts,client-runtime,design-tokens,shared,wallet} with OpenAgents Mobile (Nitro UI).",
   "main": "dist/main/index.cjs",
   "scripts": {
-    "build:main": "esbuild src/main/index.ts --bundle --platform=node --format=cjs --target=node22 --external:electron --outfile=dist/main/index.cjs",
+    "build:main": "esbuild src/main/index.ts --bundle --platform=node --format=cjs --target=node22 --conditions=development --external:electron --outfile=dist/main/index.cjs",
     "build:preload": "esbuild src/preload/index.ts --bundle --platform=node --format=cjs --target=node22 --external:electron --outfile=dist/preload/index.cjs && pnpm run verify:preload",
     "verify:preload": "node scripts/verify-preload-bundle.mjs",
     "verify:security": "node scripts/verify-desktop-security.mjs",
@@ -37,6 +37,7 @@
     "@openagentsinc/app-contracts": "workspace:*",
     "@openagentsinc/client-runtime": "workspace:*",
     "@openagentsinc/design-tokens": "workspace:*",
+    "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
     "@openagentsinc/ui-kit": "workspace:*",
     "@openagentsinc/wallet": "workspace:*",
@@ -47,6 +48,7 @@
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
     "@stylexjs/unplugin": "0.19.2",
     "@types/node": "catalog:",
     "@types/react": "~19.3.0",

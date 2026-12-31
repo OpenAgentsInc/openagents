@@ -2,6 +2,7 @@
   "model": [
     "packages/client-runtime/src/acpThreadState.tear.ts",
     "packages/client-runtime/src/assistantSyncMerge.tear.ts",
-    "packages/wallet/src/sparkWallet.tear.ts"
+    "packages/wallet/src/sparkWallet.tear.ts",
+    "apps/desktop/src/main/desktopMainEffect.tear.ts"
   ]
 }

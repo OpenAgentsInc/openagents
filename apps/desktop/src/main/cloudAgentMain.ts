@@ -8,12 +8,48 @@ import {
   type CloudAgentConfig,
 } from "@openagentsinc/app-contracts";
 import { redactSecrets, scrubDiagnosticRoute } from "@openagentsinc/shared/app";
+import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { type DesktopSecureStore, SecureStorageUnavailableError } from "./secureStore.ts";
 
 const CLOUD_CONFIG_VAULT_KEY = "openagents.cloud_agent_config.v1";
 export const DEFAULT_CLOUD_AGENT_FETCH_TIMEOUT_MS = 20_000;
 
 const BEARER_TOKEN_RE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{4,}/gi;
+
+const PartialCloudAgentConfigSchema = Schema.Struct({
+  url: Schema.optional(Schema.String),
+  token: Schema.optional(Schema.String),
+});
+
+const CloudAgentLiftResponseSchema = Schema.Struct({
+  error: Schema.optional(Schema.String),
+  email: Schema.optional(Schema.NullOr(Schema.String)),
+  projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  region: Schema.optional(Schema.NullOr(Schema.String)),
+  authMethod: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceHost: Schema.optional(Schema.NullOr(Schema.String)),
+  githubConfigured: Schema.optional(Schema.Boolean),
+  githubUser: Schema.optional(Schema.NullOr(Schema.String)),
+  updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const decodePartialCloudConfigOption = Schema.decodeUnknownOption(PartialCloudAgentConfigSchema);
+const decodeLiftResponseOption = Schema.decodeUnknownOption(CloudAgentLiftResponseSchema);
+
+export class CloudAgentLiftError extends Data.TaggedError("CloudAgentLiftError")<{
+  readonly reason: string;
+  readonly status?: number;
+  readonly timedOut?: boolean;
+  readonly cause?: unknown;
+}> {
+  override get message(): string {
+    return this.reason;
+  }
+}
 
 export interface CloudAgentConfigSaveResult extends CloudAgentConfig {
   readonly ok: boolean;
@@ -52,11 +88,20 @@ function localConfigFilePath(): string {
   return path.join(os.homedir(), ".config", "openagents", "cloud-agent.json");
 }
 
+function parsePartialConfigJson(raw: string): Partial<CloudAgentConfig> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const decoded = decodePartialCloudConfigOption(parsed);
+    return Option.isSome(decoded) ? decoded.value : null;
+  } catch {
+    return null;
+  }
+}
+
 function readFallbackConfigFile(): Partial<CloudAgentConfig> | null {
   try {
     const raw = fs.readFileSync(localConfigFilePath(), "utf8");
-    const parsed = JSON.parse(raw) as Partial<CloudAgentConfig>;
-    return parsed && typeof parsed === "object" ? parsed : null;
+    return parsePartialConfigJson(raw);
   } catch {
     return null;
   }
@@ -81,11 +126,11 @@ export function getDesktopCloudAgentConfig(
   try {
     const raw = secureStore.get(CLOUD_CONFIG_VAULT_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<CloudAgentConfig>;
-      if (typeof parsed.url === "string" && parsed.url.trim()) {
+      const parsed = parsePartialConfigJson(raw);
+      if (parsed?.url && parsed.url.trim()) {
         storedUrl = parsed.url.trim().replace(/\/+$/, "");
       }
-      if (typeof parsed.token === "string" && parsed.token.trim()) {
+      if (parsed?.token && parsed.token.trim()) {
         storedToken = parsed.token.trim();
       }
     }
@@ -96,7 +141,7 @@ export function getDesktopCloudAgentConfig(
   const fileCfg = readFallbackConfigFile();
   const url =
     storedUrl ||
-    (typeof fileCfg?.url === "string" && fileCfg.url.trim()
+    (fileCfg?.url && fileCfg.url.trim()
       ? fileCfg.url.trim().replace(/\/+$/, "")
       : DEFAULT_CLOUD_AGENT_URL);
 
@@ -105,7 +150,7 @@ export function getDesktopCloudAgentConfig(
     return { url, token: accountToken };
   }
 
-  const token = storedToken || (typeof fileCfg?.token === "string" ? fileCfg.token.trim() : "");
+  const token = storedToken || (fileCfg?.token ? fileCfg.token.trim() : "");
   return { url, token };
 }
 
@@ -189,13 +234,14 @@ function resolveGhBinary(): string {
   const candidates = [
     "/opt/homebrew/bin/gh",
     "/usr/local/bin/gh",
-    path.join(os.homedir(), ".local", "bin", "gh"),
+    path.join(os.homedir(), ".local", "bin"),
     "/usr/bin/gh",
   ];
   for (const c of candidates) {
+    const candidate = c.endsWith("/bin") ? path.join(c, "gh") : c;
     try {
-      fs.accessSync(c, fs.constants.X_OK);
-      return c;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
     } catch {
       // Try next candidate.
     }
@@ -203,7 +249,10 @@ function resolveGhBinary(): string {
   return "gh";
 }
 
-function readOptionalLocalGithubAuth(): { readonly token: string | null; readonly user: string | null } {
+function readOptionalLocalGithubAuth(): {
+  readonly token: string | null;
+  readonly user: string | null;
+} {
   const pathEnv = [
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -227,7 +276,6 @@ function readOptionalLocalGithubAuth(): { readonly token: string | null; readonl
       token = null;
     }
   }
-  // Fallback on macOS: read gh CLI's Keychain entry directly if `gh` binary failed.
   if (!token && process.platform === "darwin") {
     try {
       const raw = execFileSync(
@@ -261,114 +309,165 @@ function readOptionalLocalGithubAuth(): { readonly token: string | null; readonl
   return { token, user };
 }
 
+function emptyLiftFailure(error: string): CloudAgentAuthStatus & {
+  readonly ok: false;
+  readonly error: string;
+} {
+  return {
+    ok: false,
+    configured: false,
+    email: null,
+    projectId: null,
+    region: null,
+    authMethod: null,
+    sourceHost: null,
+    updatedAt: null,
+    error,
+  };
+}
+
+/**
+ * Effect-native credential lift onto Cloud Agent using Effect `4.2.0` interruption-linked
+ * `AbortController`, `Effect.timeoutOption`, `effect/Schema` decoding, and typed `CloudAgentLiftError`.
+ */
+export function liftLocalAgyAuthToCloudEffect(
+  secureStore: DesktopSecureStore,
+  override?: Partial<CloudAgentConfig>,
+  accountAccessToken?: string | null,
+  options?: LiftLocalAgyAuthOptions,
+): Effect.Effect<CloudAgentAuthStatus, CloudAgentLiftError> {
+  return Effect.gen(function* () {
+    const stored = getDesktopCloudAgentConfig(secureStore, accountAccessToken);
+    const url = (override?.url?.trim() || stored.url || DEFAULT_CLOUD_AGENT_URL).replace(
+      /\/+$/,
+      "",
+    );
+    const token = (override?.token?.trim() || stored.token).trim();
+
+    if (!token) {
+      return yield* Effect.fail(
+        new CloudAgentLiftError({ reason: "Cloud Agent API token is not set." }),
+      );
+    }
+
+    const fetchImpl = options?.fetchImpl ?? globalThis.fetch;
+    const timeoutMs = Math.max(1, options?.timeoutMs ?? DEFAULT_CLOUD_AGENT_FETCH_TIMEOUT_MS);
+
+    const payload = yield* Effect.try({
+      try: () => {
+        const tokenPayloadJson = (
+          options?.readLocalTokenPayloadJson ?? readLocalAgyTokenPayloadJson
+        )();
+        const configJson = (options?.readOptionalConfigJson ?? readOptionalGeminiConfigJson)();
+        const gh = (options?.readOptionalGithubAuth ?? readOptionalLocalGithubAuth)();
+        return {
+          tokenPayloadJson,
+          configJson,
+          githubToken: gh.token,
+          githubUser: gh.user,
+          sourceHost: os.hostname(),
+        };
+      },
+      catch: (cause) =>
+        new CloudAgentLiftError({
+          reason: sanitizeCloudAgentError(cause, "Failed to read local credentials."),
+          cause,
+        }),
+    });
+
+    const controller = new AbortController();
+    const fetchEffect = Effect.tryPromise({
+      try: async () => {
+        const res = await fetchImpl(`${url}/api/auth/lift`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        const text = await res.text();
+        return { ok: res.ok, status: res.status, text };
+      },
+      catch: (cause) =>
+        new CloudAgentLiftError({
+          reason: controller.signal.aborted
+            ? `Cloud Agent auth lift timed out after ${timeoutMs}ms`
+            : sanitizeCloudAgentError(cause, "Failed to lift credentials to Cloud Agent."),
+          timedOut: controller.signal.aborted,
+          cause,
+        }),
+    }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          controller.abort();
+        }),
+      ),
+    );
+
+    const maybeRes = yield* fetchEffect.pipe(Effect.timeoutOption(Duration.millis(timeoutMs)));
+    if (Option.isNone(maybeRes)) {
+      controller.abort();
+      return yield* Effect.fail(
+        new CloudAgentLiftError({
+          reason: `Cloud Agent auth lift timed out after ${timeoutMs}ms`,
+          timedOut: true,
+        }),
+      );
+    }
+
+    const res = maybeRes.value;
+    let parsed: Schema.Schema.Type<typeof CloudAgentLiftResponseSchema> = {};
+    if (res.text.trim()) {
+      try {
+        const raw: unknown = JSON.parse(res.text);
+        const decoded = decodeLiftResponseOption(raw);
+        if (Option.isSome(decoded)) {
+          parsed = decoded.value;
+        }
+      } catch {
+        // Non-JSON response body; fall through to HTTP status check.
+      }
+    }
+
+    if (!res.ok) {
+      const fallbackError = `Failed to lift credentials (HTTP ${res.status})`;
+      return yield* Effect.fail(
+        new CloudAgentLiftError({
+          status: res.status,
+          reason:
+            typeof parsed.error === "string"
+              ? sanitizeCloudAgentError(parsed.error, fallbackError)
+              : fallbackError,
+        }),
+      );
+    }
+
+    return {
+      configured: true,
+      email: parsed.email ?? null,
+      projectId: parsed.projectId ?? null,
+      region: parsed.region ?? null,
+      authMethod: parsed.authMethod ?? null,
+      sourceHost: parsed.sourceHost ?? null,
+      githubConfigured: Boolean(parsed.githubConfigured),
+      githubUser: parsed.githubUser ?? null,
+      updatedAt: parsed.updatedAt ?? null,
+    };
+  });
+}
+
 export async function liftLocalAgyAuthToCloud(
   secureStore: DesktopSecureStore,
   override?: Partial<CloudAgentConfig>,
   accountAccessToken?: string | null,
   options?: LiftLocalAgyAuthOptions,
 ): Promise<CloudAgentAuthStatus & { readonly ok: boolean; readonly error?: string }> {
-  const stored = getDesktopCloudAgentConfig(secureStore, accountAccessToken);
-  const url = (override?.url?.trim() || stored.url || DEFAULT_CLOUD_AGENT_URL).replace(/\/+$/, "");
-  const token = (override?.token?.trim() || stored.token).trim();
-
-  if (!token) {
-    return {
-      ok: false,
-      configured: false,
-      email: null,
-      projectId: null,
-      region: null,
-      authMethod: null,
-      sourceHost: null,
-      updatedAt: null,
-      error: "Cloud Agent API token is not set.",
-    };
-  }
-
-  const fetchImpl = options?.fetchImpl ?? globalThis.fetch;
-  const timeoutMs = Math.max(1, options?.timeoutMs ?? DEFAULT_CLOUD_AGENT_FETCH_TIMEOUT_MS);
-  const controller = new AbortController();
-  let timer: NodeJS.Timeout | null = null;
-
-  try {
-    const tokenPayloadJson = (options?.readLocalTokenPayloadJson ?? readLocalAgyTokenPayloadJson)();
-    const configJson = (options?.readOptionalConfigJson ?? readOptionalGeminiConfigJson)();
-    const gh = (options?.readOptionalGithubAuth ?? readOptionalLocalGithubAuth)();
-    timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetchImpl(`${url}/api/auth/lift`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        tokenPayloadJson,
-        configJson,
-        githubToken: gh.token,
-        githubUser: gh.user,
-        sourceHost: os.hostname(),
-      }),
-      signal: controller.signal,
-    });
-    const text = await res.text();
-    let parsed: Record<string, unknown> = {};
-    if (text.trim()) {
-      try {
-        const raw = JSON.parse(text) as unknown;
-        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-          parsed = raw as Record<string, unknown>;
-        }
-      } catch {
-        // Non-JSON response body (e.g. proxy HTML error page); fall through to HTTP status check.
-      }
-    }
-    if (!res.ok) {
-      const fallbackError = `Failed to lift credentials (HTTP ${res.status})`;
-      return {
-        ok: false,
-        configured: false,
-        email: null,
-        projectId: null,
-        region: null,
-        authMethod: null,
-        sourceHost: null,
-        updatedAt: null,
-        error:
-          typeof parsed.error === "string"
-            ? sanitizeCloudAgentError(parsed.error, fallbackError)
-            : fallbackError,
-      };
-    }
-    return {
-      ok: true,
-      configured: true,
-      email: typeof parsed.email === "string" ? parsed.email : null,
-      projectId: typeof parsed.projectId === "string" ? parsed.projectId : null,
-      region: typeof parsed.region === "string" ? parsed.region : null,
-      authMethod: typeof parsed.authMethod === "string" ? parsed.authMethod : null,
-      sourceHost: typeof parsed.sourceHost === "string" ? parsed.sourceHost : null,
-      githubConfigured: Boolean(parsed.githubConfigured),
-      githubUser: typeof parsed.githubUser === "string" ? parsed.githubUser : null,
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
-    };
-  } catch (err) {
-    const errorMessage = controller.signal.aborted
-      ? `Cloud Agent auth lift timed out after ${timeoutMs}ms`
-      : sanitizeCloudAgentError(err, "Failed to lift credentials to Cloud Agent.");
-    return {
-      ok: false,
-      configured: false,
-      email: null,
-      projectId: null,
-      region: null,
-      authMethod: null,
-      sourceHost: null,
-      updatedAt: null,
-      error: errorMessage,
-    };
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
+  return Effect.runPromise(
+    liftLocalAgyAuthToCloudEffect(secureStore, override, accountAccessToken, options).pipe(
+      Effect.map((status) => ({ ...status, ok: true as const })),
+      Effect.catchTag("CloudAgentLiftError", (err) => Effect.succeed(emptyLiftFailure(err.reason))),
+    ),
+  );
 }
