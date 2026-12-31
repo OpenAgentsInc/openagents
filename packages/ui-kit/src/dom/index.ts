@@ -63,6 +63,11 @@ export {
   type SmoothStreamResult,
   useSmoothStreamText,
 } from "./useSmoothStreamText.ts";
+export {
+  useCrampedRow,
+  type UseCrampedRowOptions,
+  type UseCrampedRowResult,
+} from "./useCrampedRow.ts";
 
 // Primitives
 export {

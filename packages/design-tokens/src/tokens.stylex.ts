@@ -223,6 +223,10 @@ export const noirType = stylex.defineVars({
 export const noirMotion = stylex.defineVars({
   expoOut: "cubic-bezier(0.16, 1, 0.3, 1)",
   fastOut: "cubic-bezier(0.215, 0.61, 0.355, 1)",
+  spring:
+    "linear(0, 0.232, 0.453, 0.611, 0.723, 0.804, 0.861, 0.902, 0.932, 0.953, 0.968, 0.978, 0.986, 0.991, 0.995, 0.998, 1)",
+  springOpen: "200ms",
+  springClose: "150ms",
   hoverIn: "0s",
   hoverOut: "150ms",
   fast: "110ms",

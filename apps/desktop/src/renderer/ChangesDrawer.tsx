@@ -30,6 +30,18 @@ export interface ChangesDrawerProps {
 }
 
 const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+const REDUCED_MOTION_MEDIA = "@media (prefers-reduced-motion: reduce)";
+
+const slideOverEnter = stylex.keyframes({
+  from: {
+    opacity: 0,
+    transform: "translateX(12px)",
+  },
+  to: {
+    opacity: 1,
+    transform: "translateX(0)",
+  },
+});
 
 const sx = stylex.create({
   root: {
@@ -43,6 +55,21 @@ const sx = stylex.create({
     backgroundColor: noirColors.card,
     color: noirColors.ink,
     fontFamily: noirType.sans,
+    animationName: {
+      default: slideOverEnter,
+      [REDUCED_MOTION_MEDIA]: "none",
+    },
+    animationDuration: {
+      default: noirMotion.springOpen,
+      [REDUCED_MOTION_MEDIA]: "0s",
+    },
+    animationTimingFunction: noirMotion.spring,
+    transitionProperty: "transform, opacity",
+    transitionDuration: {
+      default: noirMotion.springClose,
+      [REDUCED_MOTION_MEDIA]: "0s",
+    },
+    transitionTimingFunction: noirMotion.spring,
   },
   header: {
     display: "flex",
@@ -362,7 +389,12 @@ export function ChangesDrawer({
   };
 
   return (
-    <aside {...stylex.props(sx.root)} aria-label="Changed files and git diff">
+    <aside
+      data-slide-over="true"
+      data-print-hide="true"
+      {...stylex.props(sx.root)}
+      aria-label="Changed files and git diff"
+    >
       <div {...stylex.props(sx.header)}>
         <div {...stylex.props(sx.titleRow)}>
           <span {...stylex.props(sx.title)}>Changes</span>

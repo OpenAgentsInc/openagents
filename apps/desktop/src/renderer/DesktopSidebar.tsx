@@ -12,7 +12,7 @@ import type {
   DesktopRuntimeInfo,
 } from "@openagentsinc/app-contracts";
 import { THEME } from "@openagentsinc/design-tokens";
-import { Switch } from "@openagentsinc/ui-kit/dom";
+import { Switch, useCrampedRow } from "@openagentsinc/ui-kit/dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noirSurfaces } from "./noirThemes.ts";
 
@@ -237,6 +237,186 @@ interface HoverCardState {
   readonly thread: SidebarThreadItem;
   readonly top: number;
   readonly left: number;
+}
+
+function SidebarThreadRow({
+  thread,
+  index,
+  indented,
+  selected,
+  focused,
+  isRenaming,
+  renameDraft,
+  metaText,
+  jumpNum,
+  modifierHeld,
+  customizeOpen,
+  peeking,
+  onSetRenameDraft,
+  onCommitRenameThread,
+  onCancelRenameThread,
+  onScheduleHoverCard,
+  onClearHoverCard,
+  onFocusRow,
+  onBlurRow,
+  onSelectThread,
+  onSetPeeking,
+  onArchiveThread,
+  onUnarchiveThread,
+  onThreadContextMenu,
+}: {
+  readonly thread: SidebarThreadItem;
+  readonly index: number;
+  readonly indented: boolean;
+  readonly selected: boolean;
+  readonly focused: boolean;
+  readonly isRenaming: boolean;
+  readonly renameDraft: string;
+  readonly metaText: string | undefined;
+  readonly jumpNum: number | undefined;
+  readonly modifierHeld: boolean;
+  readonly customizeOpen: boolean;
+  readonly peeking: boolean;
+  readonly onSetRenameDraft: (next: string) => void;
+  readonly onCommitRenameThread?: ((threadId: string, nextTitle: string) => void) | undefined;
+  readonly onCancelRenameThread?: (() => void) | undefined;
+  readonly onScheduleHoverCard: (thread: SidebarThreadItem, el: HTMLElement) => void;
+  readonly onClearHoverCard: () => void;
+  readonly onFocusRow: (threadId: string) => void;
+  readonly onBlurRow: (threadId: string) => void;
+  readonly onSelectThread: (threadId: string) => void;
+  readonly onSetPeeking: (next: boolean) => void;
+  readonly onArchiveThread: (threadId: string) => void;
+  readonly onUnarchiveThread: (threadId: string) => void;
+  readonly onThreadContextMenu: (
+    thread: SidebarThreadItem,
+    position: { readonly x: number; readonly y: number },
+  ) => void;
+}) {
+  const { containerRef, titleRef, trailingRef, isCramped } = useCrampedRow<
+    HTMLLIElement,
+    HTMLSpanElement,
+    HTMLSpanElement
+  >({ disabled: isRenaming });
+
+  return (
+    <li
+      ref={containerRef}
+      className="oa-sb-row"
+      data-list-row="true"
+      data-cramped={isCramped ? "true" : undefined}
+      data-selected={selected ? "true" : undefined}
+      data-focused={focused ? "true" : undefined}
+      data-indented={indented ? "true" : undefined}
+      onMouseEnter={(e) => {
+        if (!modifierHeld && !customizeOpen && !isRenaming) {
+          onScheduleHoverCard(thread, e.currentTarget);
+        }
+      }}
+      onMouseLeave={onClearHoverCard}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onClearHoverCard();
+        onThreadContextMenu(thread, { x: e.clientX, y: e.clientY });
+      }}
+    >
+      <button
+        type="button"
+        className="oa-sb-row-btn"
+        onFocus={() => onFocusRow(thread.id)}
+        onBlur={() => onBlurRow(thread.id)}
+        onClick={() => {
+          onClearHoverCard();
+          onSelectThread(thread.id);
+          if (peeking) onSetPeeking(false);
+        }}
+      >
+        <span className="oa-sb-row-title-wrap">
+          {isRenaming ? (
+            <input
+              type="text"
+              autoFocus
+              className="oa-inline-rename-input"
+              value={renameDraft}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => onSetRenameDraft(e.target.value)}
+              onBlur={() => {
+                const trimmed = renameDraft.trim();
+                if (trimmed && onCommitRenameThread) onCommitRenameThread(thread.id, trimmed);
+                else onCancelRenameThread?.();
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  const trimmed = renameDraft.trim();
+                  if (trimmed && onCommitRenameThread) onCommitRenameThread(thread.id, trimmed);
+                  else onCancelRenameThread?.();
+                } else if (e.key === "Escape") {
+                  onCancelRenameThread?.();
+                }
+              }}
+            />
+          ) : (
+            <span ref={titleRef} data-cramped-title="true" className="oa-sb-row-title">
+              {thread.title}
+            </span>
+          )}
+          {metaText && <span className="oa-sb-row-sub mono">{metaText}</span>}
+        </span>
+
+        <span ref={trailingRef} data-cramped-trailing="true" className="oa-sb-row-trailing">
+          {thread.isRunning ? (
+            <span
+              className="oa-agent-dot"
+              data-state="running"
+              data-quadrant={String(index % 4)}
+              title="Running"
+            />
+          ) : thread.hasError ? (
+            <span className="oa-agent-dot" data-state="error" title="Error" />
+          ) : thread.isUnread ? (
+            <span className="oa-agent-dot" data-state="unread" title="New reply" />
+          ) : (
+            <span className="oa-sb-rel-time">{formatRelativeTime(thread.updatedAt)}</span>
+          )}
+        </span>
+      </button>
+
+      {/* 3-Layer Gradient Hover Action Fade */}
+      <div className="oa-row-actions">
+        <button
+          type="button"
+          className="oa-sb-mini-btn"
+          title={thread.archived ? "Unarchive conversation" : "Archive conversation"}
+          aria-label={thread.archived ? `Unarchive ${thread.title}` : `Archive ${thread.title}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onClearHoverCard();
+            if (thread.archived) onUnarchiveThread(thread.id);
+            else onArchiveThread(thread.id);
+          }}
+        >
+          <ArchiveSmallIcon />
+        </button>
+        <button
+          type="button"
+          className="oa-sb-mini-btn"
+          title="More options"
+          aria-label={`Options for ${thread.title}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onClearHoverCard();
+            onThreadContextMenu(thread, { x: e.clientX, y: e.clientY });
+          }}
+        >
+          ⋮
+        </button>
+      </div>
+
+      {/* 150ms Hold-Cmd/Ctrl Quick-Jump Keycap */}
+      {jumpNum !== undefined && <kbd className="oa-shortcut-keycap">{jumpNum}</kbd>}
+    </li>
+  );
 }
 
 export function WindowTopControls({
@@ -689,119 +869,33 @@ export function DesktopSidebar({
         : undefined;
 
     return (
-      <li
+      <SidebarThreadRow
         key={thread.id}
-        className="oa-sb-row"
-        data-list-row="true"
-        data-selected={selected ? "true" : undefined}
-        data-focused={focusedRowId === thread.id ? "true" : undefined}
-        data-indented={indented ? "true" : undefined}
-        onMouseEnter={(e) => {
-          if (!modifierHeld && !customizeOpen && renamingThreadId !== thread.id) {
-            scheduleHoverCard(thread, e.currentTarget);
-          }
-        }}
-        onMouseLeave={clearHoverCard}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          clearHoverCard();
-          onThreadContextMenu(thread, { x: e.clientX, y: e.clientY });
-        }}
-      >
-        <button
-          type="button"
-          className="oa-sb-row-btn"
-          onFocus={() => setFocusedRowId(thread.id)}
-          onBlur={() => setFocusedRowId((prev) => (prev === thread.id ? null : prev))}
-          onClick={() => {
-            clearHoverCard();
-            onSelectThread(thread.id);
-            if (peeking) onSetPeeking(false);
-          }}
-        >
-          <span className="oa-sb-row-title-wrap">
-            {renamingThreadId === thread.id ? (
-              <input
-                type="text"
-                autoFocus
-                className="oa-inline-rename-input"
-                value={renameDraft}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => setRenameDraft(e.target.value)}
-                onBlur={() => {
-                  const trimmed = renameDraft.trim();
-                  if (trimmed && onCommitRenameThread) onCommitRenameThread(thread.id, trimmed);
-                  else onCancelRenameThread?.();
-                }}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Enter") {
-                    const trimmed = renameDraft.trim();
-                    if (trimmed && onCommitRenameThread) onCommitRenameThread(thread.id, trimmed);
-                    else onCancelRenameThread?.();
-                  } else if (e.key === "Escape") {
-                    onCancelRenameThread?.();
-                  }
-                }}
-              />
-            ) : (
-              <span className="oa-sb-row-title">{thread.title}</span>
-            )}
-            {metaText && <span className="oa-sb-row-sub mono">{metaText}</span>}
-          </span>
-
-          <span className="oa-sb-row-trailing">
-            {thread.isRunning ? (
-              <span
-                className="oa-agent-dot"
-                data-state="running"
-                data-quadrant={String(index % 4)}
-                title="Running"
-              />
-            ) : thread.hasError ? (
-              <span className="oa-agent-dot" data-state="error" title="Error" />
-            ) : thread.isUnread ? (
-              <span className="oa-agent-dot" data-state="unread" title="New reply" />
-            ) : (
-              <span className="oa-sb-rel-time">{formatRelativeTime(thread.updatedAt)}</span>
-            )}
-          </span>
-        </button>
-
-        {/* 3-Layer Gradient Hover Action Fade */}
-        <div className="oa-row-actions">
-          <button
-            type="button"
-            className="oa-sb-mini-btn"
-            title={thread.archived ? "Unarchive conversation" : "Archive conversation"}
-            aria-label={thread.archived ? `Unarchive ${thread.title}` : `Archive ${thread.title}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              clearHoverCard();
-              if (thread.archived) onUnarchiveThread(thread.id);
-              else onArchiveThread(thread.id);
-            }}
-          >
-            <ArchiveSmallIcon />
-          </button>
-          <button
-            type="button"
-            className="oa-sb-mini-btn"
-            title="More options"
-            aria-label={`Options for ${thread.title}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              clearHoverCard();
-              onThreadContextMenu(thread, { x: e.clientX, y: e.clientY });
-            }}
-          >
-            ⋮
-          </button>
-        </div>
-
-        {/* 150ms Hold-Cmd/Ctrl Quick-Jump Keycap */}
-        {jumpNum !== undefined && <kbd className="oa-shortcut-keycap">{jumpNum}</kbd>}
-      </li>
+        thread={thread}
+        index={index}
+        indented={indented}
+        selected={selected}
+        focused={focusedRowId === thread.id}
+        isRenaming={renamingThreadId === thread.id}
+        renameDraft={renameDraft}
+        metaText={metaText}
+        jumpNum={jumpNum}
+        modifierHeld={modifierHeld}
+        customizeOpen={customizeOpen}
+        peeking={peeking}
+        onSetRenameDraft={setRenameDraft}
+        onCommitRenameThread={onCommitRenameThread}
+        onCancelRenameThread={onCancelRenameThread}
+        onScheduleHoverCard={scheduleHoverCard}
+        onClearHoverCard={clearHoverCard}
+        onFocusRow={(id) => setFocusedRowId(id)}
+        onBlurRow={(id) => setFocusedRowId((prev) => (prev === id ? null : prev))}
+        onSelectThread={onSelectThread}
+        onSetPeeking={onSetPeeking}
+        onArchiveThread={onArchiveThread}
+        onUnarchiveThread={onUnarchiveThread}
+        onThreadContextMenu={onThreadContextMenu}
+      />
     );
   };
 
@@ -895,6 +989,7 @@ export function DesktopSidebar({
         className={`oa-sb-rail ${railSx.className ?? ""}`}
         style={railSx.style}
         aria-label="Sidebar navigation"
+        data-print-hide="true"
         data-peeking={peeking ? "true" : undefined}
         data-sidebar-modifier-held={modifierHeld ? "true" : undefined}
         onMouseEnter={handleSidebarMouseEnter}

@@ -4,6 +4,7 @@ import {
   noirColors,
   noirElevation,
   noirLayout,
+  noirMotion,
   noirRadii,
   noirSpace,
   noirType,
@@ -33,6 +34,19 @@ const FOCUSABLE_SELECTOR = [
   "textarea:not([disabled])",
   '[tabindex]:not([tabindex="-1"])',
 ].join(", ");
+
+const REDUCED_MOTION_MEDIA = "@media (prefers-reduced-motion: reduce)";
+
+const dialogSpringIn = stylex.keyframes({
+  from: {
+    opacity: 0,
+    transform: "translateY(8px) scale(0.985)",
+  },
+  to: {
+    opacity: 1,
+    transform: "translateY(0) scale(1)",
+  },
+});
 
 const sx = stylex.create({
   backdrop: {
@@ -65,6 +79,21 @@ const sx = stylex.create({
     color: noirColors.ink,
     fontFamily: noirType.sans,
     outline: "none",
+    animationName: {
+      default: dialogSpringIn,
+      [REDUCED_MOTION_MEDIA]: "none",
+    },
+    animationDuration: {
+      default: noirMotion.springOpen,
+      [REDUCED_MOTION_MEDIA]: "0s",
+    },
+    animationTimingFunction: noirMotion.spring,
+    transitionProperty: "transform, opacity",
+    transitionDuration: {
+      default: noirMotion.springClose,
+      [REDUCED_MOTION_MEDIA]: "0s",
+    },
+    transitionTimingFunction: noirMotion.spring,
   },
   paddingStandard: {
     padding: noirSpace.xl,

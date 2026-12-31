@@ -1,0 +1,509 @@
+/* ==========================================================================
+ * OpenAgents Modern CSS Architecture Primitives (`@openagentsinc/design-tokens/craft.css`)
+ *
+ * Shared across Desktop (`apps/desktop`) and Storybook (`apps/storybook`):
+ *   1. CSS Houdini `@property` isolation & typed interpolation targets
+ *   2. Native CSS Scroll-Driven Timelines (`scroll-timeline-name` + `timeline-scope`)
+ *   3. `data-cramped` progressive row title & metadata badge alpha masking
+ *   4. Spring slide-over background push, occluded ancestor culling, & `interpolate-size`
+ *   5. Accessibility (`forced-colors: active`) & clean document print mode
+ * ========================================================================== */
+
+/* --------------------------------------------------------------------------
+ * 1. CSS Houdini `@property` Isolation & Typed Interpolation Targets
+ * -------------------------------------------------------------------------- */
+
+@property --oa-dyn-bg {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --oa-dyn-color {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --oa-dyn-border {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --oa-dyn-opacity {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+@property --oa-dyn-scale {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+@property --oa-dyn-offset {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --oa-row-fade-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 28px;
+}
+
+@property --oa-scroll-fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --oa-scroll-fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --oa-scroll-fade-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --oa-scroll-fade-right {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --oa-composer-frame-progress {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * 2. Native CSS Scroll-Driven Timelines (`scroll-timeline-name`)
+ *    Zero JS `onScroll` listeners — smoothly interpolates edge masks when
+ *    content actually overflows; inactive timelines rest at `0px` (no mask).
+ * -------------------------------------------------------------------------- */
+
+@supports (animation-timeline: scroll()) {
+  @keyframes oa-scroll-fade-top-reveal {
+    0% {
+      --oa-scroll-fade-top: 0px;
+    }
+    6%,
+    100% {
+      --oa-scroll-fade-top: 24px;
+    }
+  }
+
+  @keyframes oa-scroll-fade-bottom-reveal {
+    0%,
+    94% {
+      --oa-scroll-fade-bottom: 24px;
+    }
+    100% {
+      --oa-scroll-fade-bottom: 0px;
+    }
+  }
+
+  @keyframes oa-scroll-fade-left-reveal {
+    0% {
+      --oa-scroll-fade-left: 0px;
+    }
+    6%,
+    100% {
+      --oa-scroll-fade-left: 24px;
+    }
+  }
+
+  @keyframes oa-scroll-fade-right-reveal {
+    0%,
+    94% {
+      --oa-scroll-fade-right: 24px;
+    }
+    100% {
+      --oa-scroll-fade-right: 0px;
+    }
+  }
+
+  [data-scroll-fade="vertical"] {
+    scroll-timeline-name: --oa-v-scroll;
+    scroll-timeline-axis: block;
+    timeline-scope: --oa-v-scroll;
+    animation-name: oa-scroll-fade-top-reveal, oa-scroll-fade-bottom-reveal;
+    animation-timeline: --oa-v-scroll, --oa-v-scroll;
+    animation-timing-function: linear, linear;
+    animation-fill-mode: both, both;
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0px,
+      #000 var(--oa-scroll-fade-top),
+      #000 calc(100% - var(--oa-scroll-fade-bottom)),
+      transparent 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0px,
+      #000 var(--oa-scroll-fade-top),
+      #000 calc(100% - var(--oa-scroll-fade-bottom)),
+      transparent 100%
+    );
+  }
+
+  [data-scroll-fade="horizontal"] {
+    scroll-timeline-name: --oa-h-scroll;
+    scroll-timeline-axis: inline;
+    timeline-scope: --oa-h-scroll;
+    animation-name: oa-scroll-fade-left-reveal, oa-scroll-fade-right-reveal;
+    animation-timeline: --oa-h-scroll, --oa-h-scroll;
+    animation-timing-function: linear, linear;
+    animation-fill-mode: both, both;
+    mask-image: linear-gradient(
+      to right,
+      transparent 0px,
+      #000 var(--oa-scroll-fade-left),
+      #000 calc(100% - var(--oa-scroll-fade-right)),
+      transparent 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent 0px,
+      #000 var(--oa-scroll-fade-left),
+      #000 calc(100% - var(--oa-scroll-fade-right)),
+      transparent 100%
+    );
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 3. `data-cramped` Progressive Row & Badge Masking
+ * -------------------------------------------------------------------------- */
+
+[data-cramped="true"] [data-cramped-title] {
+  text-overflow: clip;
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - var(--oa-row-fade-width, 28px)),
+    #0000
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - var(--oa-row-fade-width, 28px)),
+    #0000
+  );
+}
+
+[data-cramped="true"] [data-cramped-badge] {
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+
+/* --------------------------------------------------------------------------
+ * 4. Spring Slide-Over Motion, Occluded Ancestor Culling, & Keyword Sizing
+ * -------------------------------------------------------------------------- */
+
+@supports (interpolate-size: allow-keywords) {
+  :root {
+    interpolate-size: allow-keywords;
+  }
+}
+
+:root {
+  --oa-spring-curve: linear(
+    0,
+    0.232,
+    0.453,
+    0.611,
+    0.723,
+    0.804,
+    0.861,
+    0.902,
+    0.932,
+    0.953,
+    0.968,
+    0.978,
+    0.986,
+    0.991,
+    0.995,
+    0.998,
+    1
+  );
+  --oa-spring-open: 200ms;
+  --oa-spring-close: 150ms;
+}
+
+[data-slide-over-behind="true"] {
+  transform: translateX(-10px) scale(0.985);
+  transform-origin: center right;
+  transition: transform var(--oa-spring-open, 200ms) var(--oa-spring-curve);
+  will-change: transform;
+}
+
+[data-slide-over-behind="false"] {
+  transform: none;
+  transition: transform var(--oa-spring-close, 150ms) var(--oa-spring-curve);
+}
+
+[data-occluded-ancestor="true"] {
+  content-visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slide-over-behind="true"],
+  [data-slide-over-behind="false"] {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 5a. Accessibility — Windows High Contrast (`forced-colors: active`)
+ * -------------------------------------------------------------------------- */
+
+@media (forced-colors: active) {
+  * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  button,
+  input,
+  textarea,
+  select,
+  [role="button"],
+  [role="switch"],
+  [role="checkbox"],
+  [role="dialog"],
+  [role="menu"],
+  [role="listbox"],
+  [role="tooltip"],
+  [data-chip-variant],
+  [data-status] {
+    border: 1px solid ButtonText !important;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+
+  [data-selected="true"],
+  [data-active="true"],
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  [role="switch"][aria-checked="true"],
+  [role="checkbox"][aria-checked="true"] {
+    forced-color-adjust: none;
+    background-color: Highlight !important;
+    color: HighlightText !important;
+    border-color: Highlight !important;
+  }
+
+  [role="switch"] > span {
+    forced-color-adjust: none;
+    background-color: ButtonText !important;
+  }
+
+  [role="switch"][aria-checked="true"] > span {
+    forced-color-adjust: none;
+    background-color: HighlightText !important;
+  }
+
+  [disabled],
+  [data-disabled="true"],
+  [aria-disabled="true"] {
+    color: GrayText !important;
+    border-color: GrayText !important;
+    opacity: 1 !important;
+  }
+
+  a[href] {
+    color: LinkText !important;
+  }
+
+  ::selection,
+  [data-find-match] {
+    forced-color-adjust: none;
+    background-color: Highlight !important;
+    color: HighlightText !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 5b. Clean Document Print Mode (`@media print` & `[data-document-print-active]`)
+ * -------------------------------------------------------------------------- */
+
+@media print {
+  [data-print-hide="true"],
+  .oa-sb-rail,
+  .oa-sidebar-sash,
+  .oa-top-header,
+  .oa-composer-wrap,
+  .oa-side-panel-sash,
+  .oa-side-panel-card,
+  .oa-undo-toast,
+  .oa-sb-peek-hotzone,
+  .oa-customize-popover,
+  .oa-sb-hover-card {
+    display: none !important;
+  }
+
+  html,
+  body,
+  #root,
+  .oa-shell-root,
+  .oa-main-column,
+  .oa-cards-stage,
+  .oa-main-card,
+  .oa-messages {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    position: static !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .oa-main-card::before,
+  .oa-main-card::after {
+    display: none !important;
+  }
+
+  * {
+    color: #111111 !important;
+    background-color: transparent !important;
+    border-color: #cccccc !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  pre,
+  code,
+  [data-code-block="true"],
+  [data-code-block="true"] pre,
+  [data-diff-view-mode],
+  [data-scroll-fade] {
+    max-height: none !important;
+    overflow: visible !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+    animation: none !important;
+  }
+
+  pre,
+  [data-code-block="true"] pre {
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+  }
+
+  [data-code-block="true"],
+  pre,
+  code,
+  th {
+    background-color: #f5f5f5 !important;
+  }
+
+  pre,
+  table,
+  figure,
+  svg,
+  blockquote,
+  [data-code-block="true"],
+  [data-print-avoid-break="true"],
+  .katex-display,
+  .mermaid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  a {
+    text-decoration: underline;
+  }
+}
+
+[data-document-print-active="true"] [data-print-hide="true"],
+[data-document-print-active="true"] .oa-sb-rail,
+[data-document-print-active="true"] .oa-sidebar-sash,
+[data-document-print-active="true"] .oa-top-header,
+[data-document-print-active="true"] .oa-composer-wrap,
+[data-document-print-active="true"] .oa-side-panel-sash,
+[data-document-print-active="true"] .oa-side-panel-card,
+[data-document-print-active="true"] .oa-undo-toast,
+[data-document-print-active="true"] .oa-sb-peek-hotzone,
+[data-document-print-active="true"] .oa-customize-popover,
+[data-document-print-active="true"] .oa-sb-hover-card {
+  display: none !important;
+}
+
+[data-document-print-active="true"],
+[data-document-print-active="true"] .oa-shell-root,
+[data-document-print-active="true"] .oa-main-column,
+[data-document-print-active="true"] .oa-cards-stage,
+[data-document-print-active="true"] .oa-main-card,
+[data-document-print-active="true"] .oa-messages {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  background: #ffffff !important;
+  color: #111111 !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+
+[data-document-print-active="true"] * {
+  color: #111111 !important;
+  background-color: transparent !important;
+  border-color: #cccccc !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+[data-document-print-active="true"] pre,
+[data-document-print-active="true"] code,
+[data-document-print-active="true"] [data-code-block="true"],
+[data-document-print-active="true"] [data-code-block="true"] pre,
+[data-document-print-active="true"] [data-diff-view-mode],
+[data-document-print-active="true"] [data-scroll-fade] {
+  max-height: none !important;
+  overflow: visible !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+  animation: none !important;
+}
+
+[data-document-print-active="true"] [data-code-block="true"],
+[data-document-print-active="true"] pre,
+[data-document-print-active="true"] code,
+[data-document-print-active="true"] th {
+  background-color: #f5f5f5 !important;
+}
+
+[data-document-print-active="true"] pre,
+[data-document-print-active="true"] table,
+[data-document-print-active="true"] figure,
+[data-document-print-active="true"] svg,
+[data-document-print-active="true"] blockquote,
+[data-document-print-active="true"] [data-code-block="true"],
+[data-document-print-active="true"] [data-print-avoid-break="true"] {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}

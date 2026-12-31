@@ -52,7 +52,10 @@ import {
   advanceStreamCursor,
   canSubmitComposer,
   classifyAvatarInitials,
+  computeIsCrampedRow,
   computeMonotonicMenuWidth,
+  DEFAULT_CRAMPED_GAP,
+  DEFAULT_CRAMPED_MIN_TITLE_WIDTH,
   extractAvatarInitials,
   filterAuditEntries,
   filterBranchNames,
@@ -749,5 +752,93 @@ describe("@openagentsinc/ui-kit pure models", () => {
       createElement(dom.ChatComposer, UI_KIT_FIXTURES["chat-composer"].default),
     );
     expect(composerHtml).toContain('data-field-sizing="content"');
+  });
+
+  it("evaluates data-cramped width thresholds and stamps Scroll-Driven & cramped DOM attributes", () => {
+    expect(DEFAULT_CRAMPED_MIN_TITLE_WIDTH).toBe(72);
+    expect(DEFAULT_CRAMPED_GAP).toBe(8);
+
+    // Fits comfortably: 300 - 80 - 8 = 212px available >= 120px title and >= 72px min
+    expect(
+      computeIsCrampedRow({
+        containerWidth: 300,
+        titleWidth: 120,
+        trailingWidth: 80,
+      }),
+    ).toBe(false);
+
+    // Title natural width overflows available space: 180 - 80 - 8 = 92px < 120px title
+    expect(
+      computeIsCrampedRow({
+        containerWidth: 180,
+        titleWidth: 120,
+        trailingWidth: 80,
+      }),
+    ).toBe(true);
+
+    // Remaining space drops below minTitleWidth (72px) even with a short title
+    expect(
+      computeIsCrampedRow({
+        containerWidth: 140,
+        titleWidth: 40,
+        trailingWidth: 70,
+      }),
+    ).toBe(true);
+
+    // No trailing control -> zero gap deduction, fits cleanly when >= minTitleWidth
+    expect(
+      computeIsCrampedRow({
+        containerWidth: 120,
+        titleWidth: 100,
+        trailingWidth: 0,
+      }),
+    ).toBe(false);
+
+    // Invalid or unmeasured container width safely resolves to false
+    expect(
+      computeIsCrampedRow({
+        containerWidth: 0,
+        titleWidth: 120,
+        trailingWidth: 80,
+      }),
+    ).toBe(false);
+    expect(
+      computeIsCrampedRow({
+        containerWidth: Number.NaN,
+        titleWidth: 120,
+        trailingWidth: 80,
+      }),
+    ).toBe(false);
+
+    // HairlineRow stamps data-cramped, data-cramped-title, data-cramped-badge, data-cramped-trailing
+    const crampedRowHtml = renderToStaticMarkup(
+      createElement(dom.HairlineRow, {
+        ...UI_KIT_FIXTURES["hairline-row"].longText,
+        cramped: true,
+        trailing: createElement(dom.Switch, UI_KIT_FIXTURES["switch"].small),
+      }),
+    );
+    expect(crampedRowHtml).toContain('data-cramped="true"');
+    expect(crampedRowHtml).toContain('data-cramped-title="true"');
+    expect(crampedRowHtml).toContain('data-cramped-badge="true"');
+    expect(crampedRowHtml).toContain('data-cramped-trailing="true"');
+
+    // Scroll-Driven timeline attributes stamped on TimelineMessages, ChatMarkdown, and DiffViewer
+    const timelineHtml = renderToStaticMarkup(
+      createElement(dom.TimelineMessages, UI_KIT_FIXTURES["timeline-messages"].default),
+    );
+    expect(timelineHtml).toContain('data-scroll-fade="vertical"');
+
+    const mdCodeAndTableHtml = renderToStaticMarkup(
+      createElement(dom.ChatMarkdown, {
+        text: "```ts\nconst x = 1;\n```\n\n| Col A | Col B |\n| --- | --- |\n| 1 | 2 |",
+      }),
+    );
+    expect(mdCodeAndTableHtml).toContain('data-scroll-fade="horizontal"');
+
+    const diffHtml = renderToStaticMarkup(
+      createElement(dom.DiffViewer, UI_KIT_FIXTURES["diff-viewer"].default),
+    );
+    expect(diffHtml).toContain('data-scroll-fade="horizontal"');
   });
 });

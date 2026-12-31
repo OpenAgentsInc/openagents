@@ -2383,6 +2383,7 @@ export function DesktopApp({
         aria-orientation="vertical"
         aria-label="Resize sidebar"
         className="oa-sidebar-sash"
+        data-print-hide="true"
         data-dragging={isResizingSidebar ? "true" : undefined}
         onMouseDown={(e) => {
           e.preventDefault();
@@ -2490,7 +2491,7 @@ export function DesktopApp({
         ) : (
         <>
         {/* 40px Transparent Titlebar Directly Over Unified `--oa-shell-canvas` */}
-        <header className="oa-top-header">
+        <header className="oa-top-header" data-print-hide="true">
           <div className="oa-collapsed-controls-slot" aria-hidden={!sidebarCollapsed}>
             <div className="oa-traffic-light-spacer" aria-hidden="true" />
             <WindowTopControls
@@ -2595,6 +2596,8 @@ export function DesktopApp({
             style={mainCardSx.style}
             data-main-content-body="true"
             data-empty={isEmptyThread ? "true" : undefined}
+            data-slide-over-behind={commandPaletteOpen || showImportModal ? "true" : "false"}
+            data-occluded-ancestor={sidePanelDocked && sidePanelMaximized ? "true" : undefined}
           >
             <FindBar
               open={findOpen}
@@ -2619,6 +2622,7 @@ export function DesktopApp({
             <section
               ref={messagesContainerRef}
               className="oa-messages"
+              data-scroll-fade="vertical"
               style={{ position: "relative", zIndex: NOIR_Z_INDEX.elevated }}
               onScroll={(e) => {
                 const el = e.currentTarget;
@@ -2745,6 +2749,7 @@ export function DesktopApp({
 
             <div
               className="oa-composer-wrap"
+              data-print-hide="true"
               style={{ position: "relative", zIndex: NOIR_Z_INDEX.elevated }}
             >
               <ChatComposer
@@ -2876,6 +2881,7 @@ export function DesktopApp({
                 aria-orientation="vertical"
                 aria-label={editorPanelVisible ? "Resize file editor panel" : "Resize changes panel"}
                 className="oa-side-panel-sash"
+                data-print-hide="true"
                 data-dragging={isResizingSidePanel ? "true" : undefined}
                 onMouseDown={(e) => {
                   e.preventDefault();
@@ -2886,6 +2892,7 @@ export function DesktopApp({
                 className={`oa-side-panel-card ${sidePanelSx.className ?? ""}`}
                 style={sidePanelSx.style}
                 data-side-panel-body="true"
+                data-print-hide="true"
               >
                 <ErrorBoundary
                   scope="Workspace"

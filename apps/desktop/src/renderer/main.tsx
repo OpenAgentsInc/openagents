@@ -16,6 +16,7 @@ import type {
 import { DesktopApp } from "./App.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import "./styles.css";
+import "@openagentsinc/design-tokens/craft.css";
 
 declare global {
   interface Window {

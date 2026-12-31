@@ -1764,14 +1764,22 @@ export function TimelineMessages({
 }: TimelineMessagesDomProps) {
   if (messages.length === 0) {
     return (
-      <section {...stylex.props(sx.timeline)} aria-label="Conversation timeline">
+      <section
+        data-scroll-fade="vertical"
+        {...stylex.props(sx.timeline)}
+        aria-label="Conversation timeline"
+      >
         <EmptyState title={emptyTitle} hint={emptySubtitle} />
       </section>
     );
   }
 
   return (
-    <section {...stylex.props(sx.timeline)} aria-label="Conversation timeline">
+    <section
+      data-scroll-fade="vertical"
+      {...stylex.props(sx.timeline)}
+      aria-label="Conversation timeline"
+    >
       {messages.map((msg, idx) =>
         msg.role === "user" ? (
           <UserTimelineRow

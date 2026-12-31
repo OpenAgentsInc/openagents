@@ -17,7 +17,8 @@
     "./zIndex": "./src/zIndex.ts",
     "./zIndex.ts": "./src/zIndex.ts",
     "./tokens.stylex": "./src/tokens.stylex.ts",
-    "./tokens.stylex.ts": "./src/tokens.stylex.ts"
+    "./tokens.stylex.ts": "./src/tokens.stylex.ts",
+    "./craft.css": "./src/craft.css"
   },
   "dependencies": {
     "@stylexjs/stylex": "catalog:"

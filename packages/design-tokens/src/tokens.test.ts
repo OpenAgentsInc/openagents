@@ -169,6 +169,11 @@ describe("@openagentsinc/design-tokens", () => {
     expect(motion?.callee).toBe("stylex.defineVars");
     expect(motion?.keys.get("hoverIn")?.getText(sf)).toBe('"0s"');
     expect(motion?.keys.get("hoverOut")?.getText(sf)).toBe('"150ms"');
+    expect(motion?.keys.get("spring")?.getText(sf)).toBe(
+      '"linear(0, 0.232, 0.453, 0.611, 0.723, 0.804, 0.861, 0.902, 0.932, 0.953, 0.968, 0.978, 0.986, 0.991, 0.995, 0.998, 1)"',
+    );
+    expect(motion?.keys.get("springOpen")?.getText(sf)).toBe('"200ms"');
+    expect(motion?.keys.get("springClose")?.getText(sf)).toBe('"150ms"');
 
     const typeTokens = groups.get("noirType");
     expect(typeTokens?.callee).toBe("stylex.defineVars");
@@ -219,5 +224,40 @@ describe("@openagentsinc/design-tokens", () => {
       "hatchPattern",
       "inlinePaddingBlock",
     ]);
+  });
+
+  it("ships and exports craft.css with Houdini @property, Scroll-Driven timelines, data-cramped, spring, forced-colors, and print rules", () => {
+    const pkgJson = JSON.parse(
+      fs.readFileSync(path.join(HERE, "../package.json"), "utf8"),
+    ) as { exports: Record<string, string> };
+    expect(pkgJson.exports["./craft.css"]).toBe("./src/craft.css");
+
+    const craftCss = fs.readFileSync(path.join(HERE, "craft.css"), "utf8");
+    for (const propName of [
+      "--oa-dyn-bg",
+      "--oa-dyn-color",
+      "--oa-dyn-border",
+      "--oa-dyn-opacity",
+      "--oa-dyn-scale",
+      "--oa-dyn-offset",
+      "--oa-row-fade-width",
+      "--oa-scroll-fade-top",
+      "--oa-scroll-fade-bottom",
+      "--oa-scroll-fade-left",
+      "--oa-scroll-fade-right",
+      "--oa-composer-frame-progress",
+    ]) {
+      expect(craftCss).toContain(`@property ${propName}`);
+    }
+    expect(craftCss).toContain("@supports (animation-timeline: scroll())");
+    expect(craftCss).toContain("scroll-timeline-name: --oa-v-scroll;");
+    expect(craftCss).toContain("scroll-timeline-name: --oa-h-scroll;");
+    expect(craftCss).toContain('[data-cramped="true"] [data-cramped-title]');
+    expect(craftCss).toContain("@supports (interpolate-size: allow-keywords)");
+    expect(craftCss).toContain('[data-slide-over-behind="true"]');
+    expect(craftCss).toContain('[data-occluded-ancestor="true"]');
+    expect(craftCss).toContain("@media (forced-colors: active)");
+    expect(craftCss).toContain("@media print");
+    expect(craftCss).toContain('[data-document-print-active="true"]');
   });
 });

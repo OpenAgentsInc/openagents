@@ -639,6 +639,7 @@ export function DiffViewer({
         <div {...stylex.props(sx.empty)}>{emptyMessage}</div>
       ) : (
         <div
+          data-scroll-fade="horizontal"
           {...stylex.props(
             sx.scroller,
             maxHeight ? sx.scrollerMaxHeight(maxHeight) : null,

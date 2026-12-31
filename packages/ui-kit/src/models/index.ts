@@ -15,3 +15,4 @@ export * from "./tooltipLogic.ts";
 export * from "./avatarLogic.ts";
 export * from "./diffViewerLogic.ts";
 export * from "./switchLogic.ts";
+export * from "./crampedLogic.ts";

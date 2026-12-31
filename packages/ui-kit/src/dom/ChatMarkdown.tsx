@@ -604,7 +604,10 @@ function HighlightedCodeBlock({
         <span>{displayLanguage}</span>
         <CopyCodeButton text={copyText} />
       </div>
-      <pre {...stylex.props(sx.codeBlockPre, isThinking && sx.codeBlockPreThinking)}>
+      <pre
+        data-scroll-fade="horizontal"
+        {...stylex.props(sx.codeBlockPre, isThinking && sx.codeBlockPreThinking)}
+      >
         <code>
           {segments
             ? segments.map((seg, si) => {
@@ -758,7 +761,7 @@ export function ChatMarkdown({
         }
         if (block.kind === "table") {
           return (
-            <div key={idx} {...stylex.props(sx.tableWrap)}>
+            <div key={idx} data-scroll-fade="horizontal" {...stylex.props(sx.tableWrap)}>
               <table {...stylex.props(sx.table)}>
                 <thead>
                   <tr>

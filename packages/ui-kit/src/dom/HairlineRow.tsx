@@ -9,9 +9,11 @@ import {
 } from "@openagentsinc/design-tokens/tokens.stylex";
 import type { ReactNode } from "react";
 import type { HairlineRowContractProps } from "../contracts/index.ts";
+import { useCrampedRow } from "./useCrampedRow.ts";
 
 export interface HairlineRowProps extends HairlineRowContractProps {
   readonly trailing?: ReactNode;
+  readonly cramped?: boolean | undefined;
 }
 
 const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
@@ -86,9 +88,13 @@ const sx = stylex.create({
     fontSize: noirType.base,
     fontWeight: 550,
     color: noirColors.ink,
+    minWidth: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+  },
+  titleCramped: {
+    textOverflow: "clip",
   },
   badge: {
     fontSize: noirType.xs,
@@ -125,12 +131,28 @@ export function HairlineRow({
   selected = false,
   focused = false,
   disabled = false,
+  cramped,
 }: HairlineRowProps) {
+  const { containerRef, titleRef, trailingRef, isCramped: measuredCramped } = useCrampedRow({
+    disabled: cramped !== undefined,
+  });
+  const isCramped = cramped ?? measuredCramped;
+
   const body = (
     <>
       <div {...stylex.props(sx.titleLine)}>
-        <span {...stylex.props(sx.title)}>{title}</span>
-        {badge ? <span {...stylex.props(sx.badge)}>{badge}</span> : null}
+        <span
+          ref={titleRef}
+          data-cramped-title="true"
+          {...stylex.props(sx.title, isCramped && sx.titleCramped)}
+        >
+          {title}
+        </span>
+        {badge ? (
+          <span data-cramped-badge="true" {...stylex.props(sx.badge)}>
+            {badge}
+          </span>
+        ) : null}
       </div>
       {subtitle ? <div {...stylex.props(sx.subtitle)}>{subtitle}</div> : null}
       {meta ? <div {...stylex.props(sx.meta)}>{meta}</div> : null}
@@ -139,7 +161,9 @@ export function HairlineRow({
 
   return (
     <div
+      ref={containerRef}
       data-list-row="true"
+      data-cramped={isCramped ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
       data-focused={focused ? "true" : undefined}
       data-disabled={disabled ? "true" : undefined}
@@ -166,7 +190,11 @@ export function HairlineRow({
       ) : (
         <div {...stylex.props(sx.mainStatic)}>{body}</div>
       )}
-      {trailing ? <div {...stylex.props(sx.trailing)}>{trailing}</div> : null}
+      {trailing ? (
+        <div ref={trailingRef} data-cramped-trailing="true" {...stylex.props(sx.trailing)}>
+          {trailing}
+        </div>
+      ) : null}
     </div>
   );
 }
