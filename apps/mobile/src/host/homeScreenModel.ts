@@ -23,8 +23,25 @@ export function getCloudAgentStatusTone(
   return "muted";
 }
 
+const PLACEHOLDER_SESSION_TITLE_RE = /^(new session|new chat|untitled)$/i;
+
 /**
- * Filters hidden triage sessions, sorts pinned sessions first, and applies the search query.
+ * Identifies empty 0-turn placeholder sessions (e.g. idle CLI/ACP probes titled "New session")
+ * so they do not clutter the Mobile Home chat list.
+ */
+export function isBlankPlaceholderSession(
+  session: Pick<RemoteSessionSummary, "title" | "turns" | "status">,
+): boolean {
+  if (session.status === "running") return false;
+  const turns = typeof session.turns === "number" ? session.turns : 0;
+  if (turns > 0) return false;
+  const title = (session.title ?? "").trim();
+  return title.length === 0 || PLACEHOLDER_SESSION_TITLE_RE.test(title);
+}
+
+/**
+ * Filters hidden triage sessions and empty 0-turn placeholder sessions, sorts pinned
+ * sessions first, and applies the search query.
  */
 export function filterHomeSessions(
   sessions: ReadonlyArray<RemoteSessionSummary>,
@@ -33,7 +50,9 @@ export function filterHomeSessions(
   query: string,
 ): ReadonlyArray<RemoteSessionSummary> {
   const q = query.trim().toLowerCase();
-  const visible = sessions.filter((s) => !hiddenIds.has(s.id));
+  const visible = sessions.filter(
+    (s) => !hiddenIds.has(s.id) && (pinnedIds.has(s.id) || !isBlankPlaceholderSession(s)),
+  );
   const sorted = sortSessionsWithPins(visible, pinnedIds);
   if (!q) return sorted;
   return sorted.filter(

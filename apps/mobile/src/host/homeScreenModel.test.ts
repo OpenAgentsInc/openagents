@@ -60,6 +60,25 @@ describe("homeScreenModel", () => {
       expect(filterHomeSessions(sessions, new Set(), new Set(), "/work/web").map((s) => s.id)).toEqual(["s2"]);
       expect(filterHomeSessions(sessions, new Set(), new Set(), "GPT-5").map((s) => s.id)).toEqual(["s2"]);
     });
+
+    it("hides empty 0-turn placeholder sessions like idle 'New session' probes unless pinned or running", () => {
+      const noisy: RemoteSessionSummary[] = [
+        ...sessions,
+        makeSession({ id: "blank-1", title: "New session", turns: 0, status: "idle" }),
+        makeSession({ id: "blank-2", title: "New chat", turns: 0, status: "idle" }),
+        makeSession({ id: "blank-running", title: "New session", turns: 0, status: "running" }),
+        makeSession({ id: "blank-pinned", title: "New session", turns: 0, status: "idle" }),
+        makeSession({ id: "real-untitled", title: "New session", turns: 1, status: "idle" }),
+      ];
+      const result = filterHomeSessions(noisy, new Set(["blank-pinned"]), new Set(["s3"]), "");
+      expect(result.map((s) => s.id)).toEqual([
+        "blank-pinned",
+        "blank-running",
+        "real-untitled",
+        "s2",
+        "s1",
+      ]);
+    });
   });
 
   describe("filterHomeCloudAgents", () => {

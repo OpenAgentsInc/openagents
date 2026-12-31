@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { ServerResponse } from "node:http";
 import type { AgyStreamEvent } from "@openagentsinc/app-contracts";
 import type { DesktopSessionDb } from "../sessionDb.ts";
+import { normalizeEffort } from "./httpHelpers.ts";
 import { writeJson0600 } from "./networkAndCrypto.ts";
 import {
   type BridgeSessionEventRecord,
@@ -74,9 +75,276 @@ export function toBridgeSessionSummary(rec: BridgeSessionRecord) {
     createdAt: rec.createdAt,
     updatedAt: rec.updatedAt,
     turnCount: rec.turnCount,
+    turns: rec.turnCount,
     permissionMode: rec.permissionMode,
     reasoningEffort: rec.reasoningEffort,
   };
+}
+
+interface PersistedDesktopToolCall {
+  readonly id?: string;
+  readonly name?: string;
+  readonly title?: string;
+  readonly status?: string;
+  readonly command?: string;
+  readonly target?: string;
+  readonly inputPreview?: string;
+  readonly outputPreview?: string;
+}
+
+interface PersistedDesktopMessage {
+  readonly role?: string;
+  readonly text?: string;
+  readonly thought?: string;
+  readonly streaming?: boolean;
+  readonly error?: boolean;
+  readonly errorMessage?: string;
+  readonly toolCalls?: readonly PersistedDesktopToolCall[];
+  readonly planSteps?: readonly unknown[];
+}
+
+interface PersistedDesktopThread {
+  readonly id?: string;
+  readonly title?: string;
+  readonly projectCwd?: string;
+  readonly worktreePath?: string | null;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly conversationId?: string;
+  readonly updatedAt?: number;
+  readonly archived?: boolean;
+  readonly messages?: readonly PersistedDesktopMessage[];
+}
+
+function synthesizeEventsFromDesktopThread(
+  sessionId: string,
+  messages: readonly PersistedDesktopMessage[],
+  baseIso: string,
+): readonly BridgeSessionEventRecord[] {
+  const events: BridgeSessionEventRecord[] = [];
+  let seq = 1;
+  let turnNumber = 0;
+  const push = (partial: Omit<BridgeSessionEventRecord, "seq" | "sessionID" | "timestamp">) => {
+    events.push({
+      ...partial,
+      seq: seq++,
+      sessionID: sessionId,
+      timestamp: baseIso,
+    });
+  };
+
+  for (const msg of messages) {
+    if (!msg || typeof msg !== "object") continue;
+    if (msg.role === "user") {
+      turnNumber += 1;
+      push({
+        type: "turn_start",
+        turnNumber,
+        prompt: typeof msg.text === "string" ? msg.text : "",
+      });
+      continue;
+    }
+    if (msg.role !== "assistant") continue;
+    const activeTurn = Math.max(1, turnNumber);
+    if (typeof msg.thought === "string" && msg.thought.trim()) {
+      push({
+        type: "turn_event",
+        turnNumber: activeTurn,
+        event: { _tag: "ThoughtDelta", text: msg.thought },
+      });
+    }
+    if (Array.isArray(msg.planSteps) && msg.planSteps.length > 0) {
+      push({
+        type: "turn_event",
+        turnNumber: activeTurn,
+        event: { _tag: "PlanUpdate", steps: msg.planSteps },
+      });
+    }
+    if (Array.isArray(msg.toolCalls)) {
+      for (let i = 0; i < msg.toolCalls.length; i++) {
+        const tc = msg.toolCalls[i];
+        if (!tc) continue;
+        const tcId = tc.id || `tc-${activeTurn}-${i}`;
+        const tcName = tc.name || tc.title || "tool";
+        push({
+          type: "turn_event",
+          turnNumber: activeTurn,
+          event: {
+            _tag: "ToolCallStart",
+            id: tcId,
+            name: tcName,
+            rawArgs: tc.command ?? tc.inputPreview ?? tc.target ?? "",
+          },
+        });
+        if (tc.status !== "pending" && tc.status !== "in_progress") {
+          push({
+            type: "turn_event",
+            turnNumber: activeTurn,
+            event: {
+              _tag: "ToolCallResult",
+              id: tcId,
+              name: tcName,
+              ok: tc.status === "completed",
+              preview: tc.outputPreview ?? tc.title ?? tcName,
+            },
+          });
+        }
+      }
+    }
+    if (typeof msg.text === "string" && msg.text.length > 0) {
+      push({
+        type: "turn_event",
+        turnNumber: activeTurn,
+        event: { _tag: "TextDelta", text: msg.text },
+      });
+    }
+    if (msg.error && (msg.errorMessage || msg.text)) {
+      push({
+        type: "turn_error",
+        turnNumber: activeTurn,
+        error: msg.errorMessage || msg.text || "Turn failed",
+      });
+    } else if (!msg.streaming) {
+      push({
+        type: "turn_event",
+        turnNumber: activeTurn,
+        event: { _tag: "Done" },
+      });
+      push({
+        type: "turn_complete",
+        turnNumber: activeTurn,
+      });
+    }
+  }
+
+  return events.slice(-MAX_SESSION_EVENTS);
+}
+
+function desktopThreadToBridgeSession(
+  thread: PersistedDesktopThread,
+  defaultCwd: string,
+  existing?: BridgeSessionRecord,
+): BridgeSessionRecord | null {
+  const id = typeof thread.id === "string" ? thread.id.trim() : "";
+  if (!id) return null;
+  const messages = Array.isArray(thread.messages) ? thread.messages : [];
+  if (messages.length === 0 && !existing) return null;
+
+  const updatedMs =
+    typeof thread.updatedAt === "number" && Number.isFinite(thread.updatedAt)
+      ? thread.updatedAt
+      : Date.now();
+  const threadIso = new Date(updatedMs).toISOString();
+  const existingUpdatedMs = existing ? Date.parse(existing.updatedAt) : 0;
+  const bestUpdatedIso =
+    existing && Number.isFinite(existingUpdatedMs) && existingUpdatedMs > updatedMs
+      ? existing.updatedAt
+      : threadIso;
+
+  const userTurns = messages.filter((m) => m?.role === "user").length;
+  const lastMsg = messages[messages.length - 1];
+  const title =
+    (typeof thread.title === "string" && thread.title.trim()) ||
+    existing?.title ||
+    "Untitled chat";
+  const cwd =
+    (typeof thread.worktreePath === "string" && thread.worktreePath.trim()) ||
+    (typeof thread.projectCwd === "string" && thread.projectCwd.trim()) ||
+    existing?.cwd ||
+    defaultCwd;
+  const model =
+    (typeof thread.model === "string" && thread.model.trim()) ||
+    existing?.model ||
+    "google/gemini-4-neon";
+  const reasoningEffort = normalizeEffort(
+    (typeof thread.effort === "string" && thread.effort.trim()) ||
+      existing?.reasoningEffort ||
+      "medium",
+  );
+
+  // Prefer live in-memory bridge events when actively running via bridge; otherwise synthesize
+  // from Desktop's canonical SQLite messages whenever Desktop has newer or richer history.
+  const useExistingEvents = Boolean(
+    existing &&
+      (existing.status === "running" ||
+        (existing.events.length > 0 && existingUpdatedMs > updatedMs)),
+  );
+  const events = useExistingEvents
+    ? existing!.events
+    : [...synthesizeEventsFromDesktopThread(id, messages, threadIso)];
+
+  return {
+    id,
+    title,
+    cwd,
+    model,
+    status: existing?.status === "running" || lastMsg?.streaming ? "running" : "idle",
+    createdAt: existing?.createdAt ?? threadIso,
+    updatedAt: bestUpdatedIso,
+    turnCount: Math.max(userTurns, existing?.turnCount ?? 0),
+    permissionMode: existing?.permissionMode ?? "bypassPermissions",
+    reasoningEffort,
+    conversationId: thread.conversationId || existing?.conversationId,
+    activeRunId: existing?.activeRunId,
+    archived: Boolean(thread.archived || existing?.archived),
+    nextSeq: events.length > 0 ? events[events.length - 1]!.seq + 1 : 1,
+    events,
+  };
+}
+
+function readPersistedDesktopThreads(sessionDb?: DesktopSessionDb): readonly PersistedDesktopThread[] {
+  if (!sessionDb) return [];
+  try {
+    const { threadsJson } = sessionDb.loadWorkspaceState();
+    if (!threadsJson) return [];
+    const parsed = JSON.parse(threadsJson) as unknown;
+    return Array.isArray(parsed) ? (parsed as PersistedDesktopThread[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Unifies Desktop's canonical SQLite threads (`workspace_kv.threads_json`) with live
+ * bridge sessions so paired Mobile clients always see the exact Desktop chat list & titles.
+ */
+export function listUnifiedBridgeSessions(options: {
+  readonly sessions: ReadonlyMap<string, BridgeSessionRecord>;
+  readonly sessionDb?: DesktopSessionDb;
+  readonly defaultCwd: string;
+}): readonly BridgeSessionRecord[] {
+  const merged = new Map<string, BridgeSessionRecord>();
+  for (const [id, rec] of options.sessions.entries()) {
+    merged.set(id, rec);
+  }
+  for (const thread of readPersistedDesktopThreads(options.sessionDb)) {
+    const id = typeof thread?.id === "string" ? thread.id.trim() : "";
+    if (!id) continue;
+    const unified = desktopThreadToBridgeSession(thread, options.defaultCwd, merged.get(id));
+    if (unified) {
+      merged.set(id, unified);
+    }
+  }
+  return Array.from(merged.values());
+}
+
+/**
+ * Resolves a single session by ID across live bridge sessions and Desktop's canonical SQLite threads.
+ */
+export function resolveUnifiedBridgeSession(options: {
+  readonly sessionId: string;
+  readonly sessions: ReadonlyMap<string, BridgeSessionRecord>;
+  readonly sessionDb?: DesktopSessionDb;
+  readonly defaultCwd: string;
+}): BridgeSessionRecord | null {
+  const existing = options.sessions.get(options.sessionId);
+  const desktopThread = readPersistedDesktopThreads(options.sessionDb).find(
+    (t) => typeof t?.id === "string" && t.id.trim() === options.sessionId,
+  );
+  if (desktopThread) {
+    return desktopThreadToBridgeSession(desktopThread, options.defaultCwd, existing);
+  }
+  return existing ?? null;
 }
 
 export function appendBridgeSessionEvent(

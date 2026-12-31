@@ -20,6 +20,7 @@ import {
   sendJson,
 } from "./httpHelpers.ts";
 import { timingSafeEqualString } from "./networkAndCrypto.ts";
+import { listUnifiedBridgeSessions, resolveUnifiedBridgeSession } from "./sessionStore.ts";
 import {
   type BridgeSessionEventRecord,
   type BridgeSessionRecord,
@@ -630,7 +631,11 @@ export async function handleMobileSessionRoutes(
   if (req.method === "GET" && pathname === "/api/session") {
     const limitRaw = url.searchParams.get("limit");
     const limit = limitRaw ? Math.max(1, Math.min(200, Number.parseInt(limitRaw, 10) || 40)) : 40;
-    const sessions = Array.from(ctx.sessions.values())
+    const sessions = listUnifiedBridgeSessions({
+      sessions: ctx.sessions,
+      sessionDb: ctx.sessionDb,
+      defaultCwd: ctx.defaultCwd,
+    })
       .filter((s) => !s.archived)
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
       .slice(0, limit)
@@ -672,7 +677,12 @@ export async function handleMobileSessionRoutes(
   const logMatch = /^\/api\/session\/([^/]+)\/log$/.exec(pathname);
   if (req.method === "GET" && logMatch && logMatch[1]) {
     const sessionId = decodeURIComponent(logMatch[1]);
-    const session = ctx.sessions.get(sessionId);
+    const session = resolveUnifiedBridgeSession({
+      sessionId,
+      sessions: ctx.sessions,
+      sessionDb: ctx.sessionDb,
+      defaultCwd: ctx.defaultCwd,
+    });
     if (!session) {
       sendJson(res, 404, { ok: false, error: "Session not found" });
       return true;
@@ -717,6 +727,18 @@ export async function handleMobileSessionRoutes(
   if (req.method === "POST" && promptMatch && promptMatch[1]) {
     const sessionId = decodeURIComponent(promptMatch[1]);
     let session = ctx.sessions.get(sessionId);
+    if (!session) {
+      const unified = resolveUnifiedBridgeSession({
+        sessionId,
+        sessions: ctx.sessions,
+        sessionDb: ctx.sessionDb,
+        defaultCwd: ctx.defaultCwd,
+      });
+      if (unified) {
+        session = unified;
+        ctx.sessions.set(sessionId, session);
+      }
+    }
     if (!session) {
       const nowIso = new Date().toISOString();
       session = {
@@ -837,7 +859,12 @@ export async function handleMobileSessionRoutes(
   if (singleSessionMatch && singleSessionMatch[1]) {
     const sessionId = decodeURIComponent(singleSessionMatch[1]);
     if (req.method === "GET") {
-      const session = ctx.sessions.get(sessionId);
+      const session = resolveUnifiedBridgeSession({
+        sessionId,
+        sessions: ctx.sessions,
+        sessionDb: ctx.sessionDb,
+        defaultCwd: ctx.defaultCwd,
+      });
       if (!session) {
         sendJson(res, 404, { ok: false, error: "Session not found" });
         return true;

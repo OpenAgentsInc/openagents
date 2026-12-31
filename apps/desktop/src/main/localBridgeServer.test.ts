@@ -880,4 +880,104 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
     expect(healthAfter.status).toBe(200);
     expect(serverErrors).toHaveLength(0);
   });
+
+  it("unifies GET /api/session and GET /api/session/:id/log with Desktop SQLite threads_json", async () => {
+    const db = new DesktopSessionDb(":memory:");
+    try {
+      db.saveWorkspaceState(
+        JSON.stringify([
+          {
+            id: "t-desktop-clean-1",
+            title: "Remove duplicate Gemini Neon label",
+            projectCwd: "/Users/dev/work/openagents",
+            model: "gemini-4-neon",
+            effort: "medium",
+            conversationId: "conv-desktop-1",
+            updatedAt: 1_798_744_409_211,
+            messages: [
+              { id: "u1", role: "user", text: "Remove the duplicate label" },
+              {
+                id: "a1",
+                role: "assistant",
+                text: "Removed the redundant model label and pushed.",
+                thought: "Inspecting ComposerModelEffortPicker.tsx",
+                streaming: false,
+              },
+            ],
+          },
+          {
+            id: "t-desktop-empty-draft",
+            title: "New chat",
+            projectCwd: "/Users/dev/work/openagents",
+            updatedAt: 1_798_744_500_000,
+            messages: [],
+          },
+        ]),
+        "[]",
+      );
+
+      server = new DesktopLocalBridgeServer({
+        bindHost: "127.0.0.1",
+        preferredPort: 0,
+        hostName: "Unified-Mac",
+        sessionDb: db,
+        handlers: {
+          getAgyStatus: async () => ({
+            installed: true,
+            binaryPath: "/usr/local/bin/agy",
+            version: "1.6.6",
+            defaultCwd: "/Users/dev/work/openagents",
+            models: [],
+          }),
+          listAcpAgents: async () => [],
+          startAgyTurn: async () => ({ ok: true }),
+          cancelAgyTurn: () => true,
+          inspectWorkspace: async (cwd) => ({
+            cwd,
+            isGitRepo: true,
+            repoRoot: cwd,
+            branch: "main",
+            branches: ["main"],
+            dirtyCount: 0,
+            isWorktree: false,
+          }),
+          switchGitBranch: async () => ({ ok: true }),
+          createGitWorktree: async () => ({ ok: true }),
+        },
+      });
+
+      const info = await server.start();
+      const listRes = await fetch(`${info.loopbackUrl}/api/session`, {
+        headers: { Authorization: `Bearer ${info.loopbackToken}` },
+      });
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as {
+        ok: boolean;
+        sessions: Array<{ id: string; title: string; cwd: string; turns: number; turnCount: number }>;
+      };
+      expect(listJson.ok).toBe(true);
+      expect(listJson.sessions).toHaveLength(1);
+      expect(listJson.sessions[0]).toMatchObject({
+        id: "t-desktop-clean-1",
+        title: "Remove duplicate Gemini Neon label",
+        cwd: "/Users/dev/work/openagents",
+        turns: 1,
+        turnCount: 1,
+      });
+
+      const logRes = await fetch(`${info.loopbackUrl}/api/session/t-desktop-clean-1/log`, {
+        headers: { Authorization: `Bearer ${info.loopbackToken}` },
+      });
+      expect(logRes.status).toBe(200);
+      const sseBody = await logRes.text();
+      expect(sseBody).toContain("Remove the duplicate label");
+      expect(sseBody).toContain("Removed the redundant model label and pushed.");
+    } finally {
+      if (server) {
+        await server.stop();
+        server = null;
+      }
+      db.close();
+    }
+  });
 });
