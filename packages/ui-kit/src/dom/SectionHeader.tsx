@@ -1,6 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirCursor,
   noirMotion,
   noirRadii,
   noirSpace,
@@ -9,6 +10,8 @@ import {
 import type { SectionHeaderProps } from "../contracts/index.ts";
 
 export type { SectionHeaderProps };
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   header: {
@@ -47,15 +50,23 @@ const sx = stylex.create({
     borderRadius: noirRadii.pill,
     backgroundColor: {
       default: noirColors.accent,
-      ":hover": noirColors.accentHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.accentHover,
+      },
       ":active": noirColors.accentActive,
     },
     color: noirColors.onAccent,
     fontSize: noirType.sm,
     fontWeight: 600,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, opacity",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   textBtn: {
     borderWidth: 0,
@@ -64,17 +75,25 @@ const sx = stylex.create({
     paddingInline: noirSpace.sm,
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.sm,
     fontWeight: 500,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "color, opacity",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   disabled: {
     opacity: 0.45,
-    cursor: "default",
+    cursor: noirCursor.control,
   },
 });
 
@@ -99,6 +118,7 @@ export function SectionHeader({
         <button
           type="button"
           disabled={actionDisabled}
+          data-disabled={actionDisabled ? "true" : undefined}
           {...stylex.props(
             actionVariant === "text" ? sx.textBtn : sx.primaryBtn,
             actionDisabled && sx.disabled,

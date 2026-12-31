@@ -390,6 +390,7 @@ export function DesktopSidebar({
   const [modifierHeld, setModifierHeld] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const [customizePos, setCustomizePos] = useState<{ top: number; left: number }>({ top: 120, left: 220 });
   const [hoverCard, setHoverCard] = useState<HoverCardState | null>(null);
 
@@ -659,6 +660,8 @@ export function DesktopSidebar({
       type="button"
       className="oa-sb-mini-btn"
       data-active={customizeOpen ? "true" : undefined}
+      data-menu-open={customizeOpen ? "true" : undefined}
+      data-popover-open={customizeOpen ? "true" : undefined}
       title="Customize sidebar"
       aria-label="Customize sidebar"
       onClick={(e) => {
@@ -693,7 +696,9 @@ export function DesktopSidebar({
       <li
         key={thread.id}
         className="oa-sb-row"
+        data-list-row="true"
         data-selected={selected ? "true" : undefined}
+        data-focused={focusedRowId === thread.id ? "true" : undefined}
         data-indented={indented ? "true" : undefined}
         onMouseEnter={(e) => {
           if (!modifierHeld && !customizeOpen && renamingThreadId !== thread.id) {
@@ -710,6 +715,8 @@ export function DesktopSidebar({
         <button
           type="button"
           className="oa-sb-row-btn"
+          onFocus={() => setFocusedRowId(thread.id)}
+          onBlur={() => setFocusedRowId((prev) => (prev === thread.id ? null : prev))}
           onClick={() => {
             clearHoverCard();
             onSelectThread(thread.id);
@@ -994,11 +1001,19 @@ export function DesktopSidebar({
                           <li
                             key={agent.id}
                             className="oa-sb-row"
+                            data-list-row="true"
                             data-selected={selected ? "true" : undefined}
+                            data-focused={focusedRowId === `cloud:${agent.id}` ? "true" : undefined}
                           >
                             <button
                               type="button"
                               className="oa-sb-row-btn"
+                              onFocus={() => setFocusedRowId(`cloud:${agent.id}`)}
+                              onBlur={() =>
+                                setFocusedRowId((prev) =>
+                                  prev === `cloud:${agent.id}` ? null : prev,
+                                )
+                              }
                               onClick={() => {
                                 clearHoverCard();
                                 onSelectCloudAgent?.(agent.id);

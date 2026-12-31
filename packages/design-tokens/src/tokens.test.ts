@@ -165,6 +165,16 @@ describe("@openagentsinc/design-tokens", () => {
       "resizeRow",
     ]);
 
+    const motion = groups.get("noirMotion");
+    expect(motion?.callee).toBe("stylex.defineVars");
+    expect(motion?.keys.get("hoverIn")?.getText(sf)).toBe('"0s"');
+    expect(motion?.keys.get("hoverOut")?.getText(sf)).toBe('"150ms"');
+
+    const typeTokens = groups.get("noirType");
+    expect(typeTokens?.callee).toBe("stylex.defineVars");
+    expect(typeTokens?.keys.get("sans")?.getText(sf)).toContain("OpenAgents Upright Emoji");
+    expect(typeTokens?.keys.get("mono")?.getText(sf)).toContain("OpenAgents Upright Emoji");
+
     const zIndex = groups.get("noirZIndex");
     expect(zIndex?.callee).toBe("stylex.defineConsts");
     const parsedZ: Record<string, number> = {};

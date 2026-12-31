@@ -5,6 +5,7 @@ import {
 } from "@openagentsinc/app-contracts";
 import {
   noirColors,
+  noirCursor,
   noirMotion,
   noirRadii,
   noirSpace,
@@ -41,6 +42,8 @@ const tokenFadeIn = stylex.keyframes({
   from: { opacity: 0 },
   to: { opacity: 1 },
 });
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   root: {
@@ -96,6 +99,7 @@ const sx = stylex.create({
     color: noirColors.ink,
     textDecoration: "underline",
     textUnderlineOffset: "2px",
+    cursor: noirCursor.external,
   },
   fileLink: {
     display: "inline",
@@ -106,18 +110,29 @@ const sx = stylex.create({
     borderStyle: "solid",
     borderColor: {
       default: noirColors.chipBorder,
-      ":hover": noirColors.chipBorderHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.chipBorderHover,
+      },
     },
     backgroundColor: {
       default: noirColors.hover,
-      ":hover": noirColors.hoverStrong,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hoverStrong,
+      },
     },
     color: noirColors.cyan,
     fontFamily: noirType.mono,
     fontSize: "12.5px",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, border-color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   list: {
     margin: 0,
@@ -175,21 +190,32 @@ const sx = stylex.create({
   copyBtn: {
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     borderWidth: 0,
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: "11.5px",
     fontFamily: noirType.sans,
     paddingBlock: "2px",
     paddingInline: "6px",
     borderRadius: "5px",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   codeBlockPre: {
     margin: 0,
@@ -265,13 +291,23 @@ const sx = stylex.create({
     paddingInline: "2px",
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontFamily: "inherit",
     fontSize: "0.92em",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     textDecoration: "underline",
     textUnderlineOffset: "2px",
+    transitionProperty: "color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   streamToken: {
     animationName: tokenFadeIn,

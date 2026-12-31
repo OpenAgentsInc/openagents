@@ -1,6 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirCursor,
   noirMotion,
   noirRadii,
   noirSpace,
@@ -9,6 +10,8 @@ import {
 import type { SearchInputProps } from "../contracts/index.ts";
 
 export type { SearchInputProps };
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   wrap: {
@@ -40,7 +43,7 @@ const sx = stylex.create({
   },
   inputDisabled: {
     opacity: 0.45,
-    cursor: "default",
+    cursor: noirCursor.control,
   },
   clear: {
     position: "absolute",
@@ -49,14 +52,30 @@ const sx = stylex.create({
     height: "22px",
     borderWidth: 0,
     borderRadius: noirRadii.xs,
-    backgroundColor: "transparent",
+    backgroundColor: {
+      default: "transparent",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
+    },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.base,
     lineHeight: 1,
-    cursor: "pointer",
+    cursor: noirCursor.control,
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
 });
 
@@ -69,10 +88,11 @@ export function SearchInput({
   disabled = false,
 }: SearchInputProps) {
   return (
-    <div {...stylex.props(sx.wrap)}>
+    <div {...stylex.props(sx.wrap)} data-disabled={disabled ? "true" : undefined}>
       <input
         type="text"
         disabled={disabled}
+        data-disabled={disabled ? "true" : undefined}
         {...stylex.props(sx.input, disabled && sx.inputDisabled)}
         placeholder={placeholder}
         aria-label={ariaLabel}

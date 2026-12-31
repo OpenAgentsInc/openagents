@@ -12,6 +12,7 @@ import {
 import {
   noirBorder,
   noirColors,
+  noirCursor,
   noirMotion,
   noirRadii,
   noirSpace,
@@ -45,6 +46,8 @@ const dotPulseAnim = stylex.keyframes({
   "50%": { opacity: 1, transform: "scale(1.08)" },
   "100%": { opacity: 0.28, transform: "scale(0.85)" },
 });
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   timeline: {
@@ -154,7 +157,10 @@ const sx = stylex.create({
   actionBtn: {
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     borderWidth: 0,
     paddingBlock: "2px",
@@ -163,11 +169,19 @@ const sx = stylex.create({
     fontSize: "11.5px",
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
 
   // Todo / Plan Progress Card
@@ -278,19 +292,32 @@ const sx = stylex.create({
     borderRadius: noirRadii.xs,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.surfaceTintSubtle,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.surfaceTintSubtle,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.md,
     textAlign: "left",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     userSelect: "none",
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   workGroupToggleStatic: {
-    cursor: "default",
+    cursor: noirCursor.control,
   },
   workGroupTitle: {
     whiteSpace: "nowrap",
@@ -345,15 +372,28 @@ const sx = stylex.create({
     userSelect: "none",
   },
   workRowLineClickable: {
-    cursor: "pointer",
+    cursor: noirCursor.control,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.surfaceTintSubtle,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.surfaceTintSubtle,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   workRowIcon: {
     width: "18px",
@@ -549,12 +589,22 @@ const sx = stylex.create({
     borderStyle: "solid",
     borderColor: {
       default: noirColors.border,
-      ":hover": noirColors.borderStrong,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.borderStrong,
+      },
     },
     backgroundColor: noirColors.surfaceTintFaint,
     color: noirColors.ink,
     textAlign: "left",
-    cursor: "pointer",
+    cursor: noirCursor.control,
+    transitionProperty: "background-color, border-color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   questionOptSelected: {
     borderColor: noirColors.accent,
@@ -597,13 +647,23 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: {
       default: noirColors.accent,
-      ":hover": noirColors.accentHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.accentHover,
+      },
       ":active": noirColors.accentActive,
     },
     color: noirColors.onAccent,
     fontSize: "12.5px",
     fontWeight: 600,
-    cursor: "pointer",
+    cursor: noirCursor.control,
+    transitionProperty: "background-color, opacity",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   ctaSecondary: {
     paddingBlock: "6px",
@@ -613,20 +673,33 @@ const sx = stylex.create({
     borderStyle: "solid",
     borderColor: {
       default: noirColors.border,
-      ":hover": noirColors.borderStrong,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.borderStrong,
+      },
     },
     backgroundColor: "transparent",
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: "12.5px",
     fontWeight: 500,
-    cursor: "pointer",
+    cursor: noirCursor.control,
+    transitionProperty: "background-color, border-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   ctaDisabled: {
     opacity: 0.45,
-    cursor: "not-allowed",
+    cursor: noirCursor.control,
   },
 
   // Interrupted banner (amber hairline)
@@ -682,15 +755,23 @@ const sx = stylex.create({
     borderColor: noirColors.warningBorder,
     backgroundColor: {
       default: noirColors.warningTint,
-      ":hover": noirColors.warningTintHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.warningTintHover,
+      },
     },
     color: noirColors.warning,
     fontSize: noirType.sm,
     fontWeight: 600,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     flexShrink: 0,
     transitionProperty: "background-color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
 });
 

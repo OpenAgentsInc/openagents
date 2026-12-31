@@ -230,19 +230,42 @@ describe("@openagentsinc/ui-kit registry & fixtures", () => {
     expect(menuHtml).toContain('role="menu"');
     expect(menuHtml).toContain('data-menu-open="true"');
     expect(menuHtml).toContain('data-list-row="true"');
-    expect(
-      renderToStaticMarkup(
-        createElement(dom.Select, {
-          ...UI_KIT_FIXTURES["menu"].selectDefault,
-          defaultOpen: true,
-        }),
-      ),
-    ).toContain('role="listbox"');
+    expect(menuHtml).toContain('data-selected="true"');
+    const selectHtml = renderToStaticMarkup(
+      createElement(dom.Select, {
+        ...UI_KIT_FIXTURES["menu"].selectDefault,
+        defaultOpen: true,
+      }),
+    );
+    expect(selectHtml).toContain('role="listbox"');
+    expect(selectHtml).toContain('data-selected="true"');
     expect(
       renderToStaticMarkup(
         createElement(dom.Popover, { triggerLabel: "Info", defaultOpen: true }, "Popover body"),
       ),
     ).toContain("Popover body");
+
+    // Standardized data-selected + data-focused coexistence on HairlineRow & FilterTabs
+    const rowHtml = renderToStaticMarkup(
+      createElement(dom.HairlineRow, {
+        ...UI_KIT_FIXTURES["hairline-row"].default,
+        selected: true,
+        focused: true,
+      }),
+    );
+    expect(rowHtml).toContain('data-list-row="true"');
+    expect(rowHtml).toContain('data-selected="true"');
+    expect(rowHtml).toContain('data-focused="true"');
+
+    const tabsHtml = renderToStaticMarkup(
+      createElement(dom.FilterTabs, {
+        ...UI_KIT_FIXTURES["filter-tabs"].default,
+        focusedId: "project",
+      }),
+    );
+    expect(tabsHtml).toContain('data-selected="true"');
+    expect(tabsHtml).toContain('data-focused="true"');
+    expect(tabsHtml).toContain('data-active="true"');
 
     const dialogHtml = renderToStaticMarkup(
       createElement(

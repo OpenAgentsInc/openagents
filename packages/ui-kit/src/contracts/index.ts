@@ -554,6 +554,8 @@ export interface HairlineRowContractProps {
   readonly badge?: string | undefined;
   readonly onPress?: (() => void) | undefined;
   readonly ariaExpanded?: boolean | undefined;
+  readonly selected?: boolean | undefined;
+  readonly focused?: boolean | undefined;
   readonly disabled?: boolean | undefined;
 }
 
@@ -583,6 +585,7 @@ export interface FilterTabOption<T extends string = string> {
 export interface FilterTabsProps<T extends string = string> {
   readonly tabs: readonly FilterTabOption<T>[];
   readonly activeId: T;
+  readonly focusedId?: T | undefined;
   readonly onSelect?: ((id: T) => void) | undefined;
   readonly ariaLabel: string;
 }

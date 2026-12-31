@@ -17,6 +17,7 @@ import type {
 import { THEME } from "@openagentsinc/design-tokens";
 import {
   noirColors,
+  noirCursor,
   noirMotion,
   noirRadii,
   noirSpace,
@@ -97,6 +98,8 @@ export const SETTINGS_PAGES: readonly SettingsPageMeta[] = [
   },
 ] as const;
 
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+
 const sx = stylex.create({
   sidebarHeader: {
     paddingTop: noirSpace.xs,
@@ -123,21 +126,32 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.md,
     fontWeight: 450,
     display: "flex",
     alignItems: "center",
     gap: "9px",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     textAlign: "left",
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   navItemBtnActive: {
     backgroundColor: noirColors.rowSelected,
@@ -153,20 +167,31 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.ink,
-      ":hover": noirColors.accentHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.accentHover,
+      },
     },
     fontSize: noirType.md,
     fontWeight: 500,
     display: "flex",
     alignItems: "center",
     gap: "8px",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   pageScroll: {
     flex: 1,
@@ -283,12 +308,22 @@ const sx = stylex.create({
     borderColor: noirColors.border,
     backgroundColor: {
       default: noirColors.card,
-      ":hover": noirColors.raised,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.raised,
+      },
     },
     color: noirColors.inkSecondary,
     fontSize: noirType.sm,
     fontWeight: 500,
-    cursor: "pointer",
+    cursor: noirCursor.control,
+    transitionProperty: "background-color, color, border-color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   chipActive: {
     backgroundColor: noirColors.accent,

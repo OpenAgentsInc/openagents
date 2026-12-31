@@ -72,6 +72,8 @@ export interface PopoverProps extends PopoverContractProps {
 
 export type SelectProps<T extends string = string> = SelectContractProps<T>;
 
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+
 const sx = stylex.create({
   root: {
     position: "relative",
@@ -138,7 +140,10 @@ const sx = stylex.create({
     borderRadius: noirRadii.sm,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: noirColors.ink,
     fontFamily: noirType.sans,
@@ -161,8 +166,9 @@ const sx = stylex.create({
     outlineOffset: "-1px",
     transitionProperty: "background-color, color",
     transitionDuration: {
-      default: "150ms",
-      ":hover": "0s",
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
     },
     transitionTimingFunction: noirMotion.fastOut,
   },
@@ -173,7 +179,10 @@ const sx = stylex.create({
     color: noirColors.danger,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.dangerBg,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.dangerBg,
+      },
     },
   },
   rowDisabled: {
@@ -465,9 +474,14 @@ export function Menu({
                 role="menuitem"
                 disabled={item.disabled}
                 data-list-row="true"
+                data-selected={item.selected ? "true" : undefined}
+                data-focused={index === activeIndex ? "true" : undefined}
                 data-active={index === activeIndex || item.selected ? "true" : undefined}
                 data-disabled={item.disabled ? "true" : undefined}
                 onMouseEnter={() => {
+                  if (!item.disabled) setActiveIndex(index);
+                }}
+                onFocus={() => {
                   if (!item.disabled) setActiveIndex(index);
                 }}
                 onClick={(event) => handleRowSelect(item, event)}
@@ -558,6 +572,7 @@ export function Popover({
       {trigger ? (
         <span
           data-menu-open={isOpen ? "true" : undefined}
+          data-popover-open={isOpen ? "true" : undefined}
           onClick={() => setOpen(!isOpen)}
         >
           {trigger}
@@ -616,6 +631,7 @@ export function Select<T extends string = string>({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(defaultOpen);
+  const [focusedIndex, setFocusedIndex] = useState<number>(-1);
 
   const selected = options.find((opt) => opt.value === value);
   const hasDescriptions = useMemo(
@@ -685,8 +701,9 @@ export function Select<T extends string = string>({
             sx.panelMinWidthPx(panelWidth),
           )}
         >
-          {options.map((opt) => {
+          {options.map((opt, index) => {
             const isSelected = opt.value === value;
+            const isFocused = index === focusedIndex;
             return (
               <button
                 key={opt.value}
@@ -695,8 +712,16 @@ export function Select<T extends string = string>({
                 aria-selected={isSelected}
                 disabled={opt.disabled}
                 data-list-row="true"
+                data-selected={isSelected ? "true" : undefined}
+                data-focused={isFocused ? "true" : undefined}
                 data-active={isSelected ? "true" : undefined}
                 data-disabled={opt.disabled ? "true" : undefined}
+                onMouseEnter={() => {
+                  if (!opt.disabled) setFocusedIndex(index);
+                }}
+                onFocus={() => {
+                  if (!opt.disabled) setFocusedIndex(index);
+                }}
                 onClick={() => {
                   if (opt.disabled) return;
                   onChange?.(opt.value);
@@ -704,7 +729,7 @@ export function Select<T extends string = string>({
                 }}
                 {...stylex.props(
                   sx.row,
-                  isSelected && sx.rowActive,
+                  (isSelected || isFocused) && sx.rowActive,
                   opt.disabled && sx.rowDisabled,
                 )}
               >

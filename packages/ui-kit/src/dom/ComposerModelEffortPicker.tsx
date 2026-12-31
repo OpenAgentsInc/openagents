@@ -2,6 +2,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { AgyEffortLevel } from "@openagentsinc/app-contracts";
 import {
   noirColors,
+  noirCursor,
   noirElevation,
   noirMotion,
   noirRadii,
@@ -18,6 +19,8 @@ import type { ComposerModelEffortPickerProps } from "../contracts/index.ts";
 import { filterModelFamilies } from "../models/composerLogic.ts";
 
 export type { ComposerModelEffortPickerProps };
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   anchor: {
@@ -37,17 +40,28 @@ const sx = stylex.create({
     borderColor: "transparent",
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.md,
     fontWeight: 500,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color, border-color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   triggerOpen: {
     backgroundColor: noirColors.hover,
@@ -55,7 +69,7 @@ const sx = stylex.create({
   },
   triggerDisabled: {
     opacity: 0.5,
-    cursor: "not-allowed",
+    cursor: noirCursor.control,
   },
   triggerAgent: {
     color: noirColors.inkSecondary,
@@ -128,17 +142,30 @@ const sx = stylex.create({
     borderColor: "transparent",
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hoverSubtle,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hoverSubtle,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.sm,
     fontWeight: 500,
     whiteSpace: "nowrap",
     flexShrink: 0,
-    cursor: "pointer",
+    cursor: noirCursor.control,
+    transitionProperty: "background-color, color, border-color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   providerTabSelected: {
     backgroundColor: noirColors.surfaceActive,
@@ -147,7 +174,7 @@ const sx = stylex.create({
   },
   providerTabDisabled: {
     opacity: 0.42,
-    cursor: "not-allowed",
+    cursor: noirCursor.control,
   },
   statusDot: {
     width: "6px",
@@ -230,13 +257,23 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: noirColors.ink,
     fontSize: noirType.md,
     textAlign: "left",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     width: "100%",
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   rowSelected: {
     backgroundColor: noirColors.surfaceActive,
@@ -390,6 +427,9 @@ export function ComposerModelEffortPicker({
       <button
         type="button"
         disabled={disabled}
+        data-popover-open={open ? "true" : undefined}
+        data-menu-open={open ? "true" : undefined}
+        data-disabled={disabled ? "true" : undefined}
         {...stylex.props(
           sx.trigger,
           open && sx.triggerOpen,
@@ -444,6 +484,9 @@ export function ComposerModelEffortPicker({
                     type="button"
                     role="tab"
                     aria-selected={selected}
+                    data-selected={selected ? "true" : undefined}
+                    data-active={selected ? "true" : undefined}
+                    data-disabled={lockedOut || unavailable ? "true" : undefined}
                     disabled={lockedOut || unavailable}
                     title={
                       lockedOut
@@ -501,6 +544,9 @@ export function ComposerModelEffortPicker({
                       type="button"
                       role="option"
                       aria-selected={selected}
+                      data-list-row="true"
+                      data-selected={selected ? "true" : undefined}
+                      data-active={selected ? "true" : undefined}
                       {...stylex.props(sx.row, selected && sx.rowSelected)}
                       onClick={() => {
                         const nextEffort = family.efforts.includes(activeEffort)
@@ -539,6 +585,9 @@ export function ComposerModelEffortPicker({
                         type="button"
                         role="radio"
                         aria-checked={selected}
+                        data-list-row="true"
+                        data-selected={selected ? "true" : undefined}
+                        data-active={selected ? "true" : undefined}
                         {...stylex.props(sx.row, selected && sx.rowSelected)}
                         onClick={() => {
                           onSelectEffort(level);

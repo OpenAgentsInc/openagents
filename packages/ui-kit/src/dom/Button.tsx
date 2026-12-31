@@ -77,6 +77,8 @@ export interface ButtonGroupProps extends ButtonGroupContractProps {
 
 type GroupPosition = "only" | "first" | "middle" | "last";
 
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+
 const ButtonGroupPositionContext = createContext<GroupPosition | null>(null);
 
 const sx = stylex.create({
@@ -113,9 +115,9 @@ const sx = stylex.create({
     outlineOffset: "-1px",
     transitionProperty: "background-color, border-color, color, opacity, box-shadow",
     transitionDuration: {
-      default: "150ms",
-      ":hover": "0s",
-      ":active": "0s",
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
     },
     transitionTimingFunction: noirMotion.fastOut,
   },
@@ -155,7 +157,10 @@ const sx = stylex.create({
   primary: {
     backgroundColor: {
       default: noirColors.accent,
-      ":hover": noirColors.accentHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.accentHover,
+      },
       ":active": noirColors.accentActive,
     },
     color: noirColors.onAccent,
@@ -167,14 +172,20 @@ const sx = stylex.create({
   secondary: {
     backgroundColor: {
       default: noirColors.raised,
-      ":hover": noirColors.input,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.input,
+      },
       ":active": noirColors.surfaceActive,
     },
     backgroundClip: "padding-box",
     borderWidth: noirBorder.thinPixel,
     borderColor: {
       default: noirBorder.borderAlphaThin,
-      ":hover": noirBorder.borderSolidAlphaThin,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirBorder.borderSolidAlphaThin,
+      },
     },
     boxShadow: noirElevation.shadowLow,
     color: noirColors.ink,
@@ -186,18 +197,27 @@ const sx = stylex.create({
   ghost: {
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
       ":active": noirColors.surfaceActive,
     },
     borderWidth: noirBorder.thinPixel,
     borderStyle: "dashed",
     borderColor: {
       default: noirBorder.borderSolidAlphaThin,
-      ":hover": noirBorder.borderStrongAlphaThin,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirBorder.borderStrongAlphaThin,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
   },
   ghostOpen: {
@@ -207,12 +227,18 @@ const sx = stylex.create({
   borderless: {
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
       ":active": noirColors.surfaceActive,
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
   },
   borderlessOpen: {
@@ -222,12 +248,18 @@ const sx = stylex.create({
   muted: {
     backgroundColor: {
       default: noirColors.surfaceTintSoft,
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
       ":active": noirColors.surfaceActive,
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
   },
   mutedOpen: {
@@ -237,7 +269,10 @@ const sx = stylex.create({
   danger: {
     backgroundColor: {
       default: noirColors.dangerBg,
-      ":hover": noirColors.dangerBgHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.dangerBgHover,
+      },
       ":active": noirColors.dangerBgHover,
     },
     borderWidth: noirBorder.thinPixel,
@@ -250,12 +285,18 @@ const sx = stylex.create({
   dangerBorderless: {
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.dangerBg,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.dangerBg,
+      },
       ":active": noirColors.dangerBgHover,
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.danger,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.danger,
+      },
     },
   },
   dangerBorderlessOpen: {
@@ -266,11 +307,17 @@ const sx = stylex.create({
     borderRadius: noirRadii.xs,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
   },
   tabActive: {
@@ -281,14 +328,20 @@ const sx = stylex.create({
     borderRadius: noirRadii.pill,
     backgroundColor: {
       default: noirColors.raised,
-      ":hover": noirColors.input,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.input,
+      },
       ":active": noirColors.surfaceActive,
     },
     backgroundClip: "padding-box",
     borderWidth: noirBorder.thinPixel,
     borderColor: {
       default: noirBorder.borderAlphaThin,
-      ":hover": noirBorder.borderSolidAlphaThin,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirBorder.borderSolidAlphaThin,
+      },
     },
     color: noirColors.ink,
   },

@@ -210,8 +210,8 @@ export const noirSpace = stylex.defineVars({
 });
 
 export const noirType = stylex.defineVars({
-  sans: '"Psionic Sans", "PsionicSans", sans-serif',
-  mono: '"Psionic Mono", "PsionicMono", monospace',
+  sans: '"Psionic Sans", "PsionicSans", "OpenAgents Upright Emoji", sans-serif',
+  mono: '"Psionic Mono", "PsionicMono", "OpenAgents Upright Emoji", monospace',
   xs: "11px",
   sm: "12px",
   md: "13px",
@@ -223,6 +223,8 @@ export const noirType = stylex.defineVars({
 export const noirMotion = stylex.defineVars({
   expoOut: "cubic-bezier(0.16, 1, 0.3, 1)",
   fastOut: "cubic-bezier(0.215, 0.61, 0.355, 1)",
+  hoverIn: "0s",
+  hoverOut: "150ms",
   fast: "110ms",
   regular: "180ms",
   slow: "320ms",

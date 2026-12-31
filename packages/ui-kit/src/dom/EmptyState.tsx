@@ -1,6 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirCursor,
   noirMotion,
   noirSpace,
   noirType,
@@ -8,6 +9,8 @@ import {
 import type { EmptyStateProps } from "../contracts/index.ts";
 
 export type { EmptyStateProps };
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   stacked: {
@@ -48,13 +51,21 @@ const sx = stylex.create({
     paddingInline: noirSpace.sm,
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.sm,
     fontWeight: 500,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   actionSpacer: {
     marginTop: noirSpace.xs,

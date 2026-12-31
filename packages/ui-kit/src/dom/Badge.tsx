@@ -34,6 +34,8 @@ export interface ChipProps extends ChipContractProps {
   readonly leadingIcon?: ReactNode | undefined;
 }
 
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+
 const sx = stylex.create({
   badge: {
     display: "inline-flex",
@@ -116,7 +118,11 @@ const sx = stylex.create({
     whiteSpace: "nowrap",
     flexShrink: 0,
     transitionProperty: "background-color, border-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
     transitionTimingFunction: noirMotion.fastOut,
   },
   chipInline: {
@@ -139,11 +145,17 @@ const sx = stylex.create({
     cursor: noirCursor.control,
     backgroundColor: {
       default: noirColors.raised,
-      ":hover": noirColors.input,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.input,
+      },
     },
     borderColor: {
       default: noirBorder.borderAlphaThin,
-      ":hover": noirBorder.borderSolidAlphaThin,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirBorder.borderSolidAlphaThin,
+      },
     },
   },
   chipActive: {
@@ -183,16 +195,29 @@ const sx = stylex.create({
     borderRadius: noirRadii.xs,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.sm,
     lineHeight: 1,
     cursor: noirCursor.control,
     padding: 0,
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
 });
 

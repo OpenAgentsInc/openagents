@@ -711,7 +711,9 @@ export function CommandPalette({
                           type="button"
                           role="option"
                           aria-selected={active}
+                          data-list-row="true"
                           data-cmd-index={index}
+                          data-focused={active ? "true" : undefined}
                           data-active={active ? "true" : undefined}
                           className="oa-cmd-item"
                           onMouseEnter={() => setActiveIndex(index)}

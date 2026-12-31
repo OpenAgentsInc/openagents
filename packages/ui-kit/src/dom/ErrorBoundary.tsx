@@ -1,6 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirCursor,
   noirMotion,
   noirRadii,
   noirSpace,
@@ -43,6 +44,8 @@ export interface ErrorBoundaryState {
   readonly hasError: boolean;
   readonly error: Error | null;
 }
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   root: {
@@ -139,15 +142,23 @@ const sx = stylex.create({
     borderRadius: noirRadii.pill,
     fontSize: noirType.md,
     fontWeight: 500,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color, border-color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   btnPrimary: {
     borderWidth: 0,
     backgroundColor: {
       default: noirColors.accent,
-      ":hover": noirColors.accentHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.accentHover,
+      },
       ":active": noirColors.accentActive,
     },
     color: noirColors.onAccent,
@@ -157,12 +168,18 @@ const sx = stylex.create({
     borderStyle: "solid",
     borderColor: {
       default: noirColors.cardEdge,
-      ":hover": noirColors.cardEdgeStrong,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.cardEdgeStrong,
+      },
     },
     backgroundColor: "transparent",
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
   },
 });

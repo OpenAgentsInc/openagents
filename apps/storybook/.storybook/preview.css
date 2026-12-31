@@ -42,15 +42,33 @@
   font-weight: 700;
   font-style: normal;
 }
+@font-face {
+  font-family: "OpenAgents Upright Emoji";
+  font-style: italic;
+  src: local("Apple Color Emoji"), local("Segoe UI Emoji"), local("Noto Color Emoji");
+  unicode-range: U+200D, U+2139, U+231A-231B, U+23E9-23F3, U+2600-27BF, U+1F000-1FAFF;
+}
 
 @layer base {
   :root {
     --oa-thin-pixel: 1px;
+    --oa-cursor-control: default;
+    --oa-cursor-external: pointer;
+    --oa-font-weight-normal: 450;
+    --oa-micro-font-size: 0.6875rem;
   }
 
   @media (min-device-pixel-ratio: 2), (min-resolution: 192dpi) {
     :root {
       --oa-thin-pixel: 0.5px;
+    }
+  }
+
+  @media (max-resolution: 1.99dppx) {
+    @supports (font-size: round(up, 1rem, 1px)) {
+      :root {
+        --oa-micro-font-size: round(up, 0.6875rem, 2px);
+      }
     }
   }
 
@@ -66,7 +84,8 @@
     min-height: 100vh;
     background: #000000;
     color: #ededed;
-    font-family: "Psionic Sans", sans-serif;
+    font-family: "Psionic Sans", "OpenAgents Upright Emoji", sans-serif;
+    font-weight: var(--oa-font-weight-normal, 450);
     -webkit-font-smoothing: antialiased;
   }
 
@@ -78,8 +97,12 @@
     color: inherit;
   }
 
+  a[href*="//"] {
+    cursor: var(--oa-cursor-external, pointer);
+  }
+
   code,
   pre {
-    font-family: "Psionic Mono", monospace;
+    font-family: "Psionic Mono", "OpenAgents Upright Emoji", monospace;
   }
 }

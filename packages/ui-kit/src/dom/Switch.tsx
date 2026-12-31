@@ -1,6 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirCursor,
   noirMotion,
   noirRadii,
 } from "@openagentsinc/design-tokens/tokens.stylex";
@@ -18,7 +19,7 @@ const sx = stylex.create({
     borderStyle: "solid",
     borderColor: noirColors.border,
     backgroundColor: noirColors.card,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     flexShrink: 0,
     padding: 0,
     transitionProperty: "background-color, border-color, opacity",
@@ -31,7 +32,7 @@ const sx = stylex.create({
   },
   trackDisabled: {
     opacity: 0.45,
-    cursor: "default",
+    cursor: noirCursor.control,
   },
   thumb: {
     position: "absolute",
@@ -67,6 +68,8 @@ export function Switch({
       aria-label={ariaLabel}
       disabled={disabled}
       data-checked={checked ? "true" : undefined}
+      data-active={checked ? "true" : undefined}
+      data-disabled={disabled ? "true" : undefined}
       {...stylex.props(
         sx.track,
         checked && sx.trackChecked,

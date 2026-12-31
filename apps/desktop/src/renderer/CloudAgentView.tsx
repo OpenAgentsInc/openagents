@@ -353,7 +353,7 @@ export function CloudAgentView({
                         border: "none",
                         color: THEME.inkSecondary,
                         fontSize: 12,
-                        cursor: "pointer",
+                        cursor: "var(--oa-cursor-control, default)",
                         outline: "none",
                         padding: "4px 6px",
                       }}

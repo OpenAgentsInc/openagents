@@ -33,6 +33,7 @@ import type { DesktopBridgeApi } from "@openagentsinc/app-contracts";
 import { getPlatformBridge } from "@openagentsinc/app-contracts";
 import {
   noirColors,
+  noirCursor,
   noirMotion,
   noirRadii,
   noirType,
@@ -160,7 +161,7 @@ const coderNoirEditorTheme = EditorView.theme(
     ".cm-foldGutter .cm-gutterElement": {
       padding: "0 4px",
       color: "#525252",
-      cursor: "pointer",
+      cursor: "var(--oa-cursor-control, default)",
     },
     ".cm-activeLineGutter": {
       backgroundColor: "rgba(237, 237, 237, 0.04)",
@@ -217,7 +218,7 @@ const coderNoirEditorTheme = EditorView.theme(
       border: "1px solid #2c2c2c",
       borderRadius: "6px",
       padding: "2px 8px",
-      cursor: "pointer",
+      cursor: "var(--oa-cursor-control, default)",
     },
     ".cm-button:hover": {
       backgroundColor: "#242424",
@@ -313,6 +314,8 @@ function buildBreadcrumbSegments(filePath: string, activeCwd?: string): readonly
   return parts;
 }
 
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+
 const sx = stylex.create({
   root: {
     flex: 1,
@@ -356,18 +359,29 @@ const sx = stylex.create({
     borderRightColor: noirColors.borderSubtle,
     backgroundColor: {
       default: "transparent",
-      ":hover": "rgba(237, 237, 237, 0.04)",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": "rgba(237, 237, 237, 0.04)",
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.sm,
     fontWeight: 450,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     flexShrink: 0,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   tabActive: {
     backgroundColor: noirColors.bg,
@@ -401,19 +415,32 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.inkMuted,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     fontSize: "11px",
     flexShrink: 0,
     marginLeft: "2px",
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   tabBarActions: {
     display: "inline-flex",
@@ -448,7 +475,7 @@ const sx = stylex.create({
     backgroundColor: "transparent",
     borderWidth: 0,
     padding: 0,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     textAlign: "left",
     fontSize: noirType.xs,
     color: noirColors.inkMuted,
@@ -484,11 +511,17 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     display: "inline-flex",
     alignItems: "center",
@@ -496,9 +529,14 @@ const sx = stylex.create({
     gap: "4px",
     fontSize: noirType.xs,
     fontWeight: 500,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   iconBtnActive: {
     backgroundColor: noirColors.raised,
@@ -513,12 +551,22 @@ const sx = stylex.create({
     borderColor: noirColors.border,
     backgroundColor: {
       default: noirColors.ink,
-      ":hover": "#ffffff",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": "#ffffff",
+      },
     },
     color: "#050505",
     fontSize: noirType.xs,
     fontWeight: 600,
-    cursor: "pointer",
+    cursor: noirCursor.control,
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   savedBadge: {
     fontSize: noirType.xs,

@@ -1,6 +1,9 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirCursor,
+  noirMotion,
+  noirRadii,
   noirSpace,
   noirType,
 } from "@openagentsinc/design-tokens/tokens.stylex";
@@ -10,6 +13,8 @@ import type { HairlineRowContractProps } from "../contracts/index.ts";
 export interface HairlineRowProps extends HairlineRowContractProps {
   readonly trailing?: ReactNode;
 }
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   row: {
@@ -21,6 +26,32 @@ const sx = stylex.create({
     borderBottomWidth: "1px",
     borderBottomStyle: "solid",
     borderBottomColor: noirColors.borderSubtle,
+    borderRadius: noirRadii.xs,
+    transitionProperty: "background-color, outline-color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
+  },
+  rowInteractive: {
+    backgroundColor: {
+      default: "transparent",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hoverSubtle,
+      },
+    },
+  },
+  rowSelected: {
+    backgroundColor: noirColors.rowSelected,
+  },
+  rowFocused: {
+    outlineWidth: "1px",
+    outlineStyle: "solid",
+    outlineColor: noirColors.focusRing,
+    outlineOffset: "-1px",
   },
   mainStatic: {
     flex: 1,
@@ -39,11 +70,11 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: "transparent",
     textAlign: "left",
-    cursor: "pointer",
+    cursor: noirCursor.control,
   },
   mainDisabled: {
     opacity: 0.45,
-    cursor: "default",
+    cursor: noirCursor.control,
   },
   titleLine: {
     display: "flex",
@@ -91,6 +122,8 @@ export function HairlineRow({
   trailing,
   onPress,
   ariaExpanded,
+  selected = false,
+  focused = false,
   disabled = false,
 }: HairlineRowProps) {
   const body = (
@@ -105,12 +138,26 @@ export function HairlineRow({
   );
 
   return (
-    <div {...stylex.props(sx.row)}>
+    <div
+      data-list-row="true"
+      data-selected={selected ? "true" : undefined}
+      data-focused={focused ? "true" : undefined}
+      data-disabled={disabled ? "true" : undefined}
+      {...stylex.props(
+        sx.row,
+        Boolean(onPress) && !disabled && sx.rowInteractive,
+        selected && sx.rowSelected,
+        focused && sx.rowFocused,
+      )}
+    >
       {onPress ? (
         <button
           type="button"
           disabled={disabled}
           aria-expanded={ariaExpanded}
+          data-selected={selected ? "true" : undefined}
+          data-focused={focused ? "true" : undefined}
+          data-disabled={disabled ? "true" : undefined}
           {...stylex.props(sx.mainInteractive, disabled && sx.mainDisabled)}
           onClick={onPress}
         >

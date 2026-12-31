@@ -1,6 +1,7 @@
 import * as stylex from "@stylexjs/stylex";
 import {
   noirColors,
+  noirCursor,
   noirElevation,
   noirMotion,
   noirRadii,
@@ -27,6 +28,8 @@ export type {
   ProjectEntry,
   QueuedPromptEntry,
 };
+
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
 const sx = stylex.create({
   stripRoot: {
@@ -80,19 +83,30 @@ const sx = stylex.create({
     borderRadius: noirRadii.xs,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: "11.5px",
     fontWeight: 500,
     paddingBlock: "2px",
     paddingInline: "6px",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   chipRow: {
     display: "flex",
@@ -143,13 +157,23 @@ const sx = stylex.create({
     backgroundColor: "transparent",
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
-    cursor: "pointer",
+    cursor: noirCursor.control,
     fontSize: "13px",
     lineHeight: 1,
     paddingBlock: 0,
     paddingInline: "2px",
+    transitionProperty: "color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
 
   // Header project & workspace pickers (pure StyleX)
@@ -171,14 +195,22 @@ const sx = stylex.create({
     borderColor: "transparent",
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: noirColors.ink,
     fontSize: noirType.md,
     fontWeight: 600,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   headerCtxBtnOpen: {
     backgroundColor: noirColors.hover,
@@ -218,17 +250,28 @@ const sx = stylex.create({
     borderColor: "transparent",
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     fontSize: noirType.sm,
     fontWeight: 500,
-    cursor: "pointer",
+    cursor: noirCursor.control,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   headerToolBtnActive: {
     backgroundColor: noirColors.hover,
@@ -236,7 +279,7 @@ const sx = stylex.create({
   },
   headerToolBtnDisabled: {
     opacity: 0.45,
-    cursor: "not-allowed",
+    cursor: noirCursor.control,
   },
   branchLabel: {
     fontFamily: noirType.mono,
@@ -329,13 +372,23 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: noirColors.ink,
     fontSize: noirType.md,
     textAlign: "left",
-    cursor: "pointer",
+    cursor: noirCursor.control,
     width: "100%",
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   menuRowSelected: {
     backgroundColor: noirColors.surfaceActive,
@@ -625,6 +678,8 @@ export function HeaderProjectPicker({
     <div ref={anchorRef} {...stylex.props(sx.anchor)}>
       <button
         type="button"
+        data-menu-open={open ? "true" : undefined}
+        data-popover-open={open ? "true" : undefined}
         {...stylex.props(sx.headerCtxBtn, open && sx.headerCtxBtnOpen)}
         title={effectivePath}
         aria-haspopup="menu"
@@ -651,6 +706,9 @@ export function HeaderProjectPicker({
                   type="button"
                   role="menuitemradio"
                   aria-checked={selected}
+                  data-list-row="true"
+                  data-selected={selected ? "true" : undefined}
+                  data-active={selected ? "true" : undefined}
                   {...stylex.props(sx.menuRow, selected && sx.menuRowSelected)}
                   onClick={() => {
                     onSelectProjectCwd(p.cwd);
@@ -756,6 +814,8 @@ export function HeaderWorkspaceControls({
             type="button"
             aria-haspopup="menu"
             aria-expanded={openMenu === "mode"}
+            data-menu-open={openMenu === "mode" ? "true" : undefined}
+            data-popover-open={openMenu === "mode" ? "true" : undefined}
             {...stylex.props(
               sx.headerToolBtn,
               openMenu === "mode" && sx.headerToolBtnActive,
@@ -830,6 +890,9 @@ export function HeaderWorkspaceControls({
             disabled={branchBusy}
             aria-haspopup="listbox"
             aria-expanded={openMenu === "branch"}
+            data-menu-open={openMenu === "branch" ? "true" : undefined}
+            data-popover-open={openMenu === "branch" ? "true" : undefined}
+            data-disabled={branchBusy ? "true" : undefined}
             {...stylex.props(
               sx.headerToolBtn,
               openMenu === "branch" && sx.headerToolBtnActive,
@@ -881,6 +944,9 @@ export function HeaderWorkspaceControls({
                       type="button"
                       role="option"
                       aria-selected={selected}
+                      data-list-row="true"
+                      data-selected={selected ? "true" : undefined}
+                      data-active={selected ? "true" : undefined}
                       {...stylex.props(sx.menuRow, selected && sx.menuRowSelected)}
                       onClick={() => {
                         onSelectBranch(branch);

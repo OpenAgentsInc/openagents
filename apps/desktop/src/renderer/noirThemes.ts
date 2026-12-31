@@ -24,6 +24,8 @@ export const noirHighContrastTheme = stylex.createTheme(noirColors, {
   inkMuted: "#8F8F8F",
 });
 
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+
 /**
  * Shared StyleX Coder Noir surface primitives used across OpenAgents Desktop views.
  */
@@ -103,18 +105,29 @@ export const noirSurfaces = stylex.create({
   primaryPillButton: {
     backgroundColor: {
       default: noirColors.accent,
-      ":hover": noirColors.accentHover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.accentHover,
+      },
       ":active": noirColors.accentActive,
     },
     color: noirColors.onAccent,
     borderRadius: noirRadii.pill,
     transitionProperty: "background-color, transform, opacity",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   secondaryPillButton: {
     backgroundColor: {
       default: noirColors.raised,
-      ":hover": noirColors.input,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.input,
+      },
     },
     color: noirColors.ink,
     borderWidth: "1px",
@@ -122,48 +135,86 @@ export const noirSurfaces = stylex.create({
     borderColor: noirColors.border,
     borderRadius: noirRadii.pill,
     transitionProperty: "background-color, border-color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   navRow: {
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     borderRadius: noirRadii.sm,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   sidebarNewBtn: {
     backgroundColor: {
       default: noirColors.card,
-      ":hover": noirColors.raised,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.raised,
+      },
     },
     borderWidth: "1px",
     borderStyle: "solid",
     borderColor: {
       default: noirColors.border,
-      ":hover": noirColors.borderStrong,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.borderStrong,
+      },
     },
     color: noirColors.ink,
     borderRadius: noirRadii.md,
     transitionProperty: "background-color, border-color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   headerIconBtn: {
     color: {
       default: noirColors.inkSecondary,
-      ":hover": noirColors.ink,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.ink,
+      },
     },
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     borderRadius: noirRadii.xs,
     transitionProperty: "background-color, color",
-    transitionDuration: noirMotion.fast,
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
 });

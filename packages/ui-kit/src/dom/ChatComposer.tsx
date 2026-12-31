@@ -40,6 +40,8 @@ export interface ChatComposerProps extends ChatComposerContractProps {
   readonly footerLeftExtra?: ReactNode | undefined;
 }
 
+const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
+
 const sx = stylex.create({
   wrap: {
     display: "flex",
@@ -82,7 +84,10 @@ const sx = stylex.create({
     borderWidth: 0,
     backgroundColor: {
       default: "transparent",
-      ":hover": noirColors.hover,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.hover,
+      },
     },
     color: noirColors.ink,
     paddingBlock: "6px",
@@ -91,6 +96,13 @@ const sx = stylex.create({
     fontSize: "12.5px",
     textAlign: "left",
     cursor: noirCursor.control,
+    transitionProperty: "background-color, color",
+    transitionDuration: {
+      default: noirMotion.hoverOut,
+      ":hover": noirMotion.hoverIn,
+      ":active": noirMotion.hoverIn,
+    },
+    transitionTimingFunction: noirMotion.fastOut,
   },
   popoverItemActive: {
     backgroundColor: noirColors.hover,
@@ -301,6 +313,8 @@ export function ChatComposer({
               type="button"
               role="option"
               data-list-row="true"
+              data-focused={idx === activeMentionIndex ? "true" : undefined}
+              data-active={idx === activeMentionIndex ? "true" : undefined}
               aria-selected={idx === activeMentionIndex}
               {...stylex.props(
                 sx.popoverItem,
@@ -326,6 +340,8 @@ export function ChatComposer({
               type="button"
               role="option"
               data-list-row="true"
+              data-focused={idx === activeSlashIndex ? "true" : undefined}
+              data-active={idx === activeSlashIndex ? "true" : undefined}
               aria-selected={idx === activeSlashIndex}
               {...stylex.props(
                 sx.popoverItem,
