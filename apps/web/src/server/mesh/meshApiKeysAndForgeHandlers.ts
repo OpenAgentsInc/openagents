@@ -2,7 +2,7 @@
  * Mesh API Keys (`oa_live_...`) Handlers Backed by Effuse SQL (`mesh_api_keys` — `#14625`, `#15133`).
  */
 import crypto from "node:crypto"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Clock, Effect } from "effect"
 import {
   DEFAULT_MESH_API_KEY_SCOPES,

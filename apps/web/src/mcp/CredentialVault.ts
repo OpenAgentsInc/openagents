@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { Db, type DbApi, type DbError } from "@openagentsinc/effuse/server"
+import { Db, type DbApi, type DbError } from "@openagentsinc/server-core/server"
 import { Clock, Context, Data, Deferred, Effect, Layer, Option, Redacted } from "effect"
 import {
   makeMcpCredentialsRepo,

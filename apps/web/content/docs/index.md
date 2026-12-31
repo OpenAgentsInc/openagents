@@ -23,7 +23,7 @@ Build with open-weight frontier models, hardware-attested Confidential Cloud inf
 - **[REST API v1]({{origin}}/docs/api)** — Versioned HTTP endpoints, rate limits, streaming SSE, and RFC 9457 errors.
 - **[MCP Reference]({{origin}}/docs/mcp)** — Streamable HTTP `/mcp`, Progressive Gateway `/mcp/gateway`, and OAuth 2.1 discovery.
 - **[CLI Overview]({{origin}}/docs/cli)** — `psionic-code` terminal coding agent and standalone `oa-mcp`, `oa-chats`, and `openagents-mcp` tools.
-- **[Effuse Framework](https://effuse.openagents.com)** — Standalone Effect v4 full-stack web, SQL/ORM, 5-table durable workflow, and AI framework (`@openagentsinc/effuse`, zero Coax/Psionic/native dependencies) with React-free `EffusePage` SSR.
+- **[Effuse Framework](https://effuse.openagents.com)** — Standalone Effect v4 full-stack web, SQL/ORM, 5-table durable workflow, and AI framework (`@openagentsinc/server-core`, zero Coax/Psionic/native dependencies) with React-free `EffusePage` SSR.
 - **[Coalesce Framework](https://coalesce.openagents.com)** — Cross-platform GPU (`@openagentsinc/ui` Tiers 1–3), `#authority` Coax C11/shaders, 3-tier `PsionicService` ML, and native mobile/desktop bridge framework (`@openagentsinc/coalesce`) layered atop Effuse.
 
 ## Quickstart

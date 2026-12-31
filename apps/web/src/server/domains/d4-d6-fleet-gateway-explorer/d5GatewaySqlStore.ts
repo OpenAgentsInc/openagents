@@ -7,7 +7,7 @@
  * atomic conditional `UPDATE ... WHERE ... RETURNING *` statements across both
  * `sqlite://:memory:` and PostgreSQL 17.
  */
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import {
   decodeRowFromSql,

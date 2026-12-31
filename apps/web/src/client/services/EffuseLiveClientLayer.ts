@@ -1,7 +1,7 @@
 /**
  * Unified Browser-Safe Effuse Realtime & RPC Client Layer (`#15135`, `EC-M3a`).
  *
- * Strictly built on `@openagentsinc/effuse` (`createEffuseLiveClient` +
+ * Strictly built on `@openagentsinc/server-core` (`createEffuseLiveClient` +
  * `createEffuseRpcClient`) with `0` server or legacy third-party realtime SDK
  * imports. Authenticates same-origin browser sessions via `HttpOnly` cookies
  * (`0` `/api/auth/sync-token` RS256 JWT fetches) while supporting Desktop
@@ -18,7 +18,7 @@ import {
   type EffuseRpcClient,
   type EffuseRpcRetryOptions,
   type EffuseWebSocketLike
-} from "@openagentsinc/effuse"
+} from "@openagentsinc/server-core"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   getInitialDesktopMeta,

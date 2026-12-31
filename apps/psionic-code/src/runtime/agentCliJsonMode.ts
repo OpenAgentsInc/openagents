@@ -192,10 +192,9 @@ function isDirectory(candidate: string): boolean {
   }
 }
 
-export type BundledOfflineDocsPackageType = "effuse" | "coalesce" | "ui"
+export type BundledOfflineDocsPackageType = "coalesce" | "ui"
 
 export type BundledOfflineDocsPackageName =
-  | "@openagentsinc/effuse"
   | "@openagentsinc/coalesce"
   | "@openagentsinc/ui"
 
@@ -210,12 +209,6 @@ const DOCS_PACKAGE_METADATA: Readonly<
     }
   >
 > = {
-  effuse: {
-    packageName: "@openagentsinc/effuse",
-    monorepoSubdir: path.join("packages", "effuse", "docs"),
-    cliSiblingPackageName: "@openagentsinc/effuse-cli",
-    siblingDirName: "effuse"
-  },
   coalesce: {
     packageName: "@openagentsinc/coalesce",
     monorepoSubdir: path.join("packages", "coalesce", "docs"),
@@ -232,7 +225,6 @@ const DOCS_PACKAGE_METADATA: Readonly<
 
 function normalizeDocsPackageTypeToken(raw: string): BundledOfflineDocsPackageType | null {
   const normalized = raw.trim().toLowerCase()
-  if (normalized === "effuse" || normalized === "@openagentsinc/effuse") return "effuse"
   if (normalized === "coalesce" || normalized === "@openagentsinc/coalesce") return "coalesce"
   if (normalized === "ui" || normalized === "@openagentsinc/ui") return "ui"
   return null
@@ -300,11 +292,11 @@ export type ParsedDocsCliFlags =
     }
 
 /**
- * Pure CLI argument parser for offline framework/UI documentation lookup (`--effuse`,
- * `--coalesce`, `--ui`, `--package <effuse|coalesce|ui>`, `--list`, `--root <dir>`, `[topic]`).
+ * Pure CLI argument parser for offline framework/UI documentation lookup (`--coalesce`,
+ * `--ui`, `--package <coalesce|ui>`, `--list`, `--root <dir>`, `[topic]`).
  */
 export function parseDocsCliFlag(argv: ReadonlyArray<string>): ParsedDocsCliFlags {
-  let packageType: BundledOfflineDocsPackageType = "effuse"
+  let packageType: BundledOfflineDocsPackageType = "coalesce"
   let explicitPackageCount = 0
   let topic: string | undefined
   let list = false
@@ -315,7 +307,7 @@ export function parseDocsCliFlag(argv: ReadonlyArray<string>): ParsedDocsCliFlag
 
   const assignPackageType = (next: BundledOfflineDocsPackageType): string | null => {
     if (explicitPackageCount > 0 && packageType !== next) {
-      return "Conflicting package flags: specify at most one of --effuse, --coalesce, or --ui."
+      return "Conflicting package flags: specify at most one of --coalesce or --ui."
     }
     packageType = next
     explicitPackageCount += 1
@@ -324,10 +316,7 @@ export function parseDocsCliFlag(argv: ReadonlyArray<string>): ParsedDocsCliFlag
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? ""
-    if (arg === "--effuse") {
-      const conflict = assignPackageType("effuse")
-      if (conflict !== null) return { ok: false, error: conflict }
-    } else if (arg === "--coalesce") {
+    if (arg === "--coalesce") {
       const conflict = assignPackageType("coalesce")
       if (conflict !== null) return { ok: false, error: conflict }
     } else if (arg === "--ui") {
@@ -336,13 +325,13 @@ export function parseDocsCliFlag(argv: ReadonlyArray<string>): ParsedDocsCliFlag
     } else if (arg === "--package" || arg.startsWith("--package=")) {
       const rawVal = arg.startsWith("--package=") ? arg.slice("--package=".length) : argv[++i]
       if (!rawVal) {
-        return { ok: false, error: "Missing package name after --package (expected effuse, coalesce, or ui)." }
+        return { ok: false, error: "Missing package name after --package (expected coalesce or ui)." }
       }
       const parsedPkg = normalizeDocsPackageTypeToken(rawVal)
       if (parsedPkg === null) {
         return {
           ok: false,
-          error: `Unknown docs package "${rawVal}". Expected effuse, coalesce, or ui.`
+          error: `Unknown docs package "${rawVal}". Expected coalesce or ui.`
         }
       }
       const conflict = assignPackageType(parsedPkg)
@@ -404,14 +393,14 @@ export type BundledOfflineDocsResolution =
     }
 
 /**
- * Pure offline documentation path resolver for `@openagentsinc/effuse/docs`,
- * `@openagentsinc/coalesce/docs`, and `@openagentsinc/ui/docs` — zero network calls,
- * bounded strictly within workspace roots.
+ * Pure offline documentation path resolver for `@openagentsinc/coalesce/docs`
+ * and `@openagentsinc/ui/docs` — zero network calls, bounded strictly within
+ * workspace roots.
  */
 export function resolveBundledOfflineDocsPath(
   options?: ResolveBundledOfflineDocsOptions
 ): BundledOfflineDocsResolution {
-  const packageType: BundledOfflineDocsPackageType = options?.packageType ?? "effuse"
+  const packageType: BundledOfflineDocsPackageType = options?.packageType ?? "coalesce"
   const packageName = DOCS_PACKAGE_METADATA[packageType].packageName
   const searched: Array<string> = []
 

@@ -2,8 +2,8 @@
  * Closed 34-Field `tracingPolicy` & 15-Canary PII/Secret Leak Immunity Suite (`#15089` / Wave C13).
  *
  * Mechanically locks 1:1 parity between `DurableTelemetry.ts` / `TurnLoopService.ts` and
- * `@openagentsinc/effuse/server` (`EXPORTED_FIELDS`, `exportSafeSpan`, `scrubProviderHttpError`) +
- * `@openagentsinc/effuse/ai` (`isLengthTruncatedFinishReason`, `filterLengthTruncatedToolCalls`),
+ * `@openagentsinc/server-core/server` (`EXPORTED_FIELDS`, `exportSafeSpan`, `scrubProviderHttpError`) +
+ * `@openagentsinc/server-core/ai` (`isLengthTruncatedFinishReason`, `filterLengthTruncatedToolCalls`),
  * and plants all 15 synthetic PII/secret canaries (plus `ghp_`, `sk-`, `oa_live_`, and `pss1.` tokens)
  * across `redactToolDefinitionsForTelemetry`, `scrubSplitEgressText`, simulated OTel/ATIF span
  * attribute exports (`redactSpanAttributesForTelemetry`), and a live local `node:http` `422`
@@ -14,13 +14,13 @@ import http from "node:http"
 import {
   filterLengthTruncatedToolCalls as effuseFilterLengthTruncatedToolCalls,
   isLengthTruncatedFinishReason as effuseIsLengthTruncatedFinishReason
-} from "@openagentsinc/effuse/ai"
+} from "@openagentsinc/server-core/ai"
 import {
   EXPORTED_FIELDS as EFFUSE_EXPORTED_FIELDS,
   exportSafeSpan as effuseExportSafeSpan,
   isAllowedTelemetryField as effuseIsAllowedTelemetryField,
   scrubProviderHttpError as effuseScrubProviderHttpError
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { describe, expect, it } from "vitest"
 import { scrubSplitEgressText } from "../../sandbox/secretScrubber.ts"
 import {
@@ -79,7 +79,7 @@ function assertZeroCanaryLeaks(serialized: string, contextLabel: string): void {
 }
 
 describe("DurableTelemetry 34-Field Policy & 15-Canary PII/Secret Suite (#15089)", () => {
-  it("1. exports the exact sorted 34-field allowlist shared 1:1 with @openagentsinc/effuse/server, Rust, and Go", () => {
+  it("1. exports the exact sorted 34-field allowlist shared 1:1 with @openagentsinc/server-core/server, Rust, and Go", () => {
     expect(DURABLE_TELEMETRY_EXPORTED_FIELDS.length).toBe(34)
     expect(EFFUSE_EXPORTED_FIELDS.length).toBe(34)
     expect([...DURABLE_TELEMETRY_EXPORTED_FIELDS]).toEqual([...EFFUSE_EXPORTED_FIELDS])
@@ -99,7 +99,7 @@ describe("DurableTelemetry 34-Field Policy & 15-Canary PII/Secret Suite (#15089)
     expect(effuseIsAllowedTelemetryField("prompt")).toBe(false)
     expect(effuseIsAllowedTelemetryField("authorization")).toBe(false)
 
-    // Cross-check TurnLoopService finish-reason truncation guard parity with @openagentsinc/effuse/ai
+    // Cross-check TurnLoopService finish-reason truncation guard parity with @openagentsinc/server-core/ai
     for (const reason of [
       "length",
       "LENGTH",
@@ -374,7 +374,7 @@ describe("DurableTelemetry 34-Field Policy & 15-Canary PII/Secret Suite (#15089)
         expect(isAllowedDurableTelemetryField(attrKey)).toBe(true)
       }
       assertZeroCanaryLeaks(JSON.stringify(exportedOtelSpan), "OTel/ATIF span export")
-      assertZeroCanaryLeaks(JSON.stringify(effuseSafeSpan), "@openagentsinc/effuse/server exportSafeSpan")
+      assertZeroCanaryLeaks(JSON.stringify(effuseSafeSpan), "@openagentsinc/server-core/server exportSafeSpan")
     } finally {
       await new Promise<void>((resolve) => echoingServer.close(() => resolve()))
     }

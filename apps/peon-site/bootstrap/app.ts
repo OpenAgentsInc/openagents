@@ -12,7 +12,7 @@ import {
   EffuseResponse,
   type RequestContext,
   type ViteManifestChunk
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import { buildPeonModelsManifest } from "@openagentsinc/peon"
 import { renderPeonSiteView, type PeonMsg } from "../src/App.ts"

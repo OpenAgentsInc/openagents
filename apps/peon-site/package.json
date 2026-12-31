@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@openagentsinc/coalesce": "workspace:*",
-    "@openagentsinc/effuse": "workspace:*",
+    "@openagentsinc/server-core": "workspace:*",
     "@openagentsinc/peon": "workspace:*",
     "effect": "catalog:effect"
   },

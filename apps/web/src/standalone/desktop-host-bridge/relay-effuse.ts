@@ -15,7 +15,7 @@ import {
   Schedule,
   Semaphore
 } from "effect"
-import type { EffuseWebSocketLike } from "@openagentsinc/effuse/liveClient.ts"
+import type { EffuseWebSocketLike } from "@openagentsinc/server-core/liveClient.ts"
 import type { DesktopChatsOptions } from "@openagentsinc/shared/node/desktop-chat-history.ts"
 import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { asObj, isObj, type UnknownRecord } from "./bridge-types.ts"

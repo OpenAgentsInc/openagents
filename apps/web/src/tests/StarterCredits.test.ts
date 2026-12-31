@@ -18,7 +18,7 @@ import {
   STARTER_MAX_CLAIMS
 } from "@openagentsinc/shared/credits.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-accounts.ts"
-import { Db, type DbApi, makeDbService, Migrations } from "@openagentsinc/effuse/server"
+import { Db, type DbApi, makeDbService, Migrations } from "@openagentsinc/server-core/server"
 import { Effect, Layer, Redacted } from "effect"
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"

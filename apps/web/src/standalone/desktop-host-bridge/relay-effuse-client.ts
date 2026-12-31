@@ -4,7 +4,7 @@ import { Data, Effect } from "effect"
 import {
   createEffuseLiveClient,
   type EffuseWebSocketLike
-} from "@openagentsinc/effuse/liveClient.ts"
+} from "@openagentsinc/server-core/liveClient.ts"
 import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { asObj, isObj, type UnknownRecord } from "./bridge-types.ts"
 import {

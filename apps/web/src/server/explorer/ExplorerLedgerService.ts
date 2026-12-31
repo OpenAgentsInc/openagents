@@ -4,7 +4,7 @@
  * Backed by Effuse `Db` (`sqlite://:memory:` or PostgreSQL 17 `PgWireClient`) across all
  * 7 Domain-D6 SQL tables.
  */
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Config, Context, Effect, Layer, Option } from "effect"
 import {
   D6_MIGRATIONS,

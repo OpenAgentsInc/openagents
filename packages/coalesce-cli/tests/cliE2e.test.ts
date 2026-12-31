@@ -2,7 +2,7 @@
  * End-to-End Real-Binary `coalesce` CLI Test Suite (`#15088`).
  *
  * Spawns the real `node packages/coalesce-cli/bin/coalesce.mjs` executable subprocess
- * (delegating web/DB/workflow/tar/agent-mode machinery to `@openagentsinc/effuse-cli`),
+ * (delegating web/DB/workflow/tar/agent-mode machinery to `@openagentsinc/server-core-cli`),
  * serves a real `.tar.gz` starter archive over `node:http` via `COALESCE_CLI_REPOSITORIES`,
  * verifies both human TTY mode and coding-agent single-line JSON mode (`AI_AGENT=1`),
  * compiles (`tsc --noEmit` exit `0`) and tests (`vitest run` exit `0`) the scaffolded
@@ -160,7 +160,7 @@ function spawnBinary(
   })
 }
 
-describe("Unified `coalesce` CLI real-binary E2E suite (delegating to `@openagentsinc/effuse-cli`)", () => {
+describe("Unified `coalesce` CLI real-binary E2E suite (delegating to `@openagentsinc/server-core-cli`)", () => {
   let tmpWorkspace = ""
   let fixtureServer: http.Server | null = null
   let starterTarballUrl = ""
@@ -256,7 +256,7 @@ describe("Unified `coalesce` CLI real-binary E2E suite (delegating to `@openagen
       }
     }
     expect(pkgJson.name).toBe("demo-human")
-    expect(pkgJson.dependencies["@openagentsinc/effuse"]).toBeDefined()
+    expect(pkgJson.dependencies["@openagentsinc/server-core"]).toBeDefined()
     expect(pkgJson.dependencies["@openagentsinc/coalesce"]).toBeDefined()
     expect(pkgJson.dependencies["@openagentsinc/ui"]).toBeDefined()
     expect(pkgJson.coalesce.preset).toBe("mobile")
@@ -335,13 +335,13 @@ describe("Unified `coalesce` CLI real-binary E2E suite (delegating to `@openagen
     expect(coalesceDocRun.code).toBe(0)
     expect(coalesceDocRun.stdout.trim().endsWith("architecture.md")).toBe(true)
 
-    const effuseDocRun = await spawnBinary(
+    const uiDocRun = await spawnBinary(
       process.execPath,
-      [docsScriptPath, "--effuse", "routing"],
+      [docsScriptPath, "--ui", "themes"],
       projectDir
     )
-    expect(effuseDocRun.code).toBe(0)
-    expect(effuseDocRun.stdout.trim().endsWith("routing.md")).toBe(true)
+    expect(uiDocRun.code).toBe(0)
+    expect(uiDocRun.stdout.trim().endsWith("themes.md")).toBe(true)
 
     const errRes = await spawnCoalesceBin(["new", "demo-agent", "--web"], {
       cwd: tmpWorkspace,
@@ -592,20 +592,14 @@ describe("Unified `coalesce` CLI real-binary E2E suite (delegating to `@openagen
     )
     expect(badOta.code).toBe(1)
 
-    // 8. `coalesce docs` offline path & content resolution (Coalesce + --effuse + --ui)
+    // 8. `coalesce docs` offline path & content resolution (Coalesce + --ui)
     const docsPathRes = await spawnCoalesceBin(["docs", "architecture", "--path"], { cwd: appDir })
     expect(docsPathRes.code).toBe(0)
     expect(docsPathRes.stdout.trim().endsWith("packages/coalesce/docs/architecture.md")).toBe(true)
 
     const docsContentRes = await spawnCoalesceBin(["docs", "architecture"], { cwd: appDir })
     expect(docsContentRes.code).toBe(0)
-    expect(docsContentRes.stdout).toContain("2-Layer Architecture")
-
-    const effuseDocsRes = await spawnCoalesceBin(["docs", "--effuse", "routing", "--path"], {
-      cwd: appDir
-    })
-    expect(effuseDocsRes.code).toBe(0)
-    expect(effuseDocsRes.stdout.trim().endsWith("packages/effuse/docs/routing.md")).toBe(true)
+    expect(docsContentRes.stdout).toContain("Architecture")
 
     const uiDocsJsonRes = await spawnCoalesceBin(["docs", "--ui", "gpu-canvas", "--json"], {
       cwd: appDir

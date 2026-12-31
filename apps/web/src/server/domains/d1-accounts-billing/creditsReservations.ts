@@ -5,7 +5,7 @@ import {
   parseTeamCreditAccountId,
   resolveBillingAccountId
 } from "@openagentsinc/shared/credits.ts"
-import type { DbError } from "@openagentsinc/effuse/server"
+import type { DbError } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import { creditLedgerTable } from "../../db/catalogDomainsPart1.ts"
 import type { AccountCreditSummary } from "../../lib/creditLedgerTypes.ts"

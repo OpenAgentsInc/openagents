@@ -1,7 +1,7 @@
 /**
- * `@openagentsinc/coalesce/ai` — Layer-2 3-Tier `PsionicService` AI Composition over `@openagentsinc/effuse/ai`.
+ * `@openagentsinc/coalesce/ai` — Layer-2 3-Tier `PsionicService` AI Composition over `@openagentsinc/server-core/ai`.
  *
- * Re-exports 100% of `@openagentsinc/effuse/ai` (`Agent`, `Tool`, `EffuseAiProvider`, `EffuseAiError`,
+ * Re-exports 100% of `@openagentsinc/server-core/ai` (`Agent`, `Tool`, `EffuseAiProvider`, `EffuseAiError`,
  * `runAgentLoop`, `streamAgentLoop`, `ToolApproval`, `Vector`, `AiTestLayer`) and layers
  * `makePsionicEffuseAiLayer`, `embedWithPsionic`, and `classifyOrCompleteWithZealot`.
  *
@@ -21,11 +21,11 @@ import {
   type EffuseAiProviderApi,
   type EffuseTool,
   type EffuseToolOptions
-} from "@openagentsinc/effuse/ai"
+} from "@openagentsinc/server-core/ai"
 import type { Schema } from "effect"
 import type { PsionicExecutionTier } from "../PsionicService.js"
 
-export * from "@openagentsinc/effuse/ai"
+export * from "@openagentsinc/server-core/ai"
 export * from "./psionicProvider.js"
 
 export interface CoalesceAgentOptions<
@@ -64,7 +64,7 @@ export const Agent = {
   }
 } as const
 
-// Backwards-compatible Coalesce/Psionic AI aliases over `@openagentsinc/effuse/ai`
+// Backwards-compatible Coalesce/Psionic AI aliases over `@openagentsinc/server-core/ai`
 export const PsionicAiError = EffuseAiError
 export type PsionicAiError = EffuseAiError
 export type PsionicAiErrorCode = EffuseAiErrorCode

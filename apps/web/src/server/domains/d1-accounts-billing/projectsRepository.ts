@@ -28,7 +28,7 @@ import {
   DbError,
   type LiveQueryInvalidatorApi,
   Policy
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Clock, Effect } from "effect"
 import { teamsTable } from "../../db/catalogDomainsPart1.ts"
 import { publicProjectsTable } from "../../db/catalogDomainsPart3.ts"

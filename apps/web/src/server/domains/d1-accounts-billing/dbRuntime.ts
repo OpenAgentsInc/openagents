@@ -10,7 +10,7 @@ import {
   makeDbService,
   Migrations,
   quoteIdentifierForDialect
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Config, Effect, Exit, Option, Schema } from "effect"
 import { WEB_MIGRATIONS } from "../../db/migrations/index.ts"
 import { decodeRowFromSql } from "../../db/sqlCodec.ts"

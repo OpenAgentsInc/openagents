@@ -276,9 +276,9 @@ importers:
       '@openagentsinc/coalesce':
         specifier: workspace:*
         version: link:../../packages/coalesce
-      '@openagentsinc/effuse':
+      '@openagentsinc/server-core':
         specifier: workspace:*
-        version: link:../../packages/effuse
+        version: link:../../packages/server-core
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -422,46 +422,6 @@ importers:
       unplugin:
         specifier: ^2.3.11
         version: 2.3.11
-      vite:
-        specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
-        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
-      vite-plus:
-        specifier: 'catalog:'
-        version: 1.10.0(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.25.12)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
-
-  apps/effuse-site:
-    dependencies:
-      '@openagentsinc/effuse':
-        specifier: workspace:*
-        version: link:../../packages/effuse
-      '@openagentsinc/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
-      '@ui-sdk/core':
-        specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24
-      '@ui-sdk/web':
-        specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.24)
-      effect:
-        specifier: 4.2.0
-        version: 4.2.0
-    devDependencies:
-      '@tailwindcss/vite':
-        specifier: 'catalog:'
-        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))
-      '@types/node':
-        specifier: 'catalog:'
-        version: 24.19.4
-      tailwindcss:
-        specifier: 'catalog:'
-        version: 4.3.5
-      typescript:
-        specifier: 'catalog:'
-        version: 5.9.3
       vite:
         specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
         version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3)'
@@ -661,12 +621,12 @@ importers:
       '@openagentsinc/coalesce':
         specifier: workspace:*
         version: link:../../packages/coalesce
-      '@openagentsinc/effuse':
-        specifier: workspace:*
-        version: link:../../packages/effuse
       '@openagentsinc/peon':
         specifier: workspace:*
         version: link:../../packages/peon
+      '@openagentsinc/server-core':
+        specifier: workspace:*
+        version: link:../../packages/server-core
       effect:
         specifier: 4.2.0
         version: 4.2.0
@@ -814,9 +774,9 @@ importers:
       '@openagentsinc/effect-acp':
         specifier: workspace:*
         version: link:../../packages/effect-acp
-      '@openagentsinc/effuse':
+      '@openagentsinc/server-core':
         specifier: workspace:*
-        version: link:../../packages/effuse
+        version: link:../../packages/server-core
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -887,9 +847,9 @@ importers:
       '@openagentsinc/coalesce-zeron-gpu':
         specifier: workspace:*
         version: link:../../packages/coalesce-zeron-gpu
-      '@openagentsinc/effuse':
+      '@openagentsinc/server-core':
         specifier: workspace:*
-        version: link:../../packages/effuse
+        version: link:../../packages/server-core
       effect:
         specifier: 4.2.0
         version: 4.2.0
@@ -946,9 +906,9 @@ importers:
       '@anomaly/tear':
         specifier: 'catalog:'
         version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
-      '@openagentsinc/effuse':
+      '@openagentsinc/server-core':
         specifier: workspace:*
-        version: link:../effuse
+        version: link:../server-core
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -1002,9 +962,9 @@ importers:
 
   packages/coalesce:
     dependencies:
-      '@openagentsinc/effuse':
+      '@openagentsinc/server-core':
         specifier: workspace:*
-        version: link:../effuse
+        version: link:../server-core
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1033,12 +993,9 @@ importers:
       '@openagentsinc/coalesce':
         specifier: workspace:*
         version: link:../coalesce
-      '@openagentsinc/effuse':
+      '@openagentsinc/server-core':
         specifier: workspace:*
-        version: link:../effuse
-      '@openagentsinc/effuse-cli':
-        specifier: workspace:*
-        version: link:../effuse-cli
+        version: link:../server-core
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1098,47 +1055,6 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
-  packages/effuse:
-    dependencies:
-      effect:
-        specifier: 4.2.0
-        version: 4.2.0
-    devDependencies:
-      '@anomaly/tear':
-        specifier: 'catalog:'
-        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
-      '@effect/vitest':
-        specifier: catalog:effect
-        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
-      '@types/node':
-        specifier: 'catalog:'
-        version: 24.19.4
-      typescript:
-        specifier: 'catalog:'
-        version: 5.9.3
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
-
-  packages/effuse-cli:
-    dependencies:
-      '@openagentsinc/effuse':
-        specifier: workspace:*
-        version: link:../effuse
-      effect:
-        specifier: 4.2.0
-        version: 4.2.0
-    devDependencies:
-      '@types/node':
-        specifier: 'catalog:'
-        version: 24.19.4
-      typescript:
-        specifier: 'catalog:'
-        version: 5.9.3
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
-
   packages/peon:
     dependencies:
       effect:
@@ -1148,6 +1064,25 @@ importers:
       '@anomaly/tear':
         specifier: 'catalog:'
         version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.25.12)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
+  packages/server-core:
+    dependencies:
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@effect/vitest':
+        specifier: catalog:effect
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4

@@ -13,7 +13,7 @@ import {
   RouteModelNotFoundError,
   type RequestContext,
   type ViteManifestChunk
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import {
   createInitialSiteModel,

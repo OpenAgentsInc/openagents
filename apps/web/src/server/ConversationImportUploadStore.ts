@@ -4,7 +4,7 @@
  * (`atif_trace_uploads` + `atif_trace_upload_chunks` `ON DELETE CASCADE` + `storage_blobs`).
  */
 import { createHash, randomUUID } from "node:crypto"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import type { ImportConversationFormat } from "@openagentsinc/shared/atif-conversation-import.ts"
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
 import { Context, Effect, Layer, Option, Schema } from "effect"

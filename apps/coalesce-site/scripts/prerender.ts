@@ -14,7 +14,7 @@ export const FORBIDDEN_CLIENT_SERVER_TOKENS = [
   "redisWire",
   "EffuseBootValidationError",
   "CoalesceBootValidationError",
-  "@openagentsinc/effuse/server",
+  "@openagentsinc/server-core/server",
   "@openagentsinc/coalesce/server"
 ] as const
 

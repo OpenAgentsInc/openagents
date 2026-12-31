@@ -3,7 +3,7 @@
  *   - `agent_runtimes` (`makeAgentRuntimesRepo`)
  *   - `environments` (`makeEnvironmentsRepo`)
  */
-import type { DbError } from "@openagentsinc/effuse/server"
+import type { DbError } from "@openagentsinc/server-core/server"
 import type {
   AgentRuntimeCapabilities,
   AgentRuntimeHostScope,

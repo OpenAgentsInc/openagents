@@ -15,7 +15,7 @@ export {
   extractTarGzBuffer,
   formatSingleLineJson,
   stripAnsi
-} from "@openagentsinc/effuse-cli"
+} from "./internal/index.ts"
 export {
   COALESCE_CLI_VERSION,
   runCli,

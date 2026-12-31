@@ -2,7 +2,7 @@
  * Domain D2 SQL Repository — Tenant DEK Wrapping (`tenant_encryption_keys`) &
  * Enterprise Customer-Managed KMS Keys (`cmk_configurations`, `#15132`).
  */
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import type {
   CmkConfigStatus,

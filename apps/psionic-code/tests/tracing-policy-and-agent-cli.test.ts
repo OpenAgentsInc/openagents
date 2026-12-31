@@ -10,7 +10,7 @@
  *      across `AI_AGENT`, `CLAUDECODE`, `CODEX`, and `OPENCODE`.
  *   3. `formatAgentJsonReceipt` single-line NDJSON framing, ANSI stripping, and secret redaction.
  *   4. `resolveBundledOfflineDocsPath` & `parseDocsCliFlag` offline resolution of
- *      `@openagentsinc/effuse/docs`, `@openagentsinc/coalesce/docs`, and `@openagentsinc/ui/docs`
+ *      `@openagentsinc/coalesce/docs` and `@openagentsinc/ui/docs`
  *      without network access.
  */
 import fs from "node:fs"
@@ -210,26 +210,14 @@ describe("Psionic Code 15-Canary Secret/PII Policy & Coding-Agent JSON Mode (#15
     expect(line).not.toContain(CANARIES.PlantedResponseSecret)
   })
 
-  it("4. resolves bundled offline @openagentsinc/effuse, @openagentsinc/coalesce, and @openagentsinc/ui docs paths with zero network calls", () => {
-    const effuseRoot = resolveBundledOfflineDocsPath({ cwd: REPO_ROOT })
-    expect(effuseRoot.ok).toBe(true)
-    if (effuseRoot.ok) {
-      expect(effuseRoot.packageName).toBe("@openagentsinc/effuse")
-      expect(effuseRoot.docsDir.endsWith(path.join("packages", "effuse", "docs"))).toBe(true)
-      expect(fs.existsSync(path.join(effuseRoot.docsDir, "documentation.md"))).toBe(true)
-      expect(effuseRoot.guidePath).toBeNull()
-    }
-
-    const effuseAiGuide = resolveBundledOfflineDocsPath({
-      cwd: REPO_ROOT,
-      packageType: "effuse",
-      topic: "ai"
-    })
-    expect(effuseAiGuide.ok).toBe(true)
-    if (effuseAiGuide.ok && effuseAiGuide.guidePath !== null) {
-      expect(effuseAiGuide.packageName).toBe("@openagentsinc/effuse")
-      expect(effuseAiGuide.guidePath.endsWith(path.join("effuse", "docs", "ai.md"))).toBe(true)
-      expect(fs.existsSync(effuseAiGuide.guidePath)).toBe(true)
+  it("4. resolves bundled offline @openagentsinc/coalesce and @openagentsinc/ui docs paths with zero network calls", () => {
+    const defaultRoot = resolveBundledOfflineDocsPath({ cwd: REPO_ROOT })
+    expect(defaultRoot.ok).toBe(true)
+    if (defaultRoot.ok) {
+      expect(defaultRoot.packageName).toBe("@openagentsinc/coalesce")
+      expect(defaultRoot.docsDir.endsWith(path.join("packages", "coalesce", "docs"))).toBe(true)
+      expect(fs.existsSync(path.join(defaultRoot.docsDir, "documentation.md"))).toBe(true)
+      expect(defaultRoot.guidePath).toBeNull()
     }
 
     const coalesceRoot = resolveBundledOfflineDocsPath({
@@ -242,19 +230,6 @@ describe("Psionic Code 15-Canary Secret/PII Policy & Coding-Agent JSON Mode (#15
       expect(coalesceRoot.docsDir.endsWith(path.join("packages", "coalesce", "docs"))).toBe(true)
       expect(fs.existsSync(path.join(coalesceRoot.docsDir, "documentation.md"))).toBe(true)
       expect(coalesceRoot.guidePath).toBeNull()
-    }
-
-    const effuseRoutingGuide = resolveBundledOfflineDocsPath({
-      cwd: REPO_ROOT,
-      packageType: "effuse",
-      topic: "routing"
-    })
-    expect(effuseRoutingGuide.ok).toBe(true)
-    if (effuseRoutingGuide.ok && effuseRoutingGuide.guidePath !== null) {
-      expect(
-        effuseRoutingGuide.guidePath.endsWith(path.join("effuse", "docs", "routing.md"))
-      ).toBe(true)
-      expect(fs.existsSync(effuseRoutingGuide.guidePath)).toBe(true)
     }
 
     const coalescePsionicAiGuide = resolveBundledOfflineDocsPath({
@@ -282,12 +257,12 @@ describe("Psionic Code 15-Canary Secret/PII Policy & Coding-Agent JSON Mode (#15
       expect(fs.existsSync(uiThemesGuide.guidePath)).toBe(true)
     }
 
-    // Verify parseDocsCliFlag across --effuse, --coalesce, --ui, --package, and conflict handling
-    const parsedDefault = parseDocsCliFlag(["workflows"])
+    // Verify parseDocsCliFlag across --coalesce, --ui, --package, and conflict handling
+    const parsedDefault = parseDocsCliFlag(["architecture"])
     expect(parsedDefault).toEqual({
       ok: true,
-      packageType: "effuse",
-      topic: "workflows",
+      packageType: "coalesce",
+      topic: "architecture",
       list: false,
       help: false,
       json: false,
@@ -311,7 +286,7 @@ describe("Psionic Code 15-Canary Secret/PII Policy & Coding-Agent JSON Mode (#15
       expect(parsedUi.list).toBe(true)
     }
 
-    expect(parseDocsCliFlag(["--effuse", "--coalesce"]).ok).toBe(false)
+    expect(parseDocsCliFlag(["--ui", "--coalesce"]).ok).toBe(false)
     expect(parseDocsCliFlag(["--unknown-flag"]).ok).toBe(false)
 
     const invalidSlug = resolveBundledOfflineDocsPath({

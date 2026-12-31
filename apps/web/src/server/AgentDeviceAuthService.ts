@@ -1,6 +1,6 @@
 // Firm reason: 1 (Zero-install RFC 8628-compatible browser-approved agent device authorization and scoped oa_mcp1.* token management service #14514).
 import { createHash, randomBytes } from "node:crypto"
-import { type DbApi, type DbError } from "@openagentsinc/effuse/server"
+import { type DbApi, type DbError } from "@openagentsinc/server-core/server"
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
 import { Context, Data, Effect, Layer, Option } from "effect"
 import { Auth, type AuthPrincipal } from "./Auth.ts"

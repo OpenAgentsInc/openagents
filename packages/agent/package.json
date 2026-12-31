@@ -41,7 +41,7 @@
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
-    "@openagentsinc/effuse": "workspace:*",
+    "@openagentsinc/server-core": "workspace:*",
     "@types/node": "catalog:",
     "vitest": "catalog:"
   }

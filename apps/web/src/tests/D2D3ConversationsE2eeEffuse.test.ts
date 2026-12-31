@@ -29,13 +29,13 @@ import {
   createEffuseLiveClient,
   type EffuseLiveQueryErrorFrame,
   type EffuseLiveQuerySnapshotFrame
-} from "@openagentsinc/effuse"
+} from "@openagentsinc/server-core"
 import {
   Db,
   EffuseApp,
   makeDbService,
   type PreUpgradeMiddleware
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import {
   deriveKekFromPasskeyPrf,
   openOa3eV3Json,

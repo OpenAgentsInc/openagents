@@ -2,7 +2,7 @@
  * Domain D6 Explorer SQL Helpers, Envelope Codecs & Rollup Evaluators (`#15133`).
  */
 import crypto from "node:crypto"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import {
   canPublishExplorerL3Rollup,
   computeExplorerPairKey,

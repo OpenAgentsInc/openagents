@@ -14,7 +14,7 @@ import {
   createEffuseLiveClient,
   type EffuseLiveClient,
   type EffuseWebSocketLike
-} from "@openagentsinc/effuse/liveClient.ts"
+} from "@openagentsinc/server-core/liveClient.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { TurnGitCheckpoint, WorkspaceCheckpoint } from "@openagentsinc/shared/turn-recovery.ts"
 import {

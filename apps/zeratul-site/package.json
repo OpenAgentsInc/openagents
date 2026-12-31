@@ -15,7 +15,7 @@
   "dependencies": {
     "@openagentsinc/coalesce": "workspace:*",
     "@openagentsinc/coalesce-zeron-gpu": "workspace:*",
-    "@openagentsinc/effuse": "workspace:*",
+    "@openagentsinc/server-core": "workspace:*",
     "effect": "catalog:effect"
   },
   "devDependencies": {

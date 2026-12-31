@@ -3,7 +3,7 @@
  * and One-Time `oa_live_...` API Key Provisioning Service.
  */
 import { createHash, randomBytes } from "node:crypto"
-import { type DbApi, type DbError } from "@openagentsinc/effuse/server"
+import { type DbApi, type DbError } from "@openagentsinc/server-core/server"
 import {
   AGENT_GITHUB_CREDIT_DOLLARS,
   AGENT_GITHUB_CREDIT_EXPIRY_MS,

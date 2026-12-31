@@ -11,7 +11,7 @@ import {
   teamCreditAccountId,
   USD_MICROS_PER_DOLLAR
 } from "@openagentsinc/shared/credits.ts"
-import { Db, type DbApi, makeDbService, Migrations } from "@openagentsinc/effuse/server"
+import { Db, type DbApi, makeDbService, Migrations } from "@openagentsinc/server-core/server"
 import { Effect, Exit, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"

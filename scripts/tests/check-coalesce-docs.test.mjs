@@ -33,26 +33,15 @@ function createValidTempWorkspace(t) {
 
   const coalescePkgDir = path.join(tmpRoot, "packages", "coalesce")
   const coalesceDocsDir = path.join(coalescePkgDir, "docs")
-  const effusePkgDir = path.join(tmpRoot, "packages", "effuse")
-  const effuseDocsDir = path.join(effusePkgDir, "docs")
   const uiPkgDir = path.join(tmpRoot, "packages", "ui")
   const uiDocsDir = path.join(uiPkgDir, "docs")
   fs.mkdirSync(coalesceDocsDir, { recursive: true })
-  fs.mkdirSync(effuseDocsDir, { recursive: true })
   fs.mkdirSync(uiDocsDir, { recursive: true })
 
   fs.writeFileSync(
     path.join(coalescePkgDir, "package.json"),
     JSON.stringify(
       { name: "@openagentsinc/coalesce", version: "0.2.0", exports: { "./package.json": "./package.json" } },
-      null,
-      2
-    )
-  )
-  fs.writeFileSync(
-    path.join(effusePkgDir, "package.json"),
-    JSON.stringify(
-      { name: "@openagentsinc/effuse", version: "0.1.0", exports: { "./package.json": "./package.json" } },
       null,
       2
     )
@@ -71,15 +60,7 @@ function createValidTempWorkspace(t) {
     verbatimSymlinks: true
   })
 
-  // Populate Layer-1 Effuse cross-linked target guides
-  for (const effGuide of ["documentation.md", "routing.md", "workflows.md", "testing.md"]) {
-    fs.writeFileSync(
-      path.join(effuseDocsDir, effGuide),
-      `# ${effGuide.replace(/\.md$/, "")}\n\n## Overview\n\nLayer 1 Effuse guide.\n`
-    )
-  }
-
-  // Populate all 9 Coalesce guides with valid TS + Coax blocks and internal + Effuse cross-links
+  // Populate all 9 Coalesce guides with valid TS + Coax blocks and internal + UI cross-links
   for (const guide of REQUIRED_COALESCE_GUIDES) {
     if (guide === "documentation.md") continue
     const slug = guide.replace(/\.md$/, "")
@@ -88,7 +69,7 @@ function createValidTempWorkspace(t) {
       "",
       "## Overview",
       "",
-      "Back to [Master TOC](./documentation.md#table-of-contents), [Effuse Routing](../../effuse/docs/routing.md#overview), and [UI Docs](../../ui/docs/documentation.md).",
+      "Back to [Master TOC](./documentation.md#table-of-contents) and [UI Docs](../../ui/docs/documentation.md).",
       "",
       "```ts",
       'import { Effect } from "effect"',
@@ -116,13 +97,13 @@ function createValidTempWorkspace(t) {
     [
       "# Coalesce Documentation",
       "",
-      "> **Disambiguation:** **Effuse (`v0.x`/`1.0`)** is OpenAgents' greenfield **Effect `4.2.0` full-stack web framework** (\"Laravel for Effect v4\"), completely independent of the retired Dec 2025–Feb 2026 Effect-v3 `UITree` prototype archived in `docs/mobile/effect-native-audit.md`.",
+      "> **Disambiguation:** **Coalesce (`@openagentsinc/coalesce`)** composes on OpenAgents' boutique **Effect `4.2.0` server core (`@openagentsinc/server-core`)**, completely independent of the retired Dec 2025–Feb 2026 Effect-v3 `UITree` prototype archived in `docs/mobile/effect-native-audit.md`.",
       "",
       "## Table of Contents",
       "",
       coalesceTocLinks,
       "",
-      "See also [Effuse Docs](../../effuse/docs/documentation.md#overview) and [Bundled UI Docs](../../ui/docs/documentation.md#ui-guides).",
+      "See also [Bundled UI Docs](../../ui/docs/documentation.md#ui-guides).",
       ""
     ].join("\n")
   )
@@ -154,7 +135,7 @@ function createValidTempWorkspace(t) {
     ["# UI Documentation", "", "## UI Guides", "", uiTocLinks, ""].join("\n")
   )
 
-  return { tmpRoot, coalesceDocsDir, effuseDocsDir, uiDocsDir }
+  return { tmpRoot, coalesceDocsDir, uiDocsDir }
 }
 
 test("checkCoalesceDocs passes on complete 9 Coalesce + 5 UI guides, Effuse cross-links, disambiguation, and starter", (t) => {
@@ -194,22 +175,22 @@ test("checkCoalesceDocs catches missing guides, duplicated web guides, missing d
   assert.ok(result.errors.some((e) => e.includes("ota-pmu1.md: Missing required Coalesce guide")))
   assert.ok(result.errors.some((e) => e.includes("routing.md: Unexpected/duplicated guide")))
   assert.ok(result.errors.some((e) => e.includes('Master TOC does not link to "./architecture.md"')))
-  assert.ok(result.errors.some((e) => e.includes("Missing mandatory 1-line Effuse disambiguation")))
+  assert.ok(result.errors.some((e) => e.includes("Missing mandatory 1-line disambiguation")))
 })
 
-test("checkCoalesceDocs catches broken relative Markdown links and missing #anchors across Coalesce and Effuse", (t) => {
+test("checkCoalesceDocs catches broken relative Markdown links and missing #anchors across Coalesce and UI", (t) => {
   const { tmpRoot, coalesceDocsDir } = createValidTempWorkspace(t)
   const archPath = path.join(coalesceDocsDir, "architecture.md")
   fs.appendFileSync(
     archPath,
-    "\nSee [Missing Effuse](../../effuse/docs/does-not-exist.md) and [Bad Anchor](./gpu-and-3d.md#missing-section).\n"
+    "\nSee [Missing Guide](../../ui/docs/does-not-exist.md) and [Bad Anchor](./gpu-and-3d.md#missing-section).\n"
   )
 
   const result = checkCoalesceDocs({ rootDir: tmpRoot })
   assert.equal(result.ok, false)
   assert.ok(
     result.errors.some((e) =>
-      e.includes('Broken relative Markdown link "../../effuse/docs/does-not-exist.md"')
+      e.includes('Broken relative Markdown link "../../ui/docs/does-not-exist.md"')
     )
   )
   assert.ok(result.errors.some((e) => e.includes('Broken heading anchor "#missing-section"')))
@@ -272,7 +253,7 @@ test("checkCoalesceDocs rejects forbidden patterns in snippets and prose", (t) =
   assert.ok(result.errors.some((e) => e.includes('from "react"')))
 })
 
-test("docs-path.mjs resolves offline across Coalesce, --effuse, and --ui in standalone user apps", (t) => {
+test("docs-path.mjs resolves offline across Coalesce and --ui in standalone user apps", (t) => {
   const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "coalesce-user-app-"))
   t.after(() => {
     fs.rmSync(appDir, { recursive: true, force: true })
@@ -285,18 +266,12 @@ test("docs-path.mjs resolves offline across Coalesce, --effuse, and --ui in stan
   )
 
   const nmCoalesceDocs = path.join(appDir, "node_modules", "@openagentsinc", "coalesce", "docs")
-  const nmEffuseDocs = path.join(appDir, "node_modules", "@openagentsinc", "effuse", "docs")
   const nmUiDocs = path.join(appDir, "node_modules", "@openagentsinc", "ui", "docs")
   fs.mkdirSync(nmCoalesceDocs, { recursive: true })
-  fs.mkdirSync(nmEffuseDocs, { recursive: true })
   fs.mkdirSync(nmUiDocs, { recursive: true })
   fs.writeFileSync(
     path.join(appDir, "node_modules", "@openagentsinc", "coalesce", "package.json"),
     JSON.stringify({ name: "@openagentsinc/coalesce", version: "0.2.0", exports: { "./package.json": "./package.json" } })
-  )
-  fs.writeFileSync(
-    path.join(appDir, "node_modules", "@openagentsinc", "effuse", "package.json"),
-    JSON.stringify({ name: "@openagentsinc/effuse", version: "0.1.0", exports: { "./package.json": "./package.json" } })
   )
   fs.writeFileSync(
     path.join(appDir, "node_modules", "@openagentsinc", "ui", "package.json"),
@@ -304,7 +279,6 @@ test("docs-path.mjs resolves offline across Coalesce, --effuse, and --ui in stan
   )
   fs.writeFileSync(path.join(nmCoalesceDocs, "documentation.md"), "# Coalesce Docs\n")
   fs.writeFileSync(path.join(nmCoalesceDocs, "architecture.md"), "# Architecture\n")
-  fs.writeFileSync(path.join(nmEffuseDocs, "workflows.md"), "# Workflows\n")
   fs.writeFileSync(path.join(nmUiDocs, "gpu-canvas.md"), "# GPU Canvas\n")
 
   const appSkillDir = path.join(appDir, ".agents", "skills", "writing-coalesce-apps")
@@ -324,13 +298,6 @@ test("docs-path.mjs resolves offline across Coalesce, --effuse, and --ui in stan
     timeout: 10_000
   }).trim()
   assert.equal(fs.realpathSync(resolvedArch), fs.realpathSync(path.join(nmCoalesceDocs, "architecture.md")))
-
-  const resolvedEffuseTopic = execFileSync(process.execPath, [docsPathScript, "--effuse", "workflows"], {
-    cwd: appDir,
-    encoding: "utf8",
-    timeout: 10_000
-  }).trim()
-  assert.equal(fs.realpathSync(resolvedEffuseTopic), fs.realpathSync(path.join(nmEffuseDocs, "workflows.md")))
 
   const resolvedUiTopic = execFileSync(process.execPath, [docsPathScript, "--ui", "gpu-canvas"], {
     cwd: appDir,

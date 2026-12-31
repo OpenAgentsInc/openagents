@@ -1,7 +1,7 @@
 /**
  * `apps/web` (`openagents.com`) Effuse Server Primitives Adoption Suite (`#15089` / Wave C13).
  *
- * Verifies `apps/web/src/server/coalesceHttpHardening.ts` (backed by `@openagentsinc/effuse/server`)
+ * Verifies `apps/web/src/server/coalesceHttpHardening.ts` (backed by `@openagentsinc/server-core/server`)
  * and its production `apiRouteHelpers.ts` seam wiring across:
  *   1. `TrustHosts` & `resolveRequestOrigin` host-header poisoning defense.
  *   2. JSON container nesting (`<= 32`), key-count (`<= 1_000`), prototype-pollution stripping,
@@ -19,7 +19,7 @@ import {
   scrubProviderHttpError as effuseScrubProviderHttpError,
   trustHosts as effuseTrustHosts,
   validateTrustedHostHeader as effuseValidateTrustedHostHeader
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect, Result, Schema } from "effect"
 import type { HttpServerRequest } from "effect/http"
 import {

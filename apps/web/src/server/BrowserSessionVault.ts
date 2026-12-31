@@ -21,7 +21,7 @@ import {
 import type { BrowserApprovalCardMetadata } from "@openagentsinc/shared/browser-policy-schema.ts"
 import { UNMANAGED_POLICY_SUMMARY } from "@openagentsinc/shared/managed-policy.ts"
 import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
-import { Db, type DbError } from "@openagentsinc/effuse/server"
+import { Db, type DbError } from "@openagentsinc/server-core/server"
 import {
   type BrowserSessionRowDoc,
   makeBrowserSessionsRepo

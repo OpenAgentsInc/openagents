@@ -14,7 +14,7 @@ import {
   TURN_STATE_WAITING_APPROVAL,
   type DurableTurnRecord
 } from "@openagentsinc/shared/turn-recovery.ts"
-import type { DbApi, LiveQueryInvalidatorApi } from "@openagentsinc/effuse/server"
+import type { DbApi, LiveQueryInvalidatorApi } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import {
   type BlobRegistryApi,

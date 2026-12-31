@@ -2,7 +2,7 @@
  * Domain D1 Reactive `LiveQuery` Definitions (`apps/web/src/server/domains/d1-accounts-billing/liveQueries.ts`).
  *
  * Exports `D1_LIVE_QUERIES` (`accounts:me`, `accounts:getCreditStatus`, `teams:list`,
- * `teams:getDetails`, `publicProjects:get`) backed by `@openagentsinc/effuse/server` `LiveQuery.define`.
+ * `teams:getDetails`, `publicProjects:get`) backed by `@openagentsinc/server-core/server` `LiveQuery.define`.
  *
  * Every query enforces `ctx.actor` authorization (failing with `LiveQueryError` / `AuthorizationError`
  * when unauthorized) and subscribes to deterministic topic keys (`account:me:{accountId}`,
@@ -18,7 +18,7 @@ import {
   type DbError,
   LiveQuery,
   type LiveQueryContext
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect, Schema } from "effect"
 import { buildPublicCreditStatus } from "../../lib/creditLedgerTypes.ts"
 import type { TeamProjectStoreError } from "../../lib/teamProjectStoreTypes.ts"

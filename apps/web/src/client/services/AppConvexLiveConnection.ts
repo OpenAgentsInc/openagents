@@ -1,7 +1,7 @@
 /**
  * Browser Effuse Realtime Connection (`#15135`, `EC-M3a`).
  *
- * Unifies browser live sync onto `@openagentsinc/effuse`
+ * Unifies browser live sync onto `@openagentsinc/server-core`
  * `createEffuseLiveClient` over `/_effuse/ws` (`watchQuery` + `conversations.{id}.stream`).
  */
 import { Context, Duration, Effect, Fiber, Layer, ManagedRuntime, Schedule } from "effect"
@@ -9,7 +9,7 @@ import {
   createEffuseLiveClient,
   type EffuseLiveClient,
   type EffuseWebSocketLike
-} from "@openagentsinc/effuse"
+} from "@openagentsinc/server-core"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { TURN_STATE_COMPLETED, TURN_STATE_FAILED } from "@openagentsinc/shared/turn-recovery.ts"
 import {

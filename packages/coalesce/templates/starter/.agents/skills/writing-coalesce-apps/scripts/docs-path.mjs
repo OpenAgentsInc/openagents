@@ -90,7 +90,7 @@ function resolveTargetPackageInfo(options) {
   }
   if (options.effuse) {
     return {
-      pkgName: "@openagentsinc/effuse",
+      pkgName: "@openagentsinc/server-core",
       shortFolder: "effuse",
       envKey: "EFFUSE_DOCS_ROOT"
     }
@@ -125,10 +125,10 @@ function candidateDirsForAnchor(anchor, pkgName, shortFolder) {
     candidates.push(path.join(anchor, "docs"))
   } else if (
     anchorPkgName === "@openagentsinc/coalesce" ||
-    anchorPkgName === "@openagentsinc/effuse" ||
+    anchorPkgName === "@openagentsinc/server-core" ||
     anchorPkgName === "@openagentsinc/ui" ||
     anchorPkgName === "@openagentsinc/coalesce-cli" ||
-    anchorPkgName === "@openagentsinc/effuse-cli"
+    anchorPkgName === "@openagentsinc/server-core-cli"
   ) {
     candidates.push(path.resolve(anchor, "..", shortFolder, "docs"))
   }
@@ -298,7 +298,7 @@ function main() {
       if (!parsed.effuse && !parsed.ui) {
         const effuseLookup = resolveCoalesceDocsDir({ effuse: true, root: parsed.root })
         if (effuseLookup.docsDir && fs.existsSync(path.join(effuseLookup.docsDir, `${slug}.md`))) {
-          lines.push(`Tip: "${slug}.md" belongs to @openagentsinc/effuse — re-run with --effuse.`)
+          lines.push(`Tip: "${slug}.md" belongs to @openagentsinc/server-core — re-run with --effuse.`)
         }
       }
       process.stderr.write(lines.join("\n") + "\n")

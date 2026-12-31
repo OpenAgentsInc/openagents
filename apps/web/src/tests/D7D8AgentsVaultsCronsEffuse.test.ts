@@ -26,8 +26,8 @@ import {
   Migrations,
   Schedule,
   Storage
-} from "@openagentsinc/effuse/server"
-import { VirtualClock, VirtualClockLayer } from "@openagentsinc/effuse/testing"
+} from "@openagentsinc/server-core/server"
+import { VirtualClock, VirtualClockLayer } from "@openagentsinc/server-core/testing"
 import { Duration, Effect, Layer, Redacted, Result } from "effect"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { McpCredentialVault } from "../mcp/CredentialVault.ts"

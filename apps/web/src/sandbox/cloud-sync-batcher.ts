@@ -18,7 +18,7 @@ import type {
   EffuseLiveClient,
   EffuseLiveQueryErrorFrame,
   EffuseLiveQuerySnapshotFrame
-} from "@openagentsinc/effuse/liveClient.ts"
+} from "@openagentsinc/server-core/liveClient.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   CLOUD_SYNC_INLINE_EVENT_CAP_BYTES,

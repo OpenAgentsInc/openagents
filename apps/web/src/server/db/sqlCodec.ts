@@ -11,7 +11,7 @@ import {
   type DbError,
   quoteIdentifierForDialect,
   type SqlDialect
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect, Option, Schema } from "effect"
 import {
   type ColumnDescriptor,

@@ -29,7 +29,7 @@ import {
   type MeshTopology,
   type UpdateMeshApiKeyRequest
 } from "@openagentsinc/shared/mesh.ts"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import swarmContent from "../../client/content/swarm.json" with { type: "json" }
 import type { MeshApiKeyAuthRecord, MeshApiKeyVerifier } from "../Auth.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"

@@ -1,7 +1,7 @@
 /**
  * Domain D1 Auth Session Revocation & Distributed Rate-Limit SQL Repository.
  */
-import { type DbApi, DbError, normalizeRateLimitIp } from "@openagentsinc/effuse/server"
+import { type DbApi, DbError, normalizeRateLimitIp } from "@openagentsinc/server-core/server"
 import { Clock, Effect } from "effect"
 import {
   authRateLimitsTable,

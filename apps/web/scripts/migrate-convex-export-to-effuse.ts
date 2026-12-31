@@ -128,7 +128,7 @@ function parseCliArgs(argv: ReadonlyArray<string>): CliArgs {
 
 async function runCliMain(): Promise<void> {
   const args = parseCliArgs(process.argv.slice(2))
-  const effuseServer = await import("@openagentsinc/effuse/server")
+  const effuseServer = await import("@openagentsinc/server-core/server")
   const { WEB_MIGRATIONS } = await import("../src/server/db/migrations/index.ts")
 
   const dbScopedLayer = Layer.effect(

@@ -4,7 +4,7 @@ import {
   type DbApi,
   type PreUpgradeMiddleware,
   type PreUpgradeRequest
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Cache, Clock, Context, Data, Duration, Effect, Layer } from "effect"
 import {
   pubkeyHexToNpub,

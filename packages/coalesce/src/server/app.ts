@@ -1,5 +1,5 @@
 /**
- * `CoalesceApp.define(...)` — Layer-2 Application Composition Atop `@openagentsinc/effuse/server`.
+ * `CoalesceApp.define(...)` — Layer-2 Application Composition Atop `@openagentsinc/server-core/server`.
  *
  * Wraps `EffuseApp.define(...)` via `bootValidators` + `extraServicesLayer` and enforces
  * Coalesce's 3 unique pillars:
@@ -8,14 +8,12 @@
  *   3. 3-Tier `PsionicService` ML + Thin Native OS Shells (`https://openagents.com/api/v1` governance, rejecting direct upstream vendor endpoints/keys, and providing `PsionicService` + `makePsionicEffuseAiLayer` into `serviceLayer`!).
  */
 import type * as http from "node:http"
-import type { EffuseAiProvider } from "@openagentsinc/effuse/ai"
+import type { EffuseAiProvider } from "@openagentsinc/server-core/ai"
 import {
-  type AuthStateStore,
   type BootValidationIssue,
   BootValidationIssueSchema,
   type Broadcast,
   type BroadcastHub,
-  type Cache,
   type DefinedEffuseApp,
   EffuseApp,
   type EffuseAppChannelSurface,
@@ -33,16 +31,14 @@ import {
   type ListenOptions,
   type LiveQueryInvalidator,
   type LiveQueryInvalidatorApi,
-  type Mail,
   type MiddlewareConfig,
-  type Notifications,
   type RateLimit,
   type RouteSummary,
   type ShutdownReceipt,
   type Storage,
   type Telemetry,
   type WorkflowSummary
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect, Layer, Schema } from "effect"
 import {
   type CoalesceCapabilityGrant,
@@ -128,7 +124,6 @@ export interface CoalesceAppOptions<TChannels = EffuseAppChannelSurface> {
   readonly psionic?: CoalesceAppPsionicOptions | undefined
   readonly themes?: EffuseAppThemesOptions | undefined
   readonly logger?: EffuseAppLoggerOptions | undefined
-  readonly authStore?: AuthStateStore | undefined
   readonly layer?: Layer.Layer<any, any, never> | undefined
   readonly extraServicesLayer?: Layer.Layer<any, any, never> | undefined
   readonly bootValidators?: ReadonlyArray<() => ReadonlyArray<EffuseBootIssue>> | undefined
@@ -150,15 +145,11 @@ export interface DefinedCoalesceApp {
   readonly name: string
   readonly options: CoalesceAppOptions<unknown>
   readonly effuseApp: DefinedEffuseApp
-  readonly authStore: AuthStateStore
   readonly broadcastHub: BroadcastHub
   readonly liveQueryInvalidator: LiveQueryInvalidatorApi
   readonly serviceLayer: Layer.Layer<
     | Telemetry
     | Events
-    | Cache
-    | Mail
-    | Notifications
     | Storage
     | RateLimit
     | Broadcast
@@ -226,7 +217,6 @@ function wrapEffuseAppAsCoalesce<TChannels = EffuseAppChannelSurface>(
     name: effuseApp.name,
     options: options as CoalesceAppOptions<unknown>,
     effuseApp,
-    authStore: effuseApp.authStore,
     broadcastHub: effuseApp.broadcastHub,
     liveQueryInvalidator: effuseApp.liveQueryInvalidator,
     serviceLayer: combinedServiceLayer,
@@ -534,7 +524,6 @@ export const CoalesceApp = {
         ...(options.themes?.allowed !== undefined ? { allowed: options.themes.allowed } : {})
       },
       logger: options.logger,
-      authStore: options.authStore,
       layer: options.layer,
       extraServicesLayer: mergedExtraLayer,
       bootValidators: [coalesceBootValidator, ...(options.bootValidators ?? [])],

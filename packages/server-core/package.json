@@ -1,0 +1,42 @@
+{
+  "name": "@openagentsinc/server-core",
+  "version": "0.1.0",
+  "description": "Lean boutique Effect 4.2.0 server, SQL, storage, telemetry, realtime, and AI core for OpenAgents Web, Coalesce, and sites.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./page": "./src/page/index.ts",
+    "./page/*.ts": "./src/page/*.ts",
+    "./page/*": "./src/page/*.ts",
+    "./server": "./src/server/index.ts",
+    "./server/*.ts": "./src/server/*.ts",
+    "./server/*": "./src/server/*.ts",
+    "./ai": "./src/ai/index.ts",
+    "./ai/*.ts": "./src/ai/*.ts",
+    "./ai/*": "./src/ai/*.ts",
+    "./testing": "./src/testing/index.ts",
+    "./testing/*.ts": "./src/testing/*.ts",
+    "./testing/*": "./src/testing/*.ts",
+    "./liveClient.ts": "./src/liveClient.ts",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "check:tsrs": "effect-tsgo tsrs --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts --maxWorkers=4"
+  },
+  "dependencies": {
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:effect",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

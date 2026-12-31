@@ -26,7 +26,7 @@ import {
   TURN_STATE_RUNNING,
   TURN_STATE_WAITING_APPROVAL
 } from "@openagentsinc/shared/turn-recovery.ts"
-import type { BroadcastHub, DbApi, LiveQueryInvalidatorApi } from "@openagentsinc/effuse/server"
+import type { BroadcastHub, DbApi, LiveQueryInvalidatorApi } from "@openagentsinc/server-core/server"
 import { Effect, PubSub, Stream } from "effect"
 import {
   type BlobRegistryApi,

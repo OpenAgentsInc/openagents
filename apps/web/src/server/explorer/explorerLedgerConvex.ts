@@ -2,7 +2,7 @@
  * Effuse SQL-backed `ExplorerLedgerServiceApi` adapter (`#15133` `EC-M2c`).
  *
  * Preserves `@deprecated` `makeExplorerLedgerConvex` forwarding shim for standalone CLI
- * callers (`scripts/explorer-backfill.ts`) without eager static `@openagentsinc/effuse/server`
+ * callers (`scripts/explorer-backfill.ts`) without eager static `@openagentsinc/server-core/server`
  * top-level links under raw `node --experimental-strip-types`.
  */
 import type { Effect } from "effect"

@@ -66,7 +66,7 @@ export const checkStartDuplex = requireCapabilityGrant(
 
 ## Verifying `#persisted` Schema Compatibility (`verifyCoaxPersistedCompat`)
 
-Alongside Effuse's forward-only SQL migrations ([Forward-Only Migrations](../../effuse/docs/migrations.md)), Coalesce provides `verifyCoaxPersistedCompat` (`@openagentsinc/coalesce/server`) to verify `.coax` `#persisted` struct compatibility against a committed `.surface` baseline before deploying:
+Alongside forward-only SQL migrations (`@openagentsinc/server-core/server`), Coalesce provides `verifyCoaxPersistedCompat` (`@openagentsinc/coalesce/server`) to verify `.coax` `#persisted` struct compatibility against a committed `.surface` baseline before deploying:
 
 ```ts
 import { verifyCoaxPersistedCompat } from "@openagentsinc/coalesce/server"

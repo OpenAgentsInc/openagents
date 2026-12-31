@@ -9,7 +9,7 @@ import {
   type CloudMirroredSessionWire,
   type UpsertCloudMirroredSessionRequest
 } from "@openagentsinc/shared/cloud-mirror.ts"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Effect, Option, Schema } from "effect"
 import {
   type BlobRegistryApi,

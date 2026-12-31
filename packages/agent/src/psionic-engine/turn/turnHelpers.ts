@@ -771,7 +771,7 @@ export function evaluateDuplicateRoundGuard(
 
 /**
  * Canonical cross-provider finish-reason detector (`rust#1512` <-> `go#922`, `#15087`),
- * shared 1:1 with `@openagentsinc/effuse/ai` (`isLengthTruncatedFinishReason` /
+ * shared 1:1 with `@openagentsinc/server-core/ai` (`isLengthTruncatedFinishReason` /
  * `filterLengthTruncatedToolCalls`) while keeping `@openagentsinc/agent` local-psionic-pure.
  */
 export function isLengthTruncatedFinishReason(

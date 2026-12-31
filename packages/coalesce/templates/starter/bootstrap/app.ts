@@ -1,12 +1,10 @@
 import { OPENAGENTS_CLOUD_API_V1_BASE } from "@openagentsinc/coalesce"
 import { CoalesceApp } from "@openagentsinc/coalesce/server"
 import { createChirpsTable } from "../database/migrations/0001_create_chirps_table.ts"
-import { NotifyFollowers } from "../src/jobs/NotifyFollowers.ts"
 import { registerApiRoutes } from "../src/routes/api.ts"
 import { registerChannels } from "../src/routes/channels.ts"
 import { registerWebRoutes } from "../src/routes/web.ts"
 import { HomePage } from "../src/surfaces/HomePage.ts"
-import { OnboardWorkspace } from "../src/workflows/OnboardWorkspace.ts"
 
 export const app = CoalesceApp.define({
   name: process.env["APP_NAME"] ?? "Coalesce Starter",
@@ -28,8 +26,7 @@ export const app = CoalesceApp.define({
     database: process.env["DB_DATABASE"] ?? "database/database.sqlite"
   },
   migrations: [createChirpsTable],
-  jobs: [NotifyFollowers],
-  workflows: [OnboardWorkspace],
+  workflows: [{ name: "workspaces.onboard" }],
   surfaces: [HomePage],
   grants: [
     {

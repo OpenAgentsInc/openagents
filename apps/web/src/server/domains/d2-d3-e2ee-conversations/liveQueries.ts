@@ -16,7 +16,7 @@ import {
   LiveQuery,
   type LiveQueryContext,
   type LiveQueryDefinition
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect, Option, Schema } from "effect"
 import { BlobRegistryService, type BlobRegistryApi } from "../../db/index.ts"
 import type { MemoryAccessResolvers } from "../../sessionEventCompaction.ts"

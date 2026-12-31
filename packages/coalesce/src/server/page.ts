@@ -1,7 +1,7 @@
 /**
  * `CoalescePage` Layer-2 SSR & `X-Coalesce` Visit Wrapper (`@openagentsinc/coalesce/server/page`).
  *
- * Wraps `EffusePage` from `@openagentsinc/effuse/server` with Coalesce's canonical protocol settings:
+ * Wraps `EffusePage` from `@openagentsinc/server-core/server` with Coalesce's canonical protocol settings:
  * `{ scriptId: "__COALESCE_PAGE__", headerPrefix: "X-Coalesce", defaultTheme: "psionic" }`.
  */
 import {
@@ -18,7 +18,7 @@ import {
   renderEffusePageResponse,
   type RequestContext,
   type SharedPropsDefinition
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect, type Schema } from "effect"
 
 export const COALESCE_PAGE_PROTOCOL: EffusePageProtocolOptions = {

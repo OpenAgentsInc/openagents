@@ -1,5 +1,5 @@
 /**
- * 3-Tier `PsionicService` Adapter for `@openagentsinc/effuse/ai` (`EffuseAiProvider`).
+ * 3-Tier `PsionicService` Adapter for `@openagentsinc/server-core/ai` (`EffuseAiProvider`).
  *
  * Routes `EffuseAiProvider` steps, streams, embeddings, and `< 5 ms` `FeZealotQ8` classifications
  * across Coalesce's 3-tier `PsionicService` hierarchy:
@@ -25,7 +25,7 @@ import {
   ProviderModelStreamPart,
   type ProviderStepRequest,
   validateEffuseAiEndpointGovernance
-} from "@openagentsinc/effuse/ai"
+} from "@openagentsinc/server-core/ai"
 import { Duration, Effect, Layer, Option, Stream } from "effect"
 import {
   admitMobileModelLoad,

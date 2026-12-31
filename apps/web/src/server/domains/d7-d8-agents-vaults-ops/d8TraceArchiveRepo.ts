@@ -4,7 +4,7 @@
  *     (`makeTraceArchiveRepo`)
  */
 import { createHash } from "node:crypto"
-import type { DbError } from "@openagentsinc/effuse/server"
+import type { DbError } from "@openagentsinc/server-core/server"
 import type { AtifTraceSource } from "@openagentsinc/shared/atif-traces.ts"
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
 import { Effect } from "effect"

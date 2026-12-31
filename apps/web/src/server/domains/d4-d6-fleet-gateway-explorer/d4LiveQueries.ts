@@ -21,7 +21,7 @@ import {
   type LiveQueryContext,
   type LiveQueryInvalidatorApi,
   liveQueryTopicChannel
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Clock, Duration, Effect, Option, Schema } from "effect"
 import type { BlobRegistryApi } from "../../db/index.ts"
 import {

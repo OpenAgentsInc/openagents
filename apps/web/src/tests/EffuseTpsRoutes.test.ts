@@ -15,7 +15,7 @@
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { describe, expect, it } from "vitest"
-import { createEffuseLiveClient } from "@openagentsinc/effuse"
+import { createEffuseLiveClient } from "@openagentsinc/server-core"
 import { parseStatusWindow } from "@openagentsinc/shared/status.ts"
 import { buildDevFixtureSnapshot } from "../server/lib/statusTelemetryFixture.ts"
 import { Auth } from "../server/Auth.ts"

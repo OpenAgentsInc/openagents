@@ -24,7 +24,7 @@ import {
   utcDayStartMs
 } from "@openagentsinc/shared/credits.ts"
 import { normalizeUsageTimeZone } from "@openagentsinc/shared/usage.ts"
-import type { DbApi, DbError } from "@openagentsinc/effuse/server"
+import type { DbApi, DbError } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import { creditLedgerTable } from "../../db/catalogDomainsPart1.ts"
 import {

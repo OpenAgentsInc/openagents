@@ -1,11 +1,11 @@
 /**
  * Unified `coalesce` Command Router (`@openagentsinc/coalesce-cli/cli`).
  *
- * Delegates session/agent JSON mode to `@openagentsinc/effuse-cli` and adheres to
+ * Delegates session/agent JSON mode to `@openagentsinc/server-core-cli` and adheres to
  * `DESIGN-BIBLE.md` D5: top-level CLI help is strictly one line per command with
  * zero ALL-CAPS UI headers.
  */
-import { createCliSession, type CliWritableStream } from "@openagentsinc/effuse-cli"
+import { createCliSession, type CliWritableStream } from "./internal/index.ts"
 import { runDevCommand, runInternalServe, runInternalWorker } from "./dev.ts"
 import { runDocsCommand } from "./docsCmd.ts"
 import { runOtaSignCommand } from "./otaSign.ts"

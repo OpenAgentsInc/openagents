@@ -29,7 +29,7 @@ import {
   type DbApi,
   makeDbService,
   Migrations
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { STARTER_CREDIT_MICROS } from "@openagentsinc/shared/credits.ts"
 import { Effect } from "effect"
 import { afterAll, beforeAll, describe, expect } from "vitest"

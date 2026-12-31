@@ -1,12 +1,12 @@
 /**
  * `coax compat` Persisted Surface Schema Evolution Verifier (`@openagentsinc/coalesce/server/coaxMigrations`).
  *
- * Composes atop `@openagentsinc/effuse/server`'s `MigrationError` to verify `.coax` `#persisted`
+ * Composes atop `@openagentsinc/server-core/server`'s `MigrationError` to verify `.coax` `#persisted`
  * binary/struct compatibility via `./vendor/coax/coax/bin/coax compat` before shipping rollouts.
  */
 import { execFile } from "node:child_process"
 import * as path from "node:path"
-import { MigrationError } from "@openagentsinc/effuse/server"
+import { MigrationError } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 
 export interface VerifyCoaxCompatOptions {

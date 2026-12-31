@@ -4,7 +4,7 @@
  *
  * Strict Effect v4 (`0` `process.env`, `0` `Date.now()`, `0` `new Promise`, `0` raw `fetch`).
  */
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import * as Schema from "effect/Schema"
 import { verifyNostrEvent, type SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"

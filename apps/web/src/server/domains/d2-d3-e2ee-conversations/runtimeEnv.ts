@@ -19,7 +19,7 @@ import {
   Storage,
   type StorageApi,
   type StorageError
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Config, ConfigProvider, Effect, Layer, ManagedRuntime, Option, Schema } from "effect"
 import {
   type BlobRegistryApi,

@@ -20,7 +20,7 @@ import {
   TURN_STATE_RUNNING,
   type DurableTurnRecord
 } from "@openagentsinc/shared/turn-recovery.ts"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import {
   type BlobRegistryApi,

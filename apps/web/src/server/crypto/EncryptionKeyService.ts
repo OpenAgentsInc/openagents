@@ -1,4 +1,4 @@
-import { Db, type DbApi } from "@openagentsinc/effuse/server"
+import { Db, type DbApi } from "@openagentsinc/server-core/server"
 import { Context, Effect, Layer, ManagedRuntime } from "effect"
 import {
   type CmkConfigStatus,

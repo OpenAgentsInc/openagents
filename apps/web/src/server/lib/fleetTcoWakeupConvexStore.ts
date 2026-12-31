@@ -4,7 +4,7 @@
  * Persists Schmitt-trigger wakeup hysteresis state, latest signed `kind: 31991`
  * beacon, and recommended `tpu_overflow_pct` in `fleet_tco_wakeup_state`.
  */
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import {
   loadFleetTcoWakeupStateSql,

@@ -14,7 +14,7 @@
  */
 import * as fsPromises from "node:fs/promises"
 import * as path from "node:path"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import { BUG_REPORT_V1_SCHEMA_ID } from "@openagentsinc/shared/earn-concierge.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"

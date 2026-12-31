@@ -18,7 +18,7 @@ import {
   CSHM_MAX_SLOT_BYTES,
   CSHM_VERSION
 } from "@openagentsinc/coalesce"
-import type { CliSession } from "@openagentsinc/effuse-cli"
+import type { CliSession } from "./internal/index.ts"
 import { PSIONIC_MOBILE_PMU1_SCHEMA_V1 } from "@openagentsinc/shared/mobile-bridge.ts"
 
 export const PMU1_SCHEMA_ID = PSIONIC_MOBILE_PMU1_SCHEMA_V1

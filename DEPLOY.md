@@ -80,15 +80,15 @@ npx --prefer-online psionic-code@rc
 
 **100% Vercel Unified Backend (Option A — Cloud Run `OpenAgentsWebBackend` retired):** `apps/web` deploys as the single unified Vercel web & API backend using **Vercel Fluid Compute** (`maxDuration: 300` for HTTP/SSE & Cloud Agent control-plane routes), **pooled PostgreSQL 17** (`khala-sync-pg` behind a serverless pooler in production/staging, `node:sqlite` in local/self-hosted dev), **`@vercel/blob`** (encrypted auth vault & Cloud Agent state/events), and **`@vercel/sandbox`** (persistent async Cloud Agent sandboxes under `/api/cloud-agents/*` via `apps/web/api/cloud-agent.ts` and `apps/web/vercel.json`).
 
-**Boutique Effect `4.2.0` Core:** All new and consolidated endpoints (including `apps/web/src/server/cloudAgentVercel/`) are built directly on standard Effect `4.2.0` (`effect/http` `HttpRouter`/`HttpServer`, `effect/Schema`, and `@effect/sql-{pg,sqlite-node}`). `@openagentsinc/effuse` remains strictly as a slimmed Phase 2 transitional compatibility shim scheduled for full deletion in Phase 4.
+**Boutique Effect `4.2.0` Core:** All endpoints (including `apps/web/src/server/cloudAgentVercel/` and `apps/web` APIs) run directly on standard Effect `4.2.0` (`effect/http` `HttpRouter`/`HttpServer`, `effect/Schema`, and `@openagentsinc/server-core` SQL/storage/telemetry/realtime primitives). `@openagentsinc/effuse`, `@openagentsinc/effuse-cli`, and `apps/effuse-site` are fully retired and deleted.
 
 **Migrate-before-deploy lockstep (ZERO schema drift):** Whenever a change touches `apps/web/src/server/db/` or `apps/web/database/` and is bumped into `~/work/openagents.com`, run forward-only PostgreSQL migrations against staging/production before promoting the Vercel deployment:
 
 ```sh
 # Inside a worktree of ~/work/openagents.com AFTER bumping vendor/openagents:
 pnpm install --prefer-offline
-CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm effuse:migrate:staging -- --json
-CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm effuse:migrate:production -- --json
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm db:migrate:staging -- --json
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm db:migrate:production -- --json
 ```
 
 Only push `openagents.com` to `origin/main` (triggering the unified Vercel edge + Fluid Compute Functions deploy) **after** production PostgreSQL 17 migrations succeed, then verify `https://openagents.com` and `GET https://openagents.com/api/cloud-agents/health` end-to-end.

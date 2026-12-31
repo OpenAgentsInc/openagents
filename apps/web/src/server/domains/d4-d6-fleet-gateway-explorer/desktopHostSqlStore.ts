@@ -11,7 +11,7 @@ import type {
   BroadcastHub,
   DbApi,
   LiveQueryInvalidatorApi
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import {
   DESKTOP_CONSULT_READ_COMMAND_PREFIX,
   isPathWithinWorkspaceRoots,

@@ -1,4 +1,4 @@
-import { Migration, type MigrationDefinition } from "@openagentsinc/effuse/server"
+import { Migration, type MigrationDefinition } from "@openagentsinc/server-core/server"
 import { getTablesForDomain } from "../tableCatalog.ts"
 import { applyDomainTablesToMigration } from "./ddlCompiler.ts"
 

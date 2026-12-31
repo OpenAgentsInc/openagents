@@ -2,7 +2,7 @@
  * Coalesce Project Command Runner (`@openagentsinc/coalesce-cli/runner`).
  *
  * Delegates `migrate`, `migrate:fresh`, `schema:dump`, `route:list`, `workflow:list`,
- * `event:list`, and `build` to `@openagentsinc/effuse-cli` (`runEffuseAppCommand`),
+ * `event:list`, and `build` to `@openagentsinc/server-core-cli` (`runEffuseAppCommand`),
  * while providing Coalesce's `bridge:check` command (`49` host RPCs + `CSHM` v1).
  */
 import { execFileSync } from "node:child_process"
@@ -31,7 +31,7 @@ import {
   resolveAppEntryFile,
   runEffuseAppCommand,
   verifyEffuseClientBundlePurity
-} from "@openagentsinc/effuse-cli"
+} from "./internal/index.ts"
 import { computeCoalesceRuntimeFingerprint } from "./otaSign.ts"
 
 export { loadProjectEnv, parseDotEnvText, resolveAppEntryFile }

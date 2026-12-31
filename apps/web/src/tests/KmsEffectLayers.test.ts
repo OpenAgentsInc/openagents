@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Db } from "@openagentsinc/effuse/server"
+import { Db } from "@openagentsinc/server-core/server"
 import { Effect, Layer, Option, Redacted } from "effect"
 import { CmekUnavailableError } from "../server/crypto/CloudKmsProvider.ts"
 import {

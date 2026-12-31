@@ -1,7 +1,7 @@
 /**
- * `@openagentsinc/coalesce/server` — Layer-2 Server Composition Atop `@openagentsinc/effuse/server`.
+ * `@openagentsinc/coalesce/server` — Layer-2 Server Composition Atop `@openagentsinc/server-core/server`.
  *
- * Re-exports 100% of `@openagentsinc/effuse/server` (`EffuseApp`, `EffuseRouter`, `EffuseResponse`,
+ * Re-exports 100% of `@openagentsinc/server-core/server` (`EffuseApp`, `EffuseRouter`, `EffuseResponse`,
  * `EffusePage`, `Db`, `Model`, `Inflector`, `Migrations`, `Pagination`, `Factory`, `Auth`, `Guard`,
  * `Policy`, `RateLimit`, `Queue`, `Schedule`, `Workflow`, `Broadcast`, `Mail`, `Notifications`,
  * `Storage`, `Cache`, `Events`, `Localization`, `Telemetry`) plus backwards-compatible `Coalesce*`
@@ -19,11 +19,11 @@ import {
   EffuseResponse,
   EffuseResponseBuilder,
   type EffuseRouter
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 
-export * from "@openagentsinc/effuse/server"
+export * from "@openagentsinc/server-core/server"
 
-// Backwards-compatible Layer-2 aliases over `@openagentsinc/effuse/server`
+// Backwards-compatible Layer-2 aliases over `@openagentsinc/server-core/server`
 export const CoalesceResponse = EffuseResponse
 export type CoalesceResponse = EffuseResponse
 export const CoalesceResponseBuilder = EffuseResponseBuilder

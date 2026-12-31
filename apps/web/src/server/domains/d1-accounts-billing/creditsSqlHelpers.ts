@@ -21,7 +21,7 @@ import {
   type DbApi,
   DbError,
   type LiveQueryInvalidatorApi
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Clock, Effect } from "effect"
 import {
   accountBalancesTable,

@@ -1,4 +1,4 @@
-import { Db } from "@openagentsinc/effuse/server"
+import { Db } from "@openagentsinc/server-core/server"
 import { Config, ConfigProvider, Data, Effect, Layer, Option } from "effect"
 import {
   DEV_SEED_ACCOUNT_ID,

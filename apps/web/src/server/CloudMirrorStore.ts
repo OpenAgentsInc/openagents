@@ -1,4 +1,4 @@
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import {
   makeCanonicalOriginKey,
   type CloudMirrorKeyRingWire,

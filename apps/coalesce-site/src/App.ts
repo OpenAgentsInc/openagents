@@ -1247,7 +1247,7 @@ const renderArchitecture = (h: Html.H<SiteMsg>, model: SiteModel) => {
           )
         ),
         h.p.class("cs-panel-copy").children(
-          "Coalesce composes cleanly as Layer 2 atop @openagentsinc/effuse—inheriting Effect 4.2 HTTP routing, HTML5 SSR, SQLite/Postgres/MySQL ORM, Schema Precognition, and 5-table durable workflows."
+          "Coalesce composes cleanly as Layer 2 atop @openagentsinc/server-core—inheriting Effect 4.2 HTTP routing, HTML5 SSR, SQLite/Postgres/MySQL ORM, Schema Precognition, and 5-table durable workflows."
         ),
         h.p
           .class("cs-note")

@@ -2,7 +2,7 @@
  * Domain D8 Effuse SQL Repository — Hash-Chained Memory Ledger (`EC-M2d`, `#15134`):
  *   - `memory_facts` + `memory_events` (`makeMemoryLedgerRepo`)
  */
-import type { DbError } from "@openagentsinc/effuse/server"
+import type { DbError } from "@openagentsinc/server-core/server"
 import {
   computeMemoryContentDigest,
   computeMemoryEventDigest,

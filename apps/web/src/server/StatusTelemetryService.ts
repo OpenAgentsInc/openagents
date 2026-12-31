@@ -21,7 +21,7 @@ import {
   DbError,
   makeDbService,
   Migrations
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Clock, Context, Effect, Layer, Option, Ref, Schema, Scope } from "effect"
 import { parseDesktopHostTelemetry } from "@openagentsinc/shared/desktop-host-telemetry.ts"
 import { type MeshComputePlane, type MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"

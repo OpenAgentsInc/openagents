@@ -19,7 +19,7 @@ import {
   Migrations,
   Storage,
   type StorageError
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Clock, Effect, Option, Schema } from "effect"
 import { type BlobRegistryError, makeBlobRegistryService } from "./blobStore.ts"
 import { WEB_MIGRATIONS } from "./migrations/index.ts"

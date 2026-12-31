@@ -1,6 +1,6 @@
 # 3-Tier Psionic AI & Agents
 
-Coalesce treats **Psionic** as a first-class Effect `4.2.0` runtime capability across client, edge, paired workstation, and server environments via `PsionicService` (`@openagentsinc/coalesce`) and `makePsionicEffuseAiLayer` (`@openagentsinc/coalesce/ai`) layered directly over `@openagentsinc/effuse/ai`.
+Coalesce treats **Psionic** as a first-class Effect `4.2.0` runtime capability across client, edge, paired workstation, and server environments via `PsionicService` (`@openagentsinc/coalesce`) and `makePsionicEffuseAiLayer` (`@openagentsinc/coalesce/ai`) layered directly over `@openagentsinc/server-core/ai`.
 
 ## Unified 3-Tier Execution Architecture
 
@@ -16,7 +16,7 @@ On-device `Zealot-Gate` enforces Layer-1 deterministic block dominance and strid
 
 ## Plugging `PsionicService` into `EffuseAiProvider` (`makePsionicEffuseAiLayer`)
 
-`makePsionicEffuseAiLayer` wires Coalesce's 3-tier `PsionicService` (including Tier-A `FeZealotQ8` secret redaction before outbound hops) directly into `@openagentsinc/effuse/ai`'s `EffuseAiProvider`:
+`makePsionicEffuseAiLayer` wires Coalesce's 3-tier `PsionicService` (including Tier-A `FeZealotQ8` secret redaction before outbound hops) directly into `@openagentsinc/server-core/ai`'s `EffuseAiProvider`:
 
 ```ts
 import { OPENAGENTS_CLOUD_API_V1_BASE, makePsionicServiceLayer } from "@openagentsinc/coalesce"
@@ -97,6 +97,6 @@ export const triageAndRunTurn = (actor: SupportActor, prompt: string) =>
 Because `makePsionicEffuseAiLayer` implements `EffuseAiProvider`, all 3 Psionic tiers (`LocalOnDevice`, `PairedHost`, and `OpenAgentsCloud`) inherit Effuse's mandatory agent safety guarantees:
 
 1. **`FinishReason::Length` Truncated Tool-Call Drop:** Whenever any step finishes with `"length"`, `"max_tokens"`, `"MAX_TOKENS"`, or `"model_context_window_exceeded"`, `runAgentLoop` and `streamAgentLoop` drop **all** tool calls from that step, emit `ToolInputError("truncated_by_length")`, execute `0` tools, and omit dropped calls from conversation history.
-2. **`Approval != Authorization` on Resume:** Tools with `needsApproval: true` suspend cleanly via durable [5-Table Workflows](../../effuse/docs/workflows.md) and **re-run `tool.authorize`** against live actor permissions before executing on resume.
+2. **`Approval != Authorization` on Resume:** Tools with `needsApproval: true` suspend cleanly and **re-run `tool.authorize`** against live actor permissions before executing on resume.
 
-See [Effuse AI Agents, Tools & Vector Search](../../effuse/docs/ai.md) and [Query Builder](../../effuse/docs/queries.md) for `whereVectorSimilarTo` and `AiTestLayer` details.
+See `@openagentsinc/server-core/ai` and [Testing Coalesce Apps](./testing-coalesce.md) for vector similarity helpers and `AiTestLayer` details.

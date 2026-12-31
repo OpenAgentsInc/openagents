@@ -14,7 +14,7 @@ import {
   Storage,
   type StorageError,
   type TemporaryUrlOptions
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Clock, Context, Effect, Layer, Option, Schema } from "effect"
 import { mintPrefixedId } from "./tableTypes.ts"
 

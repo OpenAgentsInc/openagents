@@ -22,7 +22,7 @@ import {
   Migrations,
   normalizeSqlPlaceholders,
   Storage
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Duration, Effect, Layer, Option, Result } from "effect"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { importConvexExportToEffuse as cliImportConvexExport } from "../../scripts/migrate-convex-export-to-effuse.ts"

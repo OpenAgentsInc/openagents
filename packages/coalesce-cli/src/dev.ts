@@ -2,7 +2,7 @@
  * `coalesce dev` Concurrent Process Orchestrator (`@openagentsinc/coalesce-cli/dev`).
  *
  * Delegates HTTP server, queue/workflow worker, and Vite Plus HMR orchestration to
- * `@openagentsinc/effuse-cli` while attaching Coalesce's `.coax` -> `.wgsl` shader watch.
+ * `@openagentsinc/server-core-cli` while attaching Coalesce's `.coax` -> `.wgsl` shader watch.
  */
 import * as fs from "node:fs"
 import * as path from "node:path"
@@ -14,7 +14,7 @@ import {
   runDevCommand as runEffuseDevCommand,
   runInternalServe,
   runInternalWorker
-} from "@openagentsinc/effuse-cli"
+} from "./internal/index.ts"
 
 export { type DevProcessSpec, runInternalServe, runInternalWorker }
 

@@ -1039,16 +1039,13 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/ui/src/explorer/explorerDataflowProjection.ts": 1900,
   "packages/wallet/src/sparkWallet.ts": 1840,
   "apps/coalesce-site/src/App.ts": 1847,
-  "apps/effuse-site/src/App.ts": 1681,
   "apps/web/src/client/app/commands.ts": 1553,
   "apps/web/src/client/app/update/authAndConversationHandlers.ts": 1509,
   "apps/web/src/client/pages/tassadarPlaygrounds.ts": 1557,
-  "packages/effuse/src/ai/loop.ts": 1745,
-  "packages/effuse/src/server/db.ts": 1591,
-  "packages/effuse/src/server/middleware.ts": 1983,
-  "packages/effuse/src/server/model.ts": 2082,
-  "packages/effuse/src/server/storage.ts": 1618,
-  "packages/effuse/src/server/workflow.ts": 1632
+  "packages/server-core/src/ai/loop.ts": 1745,
+  "packages/server-core/src/server/db.ts": 1504,
+  "packages/server-core/src/server/middleware.ts": 2038,
+  "packages/server-core/src/server/storage.ts": 1618
 }
 
 const RATCHET_SKIP_DIRS = new Set([
@@ -1103,10 +1100,8 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
         rel.startsWith("apps/desktop/") ||
         rel.startsWith("apps/mobile/") ||
         rel.startsWith("apps/storybook/") ||
-        rel.startsWith("apps/effuse-site/") ||
         rel.startsWith("apps/coalesce-site/") ||
-        rel.startsWith("packages/effuse/") ||
-        rel.startsWith("packages/effuse-cli/") ||
+        rel.startsWith("packages/server-core/") ||
         rel.startsWith("packages/coalesce/") ||
         rel.startsWith("packages/coalesce-cli/")
       ) {

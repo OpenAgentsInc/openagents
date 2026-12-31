@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { Db, type DbApi } from "@openagentsinc/effuse/server"
+import { Db, type DbApi } from "@openagentsinc/server-core/server"
 import { Context, Data, Effect, Layer } from "effect"
 import {
   makeD1AuthRepository,

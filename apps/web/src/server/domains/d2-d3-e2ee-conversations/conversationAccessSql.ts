@@ -18,7 +18,7 @@ import type {
   DurableTurnRequest,
   TurnCheckpointSnapshot
 } from "@openagentsinc/shared/turn-recovery.ts"
-import type { DbApi, DbError } from "@openagentsinc/effuse/server"
+import type { DbApi, DbError } from "@openagentsinc/server-core/server"
 import { Effect, Option, Schema } from "effect"
 import { publicProjectsTable } from "../../db/catalogDomainsPart3.ts"
 import {

@@ -6,7 +6,7 @@
  * guards, secret scrubbing on `syncLocalDiscovered`, atomic CAS `refresh_lock_until_ms`
  * fencing, single-use `consumePendingOAuth`, and `afterCommit` LiveQuery invalidation.
  */
-import type { DbError } from "@openagentsinc/effuse/server"
+import type { DbError } from "@openagentsinc/server-core/server"
 import {
   defaultModelsForProvider,
   MANAGED_PROVIDER_ACCOUNT_ID,

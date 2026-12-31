@@ -13,7 +13,7 @@ import {
   type DbError,
   type DefinedSchedule,
   Schedule
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Clock, Duration, Effect } from "effect"
 import { makeProviderAccountsRepo } from "./d7ProviderAccountsRepo.ts"
 import { asNum, type EffuseDomainDeps, sqlBool } from "./dbRuntime.ts"

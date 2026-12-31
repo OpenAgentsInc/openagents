@@ -13,7 +13,7 @@ import {
   type SqlDialect,
   Storage,
   type StorageApi
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Config, ConfigProvider, Duration, Effect, Option, Schema } from "effect"
 import {
   type BlobRegistryApi,

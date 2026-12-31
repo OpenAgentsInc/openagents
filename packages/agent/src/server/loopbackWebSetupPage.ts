@@ -3,7 +3,7 @@
  *
  * Pure `effect/ui/html` SSR + `X-Coalesce` / `__COALESCE_PAGE__` protocol envelope
  * with external `/assets/setup.css` & `/assets/setup.js` (`GET /` HTML < 20 KiB),
- * zero upward `@openagentsinc/ui` or `@openagentsinc/effuse` imports (compatible with
+ * zero upward `@openagentsinc/ui` or `@openagentsinc/server-core` imports (compatible with
  * `node --experimental-strip-types`), zero React bytes, zero `localStorage` tokens,
  * zero `'unsafe-inline'`, and zero cloud/third-party endpoint strings.
  */

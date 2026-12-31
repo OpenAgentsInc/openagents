@@ -8,7 +8,7 @@
  * and `BehavioralSurgeryMarketplaceService`.
  */
 import crypto from "node:crypto"
-import { type DbApi } from "@openagentsinc/effuse/server"
+import { type DbApi } from "@openagentsinc/server-core/server"
 import { Clock, Config, ConfigProvider, Context, Effect, Layer } from "effect"
 import { EXA_DEFAULT_BASE_URL } from "@openagentsinc/shared/web-reader.ts"
 import { playgroundCheckpointsTable } from "../db/index.ts"

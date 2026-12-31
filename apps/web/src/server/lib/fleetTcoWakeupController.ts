@@ -23,7 +23,7 @@
  *
  * Strict Effect v4 (`0` `console.*`, `0` `Date.now()`, `0` `*Unsafe`, `0` `new Promise`).
  */
-import { Db, type DbApi } from "@openagentsinc/effuse/server"
+import { Db, type DbApi } from "@openagentsinc/server-core/server"
 import { Clock, Context, Effect, Layer, Option, Ref } from "effect"
 import * as Schema from "effect/Schema"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"

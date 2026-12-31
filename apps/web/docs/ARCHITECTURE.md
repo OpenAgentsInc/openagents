@@ -1,6 +1,6 @@
 # Architecture (`apps/web` & `openagents.com`)
 
-`apps/web` is the Web UI and Cloud Control Plane for OpenAgents, built on **Effect `4.2.0`**, **`@openagentsinc/effuse`**, **`@openagentsinc/coalesce`**, and **`@effect/ui`** (zero React, zero Convex/Confect), backed by **PostgreSQL 17** (`khala-sync-pg` in production/staging) and **SQLite** (`sqlite://` in local/self-hosted dev).
+`apps/web` is the Web UI and Cloud Control Plane for OpenAgents, built on **Effect `4.2.0`**, **`@openagentsinc/server-core`**, **`@openagentsinc/coalesce`**, and **`@effect/ui`** (zero React, zero Convex/Confect), backed by **PostgreSQL 17** (`khala-sync-pg` in production/staging) and **SQLite** (`sqlite://` in local/self-hosted dev).
 
 ---
 

@@ -32,7 +32,7 @@ import {
   makeDbService,
   Storage,
   type StorageApi
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { EXPLORER_TX_ATTESTATION_SCHEMA_V1 } from "@openagentsinc/shared/explorer.ts"
 import { generateNostrKeypair, getPublicKeyHex, pubkeyHexToNpub } from "@openagentsinc/shared/nip-schnorr.ts"
 import { Effect } from "effect"

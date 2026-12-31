@@ -2,14 +2,14 @@
  * Offline Coalesce, Effuse & UI Documentation Resolver (`coalesce docs [--effuse | --ui] [topic]`).
  *
  * Delegates offline Markdown directory discovery and single-line JSON / human rendering
- * directly to `@openagentsinc/effuse-cli`.
+ * directly to `@openagentsinc/server-core-cli`.
  */
 import {
   type CliSession,
   type ResolvedOfflineDocsDir,
   resolveOfflineDocsDir,
   runDocsCommand as runEffuseDocsCommand
-} from "@openagentsinc/effuse-cli"
+} from "./internal/index.ts"
 
 export type { ResolvedOfflineDocsDir }
 
@@ -29,7 +29,7 @@ export function resolveCoalesceDocsDir(
   const pkgName = options.ui
     ? "@openagentsinc/ui"
     : options.effuse
-      ? "@openagentsinc/effuse"
+      ? "@openagentsinc/server-core"
       : "@openagentsinc/coalesce"
   const envVarName = options.ui
     ? "UI_DOCS_ROOT"
@@ -125,7 +125,7 @@ export function runDocsCommand(params: {
     const packageName = parsed.ui
       ? "@openagentsinc/ui"
       : parsed.effuse
-        ? "@openagentsinc/effuse"
+        ? "@openagentsinc/server-core"
         : "@openagentsinc/coalesce"
     const envVarName = parsed.ui
       ? "UI_DOCS_ROOT"

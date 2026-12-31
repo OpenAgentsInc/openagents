@@ -5,7 +5,7 @@
 import { createHash, createHmac } from "node:crypto"
 import http from "node:http"
 import net from "node:net"
-import { createEffuseLiveClient, type EffuseWebSocketLike } from "@openagentsinc/effuse"
+import { createEffuseLiveClient, type EffuseWebSocketLike } from "@openagentsinc/server-core"
 import { Context } from "effect"
 import { HttpRouter } from "effect/http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"

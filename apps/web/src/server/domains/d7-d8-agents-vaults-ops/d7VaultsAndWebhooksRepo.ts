@@ -5,7 +5,7 @@
  *   - `browser_sessions` (`makeBrowserSessionsRepo`)
  *   - `webhook_deliveries` + `pr_fix_iterations` (`makeWebhookStateRepo`)
  */
-import type { DbError } from "@openagentsinc/effuse/server"
+import type { DbError } from "@openagentsinc/server-core/server"
 import type {
   BrowserHostKind,
   BrowserSessionStatus,

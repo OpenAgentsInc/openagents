@@ -34,7 +34,7 @@ import {
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { sanitizeProviderShortText, validateProviderBaseUrl } from "@openagentsinc/shared/provider-security.ts"
 import { isValidOnePasswordReference, ONE_PASSWORD_PLACEHOLDER } from "@openagentsinc/shared/secrets.ts"
-import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
+import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/server-core/server"
 import {
   AcpRegistryError,
   AcpRegistryService,

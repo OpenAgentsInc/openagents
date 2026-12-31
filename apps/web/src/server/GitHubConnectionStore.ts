@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
-import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
+import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/server-core/server"
 import { Context, Data, Effect, Layer, Option, Redacted } from "effect"
 import { isProductionEnvironment } from "./Auth.ts"
 import { makeGitHubVaultRepo } from "./domains/d7-d8-agents-vaults-ops/d7VaultsAndWebhooksRepo.ts"

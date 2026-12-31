@@ -30,7 +30,7 @@ import {
   StatusTelemetryServiceLive
 } from "../server/StatusTelemetryService.ts"
 import { formatRelativeStaleAge } from "../client/pages/StatusPage.ts"
-import { Db } from "@openagentsinc/effuse/server"
+import { Db } from "@openagentsinc/server-core/server"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { fleetBackendHealthTable } from "../server/db/index.ts"
 import {

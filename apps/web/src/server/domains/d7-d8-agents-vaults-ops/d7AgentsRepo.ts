@@ -3,7 +3,7 @@
  *   - `agent_device_codes` (`makeAgentDeviceCodesRepo`)
  *   - `agent_registrations` (`makeAgentRegistrationsRepo`)
  */
-import type { DbError } from "@openagentsinc/effuse/server"
+import type { DbError } from "@openagentsinc/server-core/server"
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
 import { Effect } from "effect"
 import { accountsTable, revokedSessionsTable } from "../../db/catalogDomainsPart1.ts"

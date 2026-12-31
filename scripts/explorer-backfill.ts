@@ -71,7 +71,7 @@ const ensureNodeTsResolveHooks = (): void => {
       try {
         return nextResolve(specifier, context)
       } catch (err) {
-        if (specifier === "@openagentsinc/effuse/server") {
+        if (specifier === "@openagentsinc/server-core/server") {
           const entry = path.join(repoRoot, "packages/effuse/src/server/index.ts")
           if (fs.existsSync(entry)) {
             return nextResolve(pathToFileURL(entry).href, context)

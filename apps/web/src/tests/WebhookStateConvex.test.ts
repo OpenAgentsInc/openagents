@@ -1,4 +1,4 @@
-import { Db, DbError } from "@openagentsinc/effuse/server"
+import { Db, DbError } from "@openagentsinc/server-core/server"
 import { describe, expect, it } from "@effect/vitest"
 import type { ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
 import { Effect, Layer, Result } from "effect"

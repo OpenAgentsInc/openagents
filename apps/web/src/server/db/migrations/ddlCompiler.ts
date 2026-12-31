@@ -6,7 +6,7 @@
  * `CREATE [UNIQUE] INDEX IF NOT EXISTS`) that executes identically on both `node:sqlite`
  * (`PRAGMA foreign_keys = ON`) and PostgreSQL 17 with deterministic migration checksums.
  */
-import type { MigrationSchemaBuilder } from "@openagentsinc/effuse/server"
+import type { MigrationSchemaBuilder } from "@openagentsinc/server-core/server"
 import type { SqlColumnKind, TableCatalogEntry } from "../tableTypes.ts"
 
 function q(identifier: string): string {

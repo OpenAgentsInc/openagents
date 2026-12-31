@@ -2,7 +2,7 @@
  * Bounded Serverless SWR Health Refresh & Effuse `fleet_backend_health` Persistence
  * (`OO-01` / `OO-22` / `#15133` — `maxStaleMs: 15_000`, `timeoutMs: 1_500`).
  */
-import { Db, type DbApi } from "@openagentsinc/effuse/server"
+import { Db, type DbApi } from "@openagentsinc/server-core/server"
 import { Duration, Effect, Option } from "effect"
 import {
   listFleetBackendHealthSql,

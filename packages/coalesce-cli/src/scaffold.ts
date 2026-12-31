@@ -3,7 +3,7 @@
  *
  * Delegates `.tar.gz` archive extraction, `.env` `APP_KEY` generation, skill/symlink setup,
  * dependency linking, and initial `tsc --noEmit` + boot validation to `scaffoldEffuseProject`
- * from `@openagentsinc/effuse-cli`, while tailoring Coalesce's 2-layer dependencies, capability
+ * from `@openagentsinc/server-core-cli`, while tailoring Coalesce's 2-layer dependencies, capability
  * grants, and Coax/Psionic/Mobile/Desktop shell descriptors.
  */
 import * as fs from "node:fs"
@@ -17,7 +17,7 @@ import {
   generateFreshAppKey,
   linkEffuseWorkspaceNodeModules,
   scaffoldEffuseProject
-} from "@openagentsinc/effuse-cli"
+} from "./internal/index.ts"
 
 export { generateFreshAppKey }
 
@@ -229,17 +229,17 @@ function customizeCoalesceStarterFiles(params: {
     version: typeof raw["version"] === "string" ? raw["version"] : "0.2.0",
     private: true,
     type: "module",
-    description: `Coalesce ${preset} application powered by Effect 4.2.0, @openagentsinc/effuse, @openagentsinc/coalesce, and @openagentsinc/ui.`,
+    description: `Coalesce ${preset} application powered by Effect 4.2.0, @openagentsinc/server-core, @openagentsinc/coalesce, and @openagentsinc/ui.`,
     coalesce: {
       preset,
-      layer: "@openagentsinc/coalesce -> @openagentsinc/effuse",
+      layer: "@openagentsinc/coalesce -> @openagentsinc/server-core",
       targets: presetTargets(preset),
       bridge: preset !== "web",
       shells: presetShellDescriptors(preset)
     },
     dependencies: {
       "@openagentsinc/coalesce": existingDeps["@openagentsinc/coalesce"] ?? "^0.2.0",
-      "@openagentsinc/effuse": existingDeps["@openagentsinc/effuse"] ?? "^0.1.0",
+      "@openagentsinc/server-core": existingDeps["@openagentsinc/server-core"] ?? "^0.1.0",
       "@openagentsinc/shared": existingDeps["@openagentsinc/shared"] ?? "^0.1.0",
       "@openagentsinc/ui": existingDeps["@openagentsinc/ui"] ?? "^0.1.0",
       effect: existingDeps["effect"] ?? "^4.2.0",

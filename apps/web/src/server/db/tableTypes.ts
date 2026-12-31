@@ -5,7 +5,7 @@
  * while minting sortable `<prefix>_<12hexTimestampMs><16hexRand>` IDs on new rows.
  */
 import { randomBytes } from "node:crypto"
-import { Inflector } from "@openagentsinc/effuse/server"
+import { Inflector } from "@openagentsinc/server-core/server"
 import { Schema } from "effect"
 
 export type DomainMigrationGroupId =

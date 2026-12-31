@@ -11,7 +11,7 @@ import {
   makeDbService,
   Migrations,
   quoteIdentifierForDialect
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { ApiRoutes } from "../server/apiRoutes.ts"

@@ -7,7 +7,7 @@
  *      visits, `SimClock` `coaxEpochMs` synchronization over `VirtualClock.onTick`, and
  *      `verifyCoaxPersistedCompat`).
  *   2. `packages/coalesce/src/index.ts` (client root) and its transitive local/Effuse client graph
- *      contain `0` imports from `@openagentsinc/effuse/server` or `node:*`.
+ *      contain `0` imports from `@openagentsinc/server-core/server` or `node:*`.
  */
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -41,7 +41,7 @@ import {
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const COALESCE_SRC_DIR = path.resolve(__dirname, "../src")
-const EFFUSE_SRC_DIR = path.resolve(__dirname, "../../effuse/src")
+const SERVER_CORE_SRC_DIR = path.resolve(__dirname, "../../server-core/src")
 const FORBIDDEN_GOOGLE_URL = ["https://generativelanguage", ".googleapis.com/v1beta"].join("")
 const FORBIDDEN_GOOGLE_ENV_KEY = ["GEMINI", "API", "KEY"].join("_")
 
@@ -76,7 +76,7 @@ function resolveLocalTsFile(fromFile: string, specifier: string): string | null 
 }
 
 describe("Coalesce -> Effuse 2-Layer Composition & Client Purity", () => {
-  it("keeps packages/coalesce/src/index.ts 100% client-safe with 0 @openagentsinc/effuse/server or node:* imports", () => {
+  it("keeps packages/coalesce/src/index.ts 100% client-safe with 0 @openagentsinc/server-core/server or node:* imports", () => {
     const entryFile = path.join(COALESCE_SRC_DIR, "index.ts")
     const visited = new Set<string>()
     const queue: Array<string> = [entryFile]
@@ -97,18 +97,18 @@ describe("Coalesce -> Effuse 2-Layer Composition & Client Purity", () => {
           continue
         }
         if (
-          spec.includes("@openagentsinc/effuse/server") ||
+          spec.includes("@openagentsinc/server-core/server") ||
           spec.includes("@openagentsinc/coalesce/server")
         ) {
           violations.push(`${rel} -> forbidden server subpath "${spec}"`)
           continue
         }
-        if (spec === "@openagentsinc/effuse") {
-          queue.push(path.join(EFFUSE_SRC_DIR, "index.ts"))
+        if (spec === "@openagentsinc/server-core") {
+          queue.push(path.join(SERVER_CORE_SRC_DIR, "index.ts"))
           continue
         }
-        if (spec === "@openagentsinc/effuse/page") {
-          queue.push(path.join(EFFUSE_SRC_DIR, "page", "index.ts"))
+        if (spec === "@openagentsinc/server-core/page") {
+          queue.push(path.join(SERVER_CORE_SRC_DIR, "page", "index.ts"))
           continue
         }
         if (spec.startsWith(".")) {

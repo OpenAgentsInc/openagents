@@ -35,7 +35,7 @@ import {
   makeDbService,
   Migrations,
   runPreUpgradeMiddleware
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { computeInferenceCostMicros, HELIUM_FREE_MODEL_ID } from "@openagentsinc/shared/credits.ts"
 import { ConfigProvider, Effect, Exit } from "effect"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"

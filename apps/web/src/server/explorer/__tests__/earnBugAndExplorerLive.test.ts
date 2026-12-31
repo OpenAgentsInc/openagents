@@ -4,7 +4,7 @@ import {
   readEmbeddedCoalescePage
 } from "@openagentsinc/coalesce"
 import { CoalesceApp } from "@openagentsinc/coalesce/server"
-import { Db, makeDbService, Migrations } from "@openagentsinc/effuse/server"
+import { Db, makeDbService, Migrations } from "@openagentsinc/server-core/server"
 import { BUG_REPORT_V1_SCHEMA_ID } from "@openagentsinc/shared/earn-concierge.ts"
 import { CANONICAL_SOVEREIGN_AGENTS } from "@openagentsinc/shared/explorer.ts"
 import { Effect, Layer, Option } from "effect"

@@ -1,14 +1,14 @@
 /**
- * `CoalesceApp` (over `@openagentsinc/effuse/server`) + `psionic://shm/` `CSHM` + Tier-3 GPU Slab Hot-Path Benchmark.
+ * `CoalesceApp` (over `@openagentsinc/server-core/server`) + `psionic://shm/` `CSHM` + Tier-3 GPU Slab Hot-Path Benchmark.
  *
  * Seeds 10 authors & 200 chirps (`Chirper` schema), benchmarks:
- *   1. `GET /api/v1/chirps` (paginated 50 with eager-loaded `author` via `CoalesceApp` -> `EffuseApp`)
+ *   1. `GET /api/v1/chirps` (paginated 50 with eager-loaded `author` via 2 SQL queries)
  *   2. `GET /api/v1/chirps/{id}` (single chirp with eager-loaded `author`)
  *   3. `psionic://shm/` `CSHM` binary slot write/read (`768`-dim `Float32Array`, `0` base64 bytes)
  *   4. Tier-3 GPU Zeratul slab frame encoding (`encodeZeratulSlabHeader` + instance/glyph slab)
  * and asserts p50/p95 latency and per-request heap allocation ceilings.
  */
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
 import {
   CSHM_DTYPE_F32,
@@ -24,11 +24,9 @@ import {
   CoalesceApp,
   CoalesceResponse,
   Db,
-  Factory,
   makeDbService,
   Migration,
-  Migrations,
-  Model
+  Migrations
 } from "../src/server/index.js"
 
 const createChirperSchema = Migration.define({
@@ -56,48 +54,83 @@ const createChirperSchema = Migration.define({
       })
 })
 
-const Author = Model.define("Author", {
-  table: "authors",
-  schema: Schema.Struct({
-    id: Schema.String,
-    name: Schema.String,
-    handle: Schema.String,
-    bio: Schema.String,
-    createdAt: Schema.String,
-    updatedAt: Schema.String
+interface AuthorRow {
+  readonly id: string
+  readonly name: string
+  readonly handle: string
+  readonly bio: string
+  readonly created_at: string
+  readonly updated_at: string
+}
+
+interface ChirpRow {
+  readonly id: string
+  readonly author_id: string
+  readonly message: string
+  readonly likes_count: number
+  readonly created_at: string
+  readonly updated_at: string
+}
+
+const queryChirpsPageWithAuthors = (limit: number) =>
+  Effect.gen(function* () {
+    const db = yield* Db
+    const rows = yield* db.query<ChirpRow>(
+      "SELECT id, author_id, message, likes_count, created_at, updated_at FROM chirps ORDER BY created_at DESC, id DESC LIMIT ?",
+      [limit + 1]
+    )
+    const hasMore = rows.length > limit
+    const pageRows = hasMore ? rows.slice(0, limit) : rows
+    const authorIds = [...new Set(pageRows.map((r) => r.author_id))]
+    const authorRows =
+      authorIds.length > 0
+        ? yield* db.query<AuthorRow>(
+            `SELECT id, name, handle, bio, created_at, updated_at FROM authors WHERE id IN (${authorIds.map(() => "?").join(", ")})`,
+            authorIds
+          )
+        : []
+    const authorById = new Map(authorRows.map((a) => [a.id, a]))
+    const data = pageRows.map((r) => ({
+      id: r.id,
+      authorId: r.author_id,
+      message: r.message,
+      likesCount: r.likes_count,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      author: authorById.get(r.author_id)!
+    }))
+    return {
+      data,
+      meta: {
+        hasMore,
+        nextCursor: hasMore ? pageRows[pageRows.length - 1]?.id ?? null : null
+      }
+    }
   })
-})
 
-const Chirp = Model.define("Chirp", {
-  table: "chirps",
-  schema: Schema.Struct({
-    id: Schema.String,
-    authorId: Schema.String,
-    message: Schema.String,
-    likesCount: Schema.Number,
-    createdAt: Schema.String,
-    updatedAt: Schema.String
-  }),
-  relations: (rel) => ({
-    author: rel.belongsTo(() => Author, { foreignKey: "authorId" })
+const querySingleChirpWithAuthor = (id: string) =>
+  Effect.gen(function* () {
+    const db = yield* Db
+    const rows = yield* db.query<ChirpRow>(
+      "SELECT id, author_id, message, likes_count, created_at, updated_at FROM chirps WHERE id = ? LIMIT 1",
+      [id]
+    )
+    const chirp = rows[0]
+    if (!chirp) return null
+    const authors = yield* db.query<AuthorRow>(
+      "SELECT id, name, handle, bio, created_at, updated_at FROM authors WHERE id = ? LIMIT 1",
+      [chirp.author_id]
+    )
+    return {
+      id: chirp.id,
+      authorId: chirp.author_id,
+      message: chirp.message,
+      likesCount: chirp.likes_count,
+      createdAt: chirp.created_at,
+      updatedAt: chirp.updated_at,
+      author: authors[0]!
+    }
   })
-})
-
-const AuthorFactory = Factory.define(Author, ({ faker, seq }) => ({
-  id: `author_${String(seq).padStart(3, "0")}`,
-  name: faker.name(),
-  handle: `chirper_${seq}_${faker.alphaNumeric(4)}`,
-  bio: faker.sentence(8)
-}))
-
-const ChirpFactory = Factory.define(Chirp, ({ faker, seq }) => ({
-  id: `chirp_${String(seq).padStart(4, "0")}`,
-  authorId: `author_${String(((seq - 1) % 10) + 1).padStart(3, "0")}`,
-  message: faker.sentence(12),
-  likesCount: faker.intBetween(0, 250),
-  createdAt: new Date(1_798_156_800_000 + seq * 1_000).toISOString(),
-  updatedAt: new Date(1_798_156_800_000 + seq * 1_000).toISOString()
-}))
 
 interface BenchMetrics {
   readonly name: string
@@ -193,13 +226,36 @@ describe("CoalesceApp over Effuse + psionic://shm CSHM + Tier-3 GPU Slab Hot-Pat
         const dbService = Db.of(built.api)
 
         yield* Effect.gen(function* () {
-          AuthorFactory.resetSequence()
-          ChirpFactory.resetSequence()
           yield* Migrations.run([createChirperSchema])
-          const authors = yield* AuthorFactory.createMany(10)
-          const chirps = yield* ChirpFactory.createMany(200)
-          expect(authors).toHaveLength(10)
-          expect(chirps).toHaveLength(200)
+          const db = yield* Db
+          const baseTs = new Date(1_798_156_800_000).toISOString()
+          for (let seq = 1; seq <= 10; seq++) {
+            yield* db.exec(
+              "INSERT INTO authors (id, name, handle, bio, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+              [
+                `author_${String(seq).padStart(3, "0")}`,
+                `Author ${seq}`,
+                `chirper_${seq}_a${seq}`,
+                `Deterministic benchmark author ${seq}`,
+                baseTs,
+                baseTs
+              ]
+            )
+          }
+          for (let seq = 1; seq <= 200; seq++) {
+            const ts = new Date(1_798_156_800_000 + seq * 1_000).toISOString()
+            yield* db.exec(
+              "INSERT INTO chirps (id, author_id, message, likes_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+              [
+                `chirp_${String(seq).padStart(4, "0")}`,
+                `author_${String(((seq - 1) % 10) + 1).padStart(3, "0")}`,
+                `Benchmark chirp message ${seq}`,
+                seq % 250,
+                ts,
+                ts
+              ]
+            )
+          }
         }).pipe(Effect.provideService(Db, dbService))
 
         return { dbService, closeAll: built.closeAll }
@@ -212,15 +268,7 @@ describe("CoalesceApp over Effuse + psionic://shm CSHM + Tier-3 GPU Slab Hot-Pat
         routes: (router) => {
           router.get("/api/v1/chirps", () =>
             Effect.gen(function* () {
-              const page = yield* Chirp.query()
-                .with("author")
-                .cursorPaginate({
-                  limit: 50,
-                  sort: [
-                    { column: "createdAt", direction: "desc" },
-                    { column: "id", direction: "desc" }
-                  ]
-                })
+              const page = yield* queryChirpsPageWithAuthors(50)
               return CoalesceResponse.json(page)
             })
           )
@@ -247,15 +295,7 @@ describe("CoalesceApp over Effuse + psionic://shm CSHM + Tier-3 GPU Slab Hot-Pat
       const chirpsIndexMetrics = await runAsyncBench("GET /api/v1/chirps (limit=50 + author)", 15, 150, () =>
         Effect.runPromise(
           Effect.gen(function* () {
-            const page = yield* Chirp.query()
-              .with("author")
-              .cursorPaginate({
-                limit: 50,
-                sort: [
-                  { column: "createdAt", direction: "desc" },
-                  { column: "id", direction: "desc" }
-                ]
-              })
+            const page = yield* queryChirpsPageWithAuthors(50)
             return JSON.stringify(page)
           }).pipe(Effect.provideService(Db, seededHandle.dbService))
         )
@@ -268,7 +308,7 @@ describe("CoalesceApp over Effuse + psionic://shm CSHM + Tier-3 GPU Slab Hot-Pat
         const targetId = `chirp_${String(idNum).padStart(4, "0")}`
         return Effect.runPromise(
           Effect.gen(function* () {
-            const row = yield* Chirp.query().where("id", targetId).with("author").firstOrFail()
+            const row = yield* querySingleChirpWithAuthor(targetId)
             return JSON.stringify({ data: row })
           }).pipe(Effect.provideService(Db, seededHandle.dbService))
         )

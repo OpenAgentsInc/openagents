@@ -1,6 +1,6 @@
 /**
  * Public Declaude Landing Page Routes (`GET /declaude` & `GET /declaude.md`)
- * powered by `@openagentsinc/effuse` (`EffuseApp.define` + `EffusePage.define`).
+ * powered by `@openagentsinc/server-core` (`EffuseApp.define` + `EffusePage.define`).
  *
  * Security & policy invariants:
  *   - Explicit static `authScope: "public"` in `routeAuth.ts`.

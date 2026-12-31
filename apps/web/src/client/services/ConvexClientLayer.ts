@@ -7,7 +7,7 @@
  * Desktop token bridge overrides (`layerDesktop`) and injected test sockets.
  */
 import { Context, Effect, Exit, Layer, Scope, Stream } from "effect"
-import type { EffuseWebSocketLike } from "@openagentsinc/effuse"
+import type { EffuseWebSocketLike } from "@openagentsinc/server-core"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   getInitialDesktopMeta,

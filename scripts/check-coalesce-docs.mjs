@@ -14,9 +14,9 @@
  *   5. Every ```ts / ```tsx fenced code block parses cleanly via TypeScript (`diagnostics.length === 0`)
  *      and every ```coax block has balanced delimiters.
  *   6. Zero forbidden patterns (direct vendor endpoints/keys, retired fonts, `AsyncLocalStorage`, `from "react"`).
- *   7. `packages/coalesce/templates/starter/` contains `AGENTS.md`, `CLAUDE.md` symlink, `@openagentsinc/effuse` +
+ *   7. `packages/coalesce/templates/starter/` contains `AGENTS.md`, `CLAUDE.md` symlink, `@openagentsinc/server-core` +
  *      `@openagentsinc/coalesce` + `@openagentsinc/ui` dependencies, `CoalesceApp.define`, all 9 `.agents/skills/*`,
- *      clean TypeScript files, and working offline `docs-path.mjs` resolution (`--effuse`, `--ui`, default).
+ *      clean TypeScript files, and working offline `docs-path.mjs` resolution (`--ui`, default).
  */
 
 import { execFileSync } from "node:child_process"
@@ -465,14 +465,6 @@ function resolveDocLinkTarget(href, sourceFilePath, rootDir) {
       "docs",
       decodedPath.slice("@openagentsinc/coalesce/docs/".length)
     )
-  } else if (decodedPath.startsWith("@openagentsinc/effuse/docs/")) {
-    targetFile = path.join(
-      rootDir,
-      "packages",
-      "effuse",
-      "docs",
-      decodedPath.slice("@openagentsinc/effuse/docs/".length)
-    )
   } else {
     targetFile = path.resolve(path.dirname(sourceFilePath), decodedPath)
   }
@@ -512,7 +504,6 @@ function walkFilesRecursive(dir) {
 function hasMandatoryEffuseDisambiguation(text) {
   return (
     text.includes("Disambiguation:") &&
-    text.includes("Effuse") &&
     text.includes("docs/mobile/effect-native-audit.md")
   )
 }
@@ -563,18 +554,13 @@ export function checkCoalesceDocs(options = {}) {
     }
   }
 
-  // 2. Enforce mandatory Effuse disambiguation note + cross-links in packages/coalesce/docs/documentation.md
+  // 2. Enforce mandatory disambiguation note + UI cross-links in packages/coalesce/docs/documentation.md
   const coalesceTocPath = path.join(coalesceDocsDir, "documentation.md")
   if (fs.existsSync(coalesceTocPath)) {
     const coalesceTocText = fs.readFileSync(coalesceTocPath, "utf8")
     if (!hasMandatoryEffuseDisambiguation(coalesceTocText)) {
       errors.push(
-        `packages/coalesce/docs/documentation.md: Missing mandatory 1-line Effuse disambiguation note referencing docs/mobile/effect-native-audit.md.`
-      )
-    }
-    if (!coalesceTocText.includes("../../effuse/docs/documentation.md")) {
-      errors.push(
-        `packages/coalesce/docs/documentation.md: Must cross-link Layer-1 Effuse docs ("../../effuse/docs/documentation.md").`
+        `packages/coalesce/docs/documentation.md: Missing mandatory 1-line disambiguation note referencing docs/mobile/effect-native-audit.md.`
       )
     }
     if (!coalesceTocText.includes("../../ui/docs/documentation.md")) {
@@ -715,7 +701,7 @@ export function checkCoalesceDocs(options = {}) {
     try {
       const pkg = JSON.parse(fs.readFileSync(starterPkgJsonPath, "utf8"))
       const deps = pkg.dependencies ?? {}
-      for (const reqDep of ["@openagentsinc/coalesce", "@openagentsinc/effuse", "@openagentsinc/ui"]) {
+      for (const reqDep of ["@openagentsinc/coalesce", "@openagentsinc/server-core", "@openagentsinc/ui"]) {
         if (typeof deps[reqDep] !== "string") {
           errors.push(
             `packages/coalesce/templates/starter/package.json: Missing required dependency "${reqDep}".`

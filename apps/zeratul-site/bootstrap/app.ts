@@ -12,7 +12,7 @@ import {
   ResourceHandler,
   type RequestContext,
   type ViteManifestChunk
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Result, Schema } from "effect"
 import { renderZeratulSiteView, type ZeratulMsg } from "../src/App.ts"
 import {

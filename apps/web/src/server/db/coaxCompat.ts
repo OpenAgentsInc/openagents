@@ -7,7 +7,7 @@
  */
 import { execFile } from "node:child_process"
 import * as path from "node:path"
-import { MigrationError } from "@openagentsinc/effuse/server"
+import { MigrationError } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 
 export interface VerifyCoaxCompatOptions {

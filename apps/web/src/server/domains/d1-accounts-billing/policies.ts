@@ -1,11 +1,11 @@
 /**
- * Domain D1 Authorization Policies (`@openagentsinc/effuse/server` `Policy.define`).
+ * Domain D1 Authorization Policies (`@openagentsinc/server-core/server` `Policy.define`).
  *
  * Centralizes RBAC decisions for `Team` (`owner`, `admin`, `member`, `viewer`) and
  * `PublicProject` (`private`, `team`, `public`) across HTTP routes, repositories, and
  * `D1_LIVE_QUERIES`.
  */
-import { Policy } from "@openagentsinc/effuse/server"
+import { Policy } from "@openagentsinc/server-core/server"
 import {
   canManageTeamRole,
   canWriteTeamRole,

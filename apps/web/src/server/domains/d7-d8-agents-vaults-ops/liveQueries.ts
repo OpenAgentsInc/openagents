@@ -13,7 +13,7 @@ import {
   Db,
   LiveQuery,
   type LiveQueryContext
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { builtInEnvironments } from "@openagentsinc/shared/environments.ts"
 import { Effect, Schema } from "effect"
 import * as S from "../../db/sharedSchemas.ts"

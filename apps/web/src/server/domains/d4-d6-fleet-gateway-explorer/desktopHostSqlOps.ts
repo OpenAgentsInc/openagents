@@ -2,7 +2,7 @@
  * Domain D4 Detached Exec-Ops & Fleet Control SQL Operations (`#15133`).
  */
 import { randomUUID } from "node:crypto"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import {
   NIP_REACH_PRESENCE_TTL_MS,
   NIP_TERM_MAX_OUTPUT_BYTES,

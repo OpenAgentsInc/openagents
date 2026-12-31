@@ -6,7 +6,7 @@ import {
   verify as cryptoVerify,
   type JsonWebKey
 } from "node:crypto"
-import { Db, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
+import { Db, LiveQueryInvalidator } from "@openagentsinc/server-core/server"
 import { Data, Clock, Context, Effect, Layer, Option, Redacted } from "effect"
 import {
   defaultModelsForProvider,

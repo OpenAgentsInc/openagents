@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
+import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/server-core/server"
 import {
   aggregateAtifTraceStats,
   ATIF_V2_SCHEMA_VERSION,

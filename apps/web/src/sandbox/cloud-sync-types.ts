@@ -8,7 +8,7 @@ import { Data } from "effect"
 import type {
   EffuseLiveClient,
   EffuseWebSocketLike
-} from "@openagentsinc/effuse/liveClient.ts"
+} from "@openagentsinc/server-core/liveClient.ts"
 import type { TurnGitCheckpoint, WorkspaceCheckpoint } from "@openagentsinc/shared/turn-recovery.ts"
 
 export const CLOUD_SYNC_INLINE_EVENT_CAP_BYTES = 128 * 1024

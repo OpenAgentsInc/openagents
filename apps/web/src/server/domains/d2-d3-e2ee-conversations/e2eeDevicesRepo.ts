@@ -8,7 +8,7 @@ import {
   canonicalSyncDigest,
   type CanonicalSyncDigestInput
 } from "@openagentsinc/shared/sync-digest.ts"
-import type { DbApi, DbError, LiveQueryInvalidatorApi } from "@openagentsinc/effuse/server"
+import type { DbApi, DbError, LiveQueryInvalidatorApi } from "@openagentsinc/server-core/server"
 import { Effect, Schema } from "effect"
 import {
   accountKeyEpochsTable,

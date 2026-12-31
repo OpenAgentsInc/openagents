@@ -3,7 +3,7 @@
  * (`conversations`, `turns`, `turn_events`) backed by Effuse SQL `Db` (`#15132`).
  */
 import { createHash } from "node:crypto"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import type { DurableTurnRequest, TurnCheckpointSnapshot } from "@openagentsinc/shared/turn-recovery.ts"
 import { Effect } from "effect"
 import type { EncryptionKeyServiceApi } from "./crypto/EncryptionKeyService.ts"

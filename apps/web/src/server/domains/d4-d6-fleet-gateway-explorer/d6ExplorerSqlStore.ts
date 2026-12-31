@@ -7,7 +7,7 @@
  * `explorer_aggregate_rollups`, `explorer_ingestion_cursors`, `explorer_royalty_ledger`)
  * across both `sqlite://:memory:` and PostgreSQL 17 (`PgWireClient`).
  */
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import {
   isSovereignOrProtocolPoolActorKey,
   mergeExplorerVerificationTiers,

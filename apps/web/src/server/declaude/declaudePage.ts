@@ -1,5 +1,5 @@
 /**
- * React-free `@openagentsinc/effuse` Darklit v2 SSR view for `GET /declaude`.
+ * React-free `@openagentsinc/server-core` Darklit v2 SSR view for `GET /declaude`.
  *
  * Strictly obeys `docs/design/DESIGN-BIBLE.md`:
  *   - `#000000` void ground, 1px hairlines, zero drop shadows, zero gradients, zero boxes inside boxes.
@@ -9,7 +9,7 @@
  *     USD credits only (`$0 / $20 / $100 / $200`, `$5` Starter Credits).
  */
 import type { Html } from "effect/ui/html"
-import { EffusePage } from "@openagentsinc/effuse/server"
+import { EffusePage } from "@openagentsinc/server-core/server"
 import { InlinePair, RingGlyph, type RingGlyphOptions } from "@openagentsinc/ui"
 import {
   DECLAUDE_DOSSIER_URL,

@@ -61,7 +61,7 @@ export function resolveDocMarkdownHref(
   const normalizedPath = pathPart.replace(/\\/g, "/").trim()
   if (
     normalizedPath.includes("effuse/docs/") ||
-    normalizedPath.startsWith("@openagentsinc/effuse/docs/")
+    normalizedPath.startsWith("@openagentsinc/server-core/docs/")
   ) {
     const effuseLeaf = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1)
     const effuseStem = effuseLeaf.endsWith(".md")

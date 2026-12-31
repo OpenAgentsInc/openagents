@@ -11,7 +11,7 @@ import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { type DbApi, makeDbService } from "@openagentsinc/effuse/server"
+import { type DbApi, makeDbService } from "@openagentsinc/server-core/server"
 import {
   EXPLORER_DISCLOSURE_CHANGE_SCHEMA_V1,
   EXPLORER_TX_ATTESTATION_SCHEMA_V1,

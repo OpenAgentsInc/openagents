@@ -1,14 +1,19 @@
 import {
+  CoalesceResponse,
   Policy,
   type RequestContext,
   type ResourceHandler,
-  Response,
-  type RouteHandler,
-  validateInput
+  RouteModelNotFoundError,
+  type RouteHandler
 } from "@openagentsinc/coalesce/server"
-import { Effect } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { CreateChirp, CreateChirpInput } from "../actions/CreateChirp.ts"
-import { Chirp, ChirpPolicy } from "../models/Chirp.ts"
+import {
+  ChirpPolicy,
+  deleteChirpById,
+  findChirpById,
+  listChirps
+} from "../models/Chirp.ts"
 import { HomePage } from "../surfaces/HomePage.ts"
 
 export const chirpsHandler: Record<
@@ -17,52 +22,64 @@ export const chirpsHandler: Record<
 > &
   ResourceHandler<unknown, unknown> = {
   index: Effect.fn("chirpsHandler.index")(function* (ctx: RequestContext) {
-    const page = yield* Chirp.query()
-      .orderBy("created_at", "desc")
-      .orderBy("id", "desc")
-      .cursorPaginate({ limit: 25, cursor: ctx.query["cursor"] })
+    const chirps = yield* listChirps(25)
 
     if (ctx.wantsJson) {
-      return Response.json({ data: page.data, nextCursor: page.meta.nextCursor })
+      return CoalesceResponse.json({ data: chirps, nextCursor: null })
     }
 
     return yield* HomePage.render(ctx, {
-      chirps: page.data,
-      nextCursor: page.meta.nextCursor
+      chirps,
+      nextCursor: null
     })
   }),
 
   store: Effect.fn("chirpsHandler.store")(function* (ctx: RequestContext) {
-    const input = yield* validateInput(CreateChirpInput, ctx.body)
+    const decoded = Schema.decodeUnknownResult(CreateChirpInput)(ctx.body)
+    if (Result.isFailure(decoded)) {
+      return CoalesceResponse.json(
+        { message: "Validation failed.", errors: { body: ["Must be 1..280 characters."] } },
+        { status: 422 }
+      )
+    }
+
     const createChirp = yield* CreateChirp
     const created = yield* createChirp.execute({
       authorId: ctx.user?.id ?? "usr_guest",
       authorHandle: ctx.user?.handle ?? "@guest",
-      body: input.body
+      body: decoded.success.body
     })
 
     if (ctx.wantsJson) {
-      return Response.json({ data: created }, { status: 201 })
+      return CoalesceResponse.json({ data: created }, { status: 201 })
     }
 
-    return Response.redirect("/chirps")
+    return CoalesceResponse.redirect("/chirps")
   }),
 
   show: Effect.fn("chirpsHandler.show")(function* (ctx: RequestContext) {
-    const chirp = yield* Chirp.findOrFail(ctx.params["chirp"] ?? "")
+    const id = ctx.params["chirp"] ?? ""
+    const chirp = yield* findChirpById(id)
+    if (!chirp) {
+      return yield* new RouteModelNotFoundError({ param: "chirp", message: "Chirp not found." })
+    }
     yield* Policy.authorize(ctx.user, ChirpPolicy, "view", chirp)
-    return Response.json({ data: chirp })
+    return CoalesceResponse.json({ data: chirp })
   }),
 
   destroy: Effect.fn("chirpsHandler.destroy")(function* (ctx: RequestContext) {
-    const chirp = yield* Chirp.findOrFail(ctx.params["chirp"] ?? "")
+    const id = ctx.params["chirp"] ?? ""
+    const chirp = yield* findChirpById(id)
+    if (!chirp) {
+      return yield* new RouteModelNotFoundError({ param: "chirp", message: "Chirp not found." })
+    }
     yield* Policy.authorize(ctx.user, ChirpPolicy, "delete", chirp)
-    yield* Chirp.destroy(chirp.id)
+    yield* deleteChirpById(chirp.id)
 
     if (ctx.wantsJson) {
-      return Response.noContent()
+      return CoalesceResponse.noContent()
     }
 
-    return Response.back("/chirps")
+    return CoalesceResponse.back("/chirps")
   })
 }

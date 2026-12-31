@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Full-stack Coalesce application starter powered by Effect 4.2.0, @openagentsinc/effuse, @openagentsinc/coalesce, and @openagentsinc/ui.",
+  "description": "Full-stack Coalesce application starter powered by Effect 4.2.0, @openagentsinc/server-core, @openagentsinc/coalesce, and @openagentsinc/ui.",
   "scripts": {
     "dev": "coalesce dev",
     "build": "coalesce build",
@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@openagentsinc/coalesce": "^0.2.0",
-    "@openagentsinc/effuse": "^0.1.0",
+    "@openagentsinc/server-core": "^0.1.0",
     "@openagentsinc/shared": "^0.1.0",
     "@openagentsinc/ui": "^0.1.0",
     "effect": "^4.2.0"

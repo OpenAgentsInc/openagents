@@ -2,14 +2,14 @@
 
 Coalesce is structured as a strictly acyclic **2-layer Effect `4.2.0` architecture**:
 
-1. **Layer 1 (`@openagentsinc/effuse`):** Standalone, zero-Coax, zero-native full-stack web framework (`EffuseApp.define`, `EffusePage` SSR, SQL/ORM, 5-table durable workflows, auth/policies, provider-agnostic `EffuseAiProvider`, and `VirtualClock`). Its sole runtime dependency is `"effect"`.
-2. **Layer 2 (`@openagentsinc/coalesce`):** Composes directly atop `@openagentsinc/effuse` via `bootValidators` and `extraServicesLayer` without duplicating a single line of HTTP, SQL, queue, or workflow machinery.
+1. **Layer 1 (`@openagentsinc/server-core`):** Standalone, zero-Coax, zero-native full-stack web framework (`EffuseApp.define`, `EffusePage` SSR, SQL/ORM, 5-table durable workflows, auth/policies, provider-agnostic `EffuseAiProvider`, and `VirtualClock`). Its sole runtime dependency is `"effect"`.
+2. **Layer 2 (`@openagentsinc/coalesce`):** Composes directly atop `@openagentsinc/server-core` via `bootValidators` and `extraServicesLayer` without duplicating a single line of HTTP, SQL, queue, or workflow machinery.
 
 ## The Four Pillars of Coalesce
 
 | Pillar | Modules | Guarantees |
 | --- | --- | --- |
-| **1. `@openagentsinc/effuse` Web Core** | `@openagentsinc/coalesce/server` -> `@openagentsinc/effuse/server` | Resource routing, regex-free `precognitive(schema)`, SQLite/PG/MySQL `Model`, 5-table durable `Workflow`, and 34-field PII-scrubbed `Telemetry`. |
+| **1. `@openagentsinc/server-core` Web Core** | `@openagentsinc/coalesce/server` -> `@openagentsinc/server-core/server` | Resource routing, regex-free `precognitive(schema)`, SQLite/PG/MySQL `Model`, 5-table durable `Workflow`, and 34-field PII-scrubbed `Telemetry`. |
 | **2. `@openagentsinc/ui` + Tier 1–3 GPU** | `@openagentsinc/ui` + `CoalesceSurfacePort` | Dark-polarity `psionic`, `darklit`, and `arcade` themes (`Psionic Sans` + `Psionic Mono`), Tier 1 WebGPU `<GpuCanvas>`, Tier 2 native Metal/Vulkan underlays, and Tier 3 `120 Hz` `PureGpuSceneWebHost`. |
 | **3. `#authority` Coax + Shaders** | `CoalesceHostPort` + `verifyCoaxPersistedCompat` + `runtime/local/coalesce/*.coax` | Root-only `Grant { via, capabilities }` verified against `COALESCE_CONTROL_RPC_METHODS`, `0`-mutant C11 admission kernels, `OA3E` v3 PQ E2EE, `PMU1` 2-strike OTA, and single-source `.coax` -> `.wgsl`/`.metal`/`.spv` shaders. |
 | **4. 3-Tier `PsionicService` + Native Shells** | `PsionicService` + `makePsionicEffuseAiLayer` (`@openagentsinc/coalesce/ai`) | `LocalOnDevice` (`FeZealotQ8` `96M`, Parakeet, `PQ4A`) -> `PairedHost` -> `OpenAgentsCloud` (`https://openagents.com/api/v1`) plugged directly into `EffuseAiProvider`. |
@@ -81,7 +81,7 @@ export const app = CoalesceApp.define({
 ## Zero Server Bytes in Client & `PMU1` OTA Bundles
 
 - Client code, mobile `WKWebView` / Android `WebView` bundles, and Desktop renderers import **only** `@openagentsinc/coalesce` and `@openagentsinc/ui`.
-- `@openagentsinc/coalesce` (`src/index.ts`) re-exports client-safe `@openagentsinc/effuse` helpers (`readEmbeddedCoalescePage`, `fetchCoalescePageVisit`, `buildPrecognitionHeaders`) with **`0` imports from `@openagentsinc/effuse/server` or `node:*`**.
+- `@openagentsinc/coalesce` (`src/index.ts`) re-exports client-safe `@openagentsinc/server-core` helpers (`readEmbeddedCoalescePage`, `fetchCoalescePageVisit`, `buildPrecognitionHeaders`) with **`0` imports from `@openagentsinc/server-core/server` or `node:*`**.
 - `coalesce build` and `coalesce bridge:check` scan `client/` and `shared/` statically and fail closed if any server subpath or Node builtin is imported.
 
-See [Lifecycle & Boot Validation](../../effuse/docs/lifecycle.md) for the underlying HTTP kernel pipeline and [`#authority` Coax](./coax-authority.md) for native admission rules.
+See [Coalesce Documentation](./documentation.md) for the underlying HTTP kernel pipeline and [`#authority` Coax](./coax-authority.md) for native admission rules.

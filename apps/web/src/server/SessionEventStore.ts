@@ -1,4 +1,4 @@
-import type { BroadcastHub, DbApi, LiveQueryInvalidatorApi } from "@openagentsinc/effuse/server"
+import type { BroadcastHub, DbApi, LiveQueryInvalidatorApi } from "@openagentsinc/server-core/server"
 import { Context, Effect, Layer, Option } from "effect"
 import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
 import type { BlobRegistryApi } from "./db/index.ts"

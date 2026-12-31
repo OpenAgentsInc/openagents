@@ -1,4 +1,4 @@
-import { Db, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
+import { Db, LiveQueryInvalidator } from "@openagentsinc/server-core/server"
 import {
   filterMemoryFactsByPredicate,
   rankMemoryFacts,

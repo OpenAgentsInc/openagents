@@ -13,7 +13,7 @@ import {
   type GatewayCatalogModel,
   type GatewayPriceCeiling
 } from "@openagentsinc/shared/gateway.ts"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 import {
   D5_MIGRATIONS,

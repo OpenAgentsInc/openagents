@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
-import { Db } from "@openagentsinc/effuse/server"
+import { Db } from "@openagentsinc/server-core/server"
 import { Data, Context, Effect, Layer } from "effect"
 import {
   DEFAULT_MAX_FIX_ITERATIONS_PER_PR,

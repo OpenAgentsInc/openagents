@@ -18,7 +18,7 @@ import path from "node:path"
 import type { Gen } from "@anomaly/tear/pbt"
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
-import { type DbApi, makeDbService } from "@openagentsinc/effuse/server"
+import { type DbApi, makeDbService } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import { afterAll, beforeAll, describe, expect } from "vitest"
 import {

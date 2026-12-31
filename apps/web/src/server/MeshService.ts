@@ -10,7 +10,7 @@
  * Strict USD-only v1 contract (zero sats/Bitcoin/Lightning/Wallet fields in responses).
  * Strict Effect v4.2.0 (zero `console.*`, zero `Date.now()`, zero `*Unsafe`, zero `new Promise`).
  */
-import { Db, type DbApi } from "@openagentsinc/effuse/server"
+import { Db, type DbApi } from "@openagentsinc/server-core/server"
 import { Clock, Context, Effect, Layer, Option, Ref } from "effect"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import type { DesktopHostPresence } from "@openagentsinc/shared/desktop-host.ts"

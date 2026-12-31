@@ -13,7 +13,7 @@ import {
   quoteIdentifierForDialect,
   type SqlDialect,
   Storage
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Deferred, Effect, Option, Scope } from "effect"
 import {
   type BlobRegistryApi,

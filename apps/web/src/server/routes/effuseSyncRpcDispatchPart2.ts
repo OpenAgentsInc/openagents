@@ -10,7 +10,7 @@ import { NIP_REACH_PRESENCE_TTL_MS, type DesktopHostRight } from "@openagentsinc
 import {
   type AnyLiveQueryDefinition, AuthorizationError, type BroadcastHub, type DbApi,
   LiveQuery, type LiveQueryContext, type LiveQueryInvalidatorApi
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Clock, Effect, Schema } from "effect"
 import { DesktopHostError } from "../DesktopHostHub.ts"
 import type { EncryptionKeyServiceApi } from "../crypto/EncryptionKeyService.ts"

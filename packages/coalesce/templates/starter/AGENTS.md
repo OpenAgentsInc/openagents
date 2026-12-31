@@ -1,22 +1,21 @@
 # AGENTS.md — Coalesce Starter
 
-> **Disambiguation:** **Effuse (`v0.x`/`1.0`)** is OpenAgents' greenfield **Effect `4.2.0` full-stack web framework** ("Laravel for Effect v4"), completely independent of the retired Dec 2025–Feb 2026 Effect-v3 `UITree` prototype archived in `docs/mobile/effect-native-audit.md`.
+> **Disambiguation:** **Coalesce (`@openagentsinc/coalesce`)** composes on OpenAgents' boutique **Effect `4.2.0` server core (`@openagentsinc/server-core`)**, completely independent of the retired Dec 2025–Feb 2026 Effect-v3 `UITree` prototype archived in `docs/mobile/effect-native-audit.md`.
 
 ## Mandatory Engineering Rules
 
 1. **Always consult the installed offline `docs/` first (`node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs`) — never guess APIs from Laravel PHP or React/Inertia.**
-   - Coalesce (**Layer 2**) composes atop `@openagentsinc/effuse` (**Layer 1**) and `@openagentsinc/ui`. Resolve all three bundled offline doc suites locally:
+   - Coalesce composes atop `@openagentsinc/server-core` and `@openagentsinc/ui`. Resolve bundled offline doc suites locally:
      ```sh
      node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs
-     node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --effuse routing
      node .agents/skills/writing-coalesce-apps/scripts/docs-path.mjs --ui gpu-canvas
      ```
 2. **Keep HTTP handlers resource-oriented (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`); extract sub-resources instead of custom verbs.**
    - Register CRUD resources via `router.resource("/chirps", chirpsHandler)`.
    - Model state transitions (e.g. pinning or archiving a chirp) as dedicated sub-resources (`/chirps/{chirp}/pin` -> `chirpPinHandler.store` / `destroy`), never ad-hoc verbs like `postPinChirp`.
 3. **Use Effect 4.2.0 `Context.Service` + `Layer` + isomorphic `Effect.Schema`; zero process globals, zero `AsyncLocalStorage`, zero React.**
-   - Client/browser bundles import ONLY `@openagentsinc/coalesce`, `@openagentsinc/effuse`, and `@openagentsinc/ui` (`0` `node:*`, `@openagentsinc/effuse/server`, or `@openagentsinc/coalesce/server` imports).
-   - Server code imports `@openagentsinc/coalesce/server` (`CoalesceApp.define`, `CoalescePage.define`, `verifyCoaxPersistedCompat` + full `@openagentsinc/effuse/server`) and `@openagentsinc/coalesce/ai`.
+   - Client/browser bundles import ONLY `@openagentsinc/coalesce`, `@openagentsinc/server-core`, and `@openagentsinc/ui` (`0` `node:*`, `@openagentsinc/server-core/server`, or `@openagentsinc/coalesce/server` imports).
+   - Server code imports `@openagentsinc/coalesce/server` (`CoalesceApp.define`, `CoalescePage.define`, `verifyCoaxPersistedCompat` + `@openagentsinc/server-core/server`) and `@openagentsinc/coalesce/ai`.
    - Full-stack pages use `CoalescePage.define` (`effect/ui/html` + `@openagentsinc/ui`, default theme `"psionic"`, `Psionic Sans` for chrome, `Psionic Mono` strictly for code/diffs/terminals, `"Log in"` never `"Sign in"`, crisp copy budgets `<= 35` words per inspector, USD credit formatting `$10.00`).
 4. **Test with `@openagentsinc/coalesce/testing` (`CoalesceTearTestLayer`, `SimClock`, `DbTestLayer`, `WorkflowTestLayer`, `AiTestLayer`) and `@anomaly/tear`.**
    - Isolate database state with `DbTestLayer` (`RefreshDatabase`), verify background dispatches with `QueueTestLayer`, advance multi-day workflow sleeps and Coax `coaxEpochMs` in lockstep via `SimClock` (`SimClock.travel("3 days")`), and assert zero PII leaves the 34-field telemetry allowlist.

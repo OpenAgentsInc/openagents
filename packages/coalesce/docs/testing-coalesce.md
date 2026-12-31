@@ -1,8 +1,8 @@
 # Testing Coalesce Apps (`@anomaly/tear`, `CoalesceTearTestLayer` & `SimClock`)
 
-`@openagentsinc/coalesce/testing` re-exports 100% of `@openagentsinc/effuse/testing` (`DbTestLayer`, `RefreshDatabase`, `QueueTestLayer`, `WorkflowTestLayer`, `MailTestLayer`, `NotificationTestLayer`, `StorageTestLayer`, `CacheTestLayer`, `EventTestLayer`, `BroadcastTestLayer`, `HttpClientTestLayer`, `AiTestLayer`, `VirtualClock`) and layers Coalesce's deterministic native-bridge simulator and Coax-synchronized virtual clock.
+`@openagentsinc/coalesce/testing` re-exports 100% of `@openagentsinc/server-core/testing` (`DbTestLayer`, `RefreshDatabase`, `QueueTestLayer`, `WorkflowTestLayer`, `MailTestLayer`, `NotificationTestLayer`, `StorageTestLayer`, `CacheTestLayer`, `EventTestLayer`, `BroadcastTestLayer`, `HttpClientTestLayer`, `AiTestLayer`, `VirtualClock`) and layers Coalesce's deterministic native-bridge simulator and Coax-synchronized virtual clock.
 
-For web subsystem test layers, see [Effuse Testing & `VirtualClock`](../../effuse/docs/testing.md).
+For `VirtualClock`, `DbTestLayer`, and `AiTestLayer` helpers, see `@openagentsinc/coalesce/testing` (backed by `@openagentsinc/server-core/testing`).
 
 ## `CoalesceTearTestLayer` & `createCoalesceTearSimulator`
 
@@ -55,7 +55,7 @@ export const verifyShmAndGpuSurface = Effect.gen(function* () {
 
 ## Synchronized `SimClock` (`VirtualClock.onTick` -> `coaxEpochMs`)
 
-`makeSimClock` and `SimClockLayer` wrap `@openagentsinc/effuse/testing`'s `makeVirtualClock` `onTick` hook so advancing time via **either** `SimClock.travel("3 days")` or `VirtualClock.travel("3 days")` updates:
+`makeSimClock` and `SimClockLayer` wrap `@openagentsinc/server-core/testing`'s `makeVirtualClock` `onTick` hook so advancing time via **either** `SimClock.travel("3 days")` or `VirtualClock.travel("3 days")` updates:
 1. Effect `Clock` (`Clock.currentTimeMillis` and fiber `Effect.sleep` waiters)
 2. Effuse 5-table `WorkflowTestLayer` timers, rate limiters, and cache TTLs
 3. Coax native simulation epoch (`SimClock.coaxEpochMs()` `bigint` + `onCoaxSync` listeners)

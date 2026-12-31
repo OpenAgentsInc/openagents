@@ -3,7 +3,7 @@
  *   - `storage_blobs`: Canonical SQL registry replacing Convex `Id("_storage")`
  *   - `daily_credit_rollups`: Pre-aggregated daily `(day_utc, account_id, model, kind)` ledger rollups
  */
-import { Migration, type MigrationDefinition } from "@openagentsinc/effuse/server"
+import { Migration, type MigrationDefinition } from "@openagentsinc/server-core/server"
 
 export const migration0001CoreStorageAndRollups: MigrationDefinition = Migration.define({
   id: "0001_core_storage_and_rollups",

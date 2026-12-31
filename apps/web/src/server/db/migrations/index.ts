@@ -1,4 +1,4 @@
-import type { MigrationDefinition } from "@openagentsinc/effuse/server"
+import type { MigrationDefinition } from "@openagentsinc/server-core/server"
 import { migration0001CoreStorageAndRollups } from "./0001_core_storage_and_rollups.ts"
 import { migration0002D1AccountsBillingTeams } from "./0002_d1_accounts_billing_teams.ts"
 import { migration0003D2E2eeKmsCloudMirror } from "./0003_d2_e2ee_kms_cloud_mirror.ts"

@@ -1,5 +1,5 @@
 /**
- * Full-Stack `@openagentsinc/effuse` Application for the public Declaude landing page
+ * Full-Stack `@openagentsinc/server-core` Application for the public Declaude landing page
  * (`GET /declaude` + plain-Markdown `GET /declaude.md`).
  *
  * Mirrors the exact server-mount architecture of `apps/web/src/server/effuseTps/effuseTpsApp.ts`:
@@ -12,7 +12,7 @@ import {
   EffuseApp,
   EffuseResponse,
   type RequestContext
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { buildDeclaudePageProps, renderDeclaudeMarkdown } from "./declaudeContent.ts"
 import {
   DECLAUDE_CLIENT_RUNTIME_JS,

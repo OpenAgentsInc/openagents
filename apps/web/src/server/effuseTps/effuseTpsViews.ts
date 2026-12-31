@@ -1,7 +1,7 @@
 /**
  * Darklit v2 `effect/ui/html` SSR Views for the Effuse Tokens/sec Observatory (`/effuse/tps/*`).
  *
- * Ports all previous tokens-per-second & usage dashboards onto `@openagentsinc/effuse`:
+ * Ports all previous tokens-per-second & usage dashboards onto `@openagentsinc/server-core`:
  *   1. `/effuse/tps`         — 4-Plane Live Tokens/sec Observatory (KPI strip, SVG Dataflow topology,
  *                              throughput sparkline, API & Products surfaces, Model family tok/s)
  *   2. `/effuse/tps/devices` — Compute Planes (`Plane 0..3`), Pressure Hotspots, Filterable Device

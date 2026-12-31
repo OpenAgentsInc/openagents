@@ -47,7 +47,7 @@ import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
 } from "@openagentsinc/shared/vertex-media.ts"
-import { Db } from "@openagentsinc/effuse/server"
+import { Db } from "@openagentsinc/server-core/server"
 import { Auth, AuthError } from "../Auth.ts"
 import {
   CreditLedgerService,

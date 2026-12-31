@@ -1,5 +1,5 @@
 /**
- * Full-Stack `@openagentsinc/effuse` Application for the Tokens/sec Observatory (`/effuse/tps/*`).
+ * Full-Stack `@openagentsinc/server-core` Application for the Tokens/sec Observatory (`/effuse/tps/*`).
  *
  * Demonstrates real Effuse composition:
  *   - `EffuseApp.define(...)` with `EffusePage.define(...)` SSR + `X-Effuse: true` JSON visits
@@ -15,7 +15,7 @@ import {
   EffuseResponse,
   LiveQuery,
   type RequestContext
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import {
   parseStatusWindow,
   StatusSnapshotSchema,

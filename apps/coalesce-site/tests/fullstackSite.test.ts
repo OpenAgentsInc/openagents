@@ -30,7 +30,7 @@ const FORBIDDEN_CLIENT_SERVER_TOKENS = [
   "redisWire",
   "EffuseBootValidationError",
   "CoalesceBootValidationError",
-  "@openagentsinc/effuse/server",
+  "@openagentsinc/server-core/server",
   "@openagentsinc/coalesce/server"
 ] as const
 
@@ -154,7 +154,7 @@ describe("apps/coalesce-site Standalone Coalesce Site, 14-Guide Docs & Purity Ga
     )
     const uiGuides = catalog.guides.filter((g) => g.sourcePackage === "@openagentsinc/ui")
     const effuseGuides = catalog.guides.filter(
-      (g) => (g.sourcePackage as string) === "@openagentsinc/effuse"
+      (g) => (g.sourcePackage as string) === "@openagentsinc/server-core"
     )
 
     expect(coalesceGuides.map((g) => g.slug)).toEqual([
@@ -218,7 +218,7 @@ describe("apps/coalesce-site Standalone Coalesce Site, 14-Guide Docs & Purity Ga
     }
     expect(payload.guides.length).toBe(14)
     expect(
-      payload.guides.some((g) => g.sourcePackage === "@openagentsinc/effuse")
+      payload.guides.some((g) => g.sourcePackage === "@openagentsinc/server-core")
     ).toBe(false)
   })
 

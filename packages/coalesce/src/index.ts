@@ -3,8 +3,8 @@
  *
  * Exports 100% of Coalesce's client/bridge/ML/GPU ports (`PsionicService`, `AppleFmRecap`,
  * `CoalesceBinaryPort`, `CoalesceHostPort`, `CoalesceSurfacePort`, `ZeratulWorkbenchModel`,
- * `CoalesceTearTestLayer`) and re-exports client-safe `@openagentsinc/effuse` /
- * `@openagentsinc/effuse/page` helpers configured for `__COALESCE_PAGE__` + `X-Coalesce`.
+ * `CoalesceTearTestLayer`) and re-exports client-safe `@openagentsinc/server-core` /
+ * `@openagentsinc/server-core/page` helpers configured for `__COALESCE_PAGE__` + `X-Coalesce`.
  */
 import type { Option } from "effect"
 import {
@@ -27,9 +27,9 @@ import {
   mergeEffusePageProps,
   mergePartialEffuseProps,
   readEmbeddedEffusePage
-} from "@openagentsinc/effuse"
+} from "@openagentsinc/server-core"
 
-export * from "@openagentsinc/effuse"
+export * from "@openagentsinc/server-core"
 export * from "./PsionicService.js"
 export * from "./CoalesceBinaryPort.js"
 export * from "./CoalesceHostPort.js"

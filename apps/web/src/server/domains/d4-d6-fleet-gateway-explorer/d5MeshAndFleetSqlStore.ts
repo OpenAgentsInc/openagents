@@ -6,7 +6,7 @@
  * Effuse SQL tables (`mesh_api_keys`, `mesh_swarm_pylons`, `mesh_cache_affinities`,
  * `fleet_backend_health`, `fleet_tco_wakeup_state`) across SQLite and PostgreSQL 17.
  */
-import type { DbApi, DbError } from "@openagentsinc/effuse/server"
+import type { DbApi, DbError } from "@openagentsinc/server-core/server"
 import type { SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import { Effect } from "effect"
 import {

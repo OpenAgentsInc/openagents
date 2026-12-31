@@ -32,7 +32,7 @@ import {
   type ImageGenerationResponse,
   isAllowedImageMimeType
 } from "@openagentsinc/shared/image-generation.ts"
-import { Db, Storage, type StorageApi } from "@openagentsinc/effuse/server"
+import { Db, Storage, type StorageApi } from "@openagentsinc/server-core/server"
 import { Auth, AuthError } from "../Auth.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import {

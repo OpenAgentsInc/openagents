@@ -21,7 +21,7 @@ import {
   type DurableTurnRecord,
   type TurnCheckpointSnapshot
 } from "@openagentsinc/shared/turn-recovery.ts"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { Effect, Option, Schema } from "effect"
 import {
   type BlobRegistryApi,

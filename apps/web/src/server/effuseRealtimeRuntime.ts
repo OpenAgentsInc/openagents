@@ -13,7 +13,7 @@ import {
   ensureLiveQueryInternalChannelRegistered, inferDialectFromUrl, type LiveQueryEngine,
   LiveQueryInvalidator, type LiveQueryInvalidatorApi, type LiveQueryRegistry,
   makeDbService, MigrationError, Migrations, type PreUpgradeMiddleware, Storage, type StorageApi
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import {
   Clock, Config, ConfigProvider, Context, Deferred, Duration, Effect, Layer, ManagedRuntime, Schema
 } from "effect"

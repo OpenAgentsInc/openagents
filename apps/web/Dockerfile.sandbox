@@ -86,7 +86,7 @@ COPY packages/effuse/ ./packages/effuse/
 COPY packages/effect-acp/ ./packages/effect-acp/
 RUN mkdir -p ./node_modules/@openagentsinc \
  && ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagentsinc/shared \
- && ln -s /opt/openagents-bridge/packages/effuse ./node_modules/@openagentsinc/effuse \
+ && ln -s /opt/openagents-bridge/packages/effuse ./node_modules/@openagentsinc/server-core \
  && ln -s /opt/openagents-bridge/packages/effect-acp ./node_modules/@openagentsinc/effect-acp \
  && ! grep -qi "fireloop" /opt/openagents-bridge/src/sandbox/opencode-worker-cli.mjs \
  && printf '{"stop":true}\n' | timeout 15 node /opt/openagents-bridge/src/sandbox/opencode-worker-cli.mjs | grep -q '"kind":"ready"'

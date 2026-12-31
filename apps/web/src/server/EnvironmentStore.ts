@@ -1,4 +1,4 @@
-import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/effuse/server"
+import { Db, type DbError, LiveQueryInvalidator } from "@openagentsinc/server-core/server"
 import {
   builtInEnvironments,
   DEFAULT_ENV_ID,

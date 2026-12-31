@@ -15,7 +15,7 @@
  *      `lastKnownDigest` -> `live_query.unchanged` deduplication, and snapshot catch-up.
  */
 import http from "node:http"
-import type { EffuseWebSocketLike } from "@openagentsinc/effuse"
+import type { EffuseWebSocketLike } from "@openagentsinc/server-core"
 import { Query } from "effect/ui"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
 import { HttpRouter } from "effect/http"

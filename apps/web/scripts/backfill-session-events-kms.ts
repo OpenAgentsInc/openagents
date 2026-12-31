@@ -175,7 +175,7 @@ const main = async (): Promise<void> => {
       runSessionEventsKmsBackfill
     }
   ] = await Promise.all([
-    import("@openagentsinc/effuse/server"),
+    import("@openagentsinc/server-core/server"),
     import("../src/server/crypto/CloudKmsProvider.ts"),
     import("../src/server/crypto/EncryptionKeyService.ts"),
     import("../src/server/db/index.ts"),

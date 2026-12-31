@@ -16,7 +16,6 @@
 
 - [Coalesce Layer-2 Documentation (`@openagentsinc/coalesce`)](../../coalesce/docs/documentation.md) — `CoalesceApp.define`, `CoalescePage` SSR, `#authority` Coax, 3-tier `PsionicService` AI, native host bridge (`CSHM`), `PMU1` signed OTA, and `CoalesceTearTestLayer`.
 - [Coalesce GPU & 3D Integration (`gpu-and-3d.md`)](../../coalesce/docs/gpu-and-3d.md) — End-to-end guide connecting backend/bridge streams to Tier 1, Tier 2, and Tier 3 GPU surfaces.
-- [Effuse Layer-1 Web Documentation (`@openagentsinc/effuse`)](../../effuse/docs/documentation.md) — Full-stack HTTP routing, isomorphic `precognitive` validation, SQLite/PostgreSQL/MySQL `Model`, 5-table durable `Workflow`, and 34-field PII-scrubbed `Telemetry`.
 
 ## Core UI Invariants
 

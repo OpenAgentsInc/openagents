@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import type { DbApi } from "@openagentsinc/effuse/server"
+import type { DbApi } from "@openagentsinc/server-core/server"
 import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import {
   decodeBase64Url,

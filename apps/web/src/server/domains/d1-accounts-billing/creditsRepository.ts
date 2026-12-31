@@ -19,7 +19,7 @@ import {
   starterGitHubGrantId,
   teamCreditAccountId
 } from "@openagentsinc/shared/credits.ts"
-import type { DbApi, DbError, LiveQueryInvalidatorApi } from "@openagentsinc/effuse/server"
+import type { DbApi, DbError, LiveQueryInvalidatorApi } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import { creditGrantsTable, creditLedgerTable } from "../../db/catalogDomainsPart1.ts"
 import {

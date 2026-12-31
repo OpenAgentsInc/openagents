@@ -7,7 +7,7 @@
  * Effuse `Db` queries for `StatusTelemetryService` (`fleet_backend_health`,
  * `mesh_swarm_pylons`, `fleet_tco_wakeup_state`).
  */
-import type { DbApi, DbError } from "@openagentsinc/effuse/server"
+import type { DbApi, DbError } from "@openagentsinc/server-core/server"
 import { Effect } from "effect"
 import { desktopAuditTable, turnsTable } from "../../db/catalogDomainsPart1.ts"
 import {

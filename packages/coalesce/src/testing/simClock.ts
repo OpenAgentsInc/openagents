@@ -1,7 +1,7 @@
 /**
  * Synchronized `SimClock` (`@openagentsinc/coalesce/testing/simClock`).
  *
- * Wraps `makeVirtualClock` from `@openagentsinc/effuse/testing` via its `onTick` hook so advancing
+ * Wraps `makeVirtualClock` from `@openagentsinc/server-core/testing` via its `onTick` hook so advancing
  * virtual time (`SimClock.travel` / `VirtualClock.travel`) updates Effect `Clock`, Effuse 5-table
  * `WorkflowTestLayer`, and Coax `coaxEpochMs` (`bigint`) in lockstep.
  */
@@ -10,7 +10,7 @@ import {
   VirtualClock,
   type VirtualClockController,
   VirtualClockService
-} from "@openagentsinc/effuse/testing"
+} from "@openagentsinc/server-core/testing"
 import { Clock, Context, Duration, Effect, Layer, Option } from "effect"
 
 export interface SimClockController extends VirtualClockController {

@@ -4,7 +4,7 @@ import {
   type DbApi,
   LiveQueryInvalidator,
   type LiveQueryInvalidatorApi
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import { Context, Effect, Layer } from "effect"
 import {
   makeD1AccountsRepository,

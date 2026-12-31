@@ -16,7 +16,7 @@ import {
   createLiveQueryRegistry,
   ensureLiveQueryInternalChannelRegistered,
   LiveQuery
-} from "@openagentsinc/effuse/server"
+} from "@openagentsinc/server-core/server"
 import {
   buildCloudSyncAuthHeader,
   CLOUD_SYNC_CHECKPOINT_INLINE_CAP_BYTES,
@@ -1245,7 +1245,7 @@ rl.on("line", (line) => {
     assert.include(dockerfile, "FROM node:24-trixie-slim")
     assert.include(dockerfile, "COPY src/sandbox/ ./src/sandbox/")
     assert.include(dockerfile, "COPY packages/effuse/ ./packages/effuse/")
-    assert.include(dockerfile, "ln -s /opt/openagents-bridge/packages/effuse ./node_modules/@openagentsinc/effuse")
+    assert.include(dockerfile, "ln -s /opt/openagents-bridge/packages/effuse ./node_modules/@openagentsinc/server-core")
     assert.notInclude(dockerfile, "CONVEX_VER")
   })
 })
