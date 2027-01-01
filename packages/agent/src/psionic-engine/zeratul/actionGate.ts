@@ -182,6 +182,25 @@ const ACTION_GATE_IN_DISTRIBUTION_CORE_TOOLS = new Set([
   ...ACTION_GATE_PRIMARY_WORKSPACE_TOOLS,
   "exec_vm", "list", "ls", "list_dir", "delete", "repo_map", "repo_log", "repo_diff", "js_eval"
 ])
+/**
+ * Meta-wrapper / interactive tools that must NEVER be forced via Zone-2 `tool_choice` lock.
+ * Locking `call_dynamic_tool` alone prunes `get_dynamic_tools` off the wire, forcing the model
+ * to guess deferred tool JSON schemas (e.g. hallucinating flat `ask_user_question` args on `"r u there"`).
+ */
+const ACTION_GATE_NON_LOCKABLE_TOOLS = new Set([
+  "call_dynamic_tool",
+  "get_dynamic_tools",
+  "manage_plugins"
+])
+
+const EXPLICIT_TOOL_EXECUTION_RE =
+  /(?:`(?:git|pnpm|npm|yarn|bun|cargo|go|python3?|pytest|vitest|node|ls|cat|rg|grep|find|curl|make|sh|bash|zsh|swift|xcodebuild|docker|kubectl|sqlite3)\b[^`]*`|\b(?:via|using|with|in)\s+(?:bash|shell|terminal)\b|\b(?:run|execute)\s+(?:`[^`]+`|(?:the\s+)?(?:bash|shell|git|test|build|check|command)\b)|\bgit\s+(?:rev-parse|status|diff|log|branch|show|checkout|commit|push|pull|fetch)\b)/i
+
+export function objectiveExplicitlyRequestsToolExecution(objective: string): boolean {
+  const clean = objective.trim()
+  if (clean.length === 0) return false
+  return EXPLICIT_TOOL_EXECUTION_RE.test(clean)
+}
 
 const ActionCartridgeListJson = Schema.fromJsonString(
   Schema.Struct({
@@ -580,8 +599,15 @@ export function evaluateConformalActionGate(
     }
   }
 
-  // Zone 2: high-confidence single tool lock with conformal margin over runner-up
-  if (top1 !== undefined && top1.score >= tauHigh && (margin ?? 0) >= marginDelta) {
+  // Zone 2: high-confidence single tool lock with conformal margin over runner-up.
+  // Never force meta-wrapper / interactive tools (`call_dynamic_tool`, `ask_user_question`, etc.)
+  // via named `tool_choice`; let them fall through to Zone-3 `toolChoice: "auto"`.
+  if (
+    top1 !== undefined &&
+    top1.score >= tauHigh &&
+    (margin ?? 0) >= marginDelta &&
+    !ACTION_GATE_NON_LOCKABLE_TOOLS.has(top1.action.trim().toLowerCase())
+  ) {
     const rawTool = toolByName.get(top1.action)!.tool
     const grounded =
       input.allowPathEnumGrounding === true
@@ -895,6 +921,15 @@ export function runConformalActionGateForRoundEffect(input: {
       : undefined
     const effectiveThresholds = input.thresholds ?? getDefaultZealotActionThresholds()
 
+    const hasNoExecutedEvidence =
+      input.roundIndex === 0 &&
+      input.memory.getEditEpoch() === 0 &&
+      input.memory.getRecentToolOutputs().length === 0 &&
+      input.memory.listCachedFiles().length === 0
+    const explicitToolRequest =
+      hasNoExecutedEvidence &&
+      objectiveExplicitlyRequestsToolExecution(input.memory.getGoalSpec().objective)
+
     return evaluateConformalActionGate({
       availableTools: input.availableTools,
       route: input.route,
@@ -902,7 +937,7 @@ export function runConformalActionGateForRoundEffect(input: {
       thresholds: effectiveThresholds,
       latencyMs: scored?.latencyMs ?? 0,
       source: scored ? "cartridge" : "fallback",
-      allowZone1Answer: !hasPendingVerifyDirective,
+      allowZone1Answer: !hasPendingVerifyDirective && !explicitToolRequest,
       allowPathEnumGrounding: input.allowPathEnumGrounding,
       candidateFilePaths
     })

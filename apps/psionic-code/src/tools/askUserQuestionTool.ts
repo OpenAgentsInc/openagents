@@ -74,10 +74,55 @@ export interface CreateAskUserQuestionToolOptions {
   readonly onAskUserQuestionEffect?: AskUserQuestionEffectHandler | undefined
 }
 
+function normalizeAskUserQuestionOptions(rawOptions: unknown): unknown {
+  if (!Array.isArray(rawOptions)) return rawOptions
+  return rawOptions.map((opt) => (typeof opt === "string" ? { label: opt } : opt))
+}
+
+function normalizeAskUserQuestionInput(input: unknown): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return input
+  }
+  const rec = input as Record<string, unknown>
+  // Accept flat shorthand `{ question, header?, options: string[] | Option[], multiSelect? }`
+  // emitted by local models when calling ask_user_question via call_dynamic_tool.
+  if (!Array.isArray(rec["questions"]) && typeof rec["question"] === "string" && Array.isArray(rec["options"])) {
+    const rawHeader = rec["header"]
+    return {
+      questions: [
+        {
+          question: rec["question"],
+          header: rawHeader === undefined ? "Question" : rawHeader,
+          options: normalizeAskUserQuestionOptions(rec["options"]),
+          ...(typeof rec["multiSelect"] === "boolean" ? { multiSelect: rec["multiSelect"] } : {})
+        }
+      ]
+    }
+  }
+  if (Array.isArray(rec["questions"])) {
+    const total = rec["questions"].length
+    return {
+      ...rec,
+      questions: rec["questions"].map((item, idx) => {
+        if (typeof item !== "object" || item === null || Array.isArray(item)) return item
+        const qRec = item as Record<string, unknown>
+        return {
+          ...qRec,
+          header: qRec["header"] === undefined ? (total === 1 ? "Question" : `Question ${idx + 1}`) : qRec["header"],
+          options: normalizeAskUserQuestionOptions(qRec["options"])
+        }
+      })
+    }
+  }
+  return input
+}
+
 export function validateAskUserQuestionInput(
   input: unknown
 ): { readonly ok: true; readonly value: AskUserQuestionInput } | { readonly ok: false; readonly error: string } {
-  const decoded = Schema.decodeUnknownOption(AskUserQuestionInputSchema)(input)
+  const decoded = Schema.decodeUnknownOption(AskUserQuestionInputSchema)(
+    normalizeAskUserQuestionInput(input)
+  )
   if (Option.isNone(decoded)) {
     return {
       ok: false,

@@ -259,4 +259,46 @@ describe("DesktopPsionicModelsService & Psionic model labels", () => {
     });
     expect(delRes.status).toBe(200);
   });
+
+  it("does not misreport psionic-dragoon-serve on port 8095 as loaded local/mistral-5-nano and skips draining Dragoon on unload", async () => {
+    const homeDir = makeTmpHome();
+    const seenUrls: string[] = [];
+    const dragoonFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seenUrls.push(url);
+      if (url.startsWith("http://127.0.0.1:8095/")) {
+        if (url.endsWith("/health")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              status: "ok",
+              service: "psionic-dragoon-serve",
+              backend: "metal4-w8a8-mpp",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      }
+      throw new Error("ECONNREFUSED");
+    }) as unknown as typeof fetch;
+
+    const service = new DesktopPsionicModelsService({
+      homeDir,
+      fetchImpl: dragoonFetch,
+      env: { ...process.env, OA_EXPERIMENTAL_MISTRAL_5_NANO: "1" },
+    });
+    activeServices.push(service);
+
+    const snap = await service.listModels();
+    const nemo = snap.models.find((m) => m.id === "local/mistral-5-nano");
+    expect(nemo).toBeDefined();
+    expect(nemo?.state).toBe("not-installed");
+    expect(nemo?.disk.onDiskBytes).toBe(0);
+
+    seenUrls.length = 0;
+    const unloadRes = await service.unloadModel("local/mistral-5-nano");
+    expect(unloadRes.ok).toBe(true);
+    expect(seenUrls.some((u) => u.includes("/admin/drain") || u.includes("/admin/abort"))).toBe(false);
+  });
 });

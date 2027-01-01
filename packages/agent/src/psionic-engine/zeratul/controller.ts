@@ -732,7 +732,8 @@ export class ZeratulTurnController {
         appendEquivalentMessages: input.appendEquivalentMessages,
         priorTurnTailSummary: effectivePriorTurnSummary,
         activePluginToolNames,
-        selectedToolNames: selectedTools.map((t) => t.name)
+        selectedToolNames: selectedTools.map((t) => t.name),
+        availableToolCount: input.availableTools.length
       })
 
       self.lastCraftedTokens = compiled.craftedContextTokens

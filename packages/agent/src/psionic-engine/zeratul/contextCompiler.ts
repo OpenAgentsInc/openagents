@@ -242,6 +242,8 @@ export interface CompileZeratulRoundContextInput {
   readonly priorTurnTailSummary?: string | undefined
   readonly activePluginToolNames?: ReadonlyArray<string> | undefined
   readonly selectedToolNames?: ReadonlyArray<string> | undefined
+  /** Total tools enabled in the session prior to per-round action-gate pruning (`0` = true Bare mode). */
+  readonly availableToolCount?: number | undefined
 }
 
 const WORKSPACE_CONTRACT_TOKENS: ReadonlyArray<string> = [
@@ -321,11 +323,14 @@ export function compileZeratulRoundContext(
     envSnapshot: input.memory.getEnvironmentSnapshot()
   })
   const isBareNoTools =
-    input.selectedToolNames !== undefined && input.selectedToolNames.length === 0
+    input.availableToolCount !== undefined
+      ? input.availableToolCount === 0
+      : input.selectedToolNames !== undefined && input.selectedToolNames.length === 0
   const isBarePluginOnly =
     input.selectedToolNames !== undefined &&
     input.selectedToolNames.length === 1 &&
-    input.selectedToolNames[0] === ON_DEMAND_PLUGIN_TOOL_NAME
+    input.selectedToolNames[0] === ON_DEMAND_PLUGIN_TOOL_NAME &&
+    (input.availableToolCount === undefined || input.availableToolCount <= 1)
   const baseDirective = isBareNoTools
     ? ZERATUL_BARE_SYSTEM_DIRECTIVE
     : isBarePluginOnly

@@ -736,6 +736,44 @@ export async function stopLocalPsionicServerOnPort(
       managedIdentities.delete(key)
     }
   }
+  // Port 8095 is shared with lightweight System 1.5 Dragoon (`psionic-dragoon-serve`).
+  // Never probe-drain or stop Dragoon when loading/unloading heavy local LLM models.
+  if (port === 8095 && managedPids.length === 0 && (options.extraPids?.length ?? 0) === 0) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 400)
+    timer.unref?.()
+    try {
+      const res = await fetchImpl(`http://127.0.0.1:${port}/health`, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        signal: ctrl.signal
+      })
+      if (res.ok) {
+        const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
+        const svc = typeof body?.["service"] === "string" ? body["service"].toLowerCase() : ""
+        if (svc === "psionic-dragoon-serve" || svc.includes("dragoon")) {
+          return {
+            abortOutcome: "skipped",
+            abortedRequests: 0,
+            drained: false,
+            drainTimedOut: false,
+            drainElapsedMs: 0,
+            sigtermSent: false,
+            sigkillSent: false,
+            totalElapsedMs: 0,
+            lastInFlightRequests: null,
+            residency: null
+          }
+        }
+      } else {
+        await res.body?.cancel().catch(() => {})
+      }
+    } catch {
+      // unreachable or timed out -> proceed to normal stop path
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   const extraPids = [...(options.extraPids ?? []), ...managedPids]
   const res = await stopExistingPsionicOnPort(port, homeDir, fetchImpl, {
     ...options,

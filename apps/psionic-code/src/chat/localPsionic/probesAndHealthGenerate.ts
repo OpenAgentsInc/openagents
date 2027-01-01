@@ -184,7 +184,9 @@ function buildServerPropsFromInfo(
     extractPsionicSidecarConfinement(primary) ?? extractPsionicSidecarConfinement(fallbackHealth)
   const psionicWireVersions =
     primary?.psionic_wire_versions ?? fallbackHealth?.psionic_wire_versions
+  const service = primary?.service ?? fallbackHealth?.service ?? undefined
   return {
+    ...(service ? { service } : {}),
     modelId:
       primary?.model_id ??
       primary?.model ??

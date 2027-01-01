@@ -382,6 +382,7 @@ export interface PsionicSandboxWire extends Schema.Schema.Type<typeof PsionicSan
 export const PsionicServerInfoSchema = Schema.Struct({
   ok: Schema.optionalKey(Schema.Boolean),
   status: Schema.optionalKey(Schema.String),
+  service: Schema.optionalKey(Schema.NullOr(Schema.String)),
   engine_build: Schema.optionalKey(Schema.NullOr(Schema.String)),
   backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_backend: Schema.optionalKey(Schema.NullOr(PsionicActiveBackendSchema)),
@@ -491,6 +492,7 @@ export interface PsionicHealthGenerateResult {
 }
 
 export interface PsionicServerProps {
+  readonly service?: string | undefined
   readonly modelId: string | undefined
   readonly activeLoraId: string | undefined
   readonly activeLoraPath: string | undefined

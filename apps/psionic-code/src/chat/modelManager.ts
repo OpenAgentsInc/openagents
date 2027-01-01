@@ -227,6 +227,17 @@ export function formatHardwareSummaryLine(hw: PsionicHardwareSelectionReport): s
   return `${backend} · ${ram} · ${disk}`
 }
 
+function isDragoonSidecarProps(props: PsionicServerProps | undefined): boolean {
+  if (!props) return false
+  const service = props.service?.trim().toLowerCase() ?? ""
+  const modelId = props.modelId?.trim().toLowerCase() ?? ""
+  return (
+    service === "psionic-dragoon-serve" ||
+    service.includes("dragoon") ||
+    modelId.includes("dragoon")
+  )
+}
+
 export async function inspectLocalModelsCatalog(
   options: {
     readonly homeDir?: string | undefined
@@ -243,11 +254,14 @@ export async function inspectLocalModelsCatalog(
     ? await options.probeHardwareFn()
     : await probeHardware({ homeDir, env })
 
-  const [pq4aProps, nemoProps, glimmerProps] = await Promise.all([
+  const [pq4aProps, rawNemoProps, glimmerProps] = await Promise.all([
     probePsionicServerProps(8093, fetchImpl, 350),
     probePsionicServerProps(8095, fetchImpl, 350),
     probePsionicServerProps(8096, fetchImpl, 350)
   ])
+  // Port 8095 is shared with lightweight System 1.5 Dragoon (`psionic-dragoon-serve`).
+  // Never report `local/mistral-5-nano` as loaded when Dragoon is the service listening on :8095.
+  const nemoProps = isDragoonSidecarProps(rawNemoProps) ? undefined : rawNemoProps
 
   const prefs = readStoredPreferences(homeDir)
   const activeLower = (options.activeModelId ?? prefs?.model ?? "").trim().toLowerCase()

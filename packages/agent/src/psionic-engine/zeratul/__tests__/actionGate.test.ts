@@ -18,6 +18,11 @@ import {
   loadZealotActionThresholds,
   runConformalActionGateForRoundEffect
 } from "../actionGate.ts"
+import {
+  ZERATUL_BARE_SYSTEM_DIRECTIVE,
+  ZERATUL_LOCAL_SYSTEM_DIRECTIVE,
+  compileZeratulRoundContext
+} from "../contextCompiler.ts"
 import { ZeratulWorkingMemory } from "../workingMemory.ts"
 import * as Effect from "effect/Effect"
 
@@ -238,5 +243,107 @@ describe("oa.zealot.action.v1 catalog pin & $0 ReAnchor calibration (#15166)", (
     expect(decision.zone).toBe("zone3_pruned_menu")
     const names = decision.tools.map((t) => t.name)
     expect(names).toEqual(["read", "grep", "edit", "bash"])
+  })
+
+  it("never Zone-2 locks schema-blind meta-proxy tools like call_dynamic_tool (prevents forced blind calls on check-ins)", () => {
+    const toolsWithDynamic: ReadonlyArray<ToolWireDefinition> = [
+      ...SAMPLE_TOOLS,
+      {
+        name: "call_dynamic_tool",
+        description: "Invoke a deferred dynamic tool",
+        parameters: { type: "object", properties: { name: { type: "string" } } }
+      },
+      {
+        name: "ask_user_question",
+        description: "Ask the user a structured question",
+        parameters: { type: "object", properties: { questions: { type: "array" } } }
+      }
+    ]
+    const decision = evaluateConformalActionGate({
+      availableTools: toolsWithDynamic,
+      route: "FAST_LOCAL",
+      thresholds: ZEALOT_ACTION_V1_REANCHOR_THRESHOLDS,
+      scores: [
+        { action: ZEALOT_ACTION_ANSWER_SLOT, score: 0.2 },
+        { action: "call_dynamic_tool", score: 0.95, logit: 4.1 },
+        { action: "read", score: 0.1 }
+      ]
+    })
+    expect(decision.zone).toBe("zone3_pruned_menu")
+    expect(decision.lockedToolName).toBeUndefined()
+    expect(decision.toolChoice).toBe("auto")
+  })
+
+  it("blocks Zone-1 zero-tool ANSWER on Round 0 when user explicitly requests bash/git command execution", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith("/v1/cartridges") || url.endsWith("/health")) {
+        return new Response(JSON.stringify({ ok: true, cartridges: ["oa.zealot.action.v1"] }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          cartridge: "oa.zealot.action.v1",
+          latency_ms: 2.0,
+          scores: [
+            { index: 0, score: 0.94, logit: 3.8 },
+            { index: 1, score: 0.41, logit: -0.3 },
+            { index: 2, score: 0.12, logit: -2.0 }
+          ],
+          ranked_indices: [0, 1, 2]
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    }
+
+    const memory = new ZeratulWorkingMemory()
+    memory.updateGoalFromTurnPrompt("Run `git rev-parse --short HEAD` via bash and return ONLY the commit hash.")
+    const toolsWithBash: ReadonlyArray<ToolWireDefinition> = [
+      { name: "bash", description: "Run shell command", parameters: { type: "object", properties: { command: { type: "string" } } } },
+      ...SAMPLE_TOOLS
+    ]
+    const decision = await Effect.runPromise(
+      runConformalActionGateForRoundEffect({
+        endpoint: { baseUrl: "http://127.0.0.1:18894", source: "local", model: "zealot-gate-96m-q8-v1" },
+        memory,
+        availableTools: toolsWithBash,
+        route: "FAST_LOCAL",
+        roundIndex: 0,
+        workingMemorySummary: "none",
+        consecutiveReadOnlyRounds: 0,
+        hasFailedVerification: false,
+        allowPathEnumGrounding: true,
+        fetchImpl: mockFetch
+      })
+    )
+    expect(decision.zone).not.toBe("zone1_answer")
+    expect(decision.tools.map((t) => t.name)).toContain("bash")
+  })
+
+  it("does not inject Bare mode directive during zone1_answer when session has tools enabled", () => {
+    const memory = new ZeratulWorkingMemory()
+    memory.updateGoalFromTurnPrompt("r u there")
+
+    const zone1Compiled = compileZeratulRoundContext({
+      memory,
+      route: "FAST_LOCAL",
+      roundIndex: 0,
+      selectedToolNames: [],
+      availableToolCount: 8
+    })
+    expect(zone1Compiled.systemPrompt).toContain(ZERATUL_LOCAL_SYSTEM_DIRECTIVE)
+    expect(zone1Compiled.systemPrompt).not.toContain("Bare mode has no tools")
+
+    const trueBareCompiled = compileZeratulRoundContext({
+      memory,
+      route: "FAST_LOCAL",
+      roundIndex: 0,
+      selectedToolNames: [],
+      availableToolCount: 0
+    })
+    expect(trueBareCompiled.systemPrompt).toContain(ZERATUL_BARE_SYSTEM_DIRECTIVE)
   })
 })
