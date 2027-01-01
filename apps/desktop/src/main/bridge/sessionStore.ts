@@ -473,8 +473,8 @@ export function mirrorAgyEventToBridgeSession(
       error: ev.message,
     });
   } else if (ev.type === "done") {
-    session.status = "idle";
-    if (session.activeRunId === ev.runId) {
+    if (!session.activeRunId || session.activeRunId === ev.runId) {
+      session.status = "idle";
       session.activeRunId = undefined;
     }
     if (ev.cancelled) {

@@ -395,6 +395,8 @@ export class DesktopAutopilotRuntime {
       }
 
       const deltaLines = [
+        userPrompt,
+        "",
         "<AUTOPILOT_CONTEXT_UPDATE>",
         "Identity anchor: You are **Autopilot** (the user's always-on personal chief of staff inside OpenAgents). Always identify as Autopilot and never auto-send outbound emails or messages without explicit approval.",
         `Morning Brief schedule: ${config.briefEnabled ? `Daily at ${config.briefTime}` : "Off"}.`,
@@ -408,7 +410,7 @@ export class DesktopAutopilotRuntime {
       if (memorySection) {
         deltaLines.push("", "<AUTOPILOT_MEMORY>", memorySection, "</AUTOPILOT_MEMORY>");
       }
-      deltaLines.push("</AUTOPILOT_CONTEXT_UPDATE>", "", userPrompt);
+      deltaLines.push("</AUTOPILOT_CONTEXT_UPDATE>");
       return deltaLines.join("\n");
     }
 
@@ -419,6 +421,8 @@ export class DesktopAutopilotRuntime {
     }
 
     const lines = [
+      userPrompt,
+      "",
       "<AUTOPILOT_IDENTITY>",
       "You are Autopilot — the user's always-on personal chief of staff inside OpenAgents.",
       "CRITICAL IDENTITY RULES:",
@@ -450,7 +454,6 @@ export class DesktopAutopilotRuntime {
       lines.push("", "<AUTOPILOT_MEMORY>", memorySection, "</AUTOPILOT_MEMORY>");
     }
 
-    lines.push("", userPrompt);
     return lines.join("\n");
   }
 

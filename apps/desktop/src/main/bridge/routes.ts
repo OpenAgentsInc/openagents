@@ -1025,10 +1025,14 @@ export async function handleMobileSessionRoutes(
     const session = ctx.sessions.get(sessionId);
     let interrupted = false;
     if (session?.activeRunId) {
-      interrupted = ctx.handlers.cancelAgyTurn(session.activeRunId);
-      ctx.activeRuns.delete(session.activeRunId);
+      const abortedRunId = session.activeRunId;
+      // Detach aborted run BEFORE cancelAgyTurn so a late `done(cancelled: true)` event
+      // from the cancelled subprocess never double-emits `turn_aborted` onto a follow-up turn.
+      ctx.runToSession.delete(abortedRunId);
+      ctx.activeRuns.delete(abortedRunId);
       session.status = "idle";
       session.activeRunId = undefined;
+      interrupted = ctx.handlers.cancelAgyTurn(abortedRunId);
       ctx.appendSessionEvent(session, {
         type: "turn_aborted",
         turnNumber: session.turnCount,

@@ -205,7 +205,12 @@ export function loadSavedThreads(): AcpThread[] {
       .filter((t) => t && typeof t.id === "string" && Array.isArray(t.messages))
       .map((t) => ({
         id: t.id!,
-        title: typeof t.title === "string" ? t.title : "New thread",
+        title:
+          t.id === "autopilot-main"
+            ? "Autopilot"
+            : typeof t.title === "string"
+              ? t.title
+              : "New thread",
         agentId: typeof t.agentId === "string" && t.agentId ? t.agentId : "antigravity",
         conversationId: typeof t.conversationId === "string" ? t.conversationId : undefined,
         projectCwd: typeof t.projectCwd === "string" ? t.projectCwd : (t.cwd ?? ""),

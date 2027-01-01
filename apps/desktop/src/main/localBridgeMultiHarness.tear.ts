@@ -18,6 +18,7 @@ export type LocalBridgeAction =
   | { readonly op: "createSession"; readonly agentId: BridgeHarness }
   | { readonly op: "switchHarness"; readonly agentId: BridgeHarness }
   | { readonly op: "promptActive" }
+  | { readonly op: "abortAndFollowUp" }
   | { readonly op: "deleteActive" }
   | { readonly op: "restartServer" }
   | { readonly op: "checkUrlPriority" };
@@ -26,6 +27,7 @@ export type LocalBridgeReply =
   | { readonly op: "createSession"; readonly id: string; readonly agentId: string; readonly model: string }
   | { readonly op: "switchHarness"; readonly switched: boolean; readonly agentId?: string; readonly model?: string }
   | { readonly op: "promptActive"; readonly ran: boolean; readonly foreignConvLeak: boolean }
+  | { readonly op: "abortAndFollowUp"; readonly ran: boolean; readonly doubleAborted: boolean }
   | { readonly op: "deleteActive"; readonly deletedId: string | null }
   | { readonly op: "restartServer"; readonly resurrectedIds: readonly string[] }
   | { readonly op: "checkUrlPriority"; readonly desktopFirst: boolean };
@@ -35,6 +37,7 @@ export interface LocalBridgeSnapshot {
   readonly foreignConvLeakCount: number;
   readonly resurrectedDeleteCount: number;
   readonly urlPriorityViolations: number;
+  readonly doubleAbortCount: number;
 }
 
 interface LocalBridgeRef {
@@ -116,6 +119,7 @@ class LocalBridgeHarness {
   private foreignConvLeakCount = 0;
   private resurrectedDeleteCount = 0;
   private urlPriorityViolations = 0;
+  private doubleAbortCount = 0;
 
   constructor(plantResurrectionBug: boolean) {
     this.plantResurrectionBug = plantResurrectionBug;
@@ -317,6 +321,55 @@ class LocalBridgeHarness {
         return { op: "restartServer", resurrectedIds };
       }
 
+      case "abortAndFollowUp": {
+        if (!this.activeSessionId || !this.server) {
+          return { op: "abortAndFollowUp", ran: false, doubleAborted: false };
+        }
+        const sid = this.activeSessionId;
+        const logBefore = await (
+          await fetch(`${this.baseUrl}/api/session/${encodeURIComponent(sid)}/log`, {
+            headers: this.headers(),
+          })
+        ).text();
+        const abortsBefore = (logBefore.match(/"type":"turn_aborted"/g) ?? []).length;
+
+        const first = (await (
+          await fetch(`${this.baseUrl}/api/session/${encodeURIComponent(sid)}/prompt`, {
+            method: "POST",
+            headers: this.headers(),
+            body: JSON.stringify({ prompt: "abort-me" }),
+          })
+        ).json()) as { runId: string };
+        await fetch(`${this.baseUrl}/api/session/${encodeURIComponent(sid)}/abort`, {
+          method: "POST",
+          headers: this.headers(),
+        });
+        // Immediately fire follow-up and simulate late cancelled `done` from aborted run!
+        await fetch(`${this.baseUrl}/api/session/${encodeURIComponent(sid)}/prompt`, {
+          method: "POST",
+          headers: this.headers(),
+          body: JSON.stringify({ prompt: "after-abort" }),
+        });
+        this.server.broadcastEvent({
+          type: "done",
+          runId: first.runId,
+          threadId: sid,
+          exitCode: null,
+          cancelled: true,
+        });
+        const logAfter = await (
+          await fetch(`${this.baseUrl}/api/session/${encodeURIComponent(sid)}/log`, {
+            headers: this.headers(),
+          })
+        ).text();
+        const abortsAfter = (logAfter.match(/"type":"turn_aborted"/g) ?? []).length;
+        const doubleAborted = abortsAfter - abortsBefore > 1;
+        if (doubleAborted) {
+          this.doubleAbortCount += 1;
+        }
+        return { op: "abortAndFollowUp", ran: true, doubleAborted };
+      }
+
       case "checkUrlPriority": {
         const ordered = prioritizeDesktopBridgeUrls([
           "http://macbook.local:49375",
@@ -340,6 +393,7 @@ class LocalBridgeHarness {
       foreignConvLeakCount: this.foreignConvLeakCount,
       resurrectedDeleteCount: this.resurrectedDeleteCount,
       urlPriorityViolations: this.urlPriorityViolations,
+      doubleAbortCount: this.doubleAbortCount,
     };
   }
 
@@ -391,6 +445,7 @@ export default test<LocalBridgeAction, LocalBridgeRef, { bridge: typeof bridgeHo
       choice<LocalBridgeAction>({ op: "switchHarness", agentId: "psionic" }, 2),
       choice<LocalBridgeAction>({ op: "switchHarness", agentId: "maple" }, 2),
       choice<LocalBridgeAction>({ op: "promptActive" }, 4),
+      choice<LocalBridgeAction>({ op: "abortAndFollowUp" }, 2),
       choice<LocalBridgeAction>({ op: "deleteActive" }, 3),
       choice<LocalBridgeAction>({ op: "restartServer" }, 2),
       choice<LocalBridgeAction>({ op: "checkUrlPriority" }, 1),
@@ -416,6 +471,8 @@ export default test<LocalBridgeAction, LocalBridgeRef, { bridge: typeof bridgeHo
         "no-foreign-conv-after-switch",
         "stale conversationId from previous harness leaked into prompt",
       );
+    } else if (reply.op === "abortAndFollowUp") {
+      assert(!reply.doubleAborted, "no-double-turn-aborted-after-cancel");
     } else if (reply.op === "checkUrlPriority") {
       assert(reply.desktopFirst, "desktop-49377-prioritized-over-49375");
     }
@@ -427,5 +484,6 @@ export default test<LocalBridgeAction, LocalBridgeRef, { bridge: typeof bridgeHo
     expect(snap.foreignConvLeakCount, "zero-foreign-conv-leaks").toEqual(0);
     expect(snap.resurrectedDeleteCount, "zero-resurrected-sessions").toEqual(0);
     expect(snap.urlPriorityViolations, "desktop-bridge-url-priority").toEqual(0);
+    expect(snap.doubleAbortCount, "zero-double-aborts").toEqual(0);
   },
 });

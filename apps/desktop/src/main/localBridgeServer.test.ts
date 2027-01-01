@@ -1546,6 +1546,48 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
       });
       const apLogText = await apLogRes.text();
       expect(apLogText).toContain("Pulse healthy.");
+
+      // 5. POST /api/session/:id/abort detaches old runId so late cancelled `done` never kills Turn N+1!
+      const abortSessRes = await fetch(`${info.loopbackUrl}/api/session`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ agentId: "psionic", cwd: "/tmp" }),
+      });
+      const abortSess = (await abortSessRes.json()) as { session: { id: string } };
+      const firstPromptRes = await fetch(
+        `${info.loopbackUrl}/api/session/${abortSess.session.id}/prompt`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ prompt: "slow turn 1" }),
+        },
+      );
+      const firstPrompt = (await firstPromptRes.json()) as { runId: string };
+      const abortRes = await fetch(
+        `${info.loopbackUrl}/api/session/${abortSess.session.id}/abort`,
+        { method: "POST", headers },
+      );
+      expect(abortRes.status).toBe(200);
+      // Simulate late `done(cancelled: true)` arriving AFTER Turn 2 already started!
+      await fetch(`${info.loopbackUrl}/api/session/${abortSess.session.id}/prompt`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ prompt: "follow-up turn 2" }),
+      });
+      server.broadcastEvent({
+        type: "done",
+        runId: firstPrompt.runId,
+        threadId: abortSess.session.id,
+        exitCode: null,
+        cancelled: true,
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      const abortLogText = await (
+        await fetch(`${info.loopbackUrl}/api/session/${abortSess.session.id}/log`, { headers })
+      ).text();
+      const abortCount = (abortLogText.match(/"type":"turn_aborted"/g) ?? []).length;
+      expect(abortCount).toBe(1);
+      expect(abortLogText).toContain('"type":"turn_complete"');
     } finally {
       await new Promise((r) => setTimeout(r, 30));
       if (server) {
