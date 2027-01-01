@@ -2,8 +2,11 @@ import * as stylex from "@stylexjs/stylex";
 import type {
   AcpAgentDescriptor,
   AcpHarnessInstallProgress,
+  AntigravityAccountAuthMode,
+  AntigravityAccountProfile,
   DesktopBridgeApi,
 } from "@openagentsinc/app-contracts";
+import { isAntigravityAgentId } from "@openagentsinc/shared/agyModels";
 import { THEME } from "@openagentsinc/design-tokens";
 import {
   noirColors,
@@ -67,6 +70,54 @@ const sx = stylex.create({
   dotReady: { backgroundColor: noirColors.success },
   dotNeedsSetup: { backgroundColor: noirColors.warning },
   dotMissing: { backgroundColor: noirColors.inkMuted },
+  summaryActions: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: noirSpace.sm,
+  },
+  profileFormCard: {
+    borderRadius: noirRadii.md,
+    backgroundColor: noirColors.card,
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: noirColors.borderStrong,
+    paddingBlock: "14px",
+    paddingInline: "14px",
+    display: "flex",
+    flexDirection: "column",
+    gap: noirSpace.md,
+  },
+  profileFormHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: noirSpace.sm,
+  },
+  profileModeRow: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: noirSpace.sm,
+  },
+  profileModeBtn: {
+    height: "30px",
+    paddingInline: "11px",
+    borderRadius: noirRadii.sm,
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: noirColors.border,
+    backgroundColor: noirColors.surfaceTintFaint,
+    color: noirColors.inkSecondary,
+    fontSize: noirType.xs,
+    fontWeight: 550,
+    cursor: noirCursor.control,
+  },
+  profileModeBtnActive: {
+    borderColor: noirColors.borderStrong,
+    backgroundColor: noirColors.rowSelected,
+    color: noirColors.ink,
+  },
   list: {
     display: "flex",
     flexDirection: "column",
@@ -483,6 +534,15 @@ export function HarnessesSettingsPage({
   const [binaryDrafts, setBinaryDrafts] = useState<Readonly<Record<string, string>>>({});
   const [envKeyDrafts, setEnvKeyDrafts] = useState<Readonly<Record<string, string>>>({});
   const [envValDrafts, setEnvValDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [profileFormOpen, setProfileFormOpen] = useState(false);
+  const [profileEditingId, setProfileEditingId] = useState<string | null>(null);
+  const [profileLabel, setProfileLabel] = useState("");
+  const [profileAuthMode, setProfileAuthMode] = useState<AntigravityAccountAuthMode>("adc");
+  const [profileGcpProject, setProfileGcpProject] = useState("");
+  const [profileGcpLocation, setProfileGcpLocation] = useState("global");
+  const [profileAdcPath, setProfileAdcPath] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useEffect(() => {
@@ -698,6 +758,113 @@ export function HarnessesSettingsPage({
     [desktopApi, onAgentsUpdated],
   );
 
+  const openNewProfileForm = useCallback(() => {
+    setProfileEditingId(null);
+    setProfileLabel("");
+    setProfileAuthMode("adc");
+    setProfileGcpProject("");
+    setProfileGcpLocation("global");
+    setProfileAdcPath("");
+    setProfileFeedback(null);
+    setProfileFormOpen(true);
+  }, []);
+
+  const openEditProfileForm = useCallback(
+    (agentId: string, existing?: AntigravityAccountProfile) => {
+      setProfileEditingId(agentId);
+      setProfileLabel(existing?.label ?? (agentId === "antigravity" ? "Default" : ""));
+      setProfileAuthMode(existing?.authMode ?? "oauth");
+      setProfileGcpProject(existing?.gcpProject ?? "");
+      setProfileGcpLocation(existing?.gcpLocation ?? "global");
+      setProfileAdcPath(existing?.adcCredentialsPath ?? "");
+      setProfileFeedback(null);
+      setProfileFormOpen(true);
+    },
+    [],
+  );
+
+  const handleSaveAntigravityProfile = useCallback(async () => {
+    if (!desktopApi?.saveAntigravityProfile || profileSaving) return;
+    const label = profileLabel.trim();
+    if (!label) {
+      setProfileFeedback("Enter an account label (for example OpenAgents or CD2028).");
+      return;
+    }
+    setProfileSaving(true);
+    setProfileFeedback("Saving account and testing connection…");
+    try {
+      const updated = await desktopApi.saveAntigravityProfile({
+        ...(profileEditingId ? { id: profileEditingId } : {}),
+        label,
+        authMode: profileAuthMode,
+        ...(profileAuthMode === "adc"
+          ? {
+              gcpProject: profileGcpProject.trim() || null,
+              gcpLocation: profileGcpLocation.trim() || "global",
+              adcCredentialsPath: profileAdcPath.trim() || null,
+            }
+          : {
+              gcpProject: null,
+              gcpLocation: null,
+              adcCredentialsPath: null,
+            }),
+      });
+      onAgentsUpdated(updated);
+      setProfileFormOpen(false);
+      setProfileEditingId(null);
+      setProfileFeedback(null);
+      const savedAgent =
+        (profileEditingId ? updated.find((a) => a.id === profileEditingId) : null) ??
+        updated.find((a) => a.antigravityProfile?.label === label);
+      if (savedAgent) {
+        setExpandedIds((prev) => ({ ...prev, [savedAgent.id]: true }));
+        setFeedbackByAgent((prev) => ({
+          ...prev,
+          [savedAgent.id]: savedAgent.ready
+            ? `Connected (${savedAgent.accountEmail ?? savedAgent.statusDetail}).`
+            : savedAgent.statusDetail || "Account saved.",
+        }));
+      }
+    } catch (err) {
+      setProfileFeedback(err instanceof Error ? err.message : "Could not save account.");
+    } finally {
+      setProfileSaving(false);
+    }
+  }, [
+    desktopApi,
+    onAgentsUpdated,
+    profileAdcPath,
+    profileAuthMode,
+    profileEditingId,
+    profileGcpLocation,
+    profileGcpProject,
+    profileLabel,
+    profileSaving,
+  ]);
+
+  const handleDeleteAntigravityProfile = useCallback(
+    async (profileId: string) => {
+      if (!desktopApi?.deleteAntigravityProfile) return;
+      setBusyAgentId(profileId);
+      try {
+        const updated = await desktopApi.deleteAntigravityProfile(profileId);
+        onAgentsUpdated(updated);
+        if (profileEditingId === profileId) {
+          setProfileFormOpen(false);
+          setProfileEditingId(null);
+        }
+      } catch (err) {
+        setFeedbackByAgent((prev) => ({
+          ...prev,
+          [profileId]: err instanceof Error ? err.message : "Could not remove account.",
+        }));
+      } finally {
+        setBusyAgentId(null);
+      }
+    },
+    [desktopApi, onAgentsUpdated, profileEditingId],
+  );
+
   return (
     <div {...stylex.props(sx.root)}>
       <div {...stylex.props(sx.summaryBar)}>
@@ -716,15 +883,126 @@ export function HarnessesSettingsPage({
           </span>
         </div>
 
-        <button
-          type="button"
-          className="oa-cta-secondary"
-          disabled={refreshingAll || !desktopApi}
-          onClick={() => void handleRefreshAll()}
-        >
-          {refreshingAll ? "Refreshing…" : "Refresh all"}
-        </button>
+        <div {...stylex.props(sx.summaryActions)}>
+          {desktopApi?.saveAntigravityProfile && (
+            <button
+              type="button"
+              className="oa-cta-secondary"
+              disabled={refreshingAll || profileSaving}
+              onClick={() => (profileFormOpen ? setProfileFormOpen(false) : openNewProfileForm())}
+            >
+              {profileFormOpen ? "Cancel" : "+ Add Antigravity account"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="oa-cta-secondary"
+            disabled={refreshingAll || !desktopApi}
+            onClick={() => void handleRefreshAll()}
+          >
+            {refreshingAll ? "Refreshing…" : "Refresh all"}
+          </button>
+        </div>
       </div>
+
+      {profileFormOpen && desktopApi?.saveAntigravityProfile && (
+        <div data-antigravity-profile-form="true" {...stylex.props(sx.profileFormCard)}>
+          <div {...stylex.props(sx.profileFormHeader)}>
+            <div {...stylex.props(sx.subsectionTitle)}>
+              {profileEditingId ? "Edit Antigravity account" : "Add Antigravity account"}
+            </div>
+            <span {...stylex.props(sx.subsectionHint)}>
+              Pair Google sign-in (Team / Personal) alongside a GCP Enterprise ADC account for instant switching.
+            </span>
+          </div>
+
+          <div {...stylex.props(sx.profileModeRow)}>
+            <button
+              type="button"
+              {...stylex.props(
+                sx.profileModeBtn,
+                profileAuthMode === "oauth" && sx.profileModeBtnActive,
+              )}
+              onClick={() => setProfileAuthMode("oauth")}
+            >
+              Google sign-in (OAuth)
+            </button>
+            <button
+              type="button"
+              {...stylex.props(
+                sx.profileModeBtn,
+                profileAuthMode === "adc" && sx.profileModeBtnActive,
+              )}
+              onClick={() => setProfileAuthMode("adc")}
+            >
+              Google Cloud / Enterprise (ADC)
+            </button>
+          </div>
+
+          <div {...stylex.props(sx.formRow)}>
+            <input
+              type="text"
+              value={profileLabel}
+              aria-label="Antigravity account label"
+              placeholder="Account label (e.g. OpenAgents or CD2028)"
+              onChange={(e) => setProfileLabel(e.target.value)}
+              {...stylex.props(sx.textInput)}
+            />
+          </div>
+
+          {profileAuthMode === "adc" && (
+            <div {...stylex.props(sx.formRow)}>
+              <input
+                type="text"
+                value={profileGcpProject}
+                aria-label="Google Cloud project ID"
+                placeholder="GCP project ID (e.g. openagentsgemini)"
+                onChange={(e) => setProfileGcpProject(e.target.value)}
+                {...stylex.props(sx.textInput)}
+              />
+              <input
+                type="text"
+                value={profileGcpLocation}
+                aria-label="Google Cloud location"
+                placeholder="Location (global, us, eu)"
+                onChange={(e) => setProfileGcpLocation(e.target.value)}
+                {...stylex.props(sx.textInput)}
+              />
+              <input
+                type="text"
+                value={profileAdcPath}
+                aria-label="ADC credentials JSON path"
+                placeholder="Credentials file (optional, defaults to gcloud ADC)"
+                onChange={(e) => setProfileAdcPath(e.target.value)}
+                {...stylex.props(sx.textInput)}
+              />
+            </div>
+          )}
+
+          <div {...stylex.props(sx.actionsRow)}>
+            <button
+              type="button"
+              className="oa-cta-primary"
+              disabled={profileSaving || !profileLabel.trim()}
+              onClick={() => void handleSaveAntigravityProfile()}
+            >
+              {profileSaving ? "Saving & testing…" : "Save & test"}
+            </button>
+            <button
+              type="button"
+              className="oa-cta-secondary"
+              disabled={profileSaving}
+              onClick={() => {
+                setProfileFormOpen(false);
+                setProfileEditingId(null);
+              }}
+            >
+              Cancel
+            </button>
+            {profileFeedback && <span {...stylex.props(sx.feedbackText)}>{profileFeedback}</span>}
+          </div>
+        </div>
+      )}
 
       {agents.length === 0 ? (
         <div style={{ fontSize: 13, color: THEME.inkMuted }}>
@@ -785,6 +1063,16 @@ export function HarnessesSettingsPage({
                     <div {...stylex.props(sx.cardTitleBlock)}>
                       <div {...stylex.props(sx.cardTitleRow)}>
                         <span {...stylex.props(sx.cardName)}>{agent.name}</span>
+                        {agent.antigravityProfile && (
+                          <span {...stylex.props(sx.metaTag)}>
+                            {agent.antigravityProfile.authMode === "adc" ? "GCP ADC" : "OAuth"}
+                          </span>
+                        )}
+                        {agent.accountEmail && (
+                          <span className={`mono ${stylex.props(sx.metaTag).className ?? ""}`}>
+                            {agent.accountEmail}
+                          </span>
+                        )}
                         {agent.version && (
                           <span className={`mono ${stylex.props(sx.metaTag).className ?? ""}`}>
                             v{agent.version}
@@ -904,6 +1192,32 @@ export function HarnessesSettingsPage({
                         </button>
                       )}
 
+                      {isAntigravityAgentId(agent.id) && desktopApi?.saveAntigravityProfile && (
+                        <button
+                          type="button"
+                          className="oa-cta-secondary"
+                          disabled={busy || profileSaving}
+                          onClick={() =>
+                            openEditProfileForm(agent.id, agent.antigravityProfile)
+                          }
+                        >
+                          {agent.antigravityProfile ? "Edit account" : "Configure account"}
+                        </button>
+                      )}
+
+                      {isAntigravityAgentId(agent.id) &&
+                        agent.antigravityProfile &&
+                        desktopApi?.deleteAntigravityProfile && (
+                          <button
+                            type="button"
+                            className="oa-cta-secondary"
+                            disabled={busy || profileSaving}
+                            onClick={() => void handleDeleteAntigravityProfile(agent.id)}
+                          >
+                            {agent.id === "antigravity" ? "Reset label" : "Remove account"}
+                          </button>
+                        )}
+
                       {desktopApi && defaultCwd && (
                         <button
                           type="button"
@@ -1018,6 +1332,15 @@ export function HarnessesSettingsPage({
                           {agent.preferredMode ?? "Default"}
                         </span>
                       </div>
+                      {(agent.accountEmail || agent.accountPlan) && (
+                        <div {...stylex.props(sx.detailItem)}>
+                          <span {...stylex.props(sx.detailLabel)}>Signed-in account</span>
+                          <span className={`mono ${stylex.props(sx.detailValue).className ?? ""}`}>
+                            {agent.accountEmail ?? "Unknown"}
+                            {agent.accountPlan ? ` (${agent.accountPlan})` : ""}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     {agent.id === "psionic" && (

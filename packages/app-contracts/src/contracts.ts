@@ -122,6 +122,29 @@ export interface AgyModelInfo {
   readonly label: string;
 }
 
+export type AntigravityAccountAuthMode = "oauth" | "adc";
+
+export interface AntigravityAccountProfile {
+  /** `"antigravity"` (primary slot) or `"antigravity:<slug>"` (additional account). */
+  readonly id: string;
+  /** Short display label, e.g. `"OpenAgents"` or `"CD2028"`. */
+  readonly label: string;
+  readonly authMode: AntigravityAccountAuthMode;
+  readonly gcpProject?: string | undefined;
+  readonly gcpLocation?: string | undefined;
+  readonly adcCredentialsPath?: string | undefined;
+}
+
+export interface AntigravityAccountProfileInput {
+  /** Omit to create a new `"antigravity:<slug>"` profile; pass an existing ID to update. */
+  readonly id?: string | undefined;
+  readonly label: string;
+  readonly authMode: AntigravityAccountAuthMode;
+  readonly gcpProject?: string | null | undefined;
+  readonly gcpLocation?: string | null | undefined;
+  readonly adcCredentialsPath?: string | null | undefined;
+}
+
 export interface AcpAgentDescriptor {
   readonly id: string;
   readonly name: string;
@@ -140,6 +163,9 @@ export interface AcpAgentDescriptor {
   readonly diagnosticError?: string | null | undefined;
   readonly customBinaryPath?: string | null | undefined;
   readonly configuredEnvKeys?: readonly string[] | undefined;
+  readonly accountEmail?: string | null | undefined;
+  readonly accountPlan?: string | null | undefined;
+  readonly antigravityProfile?: AntigravityAccountProfile | undefined;
 }
 
 export interface AcpHarnessConfigPatch {
@@ -776,6 +802,10 @@ export interface DesktopBridgeApi {
   getAgyStatus(): Promise<AgyStatus>;
   listAcpAgents(forceRefresh?: boolean): Promise<readonly AcpAgentDescriptor[]>;
   saveAcpHarnessConfig?(patch: AcpHarnessConfigPatch): Promise<readonly AcpAgentDescriptor[]>;
+  saveAntigravityProfile?(
+    profile: AntigravityAccountProfileInput,
+  ): Promise<readonly AcpAgentDescriptor[]>;
+  deleteAntigravityProfile?(profileId: string): Promise<readonly AcpAgentDescriptor[]>;
   installAcpHarness?(agentId: string): Promise<AcpHarnessInstallResult>;
   onAcpHarnessInstallProgress?(
     listener: (progress: AcpHarnessInstallProgress) => void,

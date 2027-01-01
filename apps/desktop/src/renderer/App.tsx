@@ -74,6 +74,7 @@ import {
   DEFAULT_AGY_EFFORT,
   DEFAULT_AGY_MODEL_ID,
   EFFORT_LABELS,
+  isAntigravityAgentId,
   resolveAgyCliSelection,
 } from "@openagentsinc/shared/app";
 import { ChatComposer } from "@openagentsinc/ui-kit/dom";
@@ -788,7 +789,7 @@ export function DesktopApp({
       const baseThread = createThread(
         cwd,
         nextAgentId,
-        activeThread?.model ?? (nextAgentId === "antigravity" ? DEFAULT_AGY_MODEL_ID : ""),
+        activeThread?.model ?? (isAntigravityAgentId(nextAgentId) ? DEFAULT_AGY_MODEL_ID : ""),
         activeThread?.effort ?? DEFAULT_AGY_EFFORT,
       );
       const next = initialEnvMode ? { ...baseThread, envMode: initialEnvMode } : baseThread;
@@ -1127,7 +1128,7 @@ export function DesktopApp({
       setThreads((prev) =>
         prev.map((t) => {
           if (t.id !== activeThread.id) return t;
-          if (mode === "cloud" && t.agentId !== "antigravity") {
+          if (mode === "cloud" && !isAntigravityAgentId(t.agentId)) {
             return {
               ...t,
               envMode: mode,
@@ -1182,7 +1183,7 @@ export function DesktopApp({
   const handleSelectAgent = useCallback(
     (agentId: string) => {
       if (!activeThread || envLocked) return;
-      const defaultModel = agentId === "antigravity" ? DEFAULT_AGY_MODEL_ID : "";
+      const defaultModel = isAntigravityAgentId(agentId) ? DEFAULT_AGY_MODEL_ID : "";
       setThreads((prev) =>
         prev.map((t) =>
           t.id === activeThread.id
@@ -1191,7 +1192,7 @@ export function DesktopApp({
                 agentId,
                 model: defaultModel,
                 effort: DEFAULT_AGY_EFFORT,
-                ...(t.envMode === "cloud" && agentId !== "antigravity"
+                ...(t.envMode === "cloud" && !isAntigravityAgentId(agentId)
                   ? { envMode: "local" as const }
                   : {}),
               }

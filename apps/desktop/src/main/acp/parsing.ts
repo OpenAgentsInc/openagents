@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isAntigravityAgentId } from "@openagentsinc/shared/agyModels";
 import type {
   AgyModelInfo,
   AgyPlanStep,
@@ -587,7 +588,7 @@ export function extractAcpModelsFromSessionResult(
     }
   }
 
-  if (agentId === "antigravity") {
+  if (isAntigravityAgentId(agentId)) {
     const neonMedium =
       models.find((m) => m.id === "gemini-4-neon-medium") ??
       models.find((m) => m.id === "gemini-4-neon") ??

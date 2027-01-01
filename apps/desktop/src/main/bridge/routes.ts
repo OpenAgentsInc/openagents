@@ -8,6 +8,7 @@ import type {
   LocalBridgeInfo,
   MemoryRecord,
 } from "@openagentsinc/app-contracts";
+import { isAntigravityAgentId } from "@openagentsinc/shared/agyModels";
 import type { DesktopSessionDb } from "../sessionDb.ts";
 import {
   computeSyncCursor,
@@ -903,7 +904,7 @@ async function resolveDefaultModelForAgent(
   } catch {
     // Fall through to safe default.
   }
-  return agentId === "antigravity" ? "google/gemini-4-neon" : "";
+  return isAntigravityAgentId(agentId) ? "google/gemini-4-neon" : "";
 }
 
 /**

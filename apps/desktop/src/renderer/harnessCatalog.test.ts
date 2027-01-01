@@ -88,5 +88,41 @@ describe("harnessCatalog", () => {
     expect(fallback.defaultCommand).toBe("custom acp");
     expect(fallback.canInstallInApp).toBeUndefined();
     expect(fallback.recommendedEnvKeys).toEqual([]);
+
+    const agyAdc = getHarnessCatalogEntry(
+      makeAgent({
+        id: "antigravity",
+        name: "Antigravity · OpenAgents",
+        command: "agy",
+        args: ["acp"],
+        antigravityProfile: {
+          id: "antigravity",
+          label: "OpenAgents",
+          authMode: "adc",
+          gcpProject: "openagentsgemini",
+          gcpLocation: "global",
+        },
+      }),
+    );
+    expect(agyAdc.authCommand).toBe(
+      "gcloud auth application-default login --project openagentsgemini",
+    );
+    expect(agyAdc.canInstallInApp).toBe(true);
+
+    const agyOauth = getHarnessCatalogEntry(
+      makeAgent({
+        id: "antigravity:cd2028",
+        name: "Antigravity · CD2028",
+        command: "agy",
+        args: ["acp"],
+        antigravityProfile: {
+          id: "antigravity:cd2028",
+          label: "CD2028",
+          authMode: "oauth",
+        },
+      }),
+    );
+    expect(agyOauth.authCommand).toBe("agy server stop && agy logout && agy login --no-browser");
+    expect(agyOauth.canInstallInApp).toBe(true);
   });
 });

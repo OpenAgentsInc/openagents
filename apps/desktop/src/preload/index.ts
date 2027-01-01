@@ -10,6 +10,7 @@ import type {
   AgyStatus,
   AgyStreamEvent,
   AgyTurnRequest,
+  AntigravityAccountProfileInput,
   AntigravityConversationSummary,
   AutopilotAuditEntry,
   AutopilotConfig,
@@ -254,6 +255,20 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
     return ipcRenderer.invoke(
       "oa:acp:saveHarnessConfig",
       patch,
+    ) as Promise<readonly AcpAgentDescriptor[]>;
+  },
+  saveAntigravityProfile(
+    profile: AntigravityAccountProfileInput,
+  ): Promise<readonly AcpAgentDescriptor[]> {
+    return ipcRenderer.invoke(
+      "oa:acp:saveAntigravityProfile",
+      profile,
+    ) as Promise<readonly AcpAgentDescriptor[]>;
+  },
+  deleteAntigravityProfile(profileId: string): Promise<readonly AcpAgentDescriptor[]> {
+    return ipcRenderer.invoke(
+      "oa:acp:deleteAntigravityProfile",
+      profileId,
     ) as Promise<readonly AcpAgentDescriptor[]>;
   },
   installAcpHarness(agentId: string): Promise<AcpHarnessInstallResult> {

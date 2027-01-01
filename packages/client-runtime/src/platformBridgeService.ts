@@ -40,7 +40,11 @@ import {
   type SidebarSortBy,
   THREADS_DOC_PATH
 } from "./acpThreadState.ts"
-import { DEFAULT_AGY_EFFORT, DEFAULT_AGY_MODEL_ID } from "@openagentsinc/shared/agyModels"
+import {
+  DEFAULT_AGY_EFFORT,
+  DEFAULT_AGY_MODEL_ID,
+  isAntigravityAgentId,
+} from "@openagentsinc/shared/agyModels"
 
 export class PlatformBridgeUnavailableError extends Data.TaggedError(
   "PlatformBridgeUnavailableError"
@@ -111,7 +115,7 @@ function parseThreadsJson(raw: string | undefined): AcpThread[] {
         model:
           typeof t.model === "string" && t.model
             ? t.model
-            : typeof t.agentId === "string" && t.agentId && t.agentId !== "antigravity"
+            : typeof t.agentId === "string" && t.agentId && !isAntigravityAgentId(t.agentId)
               ? ""
               : DEFAULT_AGY_MODEL_ID,
         effort: t.effort ?? DEFAULT_AGY_EFFORT,

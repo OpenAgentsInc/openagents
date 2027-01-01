@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { AcpHarnessInstallProgress } from "@openagentsinc/app-contracts";
-import { buildShellEnv } from "./specs.ts";
+import { buildShellEnv, isAntigravityAgentId } from "./specs.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -957,7 +957,8 @@ export async function installAcpHarnessBinary(
   rawAgentId: string,
   deps: HarnessInstallerDeps = {},
 ): Promise<HarnessInstallExecutionResult> {
-  const agentId = rawAgentId.trim();
+  const trimmed = rawAgentId.trim();
+  const agentId = isAntigravityAgentId(trimmed) ? "antigravity" : trimmed;
   if (!isInstallableHarnessId(agentId)) {
     return {
       ok: false,

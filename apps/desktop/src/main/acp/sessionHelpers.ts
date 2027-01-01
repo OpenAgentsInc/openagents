@@ -1,11 +1,67 @@
+import { execFile } from "node:child_process";
 import type {
   AcpAgentDescriptor,
   AgyQuestionAnswer,
   AgyQuestionRequest,
+  AntigravityAccountProfile,
 } from "@openagentsinc/app-contracts";
 import { AcpStdioConnection } from "./connection.ts";
 import { extractAcpModelsFromSessionResult } from "./parsing.ts";
-import { type AcpAgentSpec, resolveAcpLaunchTarget } from "./specs.ts";
+import { type AcpAgentSpec, isAntigravityAgentId, resolveAcpLaunchTarget } from "./specs.ts";
+
+export interface AgyAccountIdentity {
+  readonly accountEmail: string | null;
+  readonly accountPlan: string | null;
+}
+
+export function parseAgyLoginStatusOutput(raw: string): AgyAccountIdentity {
+  const line = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.toLowerCase().startsWith("signed in as "));
+  if (!line) {
+    return { accountEmail: null, accountPlan: null };
+  }
+  const withPlan = line.match(/^signed in as\s+([^\s(]+)\s*\((.+)\)\.?\s*$/i);
+  if (withPlan && withPlan[1]) {
+    return {
+      accountEmail: withPlan[1].replace(/\.$/, "").trim(),
+      accountPlan: (withPlan[2] ?? "").trim() || null,
+    };
+  }
+  const emailOnly = line.match(/^signed in as\s+([^\s]+)/i);
+  return {
+    accountEmail: emailOnly?.[1]?.replace(/\.$/, "").trim() || null,
+    accountPlan: null,
+  };
+}
+
+function probeAgyAccountIdentity(
+  binaryPath: string,
+  env: NodeJS.ProcessEnv,
+): Promise<AgyAccountIdentity> {
+  return new Promise((resolve) => {
+    execFile(
+      binaryPath,
+      ["login", "--status"],
+      {
+        timeout: 3500,
+        env: {
+          ...env,
+          SSH_CONNECTION: "1",
+          AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+        },
+      },
+      (err, stdout) => {
+        if (err) {
+          resolve({ accountEmail: null, accountPlan: null });
+          return;
+        }
+        resolve(parseAgyLoginStatusOutput(String(stdout ?? "")));
+      },
+    );
+  });
+}
 
 /**
  * Tracks unexpected subprocess crashes per agent over a rolling window so a broken
@@ -87,17 +143,28 @@ export async function probeAcpAgentSpec(options: {
   readonly binaryPath: string | null;
   readonly customBinaryPath?: string | null | undefined;
   readonly configuredEnvKeys?: readonly string[] | undefined;
+  readonly antigravityProfile?: AntigravityAccountProfile | undefined;
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
   readonly killGraceMs: number;
 }): Promise<AcpAgentDescriptor> {
-  const { spec, binaryPath, customBinaryPath, configuredEnvKeys, cwd, env, killGraceMs } = options;
+  const {
+    spec,
+    binaryPath,
+    customBinaryPath,
+    configuredEnvKeys,
+    antigravityProfile,
+    cwd,
+    env,
+    killGraceMs,
+  } = options;
   const baseMeta = {
     command: spec.command,
     args: spec.args,
     preferredMode: spec.preferredMode,
     customBinaryPath: customBinaryPath ?? null,
     configuredEnvKeys: configuredEnvKeys ?? [],
+    ...(antigravityProfile ? { antigravityProfile } : {}),
   } as const;
 
   if (!binaryPath) {
@@ -143,6 +210,10 @@ export async function probeAcpAgentSpec(options: {
     ? { ...env, ...launchTarget.envOverrides }
     : env;
 
+  const identityPromise: Promise<AgyAccountIdentity> = isAntigravityAgentId(spec.id)
+    ? probeAgyAccountIdentity(launchTarget.binaryPath, launchEnv)
+    : Promise.resolve({ accountEmail: null, accountPlan: null });
+
   const conn = new AcpStdioConnection(
     launchTarget.binaryPath,
     launchTarget.args,
@@ -168,8 +239,20 @@ export async function probeAcpAgentSpec(options: {
     const version = typeof agentInfo.version === "string" ? agentInfo.version : null;
 
     try {
-      const sessionRes = await conn.request("session/new", { cwd, mcpServers: [] }, 10_000);
+      const [sessionRes, identity] = await Promise.all([
+        conn.request("session/new", { cwd, mcpServers: [] }, 10_000),
+        identityPromise,
+      ]);
       const extracted = extractAcpModelsFromSessionResult(sessionRes, spec.id);
+      const countText =
+        extracted.models.length > 0 ? `${extracted.models.length} models` : null;
+      const statusDetail = identity.accountEmail
+        ? countText
+          ? `${identity.accountEmail} · ${countText}`
+          : `Ready · ${identity.accountEmail}`
+        : countText
+          ? `Ready · ${countText}`
+          : "Ready";
       return {
         id: spec.id,
         name: spec.name,
@@ -180,13 +263,15 @@ export async function probeAcpAgentSpec(options: {
         defaultModel: extracted.defaultModel,
         models: extracted.models,
         supportsEffort: extracted.supportsEffort || spec.supportsEffort,
-        statusDetail:
-          extracted.models.length > 0 ? `Ready · ${extracted.models.length} models` : "Ready",
+        statusDetail,
         diagnosticError: null,
         transportKind: launchTarget.transportKind,
+        ...(identity.accountEmail ? { accountEmail: identity.accountEmail } : {}),
+        ...(identity.accountPlan ? { accountPlan: identity.accountPlan } : {}),
         ...baseMeta,
       };
     } catch (err) {
+      const identity = await identityPromise;
       const msg = err instanceof Error ? err.message : "Authentication required";
       const firstLine = (msg.split("\n")[0] ?? "").trim().replace(/[:\s-]+$/, "");
       const shortMsg = firstLine.slice(0, 72) || "Authentication required";
@@ -203,6 +288,8 @@ export async function probeAcpAgentSpec(options: {
         statusDetail: shortMsg,
         diagnosticError: msg.slice(0, 2000),
         transportKind: launchTarget.transportKind,
+        ...(identity.accountEmail ? { accountEmail: identity.accountEmail } : {}),
+        ...(identity.accountPlan ? { accountPlan: identity.accountPlan } : {}),
         ...baseMeta,
       };
     }

@@ -9,7 +9,11 @@ import {
   getPlatformBridge,
   type WorkspaceEnvMode,
 } from "@openagentsinc/app-contracts";
-import { DEFAULT_AGY_EFFORT, DEFAULT_AGY_MODEL_ID } from "@openagentsinc/shared/agyModels";
+import {
+  DEFAULT_AGY_EFFORT,
+  DEFAULT_AGY_MODEL_ID,
+  isAntigravityAgentId,
+} from "@openagentsinc/shared/agyModels";
 
 export const THREADS_DOC_PATH = "agy-threads.v1.json";
 export const PROJECTS_DOC_PATH = "agy-projects.v1.json";
@@ -172,7 +176,7 @@ export function createProject(cwd: string, pinned = false): ProjectEntry {
 export function createThread(
   projectCwd: string,
   agentId = "antigravity",
-  model = agentId === "antigravity" ? DEFAULT_AGY_MODEL_ID : "",
+  model = isAntigravityAgentId(agentId) ? DEFAULT_AGY_MODEL_ID : "",
   effort: AgyEffortLevel = DEFAULT_AGY_EFFORT,
 ): AcpThread {
   return {
@@ -225,7 +229,7 @@ export function loadSavedThreads(): AcpThread[] {
         model:
           typeof t.model === "string" && t.model
             ? t.model
-            : typeof t.agentId === "string" && t.agentId && t.agentId !== "antigravity"
+            : typeof t.agentId === "string" && t.agentId && !isAntigravityAgentId(t.agentId)
               ? ""
               : DEFAULT_AGY_MODEL_ID,
         effort: t.effort ?? DEFAULT_AGY_EFFORT,

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { ServerResponse } from "node:http";
 import type { AgyStreamEvent } from "@openagentsinc/app-contracts";
+import { isAntigravityAgentId } from "@openagentsinc/shared/agyModels";
 import type { DesktopSessionDb } from "../sessionDb.ts";
 import { normalizeEffort } from "./httpHelpers.ts";
 import { writeJson0600 } from "./networkAndCrypto.ts";
@@ -276,7 +277,7 @@ function desktopThreadToBridgeSession(
     explicitModel,
     (typeof thread.agentId === "string" && thread.agentId.trim()) || existing?.agentId,
   );
-  const model = explicitModel || (agentId === "antigravity" ? "google/gemini-4-neon" : "");
+  const model = explicitModel || (isAntigravityAgentId(agentId) ? "google/gemini-4-neon" : "");
   const reasoningEffort = normalizeEffort(
     (typeof thread.effort === "string" && thread.effort.trim()) ||
       existing?.reasoningEffort ||

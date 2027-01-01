@@ -4,7 +4,11 @@ import type {
   LocalBridgeInfo,
   WorkspaceGitInfo,
 } from "@openagentsinc/app-contracts";
-import { type AgyModelFamily, groupAgyModels } from "@openagentsinc/shared/agyModels";
+import {
+  type AgyModelFamily,
+  groupAgyModels,
+  isAntigravityAgentId,
+} from "@openagentsinc/shared/agyModels";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
@@ -119,7 +123,7 @@ export const modelFamiliesAtom: Atom.Atom<readonly AgyModelFamily[]> = Atom.make
   const rawModels =
     agent && agent.models.length > 0
       ? agent.models
-      : activeAgentId === "antigravity"
+      : isAntigravityAgentId(activeAgentId)
         ? (agy?.models ?? [])
         : [];
   return groupAgyModels(rawModels, activeAgentId);

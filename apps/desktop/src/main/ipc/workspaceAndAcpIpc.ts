@@ -9,6 +9,7 @@ import type {
   AgyQuestionAnswer,
   AgyStreamEvent,
   AgyTurnRequest,
+  AntigravityAccountProfileInput,
   WorkspaceDirectoryListResult,
   WorkspaceFileReadResult,
   WorkspaceFileWriteResult,
@@ -259,6 +260,43 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
         : {}),
     };
     return acpManager.saveHarnessConfig(patch);
+  });
+
+  ipc.handle("oa:acp:saveAntigravityProfile", async (_event, rawProfile: unknown) => {
+    if (!rawProfile || typeof rawProfile !== "object" || Array.isArray(rawProfile)) {
+      throw new Error("Invalid Antigravity account profile");
+    }
+    const rec = rawProfile as Record<string, unknown>;
+    const label = typeof rec.label === "string" ? rec.label.trim() : "";
+    const authMode = rec.authMode === "oauth" || rec.authMode === "adc" ? rec.authMode : null;
+    if (!label) {
+      throw new Error("Antigravity account label is required");
+    }
+    if (!authMode) {
+      throw new Error('Antigravity authMode must be "oauth" or "adc"');
+    }
+    const input: AntigravityAccountProfileInput = {
+      ...(typeof rec.id === "string" && rec.id.trim() ? { id: rec.id.trim() } : {}),
+      label,
+      authMode,
+      ...(rec.gcpProject === null || typeof rec.gcpProject === "string"
+        ? { gcpProject: rec.gcpProject }
+        : {}),
+      ...(rec.gcpLocation === null || typeof rec.gcpLocation === "string"
+        ? { gcpLocation: rec.gcpLocation }
+        : {}),
+      ...(rec.adcCredentialsPath === null || typeof rec.adcCredentialsPath === "string"
+        ? { adcCredentialsPath: rec.adcCredentialsPath }
+        : {}),
+    };
+    return acpManager.saveAntigravityProfile(input);
+  });
+
+  ipc.handle("oa:acp:deleteAntigravityProfile", async (_event, rawProfileId: unknown) => {
+    if (typeof rawProfileId !== "string" || !rawProfileId.trim()) {
+      throw new Error("Antigravity profile ID is required");
+    }
+    return acpManager.deleteAntigravityProfile(rawProfileId.trim());
   });
 
   ipc.handle(

@@ -1,4 +1,5 @@
 import type { AcpAgentDescriptor } from "@openagentsinc/app-contracts";
+import { isAntigravityAgentId } from "@openagentsinc/shared/agyModels";
 
 export type HarnessStatusKind = "ready" | "needs_setup" | "not_installed";
 
@@ -96,6 +97,33 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
 };
 
 export function getHarnessCatalogEntry(agent: AcpAgentDescriptor): HarnessCatalogEntry {
+  if (isAntigravityAgentId(agent.id)) {
+    const base = HARNESS_CATALOG.antigravity!;
+    const profile = agent.antigravityProfile;
+    if (profile?.authMode === "adc") {
+      const projectFlag = profile.gcpProject ? ` --project ${profile.gcpProject}` : "";
+      return {
+        ...base,
+        id: agent.id,
+        summary: `Google Antigravity account (${profile.label}) using Google Cloud Application Default Credentials.`,
+        authCommand: `gcloud auth application-default login${projectFlag}`,
+        recommendedEnvKeys: [
+          "GOOGLE_CLOUD_QUOTA_PROJECT",
+          "GOOGLE_CLOUD_LOCATION",
+          "GOOGLE_APPLICATION_CREDENTIALS",
+        ],
+      };
+    }
+    if (profile?.authMode === "oauth") {
+      return {
+        ...base,
+        id: agent.id,
+        summary: `Google Antigravity account (${profile.label}) using Google sign-in.`,
+        authCommand: "agy server stop && agy logout && agy login --no-browser",
+      };
+    }
+    return { ...base, id: agent.id };
+  }
   const known = HARNESS_CATALOG[agent.id];
   if (known) return known;
   const cmd = formatHarnessCommand(agent);

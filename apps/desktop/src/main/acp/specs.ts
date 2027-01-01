@@ -1,7 +1,48 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { AntigravityAccountProfile } from "@openagentsinc/app-contracts";
+import { isAntigravityAgentId } from "@openagentsinc/shared/agyModels";
 import type { AcpTransportKind } from "./connection.ts";
+
+export { isAntigravityAgentId };
+
+export const ANTIGRAVITY_ADC_ENV_KEYS = [
+  "AGY_ADC_AUTH",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_CLOUD_QUOTA_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+] as const;
+
+/**
+ * Builds an isolated environment for a named Antigravity account profile.
+ * Always clears ambient GCP ADC variables first so OAuth profiles (e.g. Gemini Team Standard)
+ * and GCP ADC profiles (e.g. Gemini Enterprise) never leak into each other.
+ */
+export function buildAntigravityProfileEnv(
+  profile: AntigravityAccountProfile | undefined,
+  baseEnv: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...baseEnv };
+  for (const key of ANTIGRAVITY_ADC_ENV_KEYS) {
+    delete out[key];
+  }
+  if (profile?.authMode === "adc") {
+    out.AGY_ADC_AUTH = "true";
+    out.GOOGLE_CLOUD_LOCATION = profile.gcpLocation?.trim() || "global";
+    const project = profile.gcpProject?.trim();
+    if (project) {
+      out.GOOGLE_CLOUD_QUOTA_PROJECT = project;
+      out.GOOGLE_CLOUD_PROJECT = project;
+    }
+    const credsPath = profile.adcCredentialsPath?.trim();
+    if (credsPath) {
+      out.GOOGLE_APPLICATION_CREDENTIALS = credsPath;
+    }
+  }
+  return out;
+}
 
 export interface AcpAgentSpec {
   readonly id: string;
@@ -115,23 +156,58 @@ export function buildShellEnv(): NodeJS.ProcessEnv {
   };
 }
 
-export function getAcpAgentSpecs(): readonly AcpAgentSpec[] {
+function buildAntigravitySpec(
+  home: string,
+  options?: {
+    readonly id?: string | undefined;
+    readonly name?: string | undefined;
+    readonly preferredMode?: string | undefined;
+  },
+): AcpAgentSpec {
+  const preferredMode = options && "preferredMode" in options ? options.preferredMode : "auto";
+  return {
+    id: options?.id ?? "antigravity",
+    name: options?.name ?? "Antigravity",
+    command: "agy",
+    args: ["acp"],
+    candidatePaths: [
+      process.env.AGY_BIN ?? "",
+      path.join(home, ".local", "bin", "agy"),
+      "/opt/homebrew/bin/agy",
+      "/usr/local/bin/agy",
+    ],
+    supportsEffort: true,
+    ...(preferredMode ? { preferredMode } : {}),
+  };
+}
+
+export function getAcpAgentSpecs(
+  antigravityProfiles?: readonly AntigravityAccountProfile[],
+): readonly AcpAgentSpec[] {
   const home = os.homedir();
+  const profiles = antigravityProfiles ?? [];
+  const primaryProfile = profiles.find((p) => p.id === "antigravity");
+  const extraProfiles = profiles.filter((p) => p.id !== "antigravity");
+
+  const antigravitySpecs: AcpAgentSpec[] = [
+    primaryProfile
+      ? buildAntigravitySpec(home, {
+          id: "antigravity",
+          name: `Antigravity · ${primaryProfile.label}`,
+          preferredMode: primaryProfile.authMode === "adc" ? undefined : "auto",
+        })
+      : buildAntigravitySpec(home),
+    ...extraProfiles.map((profile) =>
+      buildAntigravitySpec(home, {
+        id: profile.id,
+        name: `Antigravity · ${profile.label}`,
+        preferredMode: profile.authMode === "adc" ? undefined : "auto",
+      }),
+    ),
+  ];
+
   return [
-    {
-      id: "antigravity",
-      name: "Antigravity",
-      command: "agy",
-      args: ["acp"],
-      candidatePaths: [
-        process.env.AGY_BIN ?? "",
-        path.join(home, ".local", "bin", "agy"),
-        "/opt/homebrew/bin/agy",
-        "/usr/local/bin/agy",
-      ],
-      supportsEffort: true,
-      preferredMode: "auto",
-    },
+    ...antigravitySpecs,
     {
       id: "psionic",
       name: "Psionic Code",

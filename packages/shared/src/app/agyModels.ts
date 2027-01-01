@@ -32,6 +32,10 @@ const LABEL_SUFFIX_RE = /\s*\((?:None|Off|Low|Medium|High|Extra High|Max)\)\s*$/
 export const DEFAULT_AGY_MODEL_ID = "gemini-4-neon";
 export const DEFAULT_AGY_EFFORT: AgyEffortLevel = "medium";
 
+export function isAntigravityAgentId(agentId?: string | null): boolean {
+  return agentId === "antigravity" || Boolean(agentId && agentId.startsWith("antigravity:"));
+}
+
 export const DEFAULT_AGY_FAMILY: AgyModelFamily = {
   familyId: DEFAULT_AGY_MODEL_ID,
   label: "Gemini Neon",
@@ -123,7 +127,7 @@ export function groupAgyModels(
     });
   }
 
-  if (agentId === "antigravity") {
+  if (isAntigravityAgentId(agentId)) {
     if (families.length === 0) {
       return [DEFAULT_AGY_FAMILY];
     }

@@ -9,6 +9,7 @@ import type {
   AgyQuestionRequest,
   AgyStreamEvent,
   AgyTurnRequest,
+  AntigravityAccountProfileInput,
 } from "@openagentsinc/app-contracts";
 import {
   AcpRpcError,
@@ -29,8 +30,10 @@ import {
 } from "./acp/sessionHelpers.ts";
 import {
   type AcpAgentSpec,
+  buildAntigravityProfileEnv,
   buildShellEnv,
   getAcpAgentSpecs,
+  isAntigravityAgentId,
   resolveAcpLaunchTarget,
   resolveExecutable,
 } from "./acp/specs.ts";
@@ -146,7 +149,7 @@ interface ActiveRunEntry {
 
 export class DesktopAcpManager {
   private readonly env = buildShellEnv();
-  private readonly specs: readonly AcpAgentSpec[];
+  private readonly explicitSpecs: readonly AcpAgentSpec[] | null;
   private readonly resolveBin: (spec: AcpAgentSpec) => string | null;
   private readonly configStore: HarnessConfigStore;
   private readonly promptIdleTimeoutMs: number | null;
@@ -170,7 +173,7 @@ export class DesktopAcpManager {
   >();
 
   constructor(options: DesktopAcpManagerOptions = {}) {
-    this.specs = options.specs ?? getAcpAgentSpecs();
+    this.explicitSpecs = options.specs ?? null;
     this.resolveBin = options.resolveExecutable ?? resolveExecutable;
     this.configStore = options.configStore ?? new HarnessConfigStore();
     this.promptIdleTimeoutMs =
@@ -304,11 +307,20 @@ export class DesktopAcpManager {
     return os.homedir();
   }
 
+  private getEffectiveSpecs(): readonly AcpAgentSpec[] {
+    return this.explicitSpecs ?? getAcpAgentSpecs(this.configStore.listAntigravityProfiles());
+  }
+
   private resolveEffectiveBinaryPath(spec: AcpAgentSpec): {
     readonly binaryPath: string | null;
     readonly customBinaryPath: string | null;
   } {
-    const customPath = this.configStore.getConfig(spec.id).binaryPath ?? null;
+    const customPath =
+      this.configStore.getConfig(spec.id).binaryPath ??
+      (isAntigravityAgentId(spec.id) && spec.id !== "antigravity"
+        ? this.configStore.getConfig("antigravity").binaryPath
+        : undefined) ??
+      null;
     if (customPath) {
       try {
         fs.accessSync(customPath, fs.constants.X_OK);
@@ -322,7 +334,7 @@ export class DesktopAcpManager {
 
   private buildAgentEnv(spec: AcpAgentSpec): NodeJS.ProcessEnv {
     const customEnv = this.configStore.getConfig(spec.id).env;
-    const baseEnv: NodeJS.ProcessEnv =
+    let baseEnv: NodeJS.ProcessEnv =
       spec.id === "maple"
         ? (() => {
             const scrubbed: NodeJS.ProcessEnv = { ...this.env };
@@ -331,6 +343,12 @@ export class DesktopAcpManager {
             return scrubbed;
           })()
         : this.env;
+    if (isAntigravityAgentId(spec.id)) {
+      const profile = this.configStore.getAntigravityProfile(spec.id);
+      if (profile || this.configStore.listAntigravityProfiles().length > 0) {
+        baseEnv = buildAntigravityProfileEnv(profile, baseEnv);
+      }
+    }
     if (!customEnv || Object.keys(customEnv).length === 0) {
       return baseEnv;
     }
@@ -344,6 +362,9 @@ export class DesktopAcpManager {
       binaryPath,
       customBinaryPath,
       configuredEnvKeys: this.configStore.getConfiguredEnvKeys(spec.id),
+      antigravityProfile: isAntigravityAgentId(spec.id)
+        ? this.configStore.getAntigravityProfile(spec.id)
+        : undefined,
       cwd: this.resolveDefaultCwd(),
       env: this.buildAgentEnv(spec),
       killGraceMs: this.killGraceMs,
@@ -354,7 +375,8 @@ export class DesktopAcpManager {
     if (this.cachedAgents && !forceRefresh) {
       return this.cachedAgents;
     }
-    const results = await Promise.all(this.specs.map((spec) => this.probeAgent(spec)));
+    const specs = this.getEffectiveSpecs();
+    const results = await Promise.all(specs.map((spec) => this.probeAgent(spec)));
     this.cachedAgents = results;
     return results;
   }
@@ -369,6 +391,35 @@ export class DesktopAcpManager {
       }
     }
     this.crashGuard.reset(agentId);
+    this.cachedAgents = null;
+    return this.listAgents(true);
+  }
+
+  async saveAntigravityProfile(
+    input: AntigravityAccountProfileInput,
+  ): Promise<readonly AcpAgentDescriptor[]> {
+    const saved = this.configStore.upsertAntigravityProfile(input);
+    for (const [threadId, session] of this.threadSessions.entries()) {
+      if (session.agentId === saved.id || isAntigravityAgentId(session.agentId)) {
+        session.conn.dispose();
+        this.threadSessions.delete(threadId);
+      }
+    }
+    this.crashGuard.reset(saved.id);
+    this.cachedAgents = null;
+    return this.listAgents(true);
+  }
+
+  async deleteAntigravityProfile(profileId: string): Promise<readonly AcpAgentDescriptor[]> {
+    const normalized = profileId.trim().toLowerCase();
+    this.configStore.deleteAntigravityProfile(normalized);
+    for (const [threadId, session] of this.threadSessions.entries()) {
+      if (session.agentId === normalized || isAntigravityAgentId(session.agentId)) {
+        session.conn.dispose();
+        this.threadSessions.delete(threadId);
+      }
+    }
+    this.crashGuard.reset(normalized);
     this.cachedAgents = null;
     return this.listAgents(true);
   }
@@ -466,7 +517,7 @@ export class DesktopAcpManager {
       if (req.conversationId) {
         emitActivity?.("Resuming session…");
         const resumeMethods: readonly { readonly method: string; readonly timeoutMs: number }[] =
-          spec.id === "antigravity"
+          isAntigravityAgentId(spec.id)
             ? [
                 { method: "session/resume", timeoutMs: SESSION_RESUME_TIMEOUT_MS },
                 { method: "session/load", timeoutMs: SESSION_LOAD_TIMEOUT_MS },
@@ -593,7 +644,7 @@ export class DesktopAcpManager {
     onEvent: (event: AgyStreamEvent) => void,
   ): { readonly ok: boolean; readonly error?: string } {
     const agentId = req.agentId || "antigravity";
-    const spec = this.specs.find((s) => s.id === agentId);
+    const spec = this.getEffectiveSpecs().find((s) => s.id === agentId);
     if (!spec) return { ok: false, error: `Unknown ACP agent: ${agentId}` };
     const { binaryPath, customBinaryPath } = this.resolveEffectiveBinaryPath(spec);
     if (!binaryPath) {
