@@ -825,6 +825,13 @@ export class DesktopAcpManager {
           activeSession.conn.setNotificationHandler(null);
           activeSession.conn.setServerRequestHandler(null);
           activeSession.conn.resumeActivityTimeouts();
+          if (
+            runEntry.cancelled &&
+            !this.isConnectionOwnedByOtherRun(activeSession.conn, req.runId)
+          ) {
+            this.evictSessionIfMatches(req.threadId, activeSession.conn);
+            activeSession.conn.dispose();
+          }
         }
         this.clearPendingQuestionsForRun(req.runId);
         if (this.activeRuns.get(req.runId) === runEntry) {
@@ -863,6 +870,10 @@ export class DesktopAcpManager {
     entry.cancelled = true;
     const session = entry.session;
     if (session) {
+      // Evict the cancelled stdio connection immediately so a follow-up turn never reuses
+      // a pipe that may still flush delayed chunks from the cancelled `session/prompt`.
+      this.evictSessionIfMatches(entry.threadId, session.conn);
+      session.conn.setNotificationHandler(null);
       try {
         session.conn.notify("session/cancel", { sessionId: session.sessionId });
       } catch {
