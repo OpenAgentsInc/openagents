@@ -31,7 +31,7 @@ export const computeCountdown = (nowMs: number): CountdownParts => {
 // Tests keep these stamps equal to apps/desktop/VERSION and apps/ios/project.yml.
 export const HOME_RELEASE_VERSION = "1.0.0"
 export const HOME_RELEASE_TAG = `v${HOME_RELEASE_VERSION}`
-export const HOME_IOS_TESTFLIGHT_BUILD = "1466"
+export const HOME_IOS_TESTFLIGHT_BUILD = "1523"
 
 export const HomePlatform = Schema.Literals(["macos", "windows", "linux", "ios", "android"])
 export type HomePlatform = typeof HomePlatform.Type

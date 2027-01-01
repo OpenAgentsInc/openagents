@@ -1,5 +1,5 @@
 {
-  "version": "v1.0.0-rc17",
+  "version": "v1.0.0-rc18",
   "title": "Download",
   "lead": "OpenAgents is available as a desktop app, mobile client, CLI, or web workspace.",
   "sections": [
@@ -13,28 +13,38 @@
           "links": [
             {
               "label": "Apple Silicon (.dmg)",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc17/openagents-desktop-mac-arm64.dmg",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-mac-arm64.dmg",
               "download": "openagents-desktop-mac-arm64.dmg"
             },
             {
               "label": "Apple Silicon (.zip)",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc17/openagents-desktop-mac-arm64.zip",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-mac-arm64.zip",
               "download": "openagents-desktop-mac-arm64.zip"
+            },
+            {
+              "label": "Intel (.dmg)",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-mac-x64.dmg",
+              "download": "openagents-desktop-mac-x64.dmg"
+            },
+            {
+              "label": "Intel (.zip)",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-mac-x64.zip",
+              "download": "openagents-desktop-mac-x64.zip"
             }
           ],
-          "note": "macOS 14+ · Notarized · Intel coming soon"
+          "note": "macOS 14+ · Signed & Notarized (Apple Silicon & Intel)"
         },
         {
           "label": "Windows",
           "links": [
             {
               "label": "x64 (.exe)",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-win-x64.exe",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-win-x64.exe",
               "download": "openagents-desktop-win-x64.exe"
             },
             {
               "label": "ARM64 (.exe)",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-win-arm64.exe",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-win-arm64.exe",
               "download": "openagents-desktop-win-arm64.exe"
             }
           ],
@@ -45,12 +55,12 @@
           "links": [
             {
               "label": "x64",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-x86_64.AppImage",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-linux-x86_64.AppImage",
               "download": "openagents-desktop-linux-x86_64.AppImage"
             },
             {
               "label": "ARM64",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-arm64.AppImage",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-linux-arm64.AppImage",
               "download": "openagents-desktop-linux-arm64.AppImage"
             }
           ]
@@ -60,12 +70,12 @@
           "links": [
             {
               "label": "x64",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-amd64.deb",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-linux-amd64.deb",
               "download": "openagents-desktop-linux-amd64.deb"
             },
             {
               "label": "ARM64",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-arm64.deb",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/openagents-desktop-linux-arm64.deb",
               "download": "openagents-desktop-linux-arm64.deb"
             }
           ]
@@ -81,7 +91,7 @@
           "label": "iOS",
           "links": [
             {
-              "label": "TestFlight (Build 1466)",
+              "label": "TestFlight (Build 1523)",
               "href": "https://testflight.openagents.com",
               "external": true
             }
@@ -117,8 +127,8 @@
   },
   "metaLinks": [
     { "label": "Changelog", "href": "/changelog" },
-    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc17", "external": true },
-    { "label": "SHA256SUMS", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc17/SHA256SUMS", "external": true },
-    { "label": "Manifest", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc17/release-manifest.json", "external": true }
+    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc18", "external": true },
+    { "label": "SHA256SUMS", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/SHA256SUMS", "external": true },
+    { "label": "Manifest", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc18/release-manifest.json", "external": true }
   ]
 }

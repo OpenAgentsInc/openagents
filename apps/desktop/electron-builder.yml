@@ -1,10 +1,12 @@
-# OpenAgents Desktop macOS packaging configuration
-# Build signed/notarized arm64 DMG via: pnpm --filter @openagentsinc/desktop run build:dmg
+# OpenAgents Desktop multi-platform packaging configuration
+# Build all platforms via: pnpm --filter @openagentsinc/desktop run build:all
 appId: com.openagentsinc.desktop
 productName: OpenAgents
 copyright: Copyright © 2026 OpenAgents, Inc.
 asar: true
+npmRebuild: false
 afterPack: scripts/afterPackFuses.cjs
+artifactName: openagents-desktop-${os}-${arch}.${ext}
 directories:
   output: release
   buildResources: resources
@@ -16,25 +18,75 @@ files:
 extraResources:
   - from: resources/psionic-bin
     to: psionic-bin
+protocols:
+  - name: OpenAgents
+    schemes:
+      - openagents
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.icns
   hardenedRuntime: true
   gatekeeperAssess: false
+  entitlements: resources/mac/entitlements.mac.plist
+  entitlementsInherit: resources/mac/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: OpenAgents uses the microphone for optional voice input.
+    NSCameraUsageDescription: OpenAgents uses the camera only when explicitly requested.
+    NSDocumentsFolderUsageDescription: OpenAgents needs access to Documents when you open a project stored there.
+    NSDesktopFolderUsageDescription: OpenAgents needs access to Desktop when you open a project stored there.
+    NSDownloadsFolderUsageDescription: OpenAgents needs access to Downloads when you open a project stored there.
+    NSNetworkVolumesUsageDescription: OpenAgents needs access to network volumes when you open a project stored there.
+    NSRemovableVolumesUsageDescription: OpenAgents needs access to removable volumes when you open a project stored there.
   target:
     - target: dmg
       arch:
         - arm64
+        - x64
     - target: zip
       arch:
         - arm64
+        - x64
 dmg:
   title: OpenAgents
   icon: resources/icon.icns
   window:
     width: 540
     height: 380
+win:
+  icon: resources/icons/icon.ico
+  verifyUpdateCodeSignature: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+nsis:
+  include: resources/windows/installer.nsh
+  oneClick: true
+  perMachine: false
+  installerIcon: resources/icons/icon.ico
+  installerHeaderIcon: resources/icons/icon.ico
+linux:
+  icon: resources/icons
+  category: Development
+  maintainer: OpenAgents, Inc. <support@openagents.com>
+  vendor: OpenAgents, Inc.
+  executableName: openagents
+  desktop:
+    entry:
+      Name: OpenAgents
+      Comment: OpenAgents Desktop coding agent
+      StartupWMClass: OpenAgents
+      MimeType: x-scheme-handler/openagents;
+  target:
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+    - target: deb
+      arch:
+        - x64
+        - arm64
 publish:
-  provider: github
-  owner: OpenAgentsInc
-  repo: openagents
+  provider: generic
+  url: https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/latest/
