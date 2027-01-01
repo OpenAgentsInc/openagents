@@ -468,6 +468,7 @@ export interface EvaluateConformalActionGateInput {
   readonly allowPathEnumGrounding?: boolean | undefined
   readonly candidateFilePaths?: ReadonlyArray<string> | undefined
   readonly fallbackMaxTools?: number | undefined
+  readonly requiredToolNames?: ReadonlyArray<string> | undefined
 }
 
 /**
@@ -599,14 +600,24 @@ export function evaluateConformalActionGate(
     }
   }
 
+  const requiredLower = new Set(
+    (input.requiredToolNames ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean)
+  )
+  const requiredToolsPresent =
+    requiredLower.size > 0 &&
+    input.availableTools.some((t) => requiredLower.has(t.name.trim().toLowerCase()))
+
   // Zone 2: high-confidence single tool lock with conformal margin over runner-up.
-  // Never force meta-wrapper / interactive tools (`call_dynamic_tool`, `ask_user_question`, etc.)
+  // Never force meta-wrapper / interactive tools (`call_dynamic_tool`, `get_dynamic_tools`, `manage_plugins`)
   // via named `tool_choice`; let them fall through to Zone-3 `toolChoice: "auto"`.
+  // When an explicit required tool (e.g. `bash` for a shell command prompt) is present,
+  // do not lock a different unrelated tool ahead of it — fall through to Zone-3 so both are available.
   if (
     top1 !== undefined &&
     top1.score >= tauHigh &&
     (margin ?? 0) >= marginDelta &&
-    !ACTION_GATE_NON_LOCKABLE_TOOLS.has(top1.action.trim().toLowerCase())
+    !ACTION_GATE_NON_LOCKABLE_TOOLS.has(top1.action.trim().toLowerCase()) &&
+    (!requiredToolsPresent || requiredLower.has(top1.action.trim().toLowerCase()))
   ) {
     const rawTool = toolByName.get(top1.action)!.tool
     const grounded =
@@ -642,6 +653,18 @@ export function evaluateConformalActionGate(
   const phaseCoreNames = new Set(phaseCoreTools.map((t) => t.name))
   const pickedNames = new Set<string>()
   const pickedTools: Array<WireToolDefinition> = []
+
+  // Seed any caller-required tools (e.g., `bash` when the user explicitly requests running a shell command)
+  // before conformal pruning so Zone-3 never strips the requested tool off the wire.
+  if (requiredToolsPresent) {
+    for (const tool of input.availableTools) {
+      if (pickedTools.length >= effectiveMax) break
+      if (requiredLower.has(tool.name.trim().toLowerCase()) && !pickedNames.has(tool.name)) {
+        pickedNames.add(tool.name)
+        pickedTools.push(withStrictEligibility(tool))
+      }
+    }
+  }
 
   const topScore = top1?.score ?? 0
   const lowConfidenceAbstention = topScore < tauHigh
@@ -921,14 +944,18 @@ export function runConformalActionGateForRoundEffect(input: {
       : undefined
     const effectiveThresholds = input.thresholds ?? getDefaultZealotActionThresholds()
 
+    const goalObjective = input.memory.getGoalSpec().objective
     const hasNoExecutedEvidence =
       input.roundIndex === 0 &&
       input.memory.getEditEpoch() === 0 &&
       input.memory.getRecentToolOutputs().length === 0 &&
       input.memory.listCachedFiles().length === 0
-    const explicitToolRequest =
-      hasNoExecutedEvidence &&
-      objectiveExplicitlyRequestsToolExecution(input.memory.getGoalSpec().objective)
+    const objectiveRequestsShell = objectiveExplicitlyRequestsToolExecution(goalObjective)
+    const explicitToolRequest = hasNoExecutedEvidence && objectiveRequestsShell
+    const requiredToolNames =
+      objectiveRequestsShell && input.memory.getRecentToolOutputs().length === 0
+        ? ["bash", "shell"]
+        : undefined
 
     return evaluateConformalActionGate({
       availableTools: input.availableTools,
@@ -939,7 +966,8 @@ export function runConformalActionGateForRoundEffect(input: {
       source: scored ? "cartridge" : "fallback",
       allowZone1Answer: !hasPendingVerifyDirective && !explicitToolRequest,
       allowPathEnumGrounding: input.allowPathEnumGrounding,
-      candidateFilePaths
+      candidateFilePaths,
+      ...(requiredToolNames ? { requiredToolNames } : {})
     })
   })
 }

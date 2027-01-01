@@ -346,4 +346,60 @@ describe("oa.zealot.action.v1 catalog pin & $0 ReAnchor calibration (#15166)", (
     })
     expect(trueBareCompiled.systemPrompt).toContain(ZERATUL_BARE_SYSTEM_DIRECTIVE)
   })
+
+  it("preserves bash in Zone-3 menu on explicit shell prompts even when edit/write/read/grep score higher", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith("/v1/cartridges") || url.endsWith("/health")) {
+        return new Response(JSON.stringify({ ok: true, cartridges: ["oa.zealot.action.v1"] }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          cartridge: "oa.zealot.action.v1",
+          latency_ms: 2.0,
+          scores: [
+            { index: 0, score: 0.05 },
+            { index: 1, score: 0.48 }, // edit
+            { index: 2, score: 0.46 }, // write
+            { index: 3, score: 0.44 }, // read
+            { index: 4, score: 0.42 }, // grep
+            { index: 5, score: 0.02 }  // bash (scored lowest by gate!)
+          ],
+          ranked_indices: [1, 2, 3, 4, 0, 5]
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    }
+
+    const memory = new ZeratulWorkingMemory()
+    memory.updateGoalFromTurnPrompt("Run `git rev-parse --short HEAD` via bash and return ONLY the commit hash.")
+    const tools: ReadonlyArray<ToolWireDefinition> = [
+      { name: "edit", description: "Edit file", parameters: { type: "object", properties: {} } },
+      { name: "write", description: "Write file", parameters: { type: "object", properties: {} } },
+      { name: "read", description: "Read file", parameters: { type: "object", properties: {} } },
+      { name: "grep", description: "Search files", parameters: { type: "object", properties: {} } },
+      { name: "bash", description: "Run shell command", parameters: { type: "object", properties: { command: { type: "string" } } } }
+    ]
+    const decision = await Effect.runPromise(
+      runConformalActionGateForRoundEffect({
+        endpoint: { baseUrl: "http://127.0.0.1:18894", source: "local", model: "zealot-gate-96m-q8-v1" },
+        memory,
+        availableTools: tools,
+        route: "FAST_LOCAL",
+        roundIndex: 0,
+        workingMemorySummary: "none",
+        consecutiveReadOnlyRounds: 0,
+        hasFailedVerification: false,
+        allowPathEnumGrounding: true,
+        fetchImpl: mockFetch
+      })
+    )
+    expect(decision.zone).toBe("zone3_pruned_menu")
+    expect(decision.tools.map((t) => t.name)).toContain("bash")
+    expect(decision.tools.length).toBeLessThanOrEqual(4)
+  })
 })
