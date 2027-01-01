@@ -71,6 +71,7 @@ import {
   type ExternalCatalogRoot,
   type ExternalHarnessName
 } from "./externalHarnessCatalog.ts"
+import { isDriverBinaryResolvable, resolveCatalogNativeDriverSpec } from "./drivers/index.ts"
 import {
   getMobileCorsHeaders,
   handleAuthenticatedMobileRoutesEffect,
@@ -984,6 +985,82 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       heartbeatIntervalMs: heartbeatMs
     })
     if (localModelsRes !== null) return localModelsRes
+
+    // `/api/capabilities` — mobile host capabilities probe (parity with desktop bridge `routes.ts`).
+    if (pathname === "/api/capabilities" && req.method === "GET") {
+      const harnessNames: ReadonlyArray<ExternalHarnessName> = [
+        "psionic-code",
+        "claude-code",
+        "codex",
+        "cursor",
+        "gemini-cli",
+        "antigravity",
+        "opencode",
+        "hermes"
+      ]
+      const agents = harnessNames.map((harness) => {
+        if (harness === "psionic-code") {
+          return {
+            id: harness,
+            name: "Psionic Code",
+            installed: true,
+            ready: true,
+            version: null,
+            defaultModel: "google/gemini-4-neon",
+            models: [] as ReadonlyArray<{ id: string; label: string }>,
+            supportsEffort: true,
+            statusDetail: "Ready"
+          }
+        }
+        if (harness === "antigravity") {
+          const override = options.driverCommandOverrides?.["antigravity"]
+          const installed = isDriverBinaryResolvable(override?.command ?? "agy", process.env)
+          return {
+            id: harness,
+            name: "Antigravity",
+            installed,
+            ready: installed,
+            version: null,
+            defaultModel: installed ? "google/gemini-4-neon" : null,
+            models: [] as ReadonlyArray<{ id: string; label: string }>,
+            supportsEffort: true,
+            statusDetail: installed ? "Ready" : "agy CLI not installed on this computer"
+          }
+        }
+        const spec = resolveCatalogNativeDriverSpec(harness, {
+          commandOverrides: options.driverCommandOverrides
+        })
+        const installed = spec?.binaryInstalled ?? false
+        return {
+          id: harness,
+          name: harness,
+          installed,
+          ready: installed,
+          version: null,
+          defaultModel: null,
+          models: [] as ReadonlyArray<{ id: string; label: string }>,
+          supportsEffort: harness === "claude-code" || harness === "codex" || harness === "gemini-cli",
+          statusDetail: installed ? "Ready" : "CLI not installed on this computer"
+        }
+      })
+      const models = [
+        { id: "google/gemini-4-neon", label: "Gemini 4 Neon", provider: "antigravity" },
+        { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon", provider: "antigravity" },
+        { id: "google/gemini-helium", label: "Gemini Helium", provider: "antigravity" },
+        { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", provider: "antigravity" }
+      ]
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          hostKind: "psionic-code",
+          ...(options.pushHostName ? { hostName: options.pushHostName } : {}),
+          defaultModel: "google/gemini-4-neon",
+          models,
+          agents
+        },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
 
     // Exact-order authenticated mobile & workbench routes BEFORE `/api/session/:sessionID` router.
     if (/^\/(?:api\/)?host\/resources$/.test(pathname) && req.method === "GET") {
