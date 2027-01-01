@@ -262,6 +262,19 @@ describe("DesktopRoutineCoordinator", () => {
       // Delete tombstones the custom routine.
       expect(coordinator.deleteRoutine("repo-gate")).toBe(true);
       expect(coordinator.listRoutines().map((r) => r.id)).toEqual([MORNING_BRIEF_ROUTINE_ID]);
+
+      // Upserting a routine without an explicit `id` auto-mints a routine_* id cleanly.
+      const autoIdRoutine = coordinator.upsertRoutine({
+        title: "Auto-ID Maple Routine",
+        target: { kind: "paired-desktop", harness: "maple", cwd: "/tmp/repo" },
+        cronExpression: "0 9 * * *",
+        timezone: "UTC",
+        prompt: "Summarize repo.",
+        enabled: false,
+        approvalPolicy: "auto",
+      });
+      expect(autoIdRoutine).not.toBeNull();
+      expect(autoIdRoutine?.id).toMatch(/^routine_[0-9a-f]{12}$/);
     } finally {
       coordinator.stop();
       db.close();

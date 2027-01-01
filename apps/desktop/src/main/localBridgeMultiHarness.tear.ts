@@ -18,6 +18,7 @@ export type LocalBridgeAction =
   | { readonly op: "createSession"; readonly agentId: BridgeHarness }
   | { readonly op: "switchHarness"; readonly agentId: BridgeHarness }
   | { readonly op: "promptActive" }
+  | { readonly op: "idempotentRetry" }
   | { readonly op: "abortAndFollowUp" }
   | { readonly op: "deleteActive" }
   | { readonly op: "restartServer" }
@@ -27,6 +28,7 @@ export type LocalBridgeReply =
   | { readonly op: "createSession"; readonly id: string; readonly agentId: string; readonly model: string }
   | { readonly op: "switchHarness"; readonly switched: boolean; readonly agentId?: string; readonly model?: string }
   | { readonly op: "promptActive"; readonly ran: boolean; readonly foreignConvLeak: boolean }
+  | { readonly op: "idempotentRetry"; readonly deduplicated: boolean }
   | { readonly op: "abortAndFollowUp"; readonly ran: boolean; readonly doubleAborted: boolean }
   | { readonly op: "deleteActive"; readonly deletedId: string | null }
   | { readonly op: "restartServer"; readonly resurrectedIds: readonly string[] }
@@ -38,6 +40,7 @@ export interface LocalBridgeSnapshot {
   readonly resurrectedDeleteCount: number;
   readonly urlPriorityViolations: number;
   readonly doubleAbortCount: number;
+  readonly duplicateIdempotencyCount: number;
 }
 
 interface LocalBridgeRef {
@@ -120,6 +123,8 @@ class LocalBridgeHarness {
   private resurrectedDeleteCount = 0;
   private urlPriorityViolations = 0;
   private doubleAbortCount = 0;
+  private duplicateIdempotencyCount = 0;
+  private idempotencySeq = 0;
 
   constructor(plantResurrectionBug: boolean) {
     this.plantResurrectionBug = plantResurrectionBug;
@@ -279,6 +284,42 @@ class LocalBridgeHarness {
         };
       }
 
+      case "idempotentRetry": {
+        this.idempotencySeq += 1;
+        const sessKey = `tear_sess_${this.idempotencySeq}`;
+        const [s1, s2] = await Promise.all([
+          fetch(`${this.baseUrl}/api/session`, {
+            method: "POST",
+            headers: { ...this.headers(), "X-Idempotency-Key": sessKey },
+            body: JSON.stringify({ clientMessageId: sessKey, agentId: "maple", cwd: this.tmpDir }),
+          }).then((r) => r.json() as Promise<{ session: { id: string } }>),
+          fetch(`${this.baseUrl}/api/session`, {
+            method: "POST",
+            headers: { ...this.headers(), "X-Idempotency-Key": sessKey },
+            body: JSON.stringify({ clientMessageId: sessKey, agentId: "maple", cwd: this.tmpDir }),
+          }).then((r) => r.json() as Promise<{ session: { id: string } }>),
+        ]);
+        const promptKey = `tear_prompt_${this.idempotencySeq}`;
+        const [p1, p2] = await Promise.all([
+          fetch(`${this.baseUrl}/api/session/${encodeURIComponent(s1.session.id)}/prompt`, {
+            method: "POST",
+            headers: { ...this.headers(), "X-Idempotency-Key": promptKey },
+            body: JSON.stringify({ clientMessageId: promptKey, prompt: "idem" }),
+          }).then((r) => r.json() as Promise<{ runId: string }>),
+          fetch(`${this.baseUrl}/api/session/${encodeURIComponent(s1.session.id)}/prompt`, {
+            method: "POST",
+            headers: { ...this.headers(), "X-Idempotency-Key": promptKey },
+            body: JSON.stringify({ clientMessageId: promptKey, prompt: "idem" }),
+          }).then((r) => r.json() as Promise<{ runId: string }>),
+        ]);
+        this.activeSessionId = s1.session.id;
+        const deduplicated = s1.session.id === s2.session.id && p1.runId === p2.runId;
+        if (!deduplicated) {
+          this.duplicateIdempotencyCount += 1;
+        }
+        return { op: "idempotentRetry", deduplicated };
+      }
+
       case "deleteActive": {
         if (!this.activeSessionId) {
           return { op: "deleteActive", deletedId: null };
@@ -394,6 +435,7 @@ class LocalBridgeHarness {
       resurrectedDeleteCount: this.resurrectedDeleteCount,
       urlPriorityViolations: this.urlPriorityViolations,
       doubleAbortCount: this.doubleAbortCount,
+      duplicateIdempotencyCount: this.duplicateIdempotencyCount,
     };
   }
 
@@ -445,6 +487,7 @@ export default test<LocalBridgeAction, LocalBridgeRef, { bridge: typeof bridgeHo
       choice<LocalBridgeAction>({ op: "switchHarness", agentId: "psionic" }, 2),
       choice<LocalBridgeAction>({ op: "switchHarness", agentId: "maple" }, 2),
       choice<LocalBridgeAction>({ op: "promptActive" }, 4),
+      choice<LocalBridgeAction>({ op: "idempotentRetry" }, 2),
       choice<LocalBridgeAction>({ op: "abortAndFollowUp" }, 2),
       choice<LocalBridgeAction>({ op: "deleteActive" }, 3),
       choice<LocalBridgeAction>({ op: "restartServer" }, 2),
@@ -471,6 +514,8 @@ export default test<LocalBridgeAction, LocalBridgeRef, { bridge: typeof bridgeHo
         "no-foreign-conv-after-switch",
         "stale conversationId from previous harness leaked into prompt",
       );
+    } else if (reply.op === "idempotentRetry") {
+      assert(reply.deduplicated, "idempotent-session-and-prompt-retry");
     } else if (reply.op === "abortAndFollowUp") {
       assert(!reply.doubleAborted, "no-double-turn-aborted-after-cancel");
     } else if (reply.op === "checkUrlPriority") {
@@ -485,5 +530,6 @@ export default test<LocalBridgeAction, LocalBridgeRef, { bridge: typeof bridgeHo
     expect(snap.resurrectedDeleteCount, "zero-resurrected-sessions").toEqual(0);
     expect(snap.urlPriorityViolations, "desktop-bridge-url-priority").toEqual(0);
     expect(snap.doubleAbortCount, "zero-double-aborts").toEqual(0);
+    expect(snap.duplicateIdempotencyCount, "zero-duplicate-idempotent-retries").toEqual(0);
   },
 });

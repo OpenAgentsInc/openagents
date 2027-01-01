@@ -223,6 +223,12 @@ export async function handlePublicBridgeRoutes(
   return false;
 }
 
+export interface IdempotencyCacheEntry {
+  readonly status: number;
+  readonly body: Record<string, unknown>;
+  readonly expiresAtMs: number;
+}
+
 export interface BridgeRouteContext {
   readonly handlers: LocalBridgeHandlers;
   readonly sessionDb?: DesktopSessionDb;
@@ -234,6 +240,7 @@ export interface BridgeRouteContext {
   readonly incrementTotalTurns: () => void;
   readonly sessions: Map<string, BridgeSessionRecord>;
   readonly runToSession: Map<string, { readonly sessionId: string; readonly turnNumber: number }>;
+  readonly idempotencyCache?: Map<string, Promise<IdempotencyCacheEntry>>;
   readonly sseClients: Set<ServerResponse>;
   readonly sessionSseClients: Map<string, Set<ServerResponse>>;
   readonly appendSessionEvent: (
@@ -686,6 +693,72 @@ export async function handleRoutinesMemoryPersonasRoutes(
   return false;
 }
 
+const IDEMPOTENCY_TTL_MS = 15 * 60 * 1000;
+const IDEMPOTENCY_MAX_ENTRIES = 512;
+
+function resolveIdempotencyKey(
+  req: IncomingMessage,
+  body: { clientMessageId?: unknown } | null | undefined,
+): string | null {
+  const headerRaw = req.headers["x-idempotency-key"];
+  const headerVal =
+    typeof headerRaw === "string"
+      ? headerRaw.trim()
+      : Array.isArray(headerRaw) && typeof headerRaw[0] === "string"
+        ? headerRaw[0].trim()
+        : "";
+  if (headerVal.length > 0 && headerVal.length <= 200) return headerVal;
+  const bodyVal = typeof body?.clientMessageId === "string" ? body.clientMessageId.trim() : "";
+  if (bodyVal.length > 0 && bodyVal.length <= 200) return bodyVal;
+  return null;
+}
+
+async function runWithIdempotency(
+  cache: Map<string, Promise<IdempotencyCacheEntry>> | undefined,
+  scopeKey: string | null,
+  execute: () => Promise<{ readonly status: number; readonly body: Record<string, unknown> }>,
+): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
+  if (!cache || !scopeKey) {
+    return execute();
+  }
+  const existing = cache.get(scopeKey);
+  if (existing) {
+    const resolved = await existing;
+    if (resolved.expiresAtMs > Date.now()) {
+      return { status: resolved.status, body: resolved.body };
+    }
+    cache.delete(scopeKey);
+  }
+
+  // Prune oldest entries if bounded cache is full.
+  while (cache.size >= IDEMPOTENCY_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+
+  const pending: Promise<IdempotencyCacheEntry> = execute()
+    .then((result) => {
+      if (result.status >= 500) {
+        // Evict transient 5xx failures so Mobile DurableOutbox retries can recover.
+        cache.delete(scopeKey);
+      }
+      return {
+        status: result.status,
+        body: result.body,
+        expiresAtMs: Date.now() + IDEMPOTENCY_TTL_MS,
+      };
+    })
+    .catch((err) => {
+      cache.delete(scopeKey);
+      throw err;
+    });
+
+  cache.set(scopeKey, pending);
+  const finalResult = await pending;
+  return { status: finalResult.status, body: finalResult.body };
+}
+
 async function resolveDefaultModelForAgent(
   handlers: LocalBridgeHandlers,
   agentId: string,
@@ -773,6 +846,7 @@ export async function handleMobileSessionRoutes(
 
   if (req.method === "POST" && pathname === "/api/session") {
     const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      clientMessageId?: string;
       title?: string;
       cwd?: string;
       agentId?: string;
@@ -780,30 +854,38 @@ export async function handleMobileSessionRoutes(
       permissionMode?: string;
       reasoningEffort?: string;
     };
-    const nowIso = new Date().toISOString();
-    const id = `oa_sess_${crypto.randomBytes(6).toString("hex")}`;
-    const requestedModel = body.model?.trim() || "";
-    const agentId = inferAgentIdFromModel(requestedModel, body.agentId);
-    const model =
-      requestedModel || (await resolveDefaultModelForAgent(ctx.handlers, agentId));
-    const rec: BridgeSessionRecord = {
-      id,
-      title: body.title?.trim() || "New chat",
-      cwd: body.cwd?.trim() || ctx.defaultCwd,
-      agentId,
-      model,
-      status: "idle",
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      turnCount: 0,
-      permissionMode: body.permissionMode?.trim() || "bypassPermissions",
-      reasoningEffort: normalizeEffort(body.reasoningEffort),
-      nextSeq: 1,
-      events: [],
-    };
-    ctx.sessions.set(id, rec);
-    ctx.saveSessions();
-    sendJson(res, 200, { ok: true, session: ctx.toSessionSummary(rec) });
+    const idemKey = resolveIdempotencyKey(req, body);
+    const result = await runWithIdempotency(
+      ctx.idempotencyCache,
+      idemKey ? `POST:/api/session:${idemKey}` : null,
+      async () => {
+        const nowIso = new Date().toISOString();
+        const id = `oa_sess_${crypto.randomBytes(6).toString("hex")}`;
+        const requestedModel = body.model?.trim() || "";
+        const agentId = inferAgentIdFromModel(requestedModel, body.agentId);
+        const model =
+          requestedModel || (await resolveDefaultModelForAgent(ctx.handlers, agentId));
+        const rec: BridgeSessionRecord = {
+          id,
+          title: body.title?.trim() || "New chat",
+          cwd: body.cwd?.trim() || ctx.defaultCwd,
+          agentId,
+          model,
+          status: "idle",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          turnCount: 0,
+          permissionMode: body.permissionMode?.trim() || "bypassPermissions",
+          reasoningEffort: normalizeEffort(body.reasoningEffort),
+          nextSeq: 1,
+          events: [],
+        };
+        ctx.sessions.set(id, rec);
+        ctx.saveSessions();
+        return { status: 200, body: { ok: true, session: ctx.toSessionSummary(rec) } };
+      },
+    );
+    sendJson(res, result.status, result.body);
     return true;
   }
 
@@ -821,7 +903,16 @@ export async function handleMobileSessionRoutes(
       return true;
     }
     const afterRaw = url.searchParams.get("after");
-    const afterSeq = afterRaw ? Number.parseInt(afterRaw, 10) || 0 : 0;
+    const afterFromQuery = afterRaw ? Number.parseInt(afterRaw, 10) || 0 : 0;
+    const lastEventIdRaw = req.headers["last-event-id"];
+    const lastEventIdStr =
+      typeof lastEventIdRaw === "string"
+        ? lastEventIdRaw.trim()
+        : Array.isArray(lastEventIdRaw) && typeof lastEventIdRaw[0] === "string"
+          ? lastEventIdRaw[0].trim()
+          : "";
+    const afterFromHeader = lastEventIdStr ? Number.parseInt(lastEventIdStr, 10) || 0 : 0;
+    const afterSeq = Math.max(0, afterFromQuery, afterFromHeader);
     const follow = url.searchParams.get("follow") === "true";
 
     res.writeHead(200, {
@@ -859,38 +950,8 @@ export async function handleMobileSessionRoutes(
   const promptMatch = /^\/api\/session\/([^/]+)\/prompt$/.exec(pathname);
   if (req.method === "POST" && promptMatch && promptMatch[1]) {
     const sessionId = decodeURIComponent(promptMatch[1]);
-    let session = ctx.sessions.get(sessionId);
-    if (!session) {
-      const unified = resolveUnifiedBridgeSession({
-        sessionId,
-        sessions: ctx.sessions,
-        sessionDb: ctx.sessionDb,
-        defaultCwd: ctx.defaultCwd,
-      });
-      if (unified) {
-        session = unified;
-        ctx.sessions.set(sessionId, session);
-      }
-    }
-    if (!session) {
-      const nowIso = new Date().toISOString();
-      session = {
-        id: sessionId,
-        title: "New chat",
-        cwd: ctx.defaultCwd,
-        model: "google/gemini-4-neon",
-        status: "idle",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        turnCount: 0,
-        permissionMode: "bypassPermissions",
-        reasoningEffort: "medium",
-        nextSeq: 1,
-        events: [],
-      };
-      ctx.sessions.set(sessionId, session);
-    }
     const body = (await readJsonBody(req, ctx.maxBodyBytes)) as {
+      clientMessageId?: string;
       prompt?: string;
       agentId?: string;
       model?: string;
@@ -901,63 +962,129 @@ export async function handleMobileSessionRoutes(
       sendJson(res, 400, { ok: false, error: "Prompt is required" });
       return true;
     }
-    const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
-    ctx.activeRuns.add(runId);
-    ctx.incrementTotalTurns();
-    session.turnCount += 1;
-    session.status = "running";
-    session.activeRunId = runId;
-    if (session.title === "New chat") {
-      session.title = prompt.slice(0, 64);
-    }
-    if (typeof body.agentId === "string" && body.agentId.trim()) {
-      session.agentId = body.agentId.trim();
-    }
-    if (body.model) session.model = body.model;
-    if (body.effort) session.reasoningEffort = normalizeEffort(body.effort);
+    const idemKey = resolveIdempotencyKey(req, body);
+    const result = await runWithIdempotency(
+      ctx.idempotencyCache,
+      idemKey ? `POST:/api/session/${sessionId}/prompt:${idemKey}` : null,
+      async () => {
+        let session = ctx.sessions.get(sessionId);
+        if (!session) {
+          const unified = resolveUnifiedBridgeSession({
+            sessionId,
+            sessions: ctx.sessions,
+            sessionDb: ctx.sessionDb,
+            defaultCwd: ctx.defaultCwd,
+          });
+          if (unified) {
+            session = unified;
+            ctx.sessions.set(sessionId, session);
+          }
+        }
+        if (!session) {
+          const nowIso = new Date().toISOString();
+          const initialAgentId =
+            typeof body.agentId === "string" && body.agentId.trim()
+              ? body.agentId.trim()
+              : inferAgentIdFromModel(body.model);
+          const initialModel =
+            (typeof body.model === "string" && body.model.trim()) ||
+            (await resolveDefaultModelForAgent(ctx.handlers, initialAgentId));
+          session = {
+            id: sessionId,
+            title: sessionId === "autopilot-main" ? "Autopilot" : "New chat",
+            cwd: ctx.defaultCwd,
+            agentId: initialAgentId,
+            model: initialModel,
+            status: "idle",
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            turnCount: 0,
+            permissionMode: "bypassPermissions",
+            reasoningEffort: "medium",
+            nextSeq: 1,
+            events: [],
+          };
+          ctx.sessions.set(sessionId, session);
+        }
 
-    const startEv = ctx.appendSessionEvent(session, {
-      type: "turn_start",
-      turnNumber: session.turnCount,
-      prompt,
-    });
-    ctx.runToSession.set(runId, { sessionId, turnNumber: session.turnCount });
-    ctx.saveSessions();
+        const runId = `run_${crypto.randomBytes(6).toString("hex")}`;
+        ctx.activeRuns.add(runId);
+        ctx.incrementTotalTurns();
+        session.turnCount += 1;
+        session.status = "running";
+        session.activeRunId = runId;
+        if (session.id === "autopilot-main") {
+          session.title = "Autopilot";
+        } else if (session.title === "New chat") {
+          session.title = prompt.slice(0, 64);
+        }
+        const prevAgentId = session.agentId ?? "antigravity";
+        const requestedAgentId =
+          typeof body.agentId === "string" && body.agentId.trim() ? body.agentId.trim() : null;
+        const agentChanged = Boolean(requestedAgentId && requestedAgentId !== prevAgentId);
+        if (requestedAgentId) {
+          session.agentId = requestedAgentId;
+        }
+        if (agentChanged) {
+          // Never pass an ACP conversationId from a different harness into the newly selected harness.
+          session.conversationId = undefined;
+        }
+        if (typeof body.model === "string" && body.model.trim()) {
+          session.model = body.model.trim();
+        } else if (agentChanged && requestedAgentId) {
+          session.model = await resolveDefaultModelForAgent(ctx.handlers, requestedAgentId);
+        }
+        if (body.effort) session.reasoningEffort = normalizeEffort(body.effort);
 
-    const turnReq: AgyTurnRequest = {
-      runId,
-      threadId: sessionId,
-      agentId: session.agentId || inferAgentIdFromModel(session.model),
-      prompt,
-      cwd: session.cwd,
-      model: session.model,
-      effort: session.reasoningEffort,
-      ...(session.conversationId ? { conversationId: session.conversationId } : {}),
-    };
-    const result = await ctx.handlers.startAgyTurn(turnReq, (ev) => {
-      ctx.broadcastEvent(ev);
-    });
-    if (!result.ok) {
-      ctx.activeRuns.delete(runId);
-      session.status = "idle";
-      session.activeRunId = undefined;
-      ctx.runToSession.delete(runId);
-      const sanitizedError = sanitizeBridgeErrorMessage(result.error ?? "Failed to start turn");
-      ctx.appendSessionEvent(session, {
-        type: "turn_error",
-        turnNumber: session.turnCount,
-        error: sanitizedError,
-      });
-      ctx.saveSessions();
-      sendJson(res, 500, { ok: false, error: sanitizedError });
-      return true;
-    }
-    sendJson(res, 200, {
-      accepted: true,
-      turnNumber: session.turnCount,
-      startSeq: startEv.seq,
-      runId,
-    });
+        const startEv = ctx.appendSessionEvent(session, {
+          type: "turn_start",
+          turnNumber: session.turnCount,
+          prompt,
+        });
+        ctx.runToSession.set(runId, { sessionId, turnNumber: session.turnCount });
+        ctx.saveSessions();
+
+        const turnReq: AgyTurnRequest = {
+          runId,
+          threadId: sessionId,
+          agentId: session.agentId || inferAgentIdFromModel(session.model),
+          prompt,
+          cwd: session.cwd,
+          model: session.model,
+          effort: session.reasoningEffort,
+          ...(session.conversationId ? { conversationId: session.conversationId } : {}),
+        };
+        const startResult = await ctx.handlers.startAgyTurn(turnReq, (ev) => {
+          ctx.broadcastEvent(ev);
+        });
+        if (!startResult.ok) {
+          ctx.activeRuns.delete(runId);
+          session.status = "idle";
+          session.activeRunId = undefined;
+          ctx.runToSession.delete(runId);
+          const sanitizedError = sanitizeBridgeErrorMessage(
+            startResult.error ?? "Failed to start turn",
+          );
+          ctx.appendSessionEvent(session, {
+            type: "turn_error",
+            turnNumber: session.turnCount,
+            error: sanitizedError,
+          });
+          ctx.saveSessions();
+          return { status: 500, body: { ok: false, error: sanitizedError } };
+        }
+        return {
+          status: 200,
+          body: {
+            accepted: true,
+            turnNumber: session.turnCount,
+            startSeq: startEv.seq,
+            runId,
+          },
+        };
+      },
+    );
+    sendJson(res, result.status, result.body);
     return true;
   }
 
@@ -1010,7 +1137,9 @@ export async function handleMobileSessionRoutes(
     if (typeof body.reasoningEffort === "string" && body.reasoningEffort.trim()) {
       session.reasoningEffort = normalizeEffort(body.reasoningEffort);
     }
-    if (typeof body.title === "string" && body.title.trim()) {
+    if (session.id === "autopilot-main") {
+      session.title = "Autopilot";
+    } else if (typeof body.title === "string" && body.title.trim()) {
       session.title = body.title.trim();
     }
     session.updatedAt = new Date().toISOString();

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type {
   AutopilotConfig,
   RoutineApprovalPolicy,
@@ -176,7 +177,8 @@ export function validateAndNormalizeRoutineInput(
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
 
-  const id = typeof obj.id === "string" ? obj.id.trim() : "";
+  const rawId = typeof obj.id === "string" ? obj.id.trim() : "";
+  const id = rawId || existing?.id || `routine_${crypto.randomBytes(6).toString("hex")}`;
   const title = typeof obj.title === "string" ? obj.title.trim() : "";
   const cronExpression = typeof obj.cronExpression === "string" ? obj.cronExpression.trim() : "";
   const prompt = typeof obj.prompt === "string" ? obj.prompt.trim() : "";

@@ -95,6 +95,10 @@ export class DesktopLocalBridgeServer {
   readonly #sessionSseClients = new Map<string, Set<ServerResponse>>();
   readonly #sessions = new Map<string, BridgeSessionRecord>();
   readonly #runToSession = new Map<string, { readonly sessionId: string; readonly turnNumber: number }>();
+  readonly #idempotencyCache = new Map<
+    string,
+    Promise<{ readonly status: number; readonly body: Record<string, unknown>; readonly expiresAtMs: number }>
+  >();
   readonly #runtime = ManagedRuntime.make(Layer.empty);
 
   #server: http.Server | null = null;
@@ -542,6 +546,7 @@ export class DesktopLocalBridgeServer {
       },
       sessions: this.#sessions,
       runToSession: this.#runToSession,
+      idempotencyCache: this.#idempotencyCache,
       sseClients: this.#sseClients,
       sessionSseClients: this.#sessionSseClients,
       appendSessionEvent: (session, partial) =>
@@ -565,7 +570,7 @@ export class DesktopLocalBridgeServer {
         res.setHeader("Vary", "Origin");
         res.setHeader(
           "Access-Control-Allow-Headers",
-          "Authorization, Content-Type, Accept, Cache-Control, X-Psionic-Challenge",
+          "Authorization, Content-Type, Accept, Cache-Control, X-Psionic-Challenge, X-Idempotency-Key, Last-Event-ID",
         );
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
         res.setHeader(

@@ -1588,6 +1588,80 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
       const abortCount = (abortLogText.match(/"type":"turn_aborted"/g) ?? []).length;
       expect(abortCount).toBe(1);
       expect(abortLogText).toContain('"type":"turn_complete"');
+
+      // 6. X-Idempotency-Key / clientMessageId deduplicates concurrent & sequential POST /api/session + /prompt
+      const idemKeySess = "msg_idem_sess_1";
+      const [idemS1, idemS2] = await Promise.all([
+        fetch(`${info.loopbackUrl}/api/session`, {
+          method: "POST",
+          headers: { ...headers, "X-Idempotency-Key": idemKeySess },
+          body: JSON.stringify({ clientMessageId: idemKeySess, agentId: "maple", cwd: "/tmp" }),
+        }).then((r) => r.json() as Promise<{ session: { id: string } }>),
+        fetch(`${info.loopbackUrl}/api/session`, {
+          method: "POST",
+          headers: { ...headers, "X-Idempotency-Key": idemKeySess },
+          body: JSON.stringify({ clientMessageId: idemKeySess, agentId: "maple", cwd: "/tmp" }),
+        }).then((r) => r.json() as Promise<{ session: { id: string } }>),
+      ]);
+      expect(idemS1.session.id).toBe(idemS2.session.id);
+
+      const idemKeyPrompt = "msg_idem_prompt_1";
+      const [idemP1, idemP2] = await Promise.all([
+        fetch(`${info.loopbackUrl}/api/session/${idemS1.session.id}/prompt`, {
+          method: "POST",
+          headers: { ...headers, "X-Idempotency-Key": idemKeyPrompt },
+          body: JSON.stringify({ clientMessageId: idemKeyPrompt, prompt: "idempotent hello" }),
+        }).then((r) => r.json() as Promise<{ runId: string; turnNumber: number }>),
+        fetch(`${info.loopbackUrl}/api/session/${idemS1.session.id}/prompt`, {
+          method: "POST",
+          headers: { ...headers, "X-Idempotency-Key": idemKeyPrompt },
+          body: JSON.stringify({ clientMessageId: idemKeyPrompt, prompt: "idempotent hello" }),
+        }).then((r) => r.json() as Promise<{ runId: string; turnNumber: number }>),
+      ]);
+      expect(idemP1.runId).toBe(idemP2.runId);
+      expect(idemP1.turnNumber).toBe(1);
+      expect(idemP2.turnNumber).toBe(1);
+
+      // 7. GET /api/session/:id/log honors Last-Event-ID header without ?after=
+      await new Promise((r) => setTimeout(r, 30));
+      const fullIdemLog = await (
+        await fetch(`${info.loopbackUrl}/api/session/${idemS1.session.id}/log`, { headers })
+      ).text();
+      const totalEvents = (fullIdemLog.match(/^id:\s+\d+/gm) ?? []).length;
+      expect(totalEvents).toBeGreaterThanOrEqual(2);
+      const resumedByHeader = await (
+        await fetch(`${info.loopbackUrl}/api/session/${idemS1.session.id}/log`, {
+          headers: { ...headers, "Last-Event-ID": "1" },
+        })
+      ).text();
+      expect(resumedByHeader).not.toContain("id: 1\n");
+      expect(resumedByHeader).toContain("id: 2\n");
+
+      // 8. POST /api/session/autopilot-main/config cannot rename autopilot-main
+      const hijackRes = await fetch(`${info.loopbackUrl}/api/session/autopilot-main/config`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title: "Hijacked Title" }),
+      });
+      const hijackData = (await hijackRes.json()) as { session: { title: string } };
+      expect(hijackData.session.title).toBe("Autopilot");
+
+      // 9. Switching agentId inside POST /api/session/:id/prompt clears conversationId and updates defaultModel
+      const switchPromptRes = await fetch(
+        `${info.loopbackUrl}/api/session/${idemS1.session.id}/prompt`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ agentId: "psionic", prompt: "switch to psionic" }),
+        },
+      );
+      expect(switchPromptRes.status).toBe(200);
+      const sessionsAfterSwitch = (await (
+        await fetch(`${info.loopbackUrl}/api/session?limit=50`, { headers })
+      ).json()) as { sessions: Array<{ id: string; agentId: string; model: string }> };
+      const switchedRec = sessionsAfterSwitch.sessions.find((s) => s.id === idemS1.session.id);
+      expect(switchedRec?.agentId).toBe("psionic");
+      expect(switchedRec?.model).toBe("psionic/zeratul");
     } finally {
       await new Promise((r) => setTimeout(r, 30));
       if (server) {

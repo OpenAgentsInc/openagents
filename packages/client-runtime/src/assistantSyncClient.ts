@@ -8,6 +8,8 @@ import {
 import { redactSecrets, scrubDiagnosticRoute } from "@openagentsinc/shared/secretMasking";
 
 export const DEFAULT_ASSISTANT_SYNC_TIMEOUT_MS = 15_000;
+/** Headless multi-tool Autopilot routines routinely run 15-120s; give runRoutineNow a 3-minute budget. */
+export const DEFAULT_RUN_ROUTINE_TIMEOUT_MS = 180_000;
 
 const MAX_ERROR_MESSAGE_CHARS = 500;
 const BRIDGE_TOKEN_RE = /\boa_(?:local|pair)_[0-9a-f]{12,}\b/gi;
@@ -17,6 +19,7 @@ export type AssistantSyncErrorCode =
   | "UNAUTHORIZED"
   | "BAD_REQUEST"
   | "NOT_FOUND"
+  | "CONFLICT"
   | "PAYLOAD_TOO_LARGE"
   | "SERVER_ERROR"
   | "HTTP_ERROR"
@@ -103,6 +106,8 @@ export type RoutinePatch = Partial<Omit<RoutineRecord, "id">>;
 
 export interface RunRoutineNowOptions {
   readonly bypassGate?: boolean;
+  /** Optional per-request timeout override (defaults to at least `DEFAULT_RUN_ROUTINE_TIMEOUT_MS`). */
+  readonly timeoutMs?: number;
 }
 
 export interface DeltaSyncQueryOptions {
@@ -163,6 +168,7 @@ function mapHttpStatusToErrorCode(status: number): AssistantSyncErrorCode {
   if (status === 401 || status === 403) return "UNAUTHORIZED";
   if (status === 400) return "BAD_REQUEST";
   if (status === 404) return "NOT_FOUND";
+  if (status === 409) return "CONFLICT";
   if (status === 413) return "PAYLOAD_TOO_LARGE";
   if (status >= 500) return "SERVER_ERROR";
   return "HTTP_ERROR";
@@ -263,15 +269,23 @@ export function createAssistantSyncClient(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
+    requestTimeoutMs: number = timeoutMs,
   ): Promise<T> {
     await ensureVerified();
+
+    const effectiveTimeoutMs =
+      typeof requestTimeoutMs === "number" &&
+      Number.isFinite(requestTimeoutMs) &&
+      requestTimeoutMs > 0
+        ? Math.floor(requestTimeoutMs)
+        : timeoutMs;
 
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, timeoutMs);
+    }, effectiveTimeoutMs);
 
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -295,7 +309,7 @@ export function createAssistantSyncClient(
         throw new AssistantSyncError({
           status: 0,
           code: "TIMEOUT",
-          message: `Assistant sync request timed out after ${timeoutMs}ms`,
+          message: `Assistant sync request timed out after ${effectiveTimeoutMs}ms`,
           cause: err,
         });
       }
@@ -315,7 +329,7 @@ export function createAssistantSyncClient(
         throw new AssistantSyncError({
           status: 0,
           code: "TIMEOUT",
-          message: `Assistant sync response timed out after ${timeoutMs}ms`,
+          message: `Assistant sync response timed out after ${effectiveTimeoutMs}ms`,
           cause: err,
         });
       }
@@ -429,10 +443,17 @@ export function createAssistantSyncClient(
       id: string,
       runOptions?: RunRoutineNowOptions,
     ): Promise<RoutineRunRecord> {
+      const runTimeoutMs =
+        typeof runOptions?.timeoutMs === "number" &&
+        Number.isFinite(runOptions.timeoutMs) &&
+        runOptions.timeoutMs > 0
+          ? Math.floor(runOptions.timeoutMs)
+          : Math.max(timeoutMs, DEFAULT_RUN_ROUTINE_TIMEOUT_MS);
       const data = await requestJson<{ readonly run?: RoutineRunRecord }>(
         "POST",
         `/api/routines/${encodeURIComponent(id)}/run`,
         { bypassGate: Boolean(runOptions?.bypassGate) },
+        runTimeoutMs,
       );
       if (!data?.run) {
         throw new AssistantSyncError({

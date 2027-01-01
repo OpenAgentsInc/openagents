@@ -314,6 +314,16 @@ describe("assistantSyncClient", () => {
       message: "Invalid memory item",
     });
 
+    // HTTP 409 Conflict (routine already running)
+    await expect(
+      makeClient(409, { ok: false, error: "Routine is already running", code: "ALREADY_RUNNING" }).runRoutineNow("r1"),
+    ).rejects.toMatchObject({
+      name: "AssistantSyncError",
+      status: 409,
+      code: "CONFLICT",
+      message: "Routine is already running",
+    });
+
     // HTTP 500 with leaked credentials & bridge token
     const leakedSecret = "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890";
     const leakedBridgeToken = "oa_local_0123456789abcdef0123456789abcdef";
@@ -365,6 +375,37 @@ describe("assistantSyncClient", () => {
       code: "TIMEOUT",
     });
     expect(abortSignals[0]?.aborted).toBe(true);
+
+    // runRoutineNow() must NOT abort at the short 25ms list timeout when a slow routine succeeds in 50ms,
+    // while still honoring an explicit runOptions.timeoutMs override.
+    const slowRoutineFetch = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          run: {
+            id: "run_slow",
+            routineId: "r1",
+            startedAt: 1,
+            finishedAt: 51,
+            status: "succeeded",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    const slowClient = createAssistantSyncClient({
+      baseUrl: "http://127.0.0.1:49377",
+      token: "oa_pair_abcdef1234567890",
+      timeoutMs: 25,
+      fetchImpl: slowRoutineFetch as unknown as typeof fetch,
+    });
+    const slowRun = await slowClient.runRoutineNow("r1");
+    expect(slowRun.id).toBe("run_slow");
+    await expect(client.runRoutineNow("r1", { timeoutMs: 20 })).rejects.toMatchObject({
+      name: "AssistantSyncError",
+      code: "TIMEOUT",
+    });
   });
 
   it("blocks requests when Ed25519 host-proof verifyBeforeAuth fails", async () => {
