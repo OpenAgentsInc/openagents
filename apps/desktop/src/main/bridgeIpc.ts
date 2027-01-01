@@ -68,11 +68,12 @@ export interface BridgeIpcContext {
 
 export function registerBridgeIpc(ctx: BridgeIpcContext): void {
   const userData = app.getPath("userData");
-  // Never poke macOS Keychain (`safeStorage`) on unpackaged / ad-hoc-signed builds —
-  // use a local `0600` AES-256-GCM vault so opening OpenAgents never triggers a Keychain password prompt.
-  const cipher = app.isPackaged
-    ? safeStorage
-    : createLocalAesGcmCipher(path.join(userData, "local-vault.key"));
+  // Use our fail-closed `0600` AES-256-GCM vault on macOS (and dev builds) so launching or
+  // upgrading OpenAgents never spams macOS Keychain ("OpenAgents Safe Storage") password prompts.
+  const cipher =
+    app.isPackaged && process.platform !== "darwin"
+      ? safeStorage
+      : createLocalAesGcmCipher(path.join(userData, "local-vault.key"));
   const secureStore = new DesktopSecureStore(
     path.join(userData, "secure-store.v1.json"),
     cipher,

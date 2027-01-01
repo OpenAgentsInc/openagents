@@ -106,6 +106,10 @@ export function isTrustedSenderFrameUrl(
     }
   }
 
+  if (parsedFrame.protocol === "oa-app:" && parsedFrame.hostname === "renderer") {
+    return true;
+  }
+
   if (parsedFrame.protocol === "file:") {
     try {
       const resolvedRendererDir = path.resolve(policy.rendererDir);

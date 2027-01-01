@@ -352,7 +352,12 @@ export function normalizeEffort(raw: unknown): AgyEffortLevel {
 export function resolveAllowedCorsOrigin(originHeader: string | undefined): string | null {
   if (!originHeader) return null;
   const trimmed = originHeader.trim();
-  if (trimmed === "null" || trimmed === "file://" || trimmed.startsWith("file://")) {
+  if (
+    trimmed === "null" ||
+    trimmed === "oa-app://renderer" ||
+    trimmed === "file://" ||
+    trimmed.startsWith("file://")
+  ) {
     return trimmed;
   }
   try {

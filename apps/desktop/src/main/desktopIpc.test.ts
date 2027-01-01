@@ -117,6 +117,13 @@ describe("isTrustedSenderFrameUrl", () => {
     expect(isTrustedSenderFrameUrl("", policy)).toBe(false);
   });
 
+  it("allows packaged oa-app://renderer origin and blocks other oa-app hosts", () => {
+    const policy = { rendererDir: RENDERER_DIR };
+    expect(isTrustedSenderFrameUrl("oa-app://renderer/index.html", policy)).toBe(true);
+    expect(isTrustedSenderFrameUrl("oa-app://renderer/thread/1", policy)).toBe(true);
+    expect(isTrustedSenderFrameUrl("oa-app://evil/index.html", policy)).toBe(false);
+  });
+
   it("allows exact origin matches against devUrl when configured", () => {
     const policy = {
       devUrl: "http://127.0.0.1:5173",

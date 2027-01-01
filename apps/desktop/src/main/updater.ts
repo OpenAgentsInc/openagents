@@ -40,20 +40,60 @@ export function resolveDesktopAppVersion(): string {
   return cachedAppVersion;
 }
 
-/**
- * Lightweight GitHub Releases update checker for OpenAgents Desktop.
- * When packaged via `electron-builder`, checks the latest release tag cleanly without
- * crashing unpacked dev launches or introducing third-party telemetry.
- */
-const RELEASES_API_URL = "https://api.github.com/repos/OpenAgentsInc/openagents/releases/latest";
+const GCS_LATEST_MANIFEST_URL =
+  "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/latest/release-manifest.json";
+const DOWNLOAD_PAGE_URL = "https://openagents.com/download";
 
-function compareSemver(a: string, b: string): number {
-  const pa = a.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const pb = b.replace(/^v/i, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length, 3);
-  for (let i = 0; i < len; i++) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+interface ParsedSemver {
+  readonly core: readonly [number, number, number];
+  readonly prerelease: readonly (string | number)[];
+}
+
+function parseSemver(raw: string): ParsedSemver {
+  const cleaned = raw.replace(/^v/i, "").trim();
+  const [corePart = "0.0.0", prePart] = cleaned.split("-", 2);
+  const nums = corePart.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const core: [number, number, number] = [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0];
+  if (!prePart) {
+    return { core, prerelease: [] };
+  }
+  // Split prerelease into alphabetic and numeric tokens so rc19 > rc18 > rc9.
+  const tokens: (string | number)[] = [];
+  for (const seg of prePart.split(".")) {
+    const matches = seg.match(/[A-Za-z]+|\d+/g) ?? [seg];
+    for (const m of matches) {
+      tokens.push(/^\d+$/.test(m) ? Number.parseInt(m, 10) : m.toLowerCase());
+    }
+  }
+  return { core, prerelease: tokens };
+}
+
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  for (let i = 0; i < 3; i++) {
+    const diff = pa.core[i] - pb.core[i];
     if (diff !== 0) return diff;
+  }
+  const aHasPre = pa.prerelease.length > 0;
+  const bHasPre = pb.prerelease.length > 0;
+  // Stable release (no prerelease) is newer than any prerelease of the same core version.
+  if (!aHasPre && !bHasPre) return 0;
+  if (!aHasPre && bHasPre) return 1;
+  if (aHasPre && !bHasPre) return -1;
+
+  const len = Math.max(pa.prerelease.length, pb.prerelease.length);
+  for (let i = 0; i < len; i++) {
+    const ta = pa.prerelease[i];
+    const tb = pb.prerelease[i];
+    if (ta === undefined) return -1;
+    if (tb === undefined) return 1;
+    if (typeof ta === "number" && typeof tb === "number") {
+      if (ta !== tb) return ta - tb;
+    } else {
+      const cmp = String(ta).localeCompare(String(tb));
+      if (cmp !== 0) return cmp;
+    }
   }
   return 0;
 }
@@ -63,9 +103,9 @@ export async function checkDesktopUpdates(): Promise<DesktopUpdateStatus> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await fetch(RELEASES_API_URL, {
+    const res = await fetch(GCS_LATEST_MANIFEST_URL, {
       headers: {
-        Accept: "application/vnd.github+json",
+        Accept: "application/json",
         "User-Agent": `OpenAgents-Desktop/${currentVersion}`,
       },
       signal: controller.signal,
@@ -84,8 +124,8 @@ export async function checkDesktopUpdates(): Promise<DesktopUpdateStatus> {
         detail: `Release check returned HTTP ${res.status}`,
       };
     }
-    const payload = (await res.json()) as { tag_name?: string; html_url?: string };
-    const latestVersion = (payload.tag_name ?? "").replace(/^v/i, "").trim();
+    const payload = (await res.json()) as { version?: string; tag?: string };
+    const latestVersion = (payload.version ?? payload.tag ?? "").replace(/^v/i, "").trim();
     if (!latestVersion) {
       return { state: "up_to_date", currentVersion, detail: "No newer release published." };
     }
@@ -94,7 +134,7 @@ export async function checkDesktopUpdates(): Promise<DesktopUpdateStatus> {
         state: "available",
         currentVersion,
         latestVersion,
-        detail: payload.html_url || `Version ${latestVersion} is available.`,
+        detail: `Version ${latestVersion} is available at ${DOWNLOAD_PAGE_URL}.`,
       };
     }
     return {

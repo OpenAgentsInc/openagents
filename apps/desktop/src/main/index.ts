@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import type { DesktopMenuCommand } from "@openagentsinc/app-contracts";
 import {
@@ -7,6 +8,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  protocol,
   screen,
   shell,
   systemPreferences,
@@ -40,10 +42,80 @@ import {
 } from "./windowState.ts";
 
 app.setName("OpenAgents");
-// Prevent Chromium's OSCrypt from prompting macOS Keychain ("OpenAgents Safe Storage") on launch
-// when running unpackaged / ad-hoc-signed local builds.
-if (!app.isPackaged) {
+// Prevent Chromium's OSCrypt from spamming macOS Keychain ("OpenAgents Safe Storage")
+// password dialogs on launch or across signed/upgraded builds. Secrets are encrypted at
+// rest via our fail-closed `0600` AES-256-GCM vault (`local-vault.key`) in `userData`.
+if (process.platform === "darwin" || !app.isPackaged) {
   app.commandLine.appendSwitch("use-mock-keychain");
+}
+
+const PACKAGED_APP_SCHEME = "oa-app";
+const PACKAGED_APP_HOST = "renderer";
+const PACKAGED_APP_ORIGIN = `${PACKAGED_APP_SCHEME}://${PACKAGED_APP_HOST}`;
+const PACKAGED_APP_INDEX_URL = `${PACKAGED_APP_ORIGIN}/index.html`;
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: PACKAGED_APP_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+const STATIC_MIME_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".wasm": "application/wasm",
+};
+
+function registerPackagedRendererProtocol(rendererDir: string): void {
+  const resolvedRoot = path.resolve(rendererDir);
+  protocol.handle(PACKAGED_APP_SCHEME, async (request) => {
+    try {
+      const parsed = new URL(request.url);
+      if (parsed.hostname !== PACKAGED_APP_HOST) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const rawPath = decodeURIComponent(parsed.pathname || "/");
+      const relRequest = rawPath === "/" || rawPath === "" ? "index.html" : rawPath.replace(/^\/+/, "");
+      const targetPath = path.resolve(resolvedRoot, relRequest);
+      const rel = path.relative(resolvedRoot, targetPath);
+      if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const body = await fs.readFile(targetPath);
+      const ext = path.extname(targetPath).toLowerCase();
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "content-type": STATIC_MIME_TYPES[ext] ?? "application/octet-stream",
+        },
+      });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        return new Response("Not Found", { status: 404 });
+      }
+      return new Response("Internal Error", { status: 500 });
+    }
+  });
 }
 
 const crashLog = new CrashLogStore({
@@ -202,8 +274,8 @@ function createMainWindow(offsetForSecondary = false): BrowserWindow {
   win.webContents.on("will-navigate", (event, url) => {
     const devUrl = process.env.OPENAGENTS_DESKTOP_DEV_URL;
     const isDevTarget = devUrl && url.startsWith(devUrl);
-    const isPackagedFile = url.startsWith("file://");
-    if (!isDevTarget && !isPackagedFile) {
+    const isPackagedOrigin = url.startsWith(`${PACKAGED_APP_ORIGIN}/`);
+    if (!isDevTarget && !isPackagedOrigin) {
       event.preventDefault();
       const safe = validateExternalUrl(url);
       if (safe) {
@@ -240,7 +312,7 @@ function createMainWindow(offsetForSecondary = false): BrowserWindow {
   if (devUrl) {
     void win.loadURL(devUrl);
   } else {
-    void win.loadFile(path.join(__dirname, "../renderer/index.html"));
+    void win.loadURL(PACKAGED_APP_INDEX_URL);
   }
 
   return win;
@@ -282,6 +354,8 @@ function setupTray(): void {
 }
 
 app.whenReady().then(() => {
+  const rendererDir = path.resolve(__dirname, "../renderer");
+  registerPackagedRendererProtocol(rendererDir);
   if (process.platform === "darwin" && app.dock) {
     const dockIcon = nativeImage.createFromPath(resolveDesktopResource("icon-macos.png"));
     if (!dockIcon.isEmpty()) {
@@ -293,7 +367,7 @@ app.whenReady().then(() => {
   registerBridgeIpc({
     getMainWindow: () => BrowserWindow.getFocusedWindow() ?? mainWindow,
     isTrustedWebContents: (sender) => trustedWebContentsIds.has(sender.id),
-    rendererDir: path.resolve(__dirname, "../renderer"),
+    rendererDir,
     openNewWindow: () => {
       createMainWindow(true);
     },

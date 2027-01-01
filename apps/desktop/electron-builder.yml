@@ -12,9 +12,11 @@ directories:
   buildResources: resources
 files:
   - dist/**/*
+  - "!dist/**/*.map"
   - resources/**/*
   - "!resources/psionic-bin/**"
   - package.json
+  - "!node_modules/**/*"
 extraResources:
   - from: resources/psionic-bin
     to: psionic-bin
@@ -90,3 +92,4 @@ linux:
 publish:
   provider: generic
   url: https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/latest/
+  channel: latest
