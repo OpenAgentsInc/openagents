@@ -13,7 +13,7 @@ android {
     applicationId = "com.openagents.app"
     minSdk = 29
     targetSdk = 36
-    versionCode = 1522
+    versionCode = 1523
     versionName = "1.0.0"
   }
 
