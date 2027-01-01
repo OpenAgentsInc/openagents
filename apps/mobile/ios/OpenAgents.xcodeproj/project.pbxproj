@@ -186,7 +186,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.openagents.app;
 				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 1525;
+				CURRENT_PROJECT_VERSION = 1526;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "OpenAgents/Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -221,7 +221,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.openagents.app;
 				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 1525;
+				CURRENT_PROJECT_VERSION = 1526;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "OpenAgents/Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
