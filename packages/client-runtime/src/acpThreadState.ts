@@ -969,38 +969,62 @@ export function applyAgyStreamEvent(
     const nowMs = Date.now();
     return {
       ...state,
-      threads: state.threads.map((t) =>
-        t.id === ev.threadId
-          ? {
-              ...t,
-              updatedAt: nowMs,
-              messages: t.messages.map((m) => {
-                if (m.runId !== ev.runId) return m;
-                const baseParts =
-                  m.parts && m.parts.length > 0 ? m.parts : seedPartsFromLegacyMessage(m, nowMs);
-                const { parts, startedNewTextBlock } = appendTextDeltaPart(
-                  baseParts,
-                  ev.text,
-                  nowMs,
+      threads: state.threads.map((t) => {
+        if (t.id !== ev.threadId) return t;
+        const hasTarget = t.messages.some((m) => m.runId === ev.runId);
+        if (!hasTarget) {
+          return {
+            ...t,
+            updatedAt: nowMs,
+            messages: [
+              ...t.messages,
+              {
+                id: `m-ext-${ev.runId}`,
+                role: "assistant" as const,
+                runId: ev.runId,
+                text: ev.text,
+                streaming: true,
+                parts: [
                   {
-                    runId: ev.runId,
-                    separateFromPriorRun: Boolean(m.interruptedAutoResumed),
+                    kind: "text" as const,
+                    id: `text-${ev.runId}-0-${nowMs}`,
+                    text: ev.text,
                   },
-                );
-                const sep =
-                  startedNewTextBlock && m.text.trim().length > 0 && !m.text.endsWith("\n\n")
-                    ? "\n\n"
-                    : "";
-                return {
-                  ...m,
-                  text: m.text + sep + (startedNewTextBlock ? ev.text.replace(/^\n+/, "") : ev.text),
-                  parts,
-                  activity: undefined,
-                };
-              }),
-            }
-          : t,
-      ),
+                ],
+                createdAt: nowMs,
+              },
+            ],
+          };
+        }
+        return {
+          ...t,
+          updatedAt: nowMs,
+          messages: t.messages.map((m) => {
+            if (m.runId !== ev.runId) return m;
+            const baseParts =
+              m.parts && m.parts.length > 0 ? m.parts : seedPartsFromLegacyMessage(m, nowMs);
+            const { parts, startedNewTextBlock } = appendTextDeltaPart(
+              baseParts,
+              ev.text,
+              nowMs,
+              {
+                runId: ev.runId,
+                separateFromPriorRun: Boolean(m.interruptedAutoResumed),
+              },
+            );
+            const sep =
+              startedNewTextBlock && m.text.trim().length > 0 && !m.text.endsWith("\n\n")
+                ? "\n\n"
+                : "";
+            return {
+              ...m,
+              text: m.text + sep + (startedNewTextBlock ? ev.text.replace(/^\n+/, "") : ev.text),
+              parts,
+              activity: undefined,
+            };
+          }),
+        };
+      }),
     };
   }
 
@@ -1112,7 +1136,7 @@ export function applyAgyStreamEvent(
     return {
       ...state,
       threads: state.threads.map((t) =>
-        t.id === ev.threadId && ev.title.trim()
+        t.id === ev.threadId && t.id !== "autopilot-main" && ev.title.trim()
           ? { ...t, title: ev.title.trim() }
           : t,
       ),

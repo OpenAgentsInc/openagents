@@ -495,6 +495,19 @@ export async function handleRoutinesMemoryPersonasRoutes(
     const bypassGate = Boolean(body && typeof body === "object" && body.bypassGate === true);
     const run = await ctx.handlers.runRoutineNow(routineId, { bypassGate });
     if (!run) {
+      const existingRoutine =
+        ctx.sessionDb?.getRoutine(routineId) ??
+        (ctx.handlers.listRoutines
+          ? (await ctx.handlers.listRoutines()).find((r) => r.id === routineId)
+          : undefined);
+      if (existingRoutine && !existingRoutine.deletedAt) {
+        sendJson(res, 409, {
+          ok: false,
+          error: "Routine is already running",
+          code: "ALREADY_RUNNING",
+        });
+        return true;
+      }
       sendJson(res, 404, { ok: false, error: "Routine not found" });
       return true;
     }

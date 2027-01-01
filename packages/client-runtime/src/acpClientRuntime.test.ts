@@ -779,4 +779,61 @@ describe("@openagentsinc/client-runtime", () => {
     expect(settledRes.threads[0]!.messages).toHaveLength(2);
     expect(settledRes.threads[0]!.messages[1]!.interrupted).toBe(true);
   });
+
+  it("ingests external/headless routine deltas into autopilot-main and locks Autopilot title against ACP renames", () => {
+    const initial = {
+      threads: [
+        {
+          id: "autopilot-main",
+          title: "Autopilot",
+          agentId: "maple",
+          projectCwd: "/tmp/autopilot",
+          worktreePath: null,
+          envMode: "local" as const,
+          baseBranch: null,
+          model: "deepseek-v4-1-flash-1214",
+          effort: "medium" as const,
+          updatedAt: 1000,
+          messages: [],
+        },
+      ],
+      activeRunByThread: {},
+    };
+
+    const afterTitle = applyAgyStreamEvent(initial, {
+      type: "title",
+      runId: "rtn_ext_1",
+      threadId: "autopilot-main",
+      title: "Autopilot Chief of Staff Setup",
+    });
+    expect(afterTitle.threads[0]?.title).toBe("Autopilot");
+
+    const afterDelta1 = applyAgyStreamEvent(afterTitle, {
+      type: "delta",
+      runId: "rtn_ext_1",
+      threadId: "autopilot-main",
+      text: "Morning brief: ",
+    });
+    const afterDelta2 = applyAgyStreamEvent(afterDelta1, {
+      type: "delta",
+      runId: "rtn_ext_1",
+      threadId: "autopilot-main",
+      text: "all checks green.",
+    });
+    const afterDone = applyAgyStreamEvent(afterDelta2, {
+      type: "done",
+      runId: "rtn_ext_1",
+      threadId: "autopilot-main",
+      exitCode: 0,
+      cancelled: false,
+    });
+
+    expect(afterDone.threads[0]?.messages).toHaveLength(1);
+    expect(afterDone.threads[0]?.messages[0]).toMatchObject({
+      role: "assistant",
+      runId: "rtn_ext_1",
+      text: "Morning brief: all checks green.",
+      streaming: false,
+    });
+  });
 });

@@ -1503,6 +1503,49 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
       });
       expect(delRes.status).toBe(200);
       expect(db.listBridgeSessions().some((r) => r.id === created.session.id)).toBe(false);
+
+      // 4. Bridge events are preserved even if threads_json has a newer updatedAt with 0 messages.
+      db.saveWorkspaceState(
+        JSON.stringify([
+          {
+            id: "autopilot-main",
+            title: "Autopilot Chief of Staff Chat",
+            projectCwd: "/tmp",
+            agentId: "maple",
+            model: "deepseek-v4-1-flash-1214",
+            updatedAt: Date.now() + 60_000,
+            messages: [],
+          },
+        ]),
+        "[]",
+      );
+      server.registerExternalTurn({
+        runId: "rtn_preserve_1",
+        sessionId: "autopilot-main",
+        title: "Autopilot",
+        prompt: "Check pulse",
+        cwd: "/tmp",
+        agentId: "maple",
+        model: "deepseek-v4-1-flash-1214",
+      });
+      server.broadcastEvent({
+        type: "delta",
+        runId: "rtn_preserve_1",
+        threadId: "autopilot-main",
+        text: "Pulse healthy.",
+      });
+      server.broadcastEvent({
+        type: "done",
+        runId: "rtn_preserve_1",
+        threadId: "autopilot-main",
+        exitCode: 0,
+        cancelled: false,
+      });
+      const apLogRes = await fetch(`${info.loopbackUrl}/api/session/autopilot-main/log`, {
+        headers,
+      });
+      const apLogText = await apLogRes.text();
+      expect(apLogText).toContain("Pulse healthy.");
     } finally {
       await new Promise((r) => setTimeout(r, 30));
       if (server) {

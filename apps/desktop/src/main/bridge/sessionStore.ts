@@ -283,16 +283,17 @@ function desktopThreadToBridgeSession(
       "medium",
   );
 
-  // Prefer live in-memory bridge events when actively running via bridge; otherwise synthesize
-  // from Desktop's canonical SQLite messages whenever Desktop has newer or richer history.
+  // Prefer live in-memory bridge events when actively running via bridge, when Desktop's
+  // SQLite thread has no messages yet, or when bridge events are strictly newer.
+  const synthesized = synthesizeEventsFromDesktopThread(id, messages, threadIso);
   const useExistingEvents = Boolean(
     existing &&
+      existing.events.length > 0 &&
       (existing.status === "running" ||
-        (existing.events.length > 0 && existingUpdatedMs > updatedMs)),
+        synthesized.length === 0 ||
+        existingUpdatedMs > updatedMs),
   );
-  const events = useExistingEvents
-    ? existing!.events
-    : [...synthesizeEventsFromDesktopThread(id, messages, threadIso)];
+  const events = useExistingEvents ? existing!.events : [...synthesized];
 
   return {
     id,
