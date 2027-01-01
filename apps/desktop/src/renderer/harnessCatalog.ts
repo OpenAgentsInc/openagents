@@ -17,7 +17,7 @@ export interface HarnessCatalogEntry {
 const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
   antigravity: {
     id: "antigravity",
-    summary: "Google Antigravity coding agent CLI connected over ACP stdio.",
+    summary: "Google Antigravity local coding agent.",
     docsUrl: "https://openagents.com/docs",
     installCommand: "brew install antigravity",
     authCommand: "agy login",
@@ -28,18 +28,18 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
   },
   psionic: {
     id: "psionic",
-    summary: "Built-in OpenAgents local & hybrid coding engine with on-device Apple Metal models.",
+    summary: "Built-in OpenAgents local and hybrid coding engine with on-device Apple Metal models.",
     docsUrl: "https://openagents.com/docs",
     installCommand: "npm install -g psionic-code",
     authCommand: "psionic-code login",
     canInstallInApp: true,
-    installDescription: "Installs the Psionic Code CLI into OpenAgents' managed harness bin.",
+    installDescription: "Installs the Psionic Code CLI into OpenAgents' managed folder.",
     recommendedEnvKeys: ["OPENAGENTS_API_KEY"],
     defaultCommand: "psionic-code acp",
   },
   opencode: {
     id: "opencode",
-    summary: "OpenCode terminal coding agent connected via ACP stdio.",
+    summary: "OpenCode terminal coding agent.",
     docsUrl: "https://opencode.ai/docs",
     installCommand: "curl -fsSL https://opencode.ai/install | bash",
     authCommand: "opencode auth login",
@@ -50,7 +50,7 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
   },
   droid: {
     id: "droid",
-    summary: "Factory Droid CLI running in ACP output mode (`droid exec --output-format acp`).",
+    summary: "Factory Droid local coding agent.",
     docsUrl: "https://docs.factory.ai/cli/getting-started/overview",
     installCommand: "curl -fsSL https://app.factory.ai/cli | sh",
     authCommand: "droid",
@@ -61,37 +61,35 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
   },
   claude: {
     id: "claude",
-    summary: "External ACP bridge for Claude Code (`claude-agent-acp`).",
+    summary: "Local coding agent adapter for Claude Code.",
     docsUrl: "https://agentclientprotocol.com",
     installCommand: "npm install -g @agentclientprotocol/claude-agent-acp",
     authCommand: "claude",
     canInstallInApp: true,
     installDescription:
-      "Installs @agentclientprotocol/claude-agent-acp into ~/.openagents/bin (no sudo required).",
+      "Installs the Claude Code adapter into ~/.openagents/bin (no sudo required).",
     recommendedEnvKeys: ["ANTHROPIC_API_KEY"],
     defaultCommand: "claude-agent-acp",
   },
   codex: {
     id: "codex",
-    summary: "OpenAI Codex ACP agent bridge (`codex-acp`).",
+    summary: "OpenAI Codex local coding agent.",
     docsUrl: "https://developers.openai.com/codex/cli",
     installCommand: "npm install -g @agentclientprotocol/codex-acp",
     authCommand: "codex login",
     canInstallInApp: true,
     installDescription:
-      "Installs @agentclientprotocol/codex-acp into ~/.openagents/bin (no sudo required).",
+      "Installs the Codex adapter into ~/.openagents/bin (no sudo required).",
     recommendedEnvKeys: ["OPENAI_API_KEY"],
     defaultCommand: "codex-acp",
   },
   maple: {
     id: "maple",
-    summary:
-      "Maple coding agent (`maple-agent acp`) using your signed-in Maple consumer subscription.",
+    summary: "Maple coding agent using your signed-in Maple subscription.",
     docsUrl: "https://maple.ai",
     authCommand: "maple-agent login",
     canInstallInApp: true,
-    installDescription:
-      "Downloads the official SHA-256-verified Maple Work package and links `maple-agent`.",
+    installDescription: "Downloads the official Maple Work app and links maple-agent.",
     recommendedEnvKeys: ["MAPLE_AGENT_BIN"],
     defaultCommand: "maple-agent acp",
   },
@@ -103,7 +101,7 @@ export function getHarnessCatalogEntry(agent: AcpAgentDescriptor): HarnessCatalo
   const cmd = formatHarnessCommand(agent);
   return {
     id: agent.id,
-    summary: `${agent.name} ACP coding harness.`,
+    summary: `${agent.name} local coding agent.`,
     recommendedEnvKeys: [],
     defaultCommand: cmd || agent.id,
   };

@@ -27,7 +27,7 @@ import type { DesktopDocumentStore } from "../documentStore.ts";
 import type { DesktopLocalBridgeServer } from "../localBridgeServer.ts";
 import type { DesktopOpenTunnelManager } from "../openTunnelManager.ts";
 import type { DesktopSecureStore } from "../secureStore.ts";
-import { checkDesktopUpdates } from "../updater.ts";
+import { checkDesktopUpdates, resolveDesktopAppVersion } from "../updater.ts";
 import { validateExternalUrl } from "../urlGuard.ts";
 
 export type TrustedIpc = ReturnType<typeof createTrustedIpc>;
@@ -276,17 +276,29 @@ export function registerPlatformIpc(deps: PlatformIpcDeps): void {
     arch: process.arch,
     electronVersion: process.versions.electron ?? "unknown",
     nodeVersion: process.versions.node,
-    appVersion: app.getVersion(),
+    appVersion: resolveDesktopAppVersion(),
     hostname: os.hostname(),
     safeStorageAvailable: app.isPackaged ? true : secureStore.isEncrypted(),
   }));
 
   ipc.handle("oa:desktop:probeLocalServices", async (): Promise<readonly LocalServiceStatus[]> => {
     const info = await localBridgeReady;
+    let psionicUrl = "http://127.0.0.1:49375/api/info";
+    try {
+      const svcJsonPath = path.join(os.homedir(), ".openagents", "psionic-code", "service.json");
+      if (fs.existsSync(svcJsonPath)) {
+        const svc = JSON.parse(fs.readFileSync(svcJsonPath, "utf8")) as { url?: string };
+        if (typeof svc.url === "string" && svc.url.startsWith("http://127.0.0.1:")) {
+          psionicUrl = `${svc.url.replace(/\/+$/, "")}/health`;
+        }
+      }
+    } catch {
+      // fall back to default port
+    }
     return Promise.all([
-      probeEndpoint("desktop-acp-bridge", "Desktop ACP Bridge", `${info.loopbackUrl}/api/health`),
-      probeEndpoint("psionic-daemon", "Psionic Daemon", "http://127.0.0.1:49375/api/info"),
-      probeEndpoint("executor-local", "Executor Local", "http://127.0.0.1:4312/health"),
+      probeEndpoint("desktop-acp-bridge", "Desktop sync", `${info.loopbackUrl}/api/health`),
+      probeEndpoint("psionic-daemon", "Psionic service", psionicUrl),
+      probeEndpoint("executor-local", "Local runner", "http://127.0.0.1:4312/health"),
     ]);
   });
 

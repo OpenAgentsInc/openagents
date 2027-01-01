@@ -1,5 +1,44 @@
+import fs from "node:fs";
+import path from "node:path";
 import { app } from "electron";
 import type { DesktopUpdateStatus } from "@openagentsinc/app-contracts";
+
+let cachedAppVersion: string | null = null;
+
+/**
+ * Returns the real OpenAgents Desktop semver version (`package.json`), avoiding Electron's
+ * runtime version (e.g. `35.7.5`) when launched unpacked in development mode.
+ */
+export function resolveDesktopAppVersion(): string {
+  if (cachedAppVersion) return cachedAppVersion;
+  const raw = app.getVersion() || "";
+  if (raw && raw !== process.versions.electron) {
+    cachedAppVersion = raw;
+    return raw;
+  }
+  const candidates = [
+    path.resolve(__dirname, "../../package.json"),
+    path.resolve(process.cwd(), "package.json"),
+    path.resolve(process.cwd(), "apps/desktop/package.json"),
+  ];
+  for (const pkgPath of candidates) {
+    try {
+      if (!fs.existsSync(pkgPath)) continue;
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+        name?: string;
+        version?: string;
+      };
+      if (typeof pkg.version === "string" && pkg.version.trim().length > 0) {
+        cachedAppVersion = pkg.version.trim();
+        return cachedAppVersion;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  cachedAppVersion = "1.0.0";
+  return cachedAppVersion;
+}
 
 /**
  * Lightweight GitHub Releases update checker for OpenAgents Desktop.
@@ -20,7 +59,7 @@ function compareSemver(a: string, b: string): number {
 }
 
 export async function checkDesktopUpdates(): Promise<DesktopUpdateStatus> {
-  const currentVersion = app.getVersion() || "1.0.0";
+  const currentVersion = resolveDesktopAppVersion();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {

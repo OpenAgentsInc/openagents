@@ -45,6 +45,7 @@ import { registerAutopilotAndAuthIpc } from "./ipc/autopilotAndAuthIpc.ts";
 import { registerPlatformIpc } from "./ipc/platformIpc.ts";
 import { registerWorkspaceAndAcpIpc } from "./ipc/workspaceAndAcpIpc.ts";
 import { DesktopLocalBridgeServer } from "./localBridgeServer.ts";
+import { resolveDesktopAppVersion } from "./updater.ts";
 import { DesktopOpenTunnelManager } from "./openTunnelManager.ts";
 import { DesktopPsionicModelsService } from "./psionicModelsService.ts";
 import {
@@ -450,7 +451,7 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
   powerMonitor.on("resume", onPowerResume);
 
   const localBridge = new DesktopLocalBridgeServer({
-    appVersion: app.getVersion(),
+    appVersion: resolveDesktopAppVersion(),
     hostName: os.hostname(),
     identityFilePath: path.join(userData, "bridge-identity.v1.json"),
     pairedDevicesFilePath: path.join(userData, "paired-devices.v1.json"),

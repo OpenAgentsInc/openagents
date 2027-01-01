@@ -101,7 +101,7 @@ export const DEFAULT_AUTH_META_BY_RUNTIME: Readonly<Record<string, DefaultRuntim
     terminalCommand: "maple-agent",
     terminalArgs: ["login"],
     docsUrl: "https://maple.ai",
-    reason: "Sign in to Maple (`maple-agent login` or the Maple Work app) to use your Maple consumer subscription."
+    reason: "Log in to Maple (`maple-agent login` or the Maple Work app) to use your Maple subscription."
   }
 }
 

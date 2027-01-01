@@ -18,7 +18,7 @@ function formatRouteKindLabel(kind: RouteKind): string {
     case "tailscale":
       return "Tailscale";
     case "loopback":
-      return "Loopback";
+      return "This device";
     case "public":
       return "Public";
   }
@@ -33,7 +33,7 @@ function getProofBadge(route: ConnectionDoctorRouteResult): {
   }
   switch (route.proofStatus) {
     case "verified":
-      return { label: "Ed25519 verified", tone: "ok" };
+      return { label: "Verified", tone: "ok" };
     case "unpinned":
       return { label: "Unpinned", tone: "warn" };
     case "mismatch":
@@ -166,8 +166,8 @@ export function ConnectionDoctorCard(props: ConnectionDoctorCardProps) {
             </Text>
           </View>
           <Text color={THEME.inkPrimary} font={PSIONIC_FONTS.sans.regular} fontSize={13} lineHeight={18}>
-            The server failed Ed25519 host-proof verification against its pinned key. Your session
-            token was withheld to protect against MITM spoofing.
+            This host&apos;s security key changed unexpectedly. Your session was paused to protect
+            your account.
           </Text>
           {mismatchedRoute?.expectedFingerprint || mismatchedRoute?.presentedFingerprint ? (
             <View layout={{ gap: 2 }}>
@@ -220,8 +220,8 @@ export function ConnectionDoctorCard(props: ConnectionDoctorCardProps) {
         >
           <Text color={THEME.inkSecondary} font={PSIONIC_FONTS.sans.regular} fontSize={13}>
             {loading
-              ? "Probing LAN, Tailscale, loopback, and relay routes…"
-              : "No candidate routes probed yet."}
+              ? "Checking local network, Tailscale, and remote routes…"
+              : "No routes checked yet."}
           </Text>
         </View>
       ) : (

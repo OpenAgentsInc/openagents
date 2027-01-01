@@ -233,35 +233,34 @@ export function PairingQrCard(props: PairingQrCardProps) {
           ) : null}
         </div>
 
-        {/* Opt-in blind-TLS OpenTunnel toggle (works on cellular without Tailscale) */}
+        {/* Opt-in encrypted remote access toggle (works on cellular without Tailscale) */}
         <div {...stylex.props(sx.tunnelRow)}>
           <div {...stylex.props(sx.tunnelCopy)}>
             <span {...stylex.props(sx.tunnelTitle)}>
-              Remote access (OpenTunnel)
+              Remote access
             </span>
             <span {...stylex.props(sx.tunnelStatus)}>
               {tunnelStatus === "connected"
-                ? "End-to-end TLS active — works on cellular without Tailscale"
+                ? "Encrypted remote access active — works on cellular"
                 : tunnelStatus === "provisioning"
-                  ? `Provisioning blind TLS (${info.remoteTunnel.stage ?? "connecting"})...`
+                  ? "Connecting remote access…"
                   : tunnelStatus === "error"
-                    ? info.remoteTunnel.error ?? "Failed to connect OpenTunnel"
-                    : "Optional blind-TLS internet route alongside LAN & Tailscale"}
+                    ? info.remoteTunnel.error ?? "Could not connect remote access"
+                    : "Encrypted remote access when away from local Wi-Fi"}
             </span>
           </div>
-          <Button
-            size="small"
-            kind="secondary"
+          <button
+            type="button"
+            role="switch"
+            aria-checked={tunnelEnabled}
+            aria-label="Toggle remote access"
+            className="oa-switch"
+            data-checked={tunnelEnabled ? "true" : undefined}
             disabled={props.tunnelBusy}
-            label={
-              props.tunnelBusy
-                ? "Working..."
-                : tunnelEnabled
-                  ? "Disable"
-                  : "Enable"
-            }
-            onPress={() => props.onToggleRemoteTunnel(!tunnelEnabled)}
-          />
+            onClick={() => props.onToggleRemoteTunnel(!tunnelEnabled)}
+          >
+            <span className="oa-switch-thumb" />
+          </button>
         </div>
       </div>
     </div>

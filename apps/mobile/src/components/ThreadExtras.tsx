@@ -170,7 +170,7 @@ export function HomeWidgetCard() {
   const [items, setItems] = useState([
     { id: "1", text: "Ship build 1503 to TestFlight", done: true },
     { id: "2", text: "Verify Tailscale auto-pair on iPhone", done: true },
-    { id: "3", text: "Connect GitHub & Gmail OAuth", done: false },
+    { id: "3", text: "Connect GitHub & Gmail", done: false },
   ]);
   const [rev, setRev] = useState(4);
 

@@ -78,7 +78,7 @@ const SAMPLE_MEMORIES: readonly MemoryRecord[] = [
   },
   {
     id: "mem-proj-1",
-    text: "Desktop stores thread snapshots in local WAL SQLite and syncs deltas over loopback.",
+    text: "Desktop saves thread snapshots locally and syncs updates across paired devices.",
     category: "project",
     scope: "project:openagents",
     source: "desktop-settings",
@@ -1258,7 +1258,7 @@ export const UI_KIT_FIXTURES: UiKitFixturesCatalog = {
       defaultOpen: true,
     },
     right: {
-      content: "Synced locally in WAL SQLite.",
+      content: "Saved locally and synced across devices.",
       triggerLabel: "Storage status",
       placement: "right",
       defaultOpen: true,

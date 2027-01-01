@@ -624,7 +624,7 @@ export function HarnessesSettingsPage({
       } catch (err) {
         setFeedbackByAgent((prev) => ({
           ...prev,
-          [agentId]: err instanceof Error ? err.message : "Failed to save binary path.",
+          [agentId]: err instanceof Error ? err.message : "Could not save path.",
         }));
       } finally {
         setBusyAgentId(null);
@@ -728,7 +728,7 @@ export function HarnessesSettingsPage({
 
       {agents.length === 0 ? (
         <div style={{ fontSize: 13, color: THEME.inkMuted }}>
-          Probing local ACP harnesses…
+          Checking coding agents…
         </div>
       ) : (
         <div {...stylex.props(sx.list)}>
@@ -920,7 +920,7 @@ export function HarnessesSettingsPage({
                           className="oa-cta-secondary"
                           onClick={() => void desktopApi.revealPathInFileManager(agent.binaryPath!)}
                         >
-                          Reveal binary
+                          Show in Finder
                         </button>
                       )}
 
@@ -950,14 +950,20 @@ export function HarnessesSettingsPage({
                           )}
                         </div>
                         {typeof installProgress.percent === "number" &&
-                          installProgress.stage !== "error" && (
-                            <div {...stylex.props(sx.installProgressTrack)}>
-                              <div
-                                {...stylex.props(sx.installProgressFill)}
-                                style={{ width: `${Math.max(4, Math.min(100, installProgress.percent))}%` }}
-                              />
-                            </div>
-                          )}
+                          installProgress.stage !== "error" && (() => {
+                            const fillSx = stylex.props(sx.installProgressFill);
+                            return (
+                              <div {...stylex.props(sx.installProgressTrack)}>
+                                <div
+                                  className={fillSx.className}
+                                  style={{
+                                    ...fillSx.style,
+                                    width: `${Math.max(4, Math.min(100, installProgress.percent))}%`,
+                                  }}
+                                />
+                              </div>
+                            );
+                          })()}
                         {installLogs.length > 0 && (
                           <pre className={`mono ${stylex.props(sx.installLogPre).className ?? ""}`}>
                             {installLogs.slice(-8).join("\n")}
@@ -968,30 +974,30 @@ export function HarnessesSettingsPage({
 
                     <div {...stylex.props(sx.detailsGrid)}>
                       <div {...stylex.props(sx.detailItem)}>
-                        <span {...stylex.props(sx.detailLabel)}>Harness ID</span>
+                        <span {...stylex.props(sx.detailLabel)}>ID</span>
                         <span className={`mono ${stylex.props(sx.detailValue).className ?? ""}`}>
                           {agent.id}
                         </span>
                       </div>
                       <div {...stylex.props(sx.detailItem)}>
-                        <span {...stylex.props(sx.detailLabel)}>ACP command</span>
+                        <span {...stylex.props(sx.detailLabel)}>Command</span>
                         <span className={`mono ${stylex.props(sx.detailValue).className ?? ""}`}>
                           {commandStr}
                         </span>
                       </div>
                       <div {...stylex.props(sx.detailItem)}>
-                        <span {...stylex.props(sx.detailLabel)}>Binary path</span>
+                        <span {...stylex.props(sx.detailLabel)}>Location</span>
                         <span className={`mono ${stylex.props(sx.detailValue).className ?? ""}`}>
                           {agent.binaryPath ?? "Not detected"}
                           {agent.customBinaryPath ? " (custom)" : ""}
                         </span>
                       </div>
                       <div {...stylex.props(sx.detailItem)}>
-                        <span {...stylex.props(sx.detailLabel)}>Transport</span>
+                        <span {...stylex.props(sx.detailLabel)}>Runtime</span>
                         <span className={`mono ${stylex.props(sx.detailValue).className ?? ""}`}>
                           {agent.transportKind === "utility-process"
                             ? "Built-in runtime"
-                            : "ACP stdio"}
+                            : "Local CLI"}
                         </span>
                       </div>
                       <div {...stylex.props(sx.detailItem)}>
@@ -1075,15 +1081,15 @@ export function HarnessesSettingsPage({
                     {desktopApi?.saveAcpHarnessConfig && (
                       <>
                         <div {...stylex.props(sx.subsection)}>
-                          <div {...stylex.props(sx.subsectionTitle)}>Custom binary path</div>
+                          <div {...stylex.props(sx.subsectionTitle)}>Custom executable path</div>
                           <div {...stylex.props(sx.subsectionHint)}>
-                            Override auto-detection if {agent.name} is installed outside your default PATH.
+                            Set a custom path if {agent.name} is installed outside your default PATH.
                           </div>
                           <div {...stylex.props(sx.formRow)}>
                             <input
                               type="text"
                               value={binaryDraft}
-                              aria-label={`${agent.name} custom binary path`}
+                              aria-label={`${agent.name} custom executable path`}
                               placeholder={agent.binaryPath ?? `/usr/local/bin/${agent.command ?? agent.id}`}
                               onChange={(e) =>
                                 setBinaryDrafts((prev) => ({

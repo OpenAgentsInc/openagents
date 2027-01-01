@@ -172,7 +172,7 @@ export class DesktopPsionicModelsService {
       ok: true,
       modelId,
       message: paused
-        ? `Paused download for ${modelId}. Partial files were kept so you can resume anytime.`
+        ? `Paused download for ${modelId}. Resume anytime.`
         : `No active download for ${modelId}.`,
       snapshot,
     };

@@ -1404,7 +1404,7 @@ export function DesktopApp({
             setCloudConfig(activeCfg);
           }
           if (!activeCfg.token) {
-            throw new Error("Sign in to OpenAgents to launch Cloud Agents.");
+            throw new Error("Log in to OpenAgents to launch Cloud Agents.");
           }
           let repoUrl: string | undefined =
             gitInfo && gitInfo.cwd === targetCwd && gitInfo.remoteUrl
@@ -1489,10 +1489,16 @@ export function DesktopApp({
                       m.runId === runId
                         ? {
                             ...m,
-                            text:
-                              cloudErr instanceof Error
-                                ? cloudErr.message
-                                : "Failed to launch Cloud Agent",
+                            text: (() => {
+                              const raw =
+                                cloudErr instanceof Error
+                                  ? cloudErr.message
+                                  : "Could not start Cloud Agent.";
+                              if (/failed to fetch|load failed|networkerror|econnrefused/i.test(raw)) {
+                                return "Could not reach OpenAgents Cloud. Check your connection and try again.";
+                              }
+                              return raw;
+                            })(),
                             streaming: false,
                             error: true,
                             activity: undefined,

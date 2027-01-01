@@ -62,7 +62,7 @@ export const SETTINGS_PAGES: readonly SettingsPageMeta[] = [
   {
     id: "harnesses",
     label: "Harnesses",
-    subtitle: "Local coding agent CLIs, status diagnostics, binary paths, and ACP environment configuration.",
+    subtitle: "Coding agents, local models, setup status, and API keys.",
   },
   {
     id: "autopilot",
@@ -92,17 +92,17 @@ export const SETTINGS_PAGES: readonly SettingsPageMeta[] = [
   {
     id: "pairing",
     label: "Mobile Pairing",
-    subtitle: "Pair OpenAgents Mobile via QR code, Tailscale, or OpenTunnel and manage linked devices.",
+    subtitle: "Pair OpenAgents Mobile via QR code and manage linked devices.",
   },
   {
     id: "connectors",
-    label: "Connectors & MCP",
-    subtitle: "Local service health and external app / MCP integrations.",
+    label: "Connected Apps",
+    subtitle: "Local services and connected external apps.",
   },
   {
     id: "updates",
     label: "Updates",
-    subtitle: "App version, runtime environment, and desktop update checks.",
+    subtitle: "App version and desktop updates.",
   },
 ] as const;
 
@@ -839,25 +839,25 @@ export function SettingsPageView({
 
                   <div {...stylex.props(sx.row)}>
                     <div>
-                      <div {...stylex.props(sx.rowLabel)}>Permission mode</div>
+                      <div {...stylex.props(sx.rowLabel)}>Permissions</div>
                       <div {...stylex.props(sx.rowDesc)}>
-                        OpenAgents runs in allow-all (bypassPermissions) mode by default across Desktop and Mobile.
+                        Runs in allow-all mode by default across Desktop and Mobile.
                       </div>
                     </div>
                     <span className="mono" style={{ fontSize: 12, color: THEME.inkSecondary }}>
-                      allow-all
+                      Allow all
                     </span>
                   </div>
 
                   <div {...stylex.props(sx.row)}>
                     <div>
-                      <div {...stylex.props(sx.rowLabel)}>Storage engine</div>
+                      <div {...stylex.props(sx.rowLabel)}>Local storage</div>
                       <div {...stylex.props(sx.rowDesc)}>
-                        Threads, projects, and mobile bridge sessions are unified in local WAL SQLite.
+                        Threads, projects, and mobile sessions are saved locally on this Mac.
                       </div>
                     </div>
                     <span className="mono" style={{ fontSize: 12, color: THEME.inkSecondary }}>
-                      node:sqlite (WAL)
+                      On device
                     </span>
                   </div>
 
@@ -908,7 +908,7 @@ export function SettingsPageView({
                     />
                   ) : (
                     <div style={{ color: THEME.inkMuted, fontSize: 13 }}>
-                      Local bridge is starting…
+                      Starting pairing service…
                     </div>
                   )}
 
@@ -995,7 +995,7 @@ export function SettingsPageView({
 
                   <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                     <div {...stylex.props(sx.sectionHeading, sx.sectionHeadingFlush)}>
-                      Apps & MCP catalog
+                      App catalog
                     </div>
                     <div {...stylex.props(sx.chipRow)}>
                       {CONNECTOR_CATEGORIES.map((cat) => (
@@ -1013,7 +1013,7 @@ export function SettingsPageView({
                       type="text"
                       value={connectorQuery}
                       onChange={(e) => setConnectorQuery(e.target.value)}
-                      placeholder="Search connectors & MCP apps…"
+                      placeholder="Search apps…"
                       {...stylex.props(sx.searchInput)}
                     />
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -1049,7 +1049,7 @@ export function SettingsPageView({
                     <div>
                       <div {...stylex.props(sx.rowLabel)}>OpenAgents Desktop</div>
                       <div className={`mono ${stylex.props(sx.rowDesc).className ?? ""}`}>
-                        v{runtimeInfo?.appVersion ?? "1.0.0"} · Electron {runtimeInfo?.electronVersion ?? "?"} · Node {runtimeInfo?.nodeVersion ?? "?"} · {runtimeInfo?.platform ?? "darwin"}/{runtimeInfo?.arch ?? "arm64"}
+                        v{runtimeInfo?.appVersion ?? "1.0.0"} · {runtimeInfo?.platform === "darwin" ? "macOS" : (runtimeInfo?.platform ?? "macOS")} {runtimeInfo?.arch ?? "arm64"}
                       </div>
                     </div>
                     <button

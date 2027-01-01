@@ -87,7 +87,7 @@ export function DeveloperSettingsScreen(props: {
             <GroupedRow
               title="Liquid Glass Surface"
               subtitle="iOS 26 native nitro-ui-glass renderer"
-              value={glassSupported ? "Active" : "Fallback"}
+              value={glassSupported ? "Active" : "Standard"}
               valueMono={true}
             />
           </GroupedSection>

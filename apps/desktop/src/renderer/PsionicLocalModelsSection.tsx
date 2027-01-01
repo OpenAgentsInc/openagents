@@ -207,6 +207,19 @@ function formatStateLabel(state: PsionicLocalModelEntry["state"]): string {
   }
 }
 
+function formatFriendlyModelSummary(modelId: PsionicLocalModelId, fallback: string): string {
+  switch (modelId) {
+    case "local/pq4a":
+      return "Fast default local coding model optimized for Apple Silicon.";
+    case "local/muse-glimmer-1.5":
+      return "Compact local coding model for lighter memory usage.";
+    case "local/mistral-5-nano":
+      return "Large high-capacity local model for 128 GB+ machines.";
+    default:
+      return fallback;
+  }
+}
+
 export interface PsionicLocalModelsSectionProps {
   readonly desktopApi: DesktopBridgeApi | undefined;
   readonly onAgentsUpdated: (agents: readonly AcpAgentDescriptor[]) => void;
@@ -311,7 +324,7 @@ export function PsionicLocalModelsSection({
           disabled={loading}
           onClick={() => void refreshModels()}
         >
-          {loading ? "Checking…" : "Check disk"}
+          {loading ? "Checking…" : "Refresh"}
         </button>
       </div>
 
@@ -343,9 +356,10 @@ export function PsionicLocalModelsSection({
                   <div {...stylex.props(sx.modelInfo)}>
                     <div {...stylex.props(sx.modelNameRow)}>
                       <span {...stylex.props(sx.modelName)}>{model.shortName}</span>
-                      <span className="mono">{model.id}</span>
                     </div>
-                    <span {...stylex.props(sx.modelArch)}>{model.architectureSummary}</span>
+                    <span {...stylex.props(sx.modelArch)}>
+                      {formatFriendlyModelSummary(model.id, model.architectureSummary)}
+                    </span>
                   </div>
                   <span
                     {...stylex.props(
@@ -364,12 +378,16 @@ export function PsionicLocalModelsSection({
                 </div>
 
                 <div {...stylex.props(sx.metaRow)}>
-                  <span>{model.hardwareFit.summary}</span>
-                  <span>{model.disk.shardSummary}</span>
-                  {model.disk.companionSummary && <span>{model.disk.companionSummary}</span>}
-                  {model.disk.onDiskBytes > 0 && (
+                  <span>
+                    {model.hardwareFit.compatible ? "Compatible with this Mac" : model.hardwareFit.summary}
+                  </span>
+                  {model.disk.onDiskBytes > 0 ? (
                     <span className="mono">
                       {formatBytes(model.disk.onDiskBytes)} on disk
+                    </span>
+                  ) : (
+                    <span className="mono">
+                      {formatBytes(model.disk.expectedBytes)} download
                     </span>
                   )}
                 </div>
@@ -387,7 +405,7 @@ export function PsionicLocalModelsSection({
                       <div {...stylex.props(sx.progressHeader)}>
                         <span>
                           {liveProgress.phase === "verifying"
-                            ? `Verifying SHA-256: ${liveProgress.itemLabel}`
+                            ? `Verifying download: ${liveProgress.itemLabel}`
                             : liveProgress.phase === "error"
                               ? liveProgress.errorMessage ?? "Download failed"
                               : liveProgress.itemLabel}

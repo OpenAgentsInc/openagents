@@ -188,7 +188,8 @@ export async function probeAcpAgentSpec(options: {
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Authentication required";
-      const shortMsg = msg.split("\n")[0]?.slice(0, 72) || "Authentication required";
+      const firstLine = (msg.split("\n")[0] ?? "").trim().replace(/[:\s-]+$/, "");
+      const shortMsg = firstLine.slice(0, 72) || "Authentication required";
       return {
         id: spec.id,
         name: spec.name,
@@ -206,8 +207,9 @@ export async function probeAcpAgentSpec(options: {
       };
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "ACP handshake failed";
-    const shortMsg = msg.split("\n")[0]?.slice(0, 72) || "ACP handshake failed";
+    const msg = err instanceof Error ? err.message : "Could not connect to agent";
+    const firstLine = (msg.split("\n")[0] ?? "").trim().replace(/[:\s-]+$/, "");
+    const shortMsg = firstLine.slice(0, 72) || "Could not connect to agent";
     return {
       id: spec.id,
       name: spec.name,

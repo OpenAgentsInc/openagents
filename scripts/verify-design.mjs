@@ -54,6 +54,13 @@ export const BANNED_UI_JARGON_PATTERNS = [
   { label: "PKCE", re: /\bPKCE\b/ },
   { label: "JSONL", re: /\bJSONL\b/ },
   { label: "fsync", re: /\bfsync\b/i },
+  { label: "node:sqlite", re: /node:sqlite/i },
+  { label: "WAL SQLite", re: /\bWAL\s+SQLite\b/i },
+  { label: "bypassPermissions", re: /\bbypassPermissions\b/ },
+  { label: "blind-TLS", re: /\bblind[- ]TLS\b/i },
+  { label: "ACP stdio", re: /\bACP\s+stdio\b/i },
+  { label: "Verifying SHA-256", re: /Verifying\s+SHA-256/i },
+  { label: "utilityProcess", re: /\butilityProcess\b/ },
 ];
 
 const VISIBLE_UI_ATTRS = new Set([

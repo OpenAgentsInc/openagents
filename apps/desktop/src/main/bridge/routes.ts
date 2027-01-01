@@ -720,6 +720,31 @@ export async function handleRoutinesMemoryPersonasRoutes(
     }
   }
 
+  const memoryItemMatch = /^\/api\/memory\/([^/]+)$/.exec(pathname);
+  if (memoryItemMatch && req.method === "DELETE" && hasMemoryStore) {
+    const targetId = decodeURIComponent(memoryItemMatch[1]!);
+    const existing = (
+      ctx.handlers.listMemoryItems
+        ? await ctx.handlers.listMemoryItems({ includeDeleted: true })
+        : ctx.sessionDb!.listMemoryItems({ includeDeleted: true })
+    ).find((item) => item.id === targetId);
+    if (!existing) {
+      sendJson(res, 404, { ok: false, error: "Memory item not found" });
+      return true;
+    }
+    const nowMs = Date.now();
+    const tombstone: MemoryRecord = {
+      ...existing,
+      updatedAt: Math.max(nowMs, existing.updatedAt + 1),
+      deletedAt: nowMs,
+    };
+    const stored = ctx.handlers.upsertMemoryItems
+      ? await ctx.handlers.upsertMemoryItems([tombstone])
+      : ctx.sessionDb!.upsertMemoryItems([tombstone]);
+    sendJson(res, 200, { ok: true, id: targetId, cursor: computeSyncCursor(stored) });
+    return true;
+  }
+
   const hasPersonasStore = Boolean(ctx.handlers.listPersonas || ctx.sessionDb);
   if (pathname === "/api/personas" && hasPersonasStore) {
     if (req.method === "GET") {
@@ -765,6 +790,31 @@ export async function handleRoutinesMemoryPersonasRoutes(
       });
       return true;
     }
+  }
+
+  const personaItemMatch = /^\/api\/personas\/([^/]+)$/.exec(pathname);
+  if (personaItemMatch && req.method === "DELETE" && hasPersonasStore) {
+    const targetId = decodeURIComponent(personaItemMatch[1]!);
+    const existing = (
+      ctx.handlers.listPersonas
+        ? await ctx.handlers.listPersonas({ includeDeleted: true })
+        : ctx.sessionDb!.listPersonas({ includeDeleted: true })
+    ).find((p) => p.id === targetId);
+    if (!existing) {
+      sendJson(res, 404, { ok: false, error: "Persona not found" });
+      return true;
+    }
+    const nowMs = Date.now();
+    const tombstone: AgentPersonaRecord = {
+      ...existing,
+      updatedAt: Math.max(nowMs, existing.updatedAt + 1),
+      deletedAt: nowMs,
+    };
+    const stored = ctx.handlers.upsertPersonas
+      ? await ctx.handlers.upsertPersonas([tombstone])
+      : ctx.sessionDb!.upsertPersonas([tombstone]);
+    sendJson(res, 200, { ok: true, id: targetId, cursor: computeSyncCursor(stored) });
+    return true;
   }
 
   return false;

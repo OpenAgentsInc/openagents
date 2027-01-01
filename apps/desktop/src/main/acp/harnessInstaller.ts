@@ -541,7 +541,7 @@ async function installMapleFromOfficialFeed(
       agentId: "maple",
       binaryPath: null,
       version: null,
-      message: `Automatic Maple installation is supported on macOS Apple Silicon and Linux x64 (detected ${platform}/${arch}).`,
+      message: `Unsupported platform (${platform}/${arch}). Download Maple at maple.ai.`,
       error: `Unsupported platform for automatic Maple install (${platform}/${arch}). Download Maple Work from https://maple.ai.`,
       logTail: log.tail(),
     };
@@ -682,7 +682,7 @@ async function installMapleFromOfficialFeed(
         agentId: "maple",
         binaryPath: installedBin,
         version: artifact.version,
-        message: `Installed Maple Work v${artifact.version}. Sign in with Maple Work or \`maple-agent login\` to use your Maple consumer subscription.`,
+        message: `Installed Maple Work v${artifact.version}. Log in to start.`,
         logTail: log.tail(),
       };
     }
@@ -721,7 +721,7 @@ async function installMapleFromOfficialFeed(
         ? linuxBin
         : path.join(homeDir, ".local", "maple-agent.app", "AppRun"),
       version: artifact.version,
-      message: `Installed Maple Work v${artifact.version}. Sign in with Maple Work or \`maple-agent login\` to use your Maple consumer subscription.`,
+      message: `Installed Maple Work v${artifact.version}. Log in to start.`,
       logTail: log.tail(),
     };
   } finally {

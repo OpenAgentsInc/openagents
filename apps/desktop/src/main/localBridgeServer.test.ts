@@ -672,6 +672,22 @@ describe("DesktopLocalBridgeServer (HTTP/SSE + Ed25519HostProof pairing)", () =>
       expect(deltaMem.items[0]?.deletedAt).toBe(3000);
       expect(deltaMem.cursor).toBe(3000);
 
+      // DELETE /api/memory/:id soft-deletes an existing item and returns 404 for unknown IDs.
+      const delMemRes = await fetch(`${info.loopbackUrl}/api/memory/mem-b`, {
+        method: "DELETE",
+        headers: authHeaders,
+      });
+      expect(delMemRes.status).toBe(200);
+      const afterDelMem = (await (
+        await fetch(`${info.loopbackUrl}/api/memory`, { headers: authHeaders })
+      ).json()) as { items: MemoryRecord[] };
+      expect(afterDelMem.items).toHaveLength(0);
+      const delMemMissing = await fetch(`${info.loopbackUrl}/api/memory/no-such-id`, {
+        method: "DELETE",
+        headers: authHeaders,
+      });
+      expect(delMemMissing.status).toBe(404);
+
       // Validation rejects malformed persona payloads with 400.
       const badPersona = await fetch(`${info.loopbackUrl}/api/personas`, {
         method: "PUT",

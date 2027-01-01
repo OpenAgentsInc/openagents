@@ -39,22 +39,22 @@ export function AntigravityStatusCard(props: {
   const connected = Boolean(endpoint && status?.available);
   const transportLabel =
     endpoint?.transport === "paired-acp-bridge"
-      ? "ACP Bridge"
+      ? "Paired Mac"
       : endpoint?.transport === "direct-bridge"
-        ? "Direct Bridge"
+        ? "Direct"
         : endpoint?.transport === "paired-catalog-fallback"
-          ? "Catalog Bridge"
+          ? "Paired Mac"
           : "Offline";
 
   const routeLabel =
     endpoint?.routeKind === "loopback"
-      ? "Loopback"
+      ? "This device"
       : endpoint?.routeKind === "lan"
-        ? "LAN"
+        ? "Local network"
         : endpoint?.routeKind === "tailscale"
           ? "Tailscale"
           : endpoint?.routeKind === "public"
-            ? "HTTPS"
+            ? "Remote"
             : null;
 
   const authTone: BadgeTone =
@@ -236,14 +236,14 @@ export function AntigravityStatusCard(props: {
             iosRenderer="core-text"
             layout={{ flex: 1 }}
           >
-            {endpoint ? endpoint.baseUrl : "Loopback / LAN / Tailscale"}
+            {endpoint ? endpoint.baseUrl : "Local network or Tailscale"}
           </Text>
           <Pressable
             onPress={() => {
               triggerHaptic("light");
               props.onConfigureBridge?.();
             }}
-            accessibilityTitle="Configure bridge endpoint"
+            accessibilityTitle="Configure host URL"
             layout={{ paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1 }}
             style={{
               background: THEME.surface2,
@@ -258,7 +258,7 @@ export function AntigravityStatusCard(props: {
               numberOfLines={1}
               iosRenderer="core-text"
             >
-              Bridge URL
+              Host URL
             </Text>
           </Pressable>
         </View>
@@ -453,7 +453,7 @@ export function AntigravityOAuthCard(props: {
           iosRenderer="core-text"
           layout={{ flex: 1 }}
         >
-          Google Account Sign-In Required
+          Log in with Google
         </Text>
       </View>
 
@@ -464,12 +464,12 @@ export function AntigravityOAuthCard(props: {
         lineHeight={18}
       >
         {props.notice ??
-          "Sign in with Google on your paired computer to unlock Antigravity models and live quota."}
+          "Log in with Google on your paired computer to unlock Antigravity models."}
       </Text>
 
       <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <Button
-          label={props.busy ? "Starting…" : "Sign in with Google"}
+          label={props.busy ? "Starting…" : "Log in with Google"}
           variant="primary"
           size="sm"
           disabled={props.busy}
