@@ -28,7 +28,7 @@ const HARNESS_CATALOG: Readonly<Record<string, HarnessCatalogEntry>> = {
   },
   psionic: {
     id: "psionic",
-    summary: "OpenAgents Psionic Code runtime (bundled utilityProcess worker or external CLI).",
+    summary: "Built-in OpenAgents local & hybrid coding engine with on-device Apple Metal models.",
     docsUrl: "https://openagents.com/docs",
     installCommand: "npm install -g psionic-code",
     authCommand: "psionic-code login",

@@ -202,6 +202,22 @@ function isIsolatedDirectory(options: WalletCustodyOptions): boolean {
   return false
 }
 
+function resolveEffectiveMacLoginKeychainPath(
+  homeDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const envHome = env.HOME?.trim();
+  const effectiveHome = envHome && envHome.length > 0 ? envHome : homeDir;
+  if (path.resolve(effectiveHome) !== path.resolve(homeDir)) {
+    return null;
+  }
+  const loginKeychain = path.join(effectiveHome, "Library", "Keychains", "login.keychain-db");
+  if (!fs.existsSync(loginKeychain)) {
+    return null;
+  }
+  return loginKeychain;
+}
+
 function shouldUseMacKeychain(options: WalletCustodyOptions): boolean {
   const env = options.env ?? process.env
   if (options.allowKeychain === false) return false
@@ -215,12 +231,16 @@ function shouldUseMacKeychain(options: WalletCustodyOptions): boolean {
     env.OA_WALLET_DISABLE_KEYCHAIN === "1" ||
     env.OA_WALLET_NO_KEYCHAIN === "1" ||
     env.OA_TRACE_SELLER_DISABLE_KEYCHAIN === "1" ||
-    env.OA_TRACE_SELLER_NO_KEYCHAIN === "1"
+    env.OA_TRACE_SELLER_NO_KEYCHAIN === "1" ||
+    env.VITEST !== undefined ||
+    env.CI === "true" ||
+    env.CI === "1" ||
+    "parentPort" in process
   ) {
     return false
   }
   const homeDir = options.homeDir ?? os.homedir()
-  if (!fs.existsSync(path.join(homeDir, "Library", "Keychains"))) {
+  if (!resolveEffectiveMacLoginKeychainPath(homeDir, env)) {
     return false
   }
   return true
@@ -251,10 +271,19 @@ export function buildSecurityAddGenericPasswordStdin(
 
 export function readMacKeychainSecret(service: string, account: string): string | null {
   if (process.platform !== "darwin") return null
+  if (
+    process.env.OA_WALLET_DISABLE_KEYCHAIN === "1" ||
+    process.env.OA_WALLET_NO_KEYCHAIN === "1" ||
+    "parentPort" in process
+  ) {
+    return null
+  }
+  const loginKeychain = resolveEffectiveMacLoginKeychainPath(os.homedir(), process.env)
+  if (!loginKeychain) return null
   try {
     const out = execFileSync(
       "/usr/bin/security",
-      ["find-generic-password", "-s", service, "-a", account, "-w"],
+      ["find-generic-password", "-s", service, "-a", account, "-w", loginKeychain],
       { stdio: ["ignore", "pipe", "ignore"], timeout: 3_000 }
     )
     const trimmed = out.toString("utf8").trim()
@@ -266,8 +295,17 @@ export function readMacKeychainSecret(service: string, account: string): string 
 
 export function writeMacKeychainSecret(service: string, account: string, secret: string): boolean {
   if (process.platform !== "darwin") return false
+  if (
+    process.env.OA_WALLET_DISABLE_KEYCHAIN === "1" ||
+    process.env.OA_WALLET_NO_KEYCHAIN === "1" ||
+    "parentPort" in process
+  ) {
+    return false
+  }
+  const loginKeychain = resolveEffectiveMacLoginKeychainPath(os.homedir(), process.env)
+  if (!loginKeychain) return false
   try {
-    const stdinPayload = buildSecurityAddGenericPasswordStdin(service, account, secret)
+    const stdinPayload = `${buildSecurityAddGenericPasswordStdin(service, account, secret).trimEnd()} ${escapeSecurityInteractiveArg(loginKeychain)}\n`
     execFileSync("/usr/bin/security", ["-i"], {
       input: stdinPayload,
       stdio: ["pipe", "ignore", "pipe"],
@@ -281,11 +319,24 @@ export function writeMacKeychainSecret(service: string, account: string, secret:
 
 export function deleteMacKeychainSecret(service: string, account: string): boolean {
   if (process.platform !== "darwin") return false
+  if (
+    process.env.OA_WALLET_DISABLE_KEYCHAIN === "1" ||
+    process.env.OA_WALLET_NO_KEYCHAIN === "1" ||
+    "parentPort" in process
+  ) {
+    return false
+  }
+  const loginKeychain = resolveEffectiveMacLoginKeychainPath(os.homedir(), process.env)
+  if (!loginKeychain) return false
   try {
-    execFileSync("/usr/bin/security", ["delete-generic-password", "-s", service, "-a", account], {
-      stdio: ["ignore", "ignore", "ignore"],
-      timeout: 3_000
-    })
+    execFileSync(
+      "/usr/bin/security",
+      ["delete-generic-password", "-s", service, "-a", account, loginKeychain],
+      {
+        stdio: ["ignore", "ignore", "ignore"],
+        timeout: 3_000
+      }
+    )
     return true
   } catch {
     return false

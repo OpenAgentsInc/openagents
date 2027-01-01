@@ -9,6 +9,7 @@
  *      Falls back cleanly to newline-delimited JSON-RPC 2.0 over Node `stdin`/`stdout`
  *      via `runAcpServer` so local headless/Vitest verification runs the exact same bundle.
  */
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -241,6 +242,12 @@ export function parseWorkerConfig(
 export async function runBundledPsionicAcpWorker(
   options?: Partial<BundledPsionicWorkerConfig>,
 ): Promise<number> {
+  // Never spawn interactive macOS `/usr/bin/security` Keychain prompts from the
+  // bundled Electron ACP worker; encrypted `0600` AES-256-GCM file custody is used instead.
+  if (process.env.OA_WALLET_DISABLE_KEYCHAIN === undefined) {
+    process.env.OA_WALLET_DISABLE_KEYCHAIN = "1";
+  }
+
   const parsed = parseWorkerConfig();
   const cwd = options?.cwd ?? parsed.cwd;
   const permissionMode = options?.permissionMode ?? parsed.permissionMode;
@@ -304,7 +311,7 @@ function isDirectWorkerExecution(): boolean {
   const entryArg = process.argv[1];
   if (!entryArg) return false;
   try {
-    return path.resolve(entryArg) === path.resolve(fileURLToPath(import.meta.url));
+    return fs.realpathSync(entryArg) === fs.realpathSync(fileURLToPath(import.meta.url));
   } catch {
     return false;
   }

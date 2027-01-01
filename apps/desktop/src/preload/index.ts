@@ -34,6 +34,10 @@ import type {
   MemoryRecord,
   PairedDeviceSummary,
   PlatformBridge,
+  PsionicLocalModelActionResult,
+  PsionicLocalModelId,
+  PsionicLocalModelsSnapshot,
+  PsionicModelDownloadSnapshot,
   RoutineRecord,
   RoutineRunRecord,
   WorkspaceDirectoryListResult,
@@ -265,6 +269,67 @@ const api: DesktopBridgeApi & DesktopWindowChromeApi = {
       listener(progress);
     ipcRenderer.on("oa:acp:installProgress", handler);
     return () => ipcRenderer.removeListener("oa:acp:installProgress", handler);
+  },
+  listPsionicLocalModels(): Promise<PsionicLocalModelsSnapshot> {
+    return ipcRenderer.invoke(
+      "oa:psionic:listLocalModels",
+    ) as Promise<PsionicLocalModelsSnapshot>;
+  },
+  downloadPsionicModel(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult> {
+    return ipcRenderer.invoke(
+      "oa:psionic:downloadModel",
+      modelId,
+    ) as Promise<PsionicLocalModelActionResult>;
+  },
+  pausePsionicModelDownload(
+    modelId: PsionicLocalModelId,
+  ): Promise<PsionicLocalModelActionResult> {
+    return ipcRenderer.invoke(
+      "oa:psionic:pauseModelDownload",
+      modelId,
+    ) as Promise<PsionicLocalModelActionResult>;
+  },
+  loadPsionicModel(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult> {
+    return ipcRenderer.invoke(
+      "oa:psionic:loadModel",
+      modelId,
+    ) as Promise<PsionicLocalModelActionResult>;
+  },
+  unloadPsionicModel(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult> {
+    return ipcRenderer.invoke(
+      "oa:psionic:unloadModel",
+      modelId,
+    ) as Promise<PsionicLocalModelActionResult>;
+  },
+  upgradePsionicModel(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult> {
+    return ipcRenderer.invoke(
+      "oa:psionic:upgradeModel",
+      modelId,
+    ) as Promise<PsionicLocalModelActionResult>;
+  },
+  redownloadPsionicModel(
+    modelId: PsionicLocalModelId,
+    options?: { readonly cleanAll?: boolean | undefined },
+  ): Promise<PsionicLocalModelActionResult> {
+    return ipcRenderer.invoke(
+      "oa:psionic:redownloadModel",
+      modelId,
+      options,
+    ) as Promise<PsionicLocalModelActionResult>;
+  },
+  deletePsionicModel(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult> {
+    return ipcRenderer.invoke(
+      "oa:psionic:deleteModel",
+      modelId,
+    ) as Promise<PsionicLocalModelActionResult>;
+  },
+  onPsionicModelDownloadProgress(
+    listener: (progress: PsionicModelDownloadSnapshot) => void,
+  ): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, progress: PsionicModelDownloadSnapshot) =>
+      listener(progress);
+    ipcRenderer.on("oa:psionic:downloadProgress", handler);
+    return () => ipcRenderer.removeListener("oa:psionic:downloadProgress", handler);
   },
   listActiveAcpRuns(): Promise<readonly ActiveAcpRunSnapshot[]> {
     return ipcRenderer.invoke("oa:acp:listActiveRuns") as Promise<

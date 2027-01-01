@@ -898,6 +898,24 @@ export const resolveChatSelection = (
         }
         return undefined
       }
+      const awaitWithGrace = async (
+        promise: Promise<unknown> | undefined,
+        graceMs: number,
+      ): Promise<void> => {
+        if (!promise) return
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await Promise.race([
+            promise,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, graceMs)
+              timer.unref?.()
+            }),
+          ])
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+        }
+      }
       const bootAndReturn = async (matched: AvailableModelOption): Promise<ResolvedChatSelection> => {
         const isZeratulTarget = matched.id === PSIONIC_ZERATUL_MODEL_ID || isSupportedLocalZeratulModel(matched.id)
         const isPq4aFamily = isZeratulTarget || matched.id === "local/pq4a" || matched.provider === "psionic-pq4a" || matched.localPsionic?.kind === "pq4a"
@@ -924,7 +942,7 @@ export const resolveChatSelection = (
             needsVerify = true
           }
           if (contention.contested && cloudCapabilities.cloudEnabled && mode !== "local") {
-            if (zealotReadyPromise) await zealotReadyPromise
+            await awaitWithGrace(zealotReadyPromise, 2_500)
             const cloudHit = await tryResolveCloudPq4aFallback(
               contention.reason ?? "Local PQ4A is busy",
               fallbackStrategy
@@ -959,11 +977,11 @@ export const resolveChatSelection = (
           try {
             const [bootedUrl] = await Promise.all([
               ensureLocalPsionicServer(localSpec, { onProgress: options.onProgress, fetchImpl, homeDir }),
-              zealotReadyPromise ?? Promise.resolve(undefined)
+              awaitWithGrace(zealotReadyPromise, 2_500)
             ])
             baseUrl = bootedUrl
           } catch (bootErr) {
-            if (zealotReadyPromise) await zealotReadyPromise
+            await awaitWithGrace(zealotReadyPromise, 1_000)
             if (isPq4aFamily && cloudCapabilities.cloudEnabled && mode !== "local") {
               const reason = (bootErr instanceof Error ? bootErr.message : String(bootErr)).split("\n")[0]?.trim() || "Local PQ4A failed to load"
               const cloudHit = await tryResolveCloudPq4aFallback(reason, fallbackStrategy)
@@ -1007,7 +1025,7 @@ export const resolveChatSelection = (
             }
           })
         }
-        if (zealotReadyPromise) await zealotReadyPromise
+        await awaitWithGrace(zealotReadyPromise, 2_500)
         const resolvedEp = optionToEndpoint(matched)
         if (isZeratulTarget) persistZeratulMigration(resolvedEp.baseUrl)
         return applyRequestedStrategy({ mode, cloudAuth, endpoint: resolvedEp, catalog })

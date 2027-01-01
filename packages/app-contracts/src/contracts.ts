@@ -179,6 +179,91 @@ export interface AcpHarnessInstallResult {
   readonly logTail?: string | undefined;
 }
 
+export type PsionicLocalModelId =
+  | "local/pq4a"
+  | "local/mistral-5-nano"
+  | "local/muse-glimmer-1.5";
+
+export type PsionicLocalModelState =
+  | "loaded"
+  | "installed"
+  | "partial"
+  | "downloading"
+  | "not-installed";
+
+export interface PsionicModelDownloadSnapshot {
+  readonly targetId: PsionicLocalModelId;
+  readonly kind: "pack" | "lora-upgrade";
+  readonly phase: "downloading" | "verifying" | "done" | "error";
+  readonly itemLabel: string;
+  readonly itemIndex: number;
+  readonly itemTotal: number;
+  readonly downloadedBytes: number;
+  readonly totalBytes: number;
+  readonly bytesPerSec: number;
+  readonly source?: string | undefined;
+  readonly errorMessage?: string | undefined;
+}
+
+export interface PsionicLocalModelCheckpoint {
+  readonly installedLabel: string;
+  readonly installedTag: string;
+  readonly installedShaPrefix?: string | undefined;
+  readonly supportNote: string;
+  readonly latestReleaseId: string;
+  readonly latestLabel: string;
+  readonly latestTag: string;
+  readonly latestShaPrefix: string;
+  readonly upgradeAvailable: boolean;
+  readonly upgradeBytes: number;
+  readonly ignored: boolean;
+}
+
+export interface PsionicLocalModelDisk {
+  readonly dirPath: string;
+  readonly onDiskBytes: number;
+  readonly expectedBytes: number;
+  readonly partialBytes: number;
+  readonly partFileCount: number;
+  readonly shardSummary: string;
+  readonly companionSummary?: string | undefined;
+}
+
+export interface PsionicLocalModelEntry {
+  readonly id: PsionicLocalModelId;
+  readonly packId: "pq4a" | "mistral-5-nano" | "muse-glimmer-1.5";
+  readonly displayName: string;
+  readonly shortName: string;
+  readonly architectureSummary: string;
+  readonly port: number;
+  readonly provider: string;
+  readonly state: PsionicLocalModelState;
+  readonly isActiveInSession: boolean;
+  readonly binaryReady: boolean;
+  readonly checkpoint?: PsionicLocalModelCheckpoint | undefined;
+  readonly disk: PsionicLocalModelDisk;
+  readonly hardwareFit: {
+    readonly compatible: boolean;
+    readonly summary: string;
+  };
+  readonly activeDownload?: PsionicModelDownloadSnapshot | undefined;
+}
+
+export interface PsionicLocalModelsSnapshot {
+  readonly hardwareSummary: string;
+  readonly freeDiskBytes: number;
+  readonly models: readonly PsionicLocalModelEntry[];
+}
+
+export interface PsionicLocalModelActionResult {
+  readonly ok: boolean;
+  readonly modelId: string;
+  readonly message: string;
+  readonly error?: string | undefined;
+  readonly snapshot?: PsionicLocalModelsSnapshot | undefined;
+  readonly agents?: readonly AcpAgentDescriptor[] | undefined;
+}
+
 export interface AgyStatus {
   readonly installed: boolean;
   readonly binaryPath: string | null;
@@ -694,6 +779,20 @@ export interface DesktopBridgeApi {
   installAcpHarness?(agentId: string): Promise<AcpHarnessInstallResult>;
   onAcpHarnessInstallProgress?(
     listener: (progress: AcpHarnessInstallProgress) => void,
+  ): () => void;
+  listPsionicLocalModels?(): Promise<PsionicLocalModelsSnapshot>;
+  downloadPsionicModel?(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult>;
+  pausePsionicModelDownload?(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult>;
+  loadPsionicModel?(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult>;
+  unloadPsionicModel?(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult>;
+  upgradePsionicModel?(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult>;
+  redownloadPsionicModel?(
+    modelId: PsionicLocalModelId,
+    options?: { readonly cleanAll?: boolean | undefined },
+  ): Promise<PsionicLocalModelActionResult>;
+  deletePsionicModel?(modelId: PsionicLocalModelId): Promise<PsionicLocalModelActionResult>;
+  onPsionicModelDownloadProgress?(
+    listener: (progress: PsionicModelDownloadSnapshot) => void,
   ): () => void;
   listActiveAcpRuns(): Promise<readonly ActiveAcpRunSnapshot[]>;
   pickDirectory(defaultPath?: string): Promise<string | null>;

@@ -46,6 +46,7 @@ import { registerPlatformIpc } from "./ipc/platformIpc.ts";
 import { registerWorkspaceAndAcpIpc } from "./ipc/workspaceAndAcpIpc.ts";
 import { DesktopLocalBridgeServer } from "./localBridgeServer.ts";
 import { DesktopOpenTunnelManager } from "./openTunnelManager.ts";
+import { DesktopPsionicModelsService } from "./psionicModelsService.ts";
 import {
   DesktopRoutineCoordinator,
   MORNING_BRIEF_ROUTINE_ID,
@@ -171,6 +172,17 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
 
   const acpManager = new DesktopAcpManager({
     configStore: new HarnessConfigStore(secureStore),
+  });
+
+  const psionicModelsService = new DesktopPsionicModelsService({
+    onRefreshAgents: () => acpManager.listAgents(true),
+    onDownloadProgress: (progress) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+          win.webContents.send("oa:psionic:downloadProgress", progress);
+        }
+      }
+    },
   });
 
   const startManagedTurn = async (
@@ -464,6 +476,14 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
       deleteRoutine: (id) => routineCoordinator.deleteRoutine(id),
       listRoutineRuns: (routineId, limit) => routineCoordinator.listRoutineRuns(routineId, limit),
       runRoutineNow: (id, options) => routineCoordinator.runRoutineNow(id, options),
+      listPsionicLocalModels: () => psionicModelsService.listModels(),
+      downloadPsionicModel: (id) => psionicModelsService.startDownload(id),
+      pausePsionicModelDownload: (id) => psionicModelsService.pauseDownload(id),
+      loadPsionicModel: (id) => psionicModelsService.loadModel(id),
+      unloadPsionicModel: (id) => psionicModelsService.unloadModel(id),
+      upgradePsionicModel: (id) => psionicModelsService.upgradeModel(id),
+      redownloadPsionicModel: (id, opts) => psionicModelsService.redownloadModel(id, opts),
+      deletePsionicModel: (id) => psionicModelsService.deleteModel(id),
     },
     onBroadcastEvent: (streamEvent) => {
       for (const win of BrowserWindow.getAllWindows()) {
@@ -547,6 +567,7 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
     sessionDb,
     agyManager,
     acpManager,
+    psionicModelsService,
     localBridge,
     startManagedTurn,
   });
@@ -568,6 +589,7 @@ export function registerBridgeIpc(ctx: BridgeIpcContext): void {
 
   app.on("will-quit", () => {
     ipc.dispose();
+    psionicModelsService.dispose();
     app.removeListener("browser-window-focus", onDevMainWindowFocus);
     devMainReloader.stop();
     powerMonitor.removeListener("resume", onPowerResume);

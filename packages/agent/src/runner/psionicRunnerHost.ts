@@ -329,7 +329,14 @@ export function runPsionicRunnerServiceHost(opts: {
       Effect.flatMap(() => stopEffect)
     )
 
-    if (!(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))) {
+const isDirectRunnerHostEntry = (): boolean => {
+  if ("parentPort" in process || !process.argv[1]) return false
+  const selfPath = fileURLToPath(import.meta.url)
+  if (path.resolve(process.argv[1]) !== selfPath) return false
+  return path.basename(selfPath).toLowerCase().startsWith("psionicrunnerhost")
+}
+
+    if (!isDirectRunnerHostEntry()) {
       yield* Effect.forkIn(awaitExitGateEffect, scope)
     }
 
@@ -337,7 +344,12 @@ export function runPsionicRunnerServiceHost(opts: {
   })
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  !("parentPort" in process) &&
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) &&
+  path.basename(fileURLToPath(import.meta.url)).toLowerCase().startsWith("psionicrunnerhost")
+) {
   const stateRootDir = process.argv[2] ?? process.cwd()
   const version = process.argv[3] ?? "1.0.0"
   void Effect.runPromise(

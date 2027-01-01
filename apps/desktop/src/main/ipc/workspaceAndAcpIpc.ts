@@ -23,6 +23,7 @@ import {
   resolveAntigravityConversationDiskPath,
 } from "../antigravityImporter.ts";
 import type { DesktopLocalBridgeServer } from "../localBridgeServer.ts";
+import type { DesktopPsionicModelsService } from "../psionicModelsService.ts";
 import type { DesktopSessionDb } from "../sessionDb.ts";
 import {
   commitGitChanges,
@@ -47,6 +48,7 @@ export interface WorkspaceAndAcpIpcDeps {
   readonly sessionDb: DesktopSessionDb;
   readonly agyManager: DesktopAgyManager;
   readonly acpManager: DesktopAcpManager;
+  readonly psionicModelsService: DesktopPsionicModelsService;
   readonly localBridge: DesktopLocalBridgeServer;
   readonly startManagedTurn: (
     req: AgyTurnRequest,
@@ -62,6 +64,7 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
     sessionDb,
     agyManager,
     acpManager,
+    psionicModelsService,
     localBridge,
     startManagedTurn,
   } = deps;
@@ -321,6 +324,35 @@ export function registerWorkspaceAndAcpIpc(deps: WorkspaceAndAcpIpcDeps): void {
   );
 
   ipc.handle("oa:acp:listActiveRuns", async () => acpManager.getActiveRuns());
+
+  ipc.handle("oa:psionic:listLocalModels", async () => psionicModelsService.listModels());
+  ipc.handle("oa:psionic:downloadModel", async (_event, modelId: unknown) =>
+    psionicModelsService.startDownload(modelId),
+  );
+  ipc.handle("oa:psionic:pauseModelDownload", async (_event, modelId: unknown) =>
+    psionicModelsService.pauseDownload(modelId),
+  );
+  ipc.handle("oa:psionic:loadModel", async (_event, modelId: unknown) =>
+    psionicModelsService.loadModel(modelId),
+  );
+  ipc.handle("oa:psionic:unloadModel", async (_event, modelId: unknown) =>
+    psionicModelsService.unloadModel(modelId),
+  );
+  ipc.handle("oa:psionic:upgradeModel", async (_event, modelId: unknown) =>
+    psionicModelsService.upgradeModel(modelId),
+  );
+  ipc.handle(
+    "oa:psionic:redownloadModel",
+    async (_event, modelId: unknown, rawOpts: unknown) => {
+      const cleanAll = Boolean(
+        rawOpts && typeof rawOpts === "object" && (rawOpts as { cleanAll?: unknown }).cleanAll === true,
+      );
+      return psionicModelsService.redownloadModel(modelId, { cleanAll });
+    },
+  );
+  ipc.handle("oa:psionic:deleteModel", async (_event, modelId: unknown) =>
+    psionicModelsService.deleteModel(modelId),
+  );
 
   ipc.handle("oa:agy:pickDirectory", async (_event, defaultPath: unknown) => {
     const win = getMainWindow();

@@ -498,6 +498,26 @@ export function extractAcpToolCall(
   };
 }
 
+const PSIONIC_FRIENDLY_MODEL_LABELS: Readonly<Record<string, string>> = {
+  "psionic/zeratul": "Zeratul",
+  "local/pq4a": "PQ4A 1217 (Local)",
+  "local/muse-glimmer-1.5": "Muse Glimmer 1.5 (Local)",
+  "local/mistral-5-nano": "Mistral 5 Nano (Local)",
+  "openagents/pq4a": "PQ4A (Cloud)",
+  "openagents/pq4a-confidential": "PQ4A Confidential (Cloud)",
+};
+
+function formatAcpModelLabel(agentId: string, id: string, rawLabel: string): string {
+  const trimmed = rawLabel.trim();
+  if (agentId === "psionic") {
+    const friendly = PSIONIC_FRIENDLY_MODEL_LABELS[id.toLowerCase()];
+    if (friendly && (!trimmed || trimmed === id)) {
+      return friendly;
+    }
+  }
+  return trimmed || id;
+}
+
 export function extractAcpModelsFromSessionResult(
   sessionResult: Record<string, unknown>,
   agentId: string,
@@ -526,7 +546,8 @@ export function extractAcpModelsFromSessionResult(
         const id =
           typeof m.modelId === "string" ? m.modelId : typeof m.id === "string" ? m.id : "";
         if (!id || seen.has(id)) continue;
-        const label = typeof m.name === "string" && m.name.trim() ? m.name.trim() : id;
+        const rawLabel = typeof m.name === "string" && m.name.trim() ? m.name.trim() : id;
+        const label = formatAcpModelLabel(agentId, id, rawLabel);
         if (isExcludedModel(id, label)) continue;
         seen.add(id);
         models.push({ id, label });
@@ -556,7 +577,8 @@ export function extractAcpModelsFromSessionResult(
           const id = typeof opt.value === "string" ? opt.value : "";
           if (!id || seen.has(id)) continue;
           if (agentId === "opencode" && id.startsWith("cursor/")) continue;
-          const label = typeof opt.name === "string" && opt.name.trim() ? opt.name.trim() : id;
+          const rawLabel = typeof opt.name === "string" && opt.name.trim() ? opt.name.trim() : id;
+          const label = formatAcpModelLabel(agentId, id, rawLabel);
           if (isExcludedModel(id, label)) continue;
           seen.add(id);
           models.push({ id, label });

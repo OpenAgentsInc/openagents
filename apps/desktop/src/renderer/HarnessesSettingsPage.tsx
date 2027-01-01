@@ -21,6 +21,7 @@ import {
   getHarnessStatusLabel,
   summarizeHarnesses,
 } from "./harnessCatalog.ts";
+import { PsionicLocalModelsSection } from "./PsionicLocalModelsSection.tsx";
 
 const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
@@ -789,7 +790,14 @@ export function HarnessesSettingsPage({
                             v{agent.version}
                           </span>
                         )}
-                        {agent.models.length > 0 && (
+                        {agent.id === "psionic" && (
+                      <PsionicLocalModelsSection
+                        desktopApi={desktopApi}
+                        onAgentsUpdated={onAgentsUpdated}
+                      />
+                    )}
+
+                    {agent.models.length > 0 && (
                           <span {...stylex.props(sx.metaTag)}>
                             {agent.models.length} {agent.models.length === 1 ? "model" : "models"}
                           </span>
@@ -982,7 +990,7 @@ export function HarnessesSettingsPage({
                         <span {...stylex.props(sx.detailLabel)}>Transport</span>
                         <span className={`mono ${stylex.props(sx.detailValue).className ?? ""}`}>
                           {agent.transportKind === "utility-process"
-                            ? "Bundled utilityProcess"
+                            ? "Built-in runtime"
                             : "ACP stdio"}
                         </span>
                       </div>
@@ -1005,6 +1013,13 @@ export function HarnessesSettingsPage({
                         </span>
                       </div>
                     </div>
+
+                    {agent.id === "psionic" && (
+                      <PsionicLocalModelsSection
+                        desktopApi={desktopApi}
+                        onAgentsUpdated={onAgentsUpdated}
+                      />
+                    )}
 
                     {agent.models.length > 0 && (
                       <div {...stylex.props(sx.subsection)}>

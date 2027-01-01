@@ -9,6 +9,8 @@ import type {
   CreateWorktreeResult,
   ImportedAntigravityConversation,
   MemoryRecord,
+  PsionicLocalModelActionResult,
+  PsionicLocalModelsSnapshot,
   RoutineRecord,
   RoutineRunRecord,
   WorkspaceGitInfo,
@@ -121,6 +123,31 @@ export interface LocalBridgeHandlers {
   readonly upsertPersonas?: (
     personas: readonly AgentPersonaRecord[],
   ) => Promise<readonly AgentPersonaRecord[]> | readonly AgentPersonaRecord[];
+  readonly listPsionicLocalModels?: () =>
+    | Promise<PsionicLocalModelsSnapshot>
+    | PsionicLocalModelsSnapshot;
+  readonly downloadPsionicModel?: (
+    modelId: string,
+  ) => Promise<PsionicLocalModelActionResult> | PsionicLocalModelActionResult;
+  readonly pausePsionicModelDownload?: (
+    modelId: string,
+  ) => Promise<PsionicLocalModelActionResult> | PsionicLocalModelActionResult;
+  readonly loadPsionicModel?: (
+    modelId: string,
+  ) => Promise<PsionicLocalModelActionResult> | PsionicLocalModelActionResult;
+  readonly unloadPsionicModel?: (
+    modelId: string,
+  ) => Promise<PsionicLocalModelActionResult> | PsionicLocalModelActionResult;
+  readonly upgradePsionicModel?: (
+    modelId: string,
+  ) => Promise<PsionicLocalModelActionResult> | PsionicLocalModelActionResult;
+  readonly redownloadPsionicModel?: (
+    modelId: string,
+    options?: { readonly cleanAll?: boolean | undefined },
+  ) => Promise<PsionicLocalModelActionResult> | PsionicLocalModelActionResult;
+  readonly deletePsionicModel?: (
+    modelId: string,
+  ) => Promise<PsionicLocalModelActionResult> | PsionicLocalModelActionResult;
 }
 
 export interface LocalBridgeServerOptions {

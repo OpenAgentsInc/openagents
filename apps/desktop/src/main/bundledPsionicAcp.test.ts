@@ -220,7 +220,10 @@ describe("Bundled Psionic Code ACP worker & Electron utilityProcess transport", 
       resourcesPath: resourcesRoot,
     });
     expect(target?.transportKind).toBe("utility-process");
-    expect(target?.envOverrides).toEqual({ OA_PSIONIC_BUNDLED_BIN_DIR: resourcesBinDir });
+    expect(target?.envOverrides).toEqual({
+      OA_WALLET_DISABLE_KEYCHAIN: "1",
+      OA_PSIONIC_BUNDLED_BIN_DIR: resourcesBinDir,
+    });
   });
 
   it("round-trips JSON-RPC requests, responses, notifications, stderr pipes, and clean close over mock utilityProcess/parentPort pair", async () => {
@@ -346,11 +349,18 @@ describe("Bundled Psionic Code ACP worker & Electron utilityProcess transport", 
     });
     activeManagers.push(manager);
 
+    const probeStart = Date.now();
     const agents = await manager.listAgents(true);
+    const probeMs = Date.now() - probeStart;
     expect(agents).toHaveLength(1);
     expect(agents[0]?.id).toBe("psionic");
     expect(agents[0]?.installed).toBe(true);
     expect(agents[0]?.binaryPath).toBe(workerPath);
     expect(agents[0]?.version).toBe(agentInfo.version);
+    // Regression guard: bundled worker must never deadlock on @opentui/core async ESM
+    // cycles or fail with HTTP 500 during cold-start session/new.
+    expect(probeMs).toBeLessThan(8_000);
+    expect(agents[0]?.diagnosticError ?? "").not.toContain("timed out");
+    expect(agents[0]?.diagnosticError ?? "").not.toContain("HTTP 500");
   }, 20_000);
 });

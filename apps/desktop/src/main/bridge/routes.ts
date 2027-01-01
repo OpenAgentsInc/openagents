@@ -449,6 +449,83 @@ export async function handleAcpAndWorkspaceRoutes(
     return true;
   }
 
+  if (
+    req.method === "GET" &&
+    pathname === "/api/psionic/models" &&
+    ctx.handlers.listPsionicLocalModels
+  ) {
+    const snapshot = await ctx.handlers.listPsionicLocalModels();
+    sendJson(res, 200, { ok: true, ...snapshot });
+    return true;
+  }
+
+  const psionicModelActionMatch =
+    /^\/api\/psionic\/models\/(.+?)\/(download|pause|load|unload|upgrade|redownload)$/.exec(
+      pathname,
+    );
+  if (req.method === "POST" && psionicModelActionMatch && psionicModelActionMatch[1]) {
+    let modelId: string;
+    try {
+      modelId = decodeURIComponent(psionicModelActionMatch[1]);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Invalid model id" });
+      return true;
+    }
+    const action = psionicModelActionMatch[2];
+    if (action === "download" && ctx.handlers.downloadPsionicModel) {
+      const result = await ctx.handlers.downloadPsionicModel(modelId);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return true;
+    }
+    if (action === "pause" && ctx.handlers.pausePsionicModelDownload) {
+      const result = await ctx.handlers.pausePsionicModelDownload(modelId);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return true;
+    }
+    if (action === "load" && ctx.handlers.loadPsionicModel) {
+      const result = await ctx.handlers.loadPsionicModel(modelId);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return true;
+    }
+    if (action === "unload" && ctx.handlers.unloadPsionicModel) {
+      const result = await ctx.handlers.unloadPsionicModel(modelId);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return true;
+    }
+    if (action === "upgrade" && ctx.handlers.upgradePsionicModel) {
+      const result = await ctx.handlers.upgradePsionicModel(modelId);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return true;
+    }
+    if (action === "redownload" && ctx.handlers.redownloadPsionicModel) {
+      const body = (await readJsonBody(req, ctx.maxBodyBytes)) as { cleanAll?: unknown } | null;
+      const result = await ctx.handlers.redownloadPsionicModel(modelId, {
+        cleanAll: Boolean(body && typeof body === "object" && body.cleanAll === true),
+      });
+      sendJson(res, result.ok ? 200 : 400, result);
+      return true;
+    }
+  }
+
+  const psionicModelDeleteMatch = /^\/api\/psionic\/models\/(.+)$/.exec(pathname);
+  if (
+    req.method === "DELETE" &&
+    psionicModelDeleteMatch &&
+    psionicModelDeleteMatch[1] &&
+    ctx.handlers.deletePsionicModel
+  ) {
+    let modelId: string;
+    try {
+      modelId = decodeURIComponent(psionicModelDeleteMatch[1]);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Invalid model id" });
+      return true;
+    }
+    const result = await ctx.handlers.deletePsionicModel(modelId);
+    sendJson(res, result.ok ? 200 : 400, result);
+    return true;
+  }
+
   return false;
 }
 

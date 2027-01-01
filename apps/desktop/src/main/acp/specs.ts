@@ -288,13 +288,15 @@ export function resolveAcpLaunchTarget(
         resourcesPath: options?.resourcesPath,
         baseDir: options?.baseDir,
       });
+      const envOverrides: Record<string, string> = {
+        OA_WALLET_DISABLE_KEYCHAIN: "1",
+        ...(bundledBinDir ? { OA_PSIONIC_BUNDLED_BIN_DIR: bundledBinDir } : {}),
+      };
       return {
         binaryPath,
         args: [],
         transportKind: "utility-process",
-        ...(bundledBinDir
-          ? { envOverrides: { OA_PSIONIC_BUNDLED_BIN_DIR: bundledBinDir } }
-          : {}),
+        envOverrides,
       };
     }
   }

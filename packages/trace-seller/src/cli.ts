@@ -343,6 +343,7 @@ export const runTraceSellerCliArgs = async (
 }
 
 const checkDirectEntry = async (): Promise<boolean> => {
+  if ("parentPort" in process) return false
   const entry = process.argv[1]
   if (!entry) return false
   try {
@@ -350,7 +351,9 @@ const checkDirectEntry = async (): Promise<boolean> => {
       fsp.realpath(entry),
       fsp.realpath(fileURLToPath(import.meta.url))
     ])
-    return realEntry === realSelf
+    if (realEntry !== realSelf) return false
+    const base = path.basename(realSelf).toLowerCase()
+    return base === "cli.ts" || base === "cli.js" || base === "cli.mjs" || base.startsWith("trace-seller")
   } catch {
     return false
   }
