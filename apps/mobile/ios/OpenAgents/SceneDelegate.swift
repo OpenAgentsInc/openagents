@@ -57,11 +57,10 @@ final class SceneDelegate: NitroUISceneDelegate {
     }
   }
 
-  override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+  func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     if let firstUrl = URLContexts.first?.url {
       Self.persistPendingDeepLink(firstUrl)
     }
-    super.scene(scene, openURLContexts: URLContexts)
   }
 
   private static func persistPendingDeepLink(_ url: URL) {
