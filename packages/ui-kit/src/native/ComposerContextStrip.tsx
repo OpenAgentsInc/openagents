@@ -71,7 +71,7 @@ export function ComposerContextStrip({
               <View layout={{ flexDirection: "row", alignItems: "center", gap: SPACING.xs }}>
                 {onSendQueuedNow ? (
                   <NativePressable
-                    accessibilityTitle="Send queued prompt now"
+                    accessibilityTitle="Steer now"
                     onPress={() => onSendQueuedNow(entry)}
                     layout={{ paddingHorizontal: SPACING.xs, paddingVertical: 4 }}
                   >
@@ -82,7 +82,7 @@ export function ComposerContextStrip({
                       numberOfLines={1}
                       iosRenderer="core-text"
                     >
-                      Send
+                      Steer
                     </Text>
                   </NativePressable>
                 ) : null}

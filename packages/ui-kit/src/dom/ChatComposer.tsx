@@ -24,7 +24,10 @@ import type {
   ChatComposerContractProps,
   ComposerSlashCommand,
 } from "../contracts/index.ts";
-import { canSubmitComposer } from "../models/composerLogic.ts";
+import {
+  canSubmitComposer,
+  resolveComposerEnterAction,
+} from "../models/composerLogic.ts";
 import { Button, IconButton } from "./Button.tsx";
 import { ComposerContextStrip } from "./ComposerContextStrip.tsx";
 import { ComposerModelEffortPicker } from "./ComposerModelEffortPicker.tsx";
@@ -278,7 +281,9 @@ export function ChatComposer({
   const effectivePlaceholder =
     placeholder ??
     (streaming
-      ? "Queue a follow-up message (Enter to queue)…"
+      ? queuedPrompts.length > 0
+        ? "Queue another message, or press Enter to steer…"
+        : "Queue a follow-up message (Enter to queue)…"
       : autopilotMode
         ? "Message Autopilot…"
         : "Ask anything, @ to mention, / for actions");
@@ -311,12 +316,20 @@ export function ChatComposer({
     if (e.defaultPrevented) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (streaming) {
-        if (value.trim()) {
-          (onQueueSubmit ?? onSubmit)?.();
-        }
-      } else if (canSend) {
+      const action = resolveComposerEnterAction({
+        streaming,
+        value,
+        attachmentCount: attachments.length,
+        queuedCount: queuedPrompts.length,
+        canSteerQueued: Boolean(onSendQueuedNow),
+        disabled,
+      });
+      if (action === "queue") {
+        (onQueueSubmit ?? onSubmit)?.();
+      } else if (action === "submit") {
         onSubmit?.();
+      } else if (action === "steer-first-queued" && queuedPrompts[0]) {
+        onSendQueuedNow?.(queuedPrompts[0]);
       }
     }
   };

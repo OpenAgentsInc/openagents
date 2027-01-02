@@ -66,3 +66,25 @@ export function canSubmitComposer(
   if (disabled) return false;
   return value.trim().length > 0 || attachmentCount > 0;
 }
+
+export type ComposerEnterAction = "submit" | "queue" | "steer-first-queued" | "none";
+
+export function resolveComposerEnterAction(input: {
+  readonly streaming: boolean;
+  readonly value: string;
+  readonly attachmentCount: number;
+  readonly queuedCount: number;
+  readonly canSteerQueued: boolean;
+  readonly disabled?: boolean;
+}): ComposerEnterAction {
+  if (input.disabled) return "none";
+  const hasDraft = input.value.trim().length > 0 || input.attachmentCount > 0;
+  if (input.streaming) {
+    if (hasDraft) return "queue";
+    if (input.queuedCount > 0 && input.canSteerQueued) return "steer-first-queued";
+    return "none";
+  }
+  if (hasDraft) return "submit";
+  if (input.queuedCount > 0 && input.canSteerQueued) return "steer-first-queued";
+  return "none";
+}

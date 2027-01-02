@@ -722,8 +722,10 @@ export function DesktopApp({
             threadId: finishedThread.id,
           });
         }
-        // Trigger queued prompt drain if the user queued follow-ups mid-turn.
-        if (!ev.cancelled && (queuedRef.current[ev.threadId]?.length ?? 0) > 0) {
+        // Trigger queued prompt drain when the thread's current active run finishes
+        // (whether completed naturally or stopped via Stop/cancel).
+        const wasCurrentActiveRun = !next.activeRunByThread[ev.threadId];
+        if (wasCurrentActiveRun && (queuedRef.current[ev.threadId]?.length ?? 0) > 0) {
           setPendingDrainThreadId(ev.threadId);
         }
       }
@@ -1288,6 +1290,7 @@ export function DesktopApp({
       overridePrompt?: string,
       overrideAttachments?: readonly AgyPromptAttachment[],
       overrideThreadId?: string,
+      options?: { readonly interruptActiveRun?: boolean },
     ) => {
       const targetThread = overrideThreadId
         ? threadsRef.current.find((t) => t.id === overrideThreadId)
@@ -1301,8 +1304,10 @@ export function DesktopApp({
         if (executeSlashCommand(prompt.toLowerCase())) return;
       }
 
-      // Mid-turn Prompt Queue: pressing Enter while streaming queues the next turn.
-      if (activeRunsRef.current[targetThread.id]) {
+      // Mid-turn Prompt Queue: pressing Enter while streaming queues the next turn,
+      // unless explicitly steering/interrupting the active run.
+      const interruptedRunId = activeRunsRef.current[targetThread.id];
+      if (interruptedRunId && !options?.interruptActiveRun) {
         if (!overridePrompt) {
           setDraft("");
           setAttachments([]);
@@ -1319,6 +1324,21 @@ export function DesktopApp({
           ],
         }));
         return;
+      }
+
+      if (interruptedRunId && options?.interruptActiveRun) {
+        const settled = applyAgyStreamEvent(
+          { threads: threadsRef.current, activeRunByThread: activeRunsRef.current },
+          {
+            type: "done",
+            runId: interruptedRunId,
+            threadId: targetThread.id,
+            exitCode: 0,
+            cancelled: true,
+          },
+        );
+        threadsRef.current = settled.threads;
+        activeRunsRef.current = settled.activeRunByThread;
       }
 
       if (!overridePrompt) {
@@ -1990,10 +2010,37 @@ export function DesktopApp({
     });
   }, [activeFindMessageId]);
 
+  const handleSteerQueued = useCallback(
+    (entry: { readonly id: string; readonly text: string }) => {
+      const threadId = activeThreadKey;
+      const currentList = queuedRef.current[threadId] ?? [];
+      const fullEntry = currentList.find((item) => item.id === entry.id) ?? entry;
+      const nextList = currentList.filter((item) => item.id !== entry.id);
+      queuedRef.current = { ...queuedRef.current, [threadId]: nextList };
+      setQueuedByThread((prev) => ({
+        ...prev,
+        [threadId]: (prev[threadId] ?? []).filter((item) => item.id !== entry.id),
+      }));
+      const entryAttachments =
+        "attachments" in fullEntry && Array.isArray(fullEntry.attachments)
+          ? fullEntry.attachments
+          : [];
+      void handleSend(fullEntry.text, entryAttachments, threadId, {
+        interruptActiveRun: true,
+      });
+    },
+    [activeThreadKey, handleSend, setQueuedByThread],
+  );
+
   const handleStop = useCallback(async () => {
     if (!transport || !activeRunId) return;
+    const queued = queuedRef.current[activeThreadKey] ?? [];
+    if (queued.length > 0 && queued[0]) {
+      handleSteerQueued(queued[0]);
+      return;
+    }
     await transport.cancelAgyTurn(activeRunId);
-  }, [transport, activeRunId]);
+  }, [transport, activeRunId, activeThreadKey, handleSteerQueued]);
 
   const importedConversationIds = useMemo(() => {
     const ids = new Set<string>();
@@ -3172,6 +3219,7 @@ export function DesktopApp({
                   setAttachments((prev) => prev.filter((item) => item.id !== id))
                 }
                 queuedPrompts={activeQueued}
+                onSendQueuedNow={(entry) => handleSteerQueued(entry)}
                 onRemoveQueued={(id) =>
                   setQueuedByThread((prev) => ({
                     ...prev,
@@ -3218,7 +3266,9 @@ export function DesktopApp({
                 onChangeEnvMode={(mode) => handleChangeEnvMode(mode)}
                 placeholder={
                   activeRunId
-                    ? "Queue a follow-up message (Enter to queue)…"
+                    ? activeQueued.length > 0
+                      ? "Queue another message, or press Enter to steer…"
+                      : "Queue a follow-up message (Enter to queue)…"
                     : isAutopilotThread
                       ? "Message Autopilot…"
                       : activeThread?.envMode === "cloud"

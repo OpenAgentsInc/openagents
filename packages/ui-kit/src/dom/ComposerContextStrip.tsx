@@ -104,13 +104,35 @@ const sx = stylex.create({
     paddingBlock: "2px",
     paddingInline: "6px",
     cursor: noirCursor.control,
-    transitionProperty: "background-color, color",
+    transitionProperty: "background-color, color, border-color",
     transitionDuration: {
       default: noirMotion.hoverOut,
       ":hover": noirMotion.hoverIn,
       ":active": noirMotion.hoverIn,
     },
     transitionTimingFunction: noirMotion.fastOut,
+  },
+  queuedSteerBtn: {
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: {
+      default: noirColors.border,
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": noirColors.cardEdgeStrong,
+      },
+    },
+    backgroundColor: {
+      default: "rgba(237, 237, 237, 0.06)",
+      [FINE_POINTER_HOVER]: {
+        default: null,
+        ":hover": "rgba(237, 237, 237, 0.14)",
+      },
+    },
+    color: noirColors.ink,
+    fontWeight: 550,
+    paddingBlock: "2px",
+    paddingInline: "8px",
   },
   chipRow: {
     display: "flex",
@@ -598,11 +620,12 @@ export function ComposerContextStrip({
                 {onSendQueuedNow && (
                   <button
                     type="button"
-                    {...stylex.props(sx.queuedActionBtn)}
-                    aria-label={`Send queued prompt now: ${entry.text}`}
+                    {...stylex.props(sx.queuedActionBtn, sx.queuedSteerBtn)}
+                    aria-label={`Steer now: ${entry.text}`}
+                    title="Interrupt current turn and steer with this message now"
                     onClick={() => onSendQueuedNow(entry)}
                   >
-                    Send now
+                    Steer
                   </button>
                 )}
                 {onEditQueued && (
