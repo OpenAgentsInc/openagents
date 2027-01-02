@@ -25,8 +25,10 @@ import {
   resolveDefaultHarnessId,
   resolveInitialNewChatMode,
   resolveModelForHarness,
+  resolveModelLabelForHarness,
   resolveNewChatExecutionStrategy,
   resolveNewChatWorkspaceSubtitle,
+  resolveNextHarnessModelId,
   resolveSelectableHarnesses,
   type NewChatRunMode,
 } from "./newChatModel.ts";
@@ -57,6 +59,7 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
   const [selectedHarnessId, setSelectedHarnessId] = useState<string | undefined>(() =>
     resolveDefaultHarnessId(app.capabilities?.agents),
   );
+  const [selectedModelByHarness, setSelectedModelByHarness] = useState<Record<string, string>>({});
   const inputRef = useRef<TextInputRef | null>(null);
 
   const harnesses = useMemo(
@@ -94,9 +97,33 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
         selectedHarness,
         app.capabilities?.availableModels,
         app.prefs.defaultModel,
+        selectedHarness ? selectedModelByHarness[selectedHarness.id] : undefined,
       ),
-    [selectedHarness, app.capabilities?.availableModels, app.prefs.defaultModel],
+    [
+      selectedHarness,
+      app.capabilities?.availableModels,
+      app.prefs.defaultModel,
+      selectedModelByHarness,
+    ],
   );
+
+  const selectedModelDisplayLabel = useMemo(
+    () => resolveModelLabelForHarness(selectedHarness, effectiveModel),
+    [selectedHarness, effectiveModel],
+  );
+
+  const canCycleModel = (selectedHarness?.models.length ?? 0) > 1;
+
+  const cycleModel = () => {
+    if (!selectedHarness || selectedHarness.models.length <= 1) return;
+    const nextModel = resolveNextHarnessModelId(selectedHarness, effectiveModel);
+    if (!nextModel) return;
+    triggerHaptic("light");
+    setSelectedModelByHarness((prev) => ({
+      ...prev,
+      [selectedHarness.id]: nextModel,
+    }));
+  };
 
   useEffect(() => {
     const resolved = resolveMobileCloudAgentConfig(app.cloudAccount);
@@ -248,7 +275,7 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
       const err = await app.createAndOpenChat(
         {
           ...(selectedHarnessId ? { agentId: selectedHarnessId } : {}),
-          model: effectiveModel,
+          ...(effectiveModel ? { model: effectiveModel } : {}),
           ...(activeCwd ? { cwd: activeCwd } : {}),
           permissionMode: app.prefs.defaultPermissionMode,
           reasoningEffort: app.prefs.defaultReasoningEffort,
@@ -263,7 +290,7 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
       }
       const promptRes = await sendSessionPrompt(host, createdId, prompt, "prompt", undefined, {
         ...(selectedHarnessId ? { agentId: selectedHarnessId } : {}),
-        model: effectiveModel,
+        ...(effectiveModel ? { model: effectiveModel } : {}),
       });
       if (!promptRes.ok) {
         throw new Error(promptRes.error ?? "Could not send first message.");
@@ -299,6 +326,9 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
     selectedHarnessId,
     selectHarness,
     effectiveModel,
+    selectedModelDisplayLabel,
+    canCycleModel,
+    cycleModel,
     hasCloudToken: Boolean(cloudConfig.token),
     inputRef,
     workspaceSubtitle,

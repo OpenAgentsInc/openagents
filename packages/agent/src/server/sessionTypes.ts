@@ -206,6 +206,17 @@ export interface SessionHostOptions {
   readonly shutdownDeadlineMs?: number | undefined
   readonly driver?: PsionicSessionDriver | undefined
   readonly drivers?: Readonly<Record<string, PsionicSessionDriver>> | undefined
+  readonly driverCommandOverrides?: Readonly<
+    Partial<
+      Record<
+        string,
+        {
+          readonly command: string
+          readonly args?: ReadonlyArray<string> | undefined
+        }
+      >
+    >
+  > | undefined
   /** SQLite path for durable `daemon_*` state (`":memory:"` by default; `false` disables SQLite). */
   readonly stateDbPath?: string | false | undefined
   readonly engineCompileOptions?: Omit<CompilePsionicEngineOptions, "sessionId"> | undefined

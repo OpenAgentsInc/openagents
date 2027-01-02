@@ -53,7 +53,11 @@ import type {
   SettleApprovalRequest
 } from "../protocol/session.ts"
 import { makePsionicEngineSessionDriver } from "./defaultDriver.ts"
-import { makeDefaultExternalSessionDrivers } from "./drivers/index.ts"
+import {
+  makeDefaultExternalSessionDrivers,
+  resolveCatalogNativeDriverSpec
+} from "./drivers/index.ts"
+import type { ExternalHarnessName } from "./externalHarnessCatalog.ts"
 import { EventFeed } from "./eventFeed.ts"
 import {
   buildLogEntryInMemory,
@@ -1682,13 +1686,153 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
   ) {
     const entry = yield* requireSession(sessionID)
     const runtime = yield* ensureHydrated(entry)
+    let switchedDriver = false
+    if (request.agentId !== undefined) {
+      const rawAgentId = request.agentId.trim().toLowerCase()
+      if (!rawAgentId) {
+        return yield* new InvalidRequestError({ field: "agentId", message: "Empty agentId" })
+      }
+      const targetHarness: "psionic-code" | ExternalHarnessName | undefined =
+        rawAgentId === "psionic-code" || rawAgentId === "psionic"
+          ? "psionic-code"
+          : rawAgentId === "claude"
+            ? "claude-code"
+            : rawAgentId === "antigravity" ||
+                rawAgentId === "claude-code" ||
+                rawAgentId === "codex" ||
+                rawAgentId === "gemini-cli" ||
+                rawAgentId === "opencode" ||
+                rawAgentId === "hermes"
+              ? rawAgentId
+              : undefined
+      if (!targetHarness) {
+        return yield* new InvalidRequestError({
+          field: "agentId",
+          message: `Unsupported harness '${request.agentId}'`
+        })
+      }
+      const currentHarness =
+        (typeof entry.driverMeta?.["sourceHarness"] === "string"
+          ? entry.driverMeta["sourceHarness"].trim().toLowerCase()
+          : undefined) ??
+        (typeof entry.createRequest.agentId === "string"
+          ? entry.createRequest.agentId.trim().toLowerCase()
+          : undefined) ??
+        (entry.driverKind === "psionic" ? "psionic-code" : entry.driverKind)
+      if (targetHarness !== currentHarness) {
+        if (entry.status === "running" || entry.status === "waiting_approval") {
+          return yield* new InvalidRequestError({
+            field: "agentId",
+            message: "Cannot switch harness while a turn is running"
+          })
+        }
+        const rawReqModel = request.model !== undefined ? request.model.trim() : undefined
+        if (request.model !== undefined && !rawReqModel) {
+          return yield* new InvalidRequestError({ field: "model", message: "Empty model" })
+        }
+        let nextDriverKind: string
+        let nextDriverMeta: Readonly<Record<string, unknown>> | undefined
+        let nextModel: string | undefined
+        if (targetHarness === "psionic-code") {
+          nextDriverKind = "psionic"
+          nextDriverMeta = undefined
+          const isLocalCandidate = (m: string | undefined): boolean =>
+            Boolean(m && (m.startsWith("psionic/") || m.startsWith("local/")))
+          nextModel =
+            rawReqModel ??
+            (isLocalCandidate(entry.model) ? entry.model : "psionic/zeratul")
+        } else {
+          const spec = resolveCatalogNativeDriverSpec(targetHarness, {
+            commandOverrides: options.driverCommandOverrides as
+              | Readonly<
+                  Partial<
+                    Record<
+                      ExternalHarnessName,
+                      {
+                        readonly command: string
+                        readonly args?: ReadonlyArray<string> | undefined
+                      }
+                    >
+                  >
+                >
+              | undefined
+          })
+          if (!spec || !spec.binaryInstalled) {
+            return yield* new InvalidRequestError({
+              field: "agentId",
+              message: `Harness '${targetHarness}' is not installed on this host`
+            })
+          }
+          nextDriverKind = spec.driverKind
+          nextDriverMeta = {
+            sourceHarness: targetHarness,
+            command: spec.command,
+            ...(spec.args ? { args: [...spec.args] } : {})
+          }
+          const isPsionicOnlyModel =
+            rawReqModel !== undefined &&
+            (rawReqModel === "psionic/zeratul" ||
+              rawReqModel === "local/pq4a" ||
+              rawReqModel.startsWith("psionic/") ||
+              rawReqModel.startsWith("local/"))
+          nextModel = isPsionicOnlyModel ? undefined : rawReqModel
+        }
+        const nextCreateRequest: CreateSessionRequest = {
+          ...entry.createRequest,
+          agentId: targetHarness,
+          driverKind: nextDriverKind,
+          ...(nextDriverMeta !== undefined
+            ? { driverMeta: nextDriverMeta }
+            : { driverMeta: undefined }),
+          model: nextModel,
+          ...(request.provider !== undefined
+            ? { provider: request.provider.trim() || undefined }
+            : { provider: undefined }),
+          ...(request.baseUrl !== undefined
+            ? { baseUrl: request.baseUrl.trim() || undefined }
+            : { baseUrl: undefined }),
+          ...(request.protocol !== undefined
+            ? { protocol: request.protocol.trim() || undefined }
+            : {}),
+          ...(request.executionStrategy !== undefined
+            ? { executionStrategy: request.executionStrategy }
+            : {}),
+          ...(request.contextLimit !== undefined
+            ? { contextLimit: request.contextLimit }
+            : {})
+        }
+        const targetDriver = resolveDriver(nextDriverKind)
+        const freshInstance = yield* targetDriver.createSession({
+          sessionID: entry.id,
+          cwd: entry.cwd,
+          request: nextCreateRequest,
+          respawnCount: entry.respawnCount,
+          engineContext: runtime.engineCtx,
+          transcriptPath: entry.transcriptPath,
+          driverKind: nextDriverKind,
+          driverMeta: nextDriverMeta
+        })
+        if (runtime.instance.dispose) {
+          yield* runtime.instance.dispose().pipe(Effect.ignore)
+        }
+        runtime.instance = freshInstance
+        entry.driverKind = nextDriverKind
+        entry.driverMeta = nextDriverMeta
+        entry.createRequest = nextCreateRequest
+        entry.status = "idle"
+        entry.lastError = undefined
+        syncMetadataFromInstance(entry)
+        switchedDriver = true
+      }
+    }
     const hasEndpointField =
-      request.model !== undefined ||
-      request.provider !== undefined ||
-      request.baseUrl !== undefined ||
-      request.protocol !== undefined ||
-      request.executionStrategy !== undefined ||
-      request.contextLimit !== undefined
+      !switchedDriver &&
+      (request.model !== undefined ||
+        request.provider !== undefined ||
+        request.baseUrl !== undefined ||
+        request.protocol !== undefined ||
+        request.executionStrategy !== undefined ||
+        request.contextLimit !== undefined)
     if (hasEndpointField) {
       const m = request.model !== undefined ? request.model.trim() : undefined
       if (request.model !== undefined && !m) {

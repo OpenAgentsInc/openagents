@@ -1254,4 +1254,264 @@ rl.on("line", (line) => {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it("forwards multimodal images in Claude and Codex drivers, enriches ACP -32603 errors, and switches harnesses via configureSession", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-harness-vision-switch-"))
+    const fakePngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+    const fakeClaude = writeExecutableNodeScript(
+      tmpDir,
+      "fake-claude-vision.cjs",
+      `
+const readline = require("node:readline");
+const hasPsionicModel = process.argv.includes("psionic/zeratul");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.type === "user") {
+    const content = msg.message && msg.message.content;
+    const hasImg = Array.isArray(content) && content.some((b) => b.type === "image" && b.source && b.source.type === "base64" && b.source.media_type === "image/png");
+    const textBlock = Array.isArray(content) ? content.find((b) => b.type === "text") : null;
+    process.stdout.write(JSON.stringify({
+      type: "result",
+      result: "CLAUDE_IMG=" + hasImg + " LEAK=" + hasPsionicModel + " TXT=" + (textBlock ? textBlock.text : "")
+    }) + "\\n");
+    process.exit(0);
+  }
+});
+`
+    )
+
+    const fakeCodex = writeExecutableNodeScript(
+      tmpDir,
+      "fake-codex-vision.cjs",
+      `
+const readline = require("node:readline");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ id: msg.id, result: { serverInfo: { name: "fake-codex" } } }) + "\\n");
+  } else if (msg.method === "thread/start") {
+    process.stdout.write(JSON.stringify({ id: msg.id, result: { thread: { id: "thr_vis_1" } } }) + "\\n");
+  } else if (msg.method === "turn/start") {
+    const inputs = (msg.params && msg.params.input) || [];
+    const hasImg = inputs.some((item) => item.type === "image" && typeof item.url === "string" && item.url.startsWith("data:image/png;base64,"));
+    const leak = msg.params && msg.params.model === "psionic/zeratul";
+    process.stdout.write(JSON.stringify({ id: msg.id, result: { turn: { id: "turn_vis_1" } } }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      method: "item/agentMessage/delta",
+      params: { delta: "CODEX_IMG=" + hasImg + " LEAK=" + leak }
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      method: "turn/completed",
+      params: { turn: { id: "turn_vis_1", status: "completed" } }
+    }) + "\\n");
+  }
+});
+`
+    )
+
+    try {
+      const { makeClaudeStreamJsonDriver, makeCodexAppServerDriver } = await import("../drivers/index.ts")
+      const scope = Effect.runSync(Scope.make())
+
+      const claudeDriver = makeClaudeStreamJsonDriver()
+      const codexDriver = makeCodexAppServerDriver()
+      const allowApproval = () =>
+        Effect.succeed({
+          approvalID: "appr_test",
+          decision: "allow" as const,
+          source: "test",
+          settledAt: new Date().toISOString()
+        })
+
+      // 1) Verify Claude multimodal image block + psionic/* model strip
+      const claudeEvents: Array<string> = []
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const inst = yield* claudeDriver.createSession({
+            sessionID: "ses_claude_vis",
+            cwd: tmpDir,
+            request: { model: "psionic/zeratul", permissionMode: "bypassPermissions" },
+            respawnCount: 0,
+            engineContext: Context.empty() as never,
+            driverKind: "claude",
+            driverMeta: { command: fakeClaude }
+          })
+          const out = yield* inst.runTurn({
+            sessionID: "ses_claude_vis",
+            turnNumber: 1,
+            prompt: "describe image",
+            signal: new AbortController().signal,
+            images: [{ mimeType: "image/png", dataBase64: fakePngBase64 }],
+            emitTurnEvent: (ev: unknown) =>
+              Effect.sync(() => {
+                const e = ev as { _tag?: string; text?: string }
+                if (e._tag === "Done" && typeof e.text === "string") claudeEvents.push(e.text)
+              }),
+            requestApproval: allowApproval
+          })
+          if (out?.text && claudeEvents.length === 0) claudeEvents.push(out.text)
+        })
+      )
+      expect(claudeEvents[0]).toBe("CLAUDE_IMG=true LEAK=false TXT=describe image")
+
+      // 2) Verify Codex image url input + psionic/* model strip
+      const codexEvents: Array<string> = []
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const inst = yield* codexDriver.createSession({
+            sessionID: "ses_codex_vis",
+            cwd: tmpDir,
+            request: { model: "psionic/zeratul", permissionMode: "bypassPermissions" },
+            respawnCount: 0,
+            engineContext: Context.empty() as never,
+            driverKind: "codex",
+            driverMeta: { command: fakeCodex }
+          })
+          const out = yield* inst.runTurn({
+            sessionID: "ses_codex_vis",
+            turnNumber: 1,
+            prompt: "describe image",
+            signal: new AbortController().signal,
+            images: [{ mimeType: "image/png", dataBase64: fakePngBase64 }],
+            emitTurnEvent: (ev: unknown) =>
+              Effect.sync(() => {
+                const e = ev as { _tag?: string; text?: string }
+                if (e._tag === "Done" && typeof e.text === "string") codexEvents.push(e.text)
+              }),
+            requestApproval: allowApproval
+          })
+          if (out?.text && codexEvents.length === 0) codexEvents.push(out.text)
+          if (inst.dispose) yield* inst.dispose()
+        })
+      )
+      expect(codexEvents[0]).toBe("CODEX_IMG=true LEAK=false")
+
+      // 3) Verify ACP -32603 error enrichment with streamed assistant text
+      const acpDriver = makeAcpResumeDriver({
+        transportFactory: () =>
+          Effect.gen(function* () {
+            const pair = yield* makeMemoryAcpTransportPair()
+            const serverRpc = yield* makeAcpRpcConnection(pair.server)
+            yield* serverRpc.setFallbackRequestHandler((method) =>
+              Effect.gen(function* () {
+                if (method === "initialize") {
+                  return {
+                    protocolVersion: 1,
+                    agentCapabilities: { loadSession: true },
+                    agentInfo: { name: "fake-hermes", version: "1.0.0" }
+                  }
+                }
+                if (method === "session/new") {
+                  return { sessionId: "acp_err_1" }
+                }
+                if (method === "session/prompt") {
+                  yield* serverRpc.notify("session/update", {
+                    sessionId: "acp_err_1",
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: {
+                        type: "text",
+                        text: "Codex token refresh failed: please re-authenticate."
+                      }
+                    }
+                  })
+                  return yield* Effect.fail({
+                    _tag: "AcpProtocolError",
+                    code: -32603,
+                    method: "session/prompt",
+                    message: "Internal error"
+                  } as never)
+                }
+                return {}
+              })
+            )
+            return pair.client
+          })
+      })
+      const acpErr = await Effect.runPromise(
+        Effect.gen(function* () {
+          const inst = yield* acpDriver.createSession({
+            sessionID: "ses_acp_err",
+            cwd: tmpDir,
+            request: { model: "psionic/zeratul", permissionMode: "bypassPermissions" },
+            respawnCount: 0,
+            engineContext: Context.empty() as never,
+            driverKind: "acp",
+            driverMeta: { sourceHarness: "hermes", command: "hermes", args: ["acp"] }
+          })
+          return yield* inst
+            .runTurn({
+              sessionID: "ses_acp_err",
+              turnNumber: 1,
+              prompt: "hello",
+              signal: new AbortController().signal,
+              emitTurnEvent: () => Effect.void,
+              requestApproval: allowApproval
+            })
+            .pipe(Effect.flip)
+        }).pipe(Scope.provide(scope))
+      )
+      expect(acpErr instanceof Error ? acpErr.message : String(acpErr)).toContain(
+        "Codex token refresh failed: please re-authenticate."
+      )
+
+      // 4) Verify live in-chat harness switch via SessionHost.configureSession({ agentId })
+      const fakePsionicDriver: PsionicSessionDriver = {
+        createSession: () =>
+          Effect.succeed({
+            getModel: () => "psionic/zeratul",
+            getProvider: () => "psionic-qwen4",
+            getBaseUrl: () => "http://127.0.0.1:8093/v1",
+            getPermissionMode: () => "bypassPermissions",
+            runTurn: (ctx) =>
+              ctx.emitTurnEvent({ _tag: "Done", text: "FROM_PSIONIC", totalTokens: 1 }).pipe(
+                Effect.as({ text: "FROM_PSIONIC" })
+              )
+          })
+      }
+      const hostLayer = makeSessionHostLayer({
+        defaultDirectory: tmpDir,
+        stateDbPath: false,
+        driver: fakePsionicDriver,
+        drivers: { codex: codexDriver },
+        driverCommandOverrides: { codex: { command: fakeCodex } }
+      }).pipe(Layer.provide(makeEventFeedLayer()))
+
+      const switchedSummary = await Effect.runPromise(
+        Effect.gen(function* () {
+          const host = yield* SessionHost
+          const created = yield* host.createSession({
+            title: "Switch Test",
+            agentId: "psionic-code",
+            model: "psionic/zeratul",
+            cwd: tmpDir,
+            permissionMode: "bypassPermissions"
+          })
+          expect(created.agentId).toBe("psionic-code")
+          const toCodex = yield* host.configureSession(created.id, {
+            agentId: "codex",
+            model: "gpt-6-luna"
+          })
+          expect(toCodex.agentId).toBe("codex")
+          expect(toCodex.model).toBe("gpt-6-luna")
+          const backToPsionic = yield* host.configureSession(created.id, {
+            agentId: "psionic-code",
+            model: "psionic/zeratul"
+          })
+          return backToPsionic
+        }).pipe(Effect.provide(hostLayer))
+      )
+      expect(switchedSummary.agentId).toBe("psionic-code")
+      expect(switchedSummary.model).toBe("psionic/zeratul")
+
+      await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

@@ -30,6 +30,56 @@ export interface ClaudeStreamJsonDriverOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }
 
+function buildClaudeImageBlocks(
+  rawImages: ReadonlyArray<unknown> | undefined
+): ReadonlyArray<{
+  readonly type: "image"
+  readonly source: {
+    readonly type: "base64"
+    readonly media_type: string
+    readonly data: string
+  }
+}> {
+  if (!rawImages || rawImages.length === 0) return []
+  const out: Array<{
+    readonly type: "image"
+    readonly source: {
+      readonly type: "base64"
+      readonly media_type: string
+      readonly data: string
+    }
+  }> = []
+  for (const raw of rawImages) {
+    if (typeof raw !== "object" || raw === null) continue
+    const rec = raw as Record<string, unknown>
+    const mediaType =
+      typeof rec["mimeType"] === "string" && rec["mimeType"].trim().length > 0
+        ? rec["mimeType"].trim()
+        : typeof rec["mediaType"] === "string" && rec["mediaType"].trim().length > 0
+          ? rec["mediaType"].trim()
+          : "image/png"
+    const rawData =
+      typeof rec["dataBase64"] === "string" && rec["dataBase64"].trim().length > 0
+        ? rec["dataBase64"].trim()
+        : typeof rec["base64Data"] === "string" && rec["base64Data"].trim().length > 0
+          ? rec["base64Data"].trim()
+          : ""
+    if (!rawData) continue
+    const commaIdx = rawData.startsWith("data:") ? rawData.indexOf(",") : -1
+    const data = commaIdx >= 0 ? rawData.slice(commaIdx + 1) : rawData
+    if (!data) continue
+    out.push({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: mediaType,
+        data
+      }
+    })
+  }
+  return out
+}
+
 export function makeClaudeStreamJsonDriver(
   options: ClaudeStreamJsonDriverOptions = {}
 ): PsionicSessionDriver {
@@ -111,7 +161,12 @@ export function makeClaudeStreamJsonDriver(
               if (externalSessionId.length > 0) {
                 cliArgs.push("--resume", externalSessionId)
               }
-              if (model && model !== "claude-code") {
+              if (
+                model &&
+                model !== "claude-code" &&
+                !model.startsWith("psionic/") &&
+                !model.startsWith("local/")
+              ) {
                 cliArgs.push("--model", model)
               }
 
@@ -144,12 +199,17 @@ export function makeClaudeStreamJsonDriver(
               )
 
               return yield* Effect.gen(function* () {
+                const imageBlocks = buildClaudeImageBlocks(turnCtx.images)
+                const userContent =
+                  imageBlocks.length > 0
+                    ? [...imageBlocks, { type: "text", text: turnCtx.prompt }]
+                    : turnCtx.prompt
                 yield* proc.writeJson({
                   type: "user",
                   session_id: externalSessionId || ctx.sessionID,
                   message: {
                     role: "user",
-                    content: turnCtx.prompt
+                    content: userContent
                   }
                 })
 

@@ -10,10 +10,12 @@ import {
   resolveEffectiveLocalModel,
   resolveInitialNewChatMode,
   resolveModelForHarness,
+  resolveModelLabelForHarness,
   resolveNewChatCanvasTitle,
   resolveNewChatComposerPlaceholder,
   resolveNewChatExecutionStrategy,
   resolveNewChatWorkspaceSubtitle,
+  resolveNextHarnessModelId,
   resolveSelectableHarnesses,
 } from "./newChatModel.ts";
 
@@ -275,7 +277,7 @@ describe("newChatModel", () => {
       expect(resolveDefaultHarnessId([sampleAgents[0]!])).toBeUndefined();
     });
 
-    it("resolves harness defaultModel, first harness model, or fallback local model", () => {
+    it("resolves harness defaultModel, first harness model, preferred override, and never leaks psionic models to external harnesses", () => {
       const maple = sampleAgents.find((a) => a.id === "maple");
       const psionic = sampleAgents.find((a) => a.id === "psionic");
       const opencode = sampleAgents.find((a) => a.id === "opencode");
@@ -284,16 +286,28 @@ describe("newChatModel", () => {
       expect(resolveModelForHarness(maple, ["psionic/zeratul"], "psionic/zeratul")).toBe(
         "deepseek-v4-1-flash-1214",
       );
+      expect(
+        resolveModelForHarness(maple, ["psionic/zeratul"], "psionic/zeratul", "kimi-k3-1-pro"),
+      ).toBe("kimi-k3-1-pro");
+      expect(
+        resolveModelForHarness(maple, ["psionic/zeratul"], "psionic/zeratul", "nonexistent"),
+      ).toBe("deepseek-v4-1-flash-1214");
       expect(resolveModelForHarness(psionic, ["gemini-4-neon-medium"], "gemini-4-neon-medium")).toBe(
         "psionic/zeratul",
       );
       expect(resolveModelForHarness(opencode, ["psionic/zeratul"], "psionic/zeratul")).toBe(
         "opencode/big-pickle",
       );
-      expect(resolveModelForHarness(droid, ["psionic/zeratul"], "psionic/zeratul")).toBe(
-        "psionic/zeratul",
-      );
+      expect(resolveModelForHarness(droid, ["psionic/zeratul"], "psionic/zeratul")).toBeUndefined();
       expect(resolveModelForHarness(undefined, ["m1", "m2"], "m2")).toBe("m2");
+
+      expect(resolveModelLabelForHarness(maple, "glm-5-3-flash")).toBe("GLM 5.3 Flash");
+      expect(resolveModelLabelForHarness(maple, "custom-id")).toBe("custom-id");
+      expect(resolveModelLabelForHarness(maple, undefined)).toBeUndefined();
+
+      expect(resolveNextHarnessModelId(maple, "deepseek-v4-1-flash-1214")).toBe("glm-5-3-flash");
+      expect(resolveNextHarnessModelId(maple, "kimi-k3-1-pro")).toBe("deepseek-v4-1-flash-1214");
+      expect(resolveNextHarnessModelId(opencode, "opencode/big-pickle")).toBe("opencode/big-pickle");
     });
   });
 });

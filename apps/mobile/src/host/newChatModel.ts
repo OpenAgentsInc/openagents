@@ -73,14 +73,47 @@ export function resolveModelForHarness(
   harness: HostHarnessDescriptor | undefined,
   availableModels: readonly string[] | undefined,
   defaultModel: string | undefined,
-): string {
+  preferredModelId?: string | null,
+): string | undefined {
   if (harness) {
+    const preferredOverride = preferredModelId?.trim();
+    if (
+      preferredOverride &&
+      (harness.models.some((m) => m.id === preferredOverride) ||
+        harness.defaultModel?.trim() === preferredOverride)
+    ) {
+      return preferredOverride;
+    }
     const preferred = harness.defaultModel?.trim();
     if (preferred) return preferred;
     const firstModel = harness.models[0]?.id?.trim();
     if (firstModel) return firstModel;
+    if (harness.id !== "psionic-code") {
+      return undefined;
+    }
   }
   return resolveEffectiveLocalModel(availableModels, defaultModel);
+}
+
+export function resolveModelLabelForHarness(
+  harness: HostHarnessDescriptor | undefined,
+  modelId: string | undefined,
+): string | undefined {
+  if (!modelId) return undefined;
+  const match = harness?.models.find((m) => m.id === modelId);
+  if (match?.label) return match.label;
+  return modelId;
+}
+
+export function resolveNextHarnessModelId(
+  harness: HostHarnessDescriptor | undefined,
+  currentModelId: string | undefined,
+): string | undefined {
+  if (!harness || harness.models.length <= 1) return currentModelId;
+  const ids = harness.models.map((m) => m.id).filter((id) => id.trim().length > 0);
+  if (ids.length <= 1) return currentModelId;
+  const currentIdx = currentModelId ? ids.indexOf(currentModelId) : -1;
+  return ids[(currentIdx + 1) % ids.length];
 }
 
 export function resolveNewChatExecutionStrategy(

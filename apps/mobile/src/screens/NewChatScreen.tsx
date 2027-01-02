@@ -48,8 +48,10 @@ export function NewChatScreen(props: NewChatScreenProps) {
         workspaceSubtitle={controller.workspaceSubtitle}
         harnesses={controller.harnesses}
         selectedHarnessId={controller.selectedHarnessId}
-        selectedModelLabel={controller.effectiveModel}
+        selectedModelLabel={controller.selectedModelDisplayLabel}
+        canCycleModel={controller.canCycleModel}
         onSelectHarness={controller.selectHarness}
+        onCycleModel={controller.cycleModel}
         error={controller.error}
         showCloudLoginCta={controller.mode === "cloud" && !controller.hasCloudToken}
         onOpenAccount={props.onOpenAccount}

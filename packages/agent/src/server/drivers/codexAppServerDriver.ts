@@ -49,6 +49,46 @@ interface ActiveCodexRpcClient {
   readonly close: Effect.Effect<void>
 }
 
+function buildCodexImageInputs(
+  rawImages: ReadonlyArray<unknown> | undefined
+): ReadonlyArray<{ readonly type: "image"; readonly url: string }> {
+  if (!rawImages || rawImages.length === 0) return []
+  const out: Array<{ readonly type: "image"; readonly url: string }> = []
+  for (const raw of rawImages) {
+    if (typeof raw !== "object" || raw === null) continue
+    const rec = raw as Record<string, unknown>
+    const mimeType =
+      typeof rec["mimeType"] === "string" && rec["mimeType"].trim().length > 0
+        ? rec["mimeType"].trim()
+        : typeof rec["mediaType"] === "string" && rec["mediaType"].trim().length > 0
+          ? rec["mediaType"].trim()
+          : "image/png"
+    const rawData =
+      typeof rec["dataBase64"] === "string" && rec["dataBase64"].trim().length > 0
+        ? rec["dataBase64"].trim()
+        : typeof rec["base64Data"] === "string" && rec["base64Data"].trim().length > 0
+          ? rec["base64Data"].trim()
+          : ""
+    if (!rawData) continue
+    const url = rawData.startsWith("data:")
+      ? rawData
+      : `data:${mimeType};base64,${rawData}`
+    out.push({ type: "image", url })
+  }
+  return out
+}
+
+function isExplicitCodexModel(model: string | undefined): model is string {
+  if (!model) return false
+  const trimmed = model.trim()
+  return (
+    trimmed.length > 0 &&
+    trimmed !== "codex" &&
+    !trimmed.startsWith("psionic/") &&
+    !trimmed.startsWith("local/")
+  )
+}
+
 export function makeCodexAppServerDriver(
   options: CodexAppServerDriverOptions = {}
 ): PsionicSessionDriver {
@@ -485,6 +525,7 @@ export function makeCodexAppServerDriver(
           runTurn: (turnCtx: SessionDriverTurnContext) =>
             Effect.gen(function* () {
               const client = yield* startRpcClient
+              const explicitModel = isExplicitCodexModel(model) ? model : undefined
               if (!threadResumed) {
                 if (threadId.length > 0) {
                   const resumed = yield* client
@@ -496,7 +537,7 @@ export function makeCodexAppServerDriver(
                       Effect.catch(() =>
                         client.request("thread/start", {
                           cwd: ctx.cwd,
-                          ...(model && model !== "codex" ? { model } : {})
+                          ...(explicitModel ? { model: explicitModel } : {})
                         })
                       )
                     )
@@ -507,7 +548,7 @@ export function makeCodexAppServerDriver(
                 } else {
                   const started = yield* client.request("thread/start", {
                     cwd: ctx.cwd,
-                    ...(model && model !== "codex" ? { model } : {})
+                    ...(explicitModel ? { model: explicitModel } : {})
                   })
                   const resThread = started["thread"] as Record<string, unknown> | undefined
                   if (typeof resThread?.["id"] === "string" && resThread["id"].trim()) {
@@ -519,12 +560,17 @@ export function makeCodexAppServerDriver(
 
               const activeTurn = client.setActiveTurn(turnCtx)
               let activeTurnId = `turn_${turnCtx.turnNumber}`
+              const imageInputs = buildCodexImageInputs(turnCtx.images)
+              const turnInput: Array<
+                | { readonly type: "text"; readonly text: string }
+                | { readonly type: "image"; readonly url: string }
+              > = [...imageInputs, { type: "text", text: turnCtx.prompt }]
 
               const startedTurn = yield* client.request("turn/start", {
                 threadId,
                 cwd: ctx.cwd,
-                input: [{ type: "text", text: turnCtx.prompt }],
-                ...(model && model !== "codex" ? { model } : {})
+                input: turnInput,
+                ...(explicitModel ? { model: explicitModel } : {})
               })
               const turnObj = startedTurn["turn"] as Record<string, unknown> | undefined
               if (typeof turnObj?.["id"] === "string" && turnObj["id"].trim()) {

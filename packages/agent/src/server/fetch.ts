@@ -16,8 +16,11 @@ import { HttpApiBuilder } from "effect/http-api"
 import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import fs from "node:fs"
 import type http from "node:http"
 import type net from "node:net"
+import os from "node:os"
+import path from "node:path"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
 import { readAgentEnvString } from "../agentEnvConfig.ts"
 import {
@@ -382,8 +385,16 @@ export const makePsionicRoutesLayer = (
                   commandOverrides: options.driverCommandOverrides
                 })
                 if (spec && spec.binaryInstalled) {
+                  const rawModel = ctx.payload.model?.trim()
+                  const isPsionicOnlyModel =
+                    rawModel !== undefined &&
+                    (rawModel === "psionic/zeratul" ||
+                      rawModel === "local/pq4a" ||
+                      rawModel.startsWith("psionic/") ||
+                      rawModel.startsWith("local/"))
                   createReq = {
                     ...ctx.payload,
+                    ...(isPsionicOnlyModel ? { model: undefined } : {}),
                     agentId: normalizedHarness,
                     driverKind: spec.driverKind,
                     driverMeta: {
@@ -1026,6 +1037,65 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
 
     // `/api/capabilities` — mobile host capabilities probe (parity with desktop bridge `routes.ts`).
     if (pathname === "/api/capabilities" && req.method === "GET") {
+      const homeDir = os.homedir()
+      const readCodexDefaultModel = (): string | null => {
+        try {
+          const toml = fs.readFileSync(path.join(homeDir, ".codex", "config.toml"), "utf8")
+          const m = /^\s*model\s*=\s*["']([^"']+)["']/m.exec(toml)
+          return m?.[1]?.trim() || null
+        } catch {
+          return null
+        }
+      }
+      const readOpenCodeDefaultModel = (): string => {
+        try {
+          const raw = fs.readFileSync(
+            path.join(homeDir, ".config", "opencode", "opencode.json"),
+            "utf8"
+          )
+          const parsed = JSON.parse(raw) as Record<string, unknown>
+          const configured = typeof parsed["model"] === "string" ? parsed["model"].trim() : ""
+          // Deprecated `cursor/*` proxy models fail with `cursor_stream_error`; fall back to a
+          // working multimodal OpenCode model instead of advertising a broken default.
+          if (configured && !configured.startsWith("cursor/")) {
+            return configured
+          }
+        } catch {
+          // ignore missing/invalid config
+        }
+        return "opencode/deepseek-v4.1-flash-free"
+      }
+      const readHermesDefaultModel = (): string | null => {
+        try {
+          const yaml = fs.readFileSync(path.join(homeDir, ".hermes", "config.yaml"), "utf8")
+          const m = /^model:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+default:\s*["']?([^"'\n#]+)["']?/m.exec(
+            yaml
+          )
+          return m?.[1]?.trim() || null
+        } catch {
+          return null
+        }
+      }
+
+      const codexDefaultModel = readCodexDefaultModel()
+      const codexModels: ReadonlyArray<{ readonly id: string; readonly label: string }> =
+        codexDefaultModel
+          ? [{ id: codexDefaultModel, label: codexDefaultModel }]
+          : []
+      const openCodeDefaultModel = readOpenCodeDefaultModel()
+      const openCodeModels: Array<{ readonly id: string; readonly label: string }> = [
+        { id: "opencode/deepseek-v4.1-flash-free", label: "DeepSeek V4.1 Flash" },
+        { id: "opencode/big-pickle", label: "Big Pickle" }
+      ]
+      if (!openCodeModels.some((m) => m.id === openCodeDefaultModel)) {
+        openCodeModels.unshift({ id: openCodeDefaultModel, label: openCodeDefaultModel })
+      }
+      const hermesDefaultModel = readHermesDefaultModel()
+      const hermesModels: ReadonlyArray<{ readonly id: string; readonly label: string }> =
+        hermesDefaultModel
+          ? [{ id: hermesDefaultModel, label: hermesDefaultModel }]
+          : []
+
       const harnessDefs: ReadonlyArray<{
         readonly id: ExternalHarnessName
         readonly name: string
@@ -1068,8 +1138,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
         {
           id: "codex",
           name: "Codex",
-          defaultModel: "gpt-5.4",
-          models: [{ id: "gpt-5.4", label: "GPT-5.4" }],
+          defaultModel: codexDefaultModel,
+          models: codexModels,
           supportsEffort: true
         },
         {
@@ -1082,15 +1152,15 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
         {
           id: "opencode",
           name: "OpenCode",
-          defaultModel: null,
-          models: [],
+          defaultModel: openCodeDefaultModel,
+          models: openCodeModels,
           supportsEffort: false
         },
         {
           id: "hermes",
           name: "Hermes",
-          defaultModel: null,
-          models: [],
+          defaultModel: hermesDefaultModel,
+          models: hermesModels,
           supportsEffort: false
         }
       ]

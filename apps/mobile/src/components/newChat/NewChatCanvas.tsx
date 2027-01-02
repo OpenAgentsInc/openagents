@@ -18,7 +18,9 @@ export interface NewChatCanvasProps {
   readonly harnesses?: ReadonlyArray<HostHarnessDescriptor>;
   readonly selectedHarnessId?: string;
   readonly selectedModelLabel?: string;
+  readonly canCycleModel?: boolean;
   readonly onSelectHarness?: (harnessId: string) => void;
+  readonly onCycleModel?: () => void;
   readonly error: string | null;
   readonly showCloudLoginCta: boolean;
   readonly onOpenAccount?: () => void;
@@ -116,16 +118,46 @@ export function NewChatCanvas(props: NewChatCanvasProps) {
         </View>
       ) : null}
       {props.mode === "local" && props.selectedModelLabel ? (
-        <Text
-          color={THEME.inkMuted}
-          font={PSIONIC_FONTS.mono.regular}
-          fontSize={11}
-          numberOfLines={1}
-          textAlign="center"
-          layout={{ marginTop: SPACING.xs }}
-        >
-          {props.selectedModelLabel}
-        </Text>
+        props.canCycleModel && props.onCycleModel ? (
+          <Pressable
+            onPress={props.onCycleModel}
+            accessibilityTitle={`Switch model (${props.selectedModelLabel})`}
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              marginTop: SPACING.xs,
+              paddingHorizontal: SPACING.sm,
+              paddingVertical: 4,
+            }}
+            style={{
+              background: THEME.surface0,
+              cornerRadius: RADIUS.pill,
+            }}
+          >
+            <Text
+              color={THEME.inkSecondary}
+              font={PSIONIC_FONTS.mono.regular}
+              fontSize={11}
+              numberOfLines={1}
+              textAlign="center"
+            >
+              {props.selectedModelLabel}
+            </Text>
+            <Icon name="chevron.up.chevron.down" size={10} color={THEME.inkMuted} />
+          </Pressable>
+        ) : (
+          <Text
+            color={THEME.inkMuted}
+            font={PSIONIC_FONTS.mono.regular}
+            fontSize={11}
+            numberOfLines={1}
+            textAlign="center"
+            layout={{ marginTop: SPACING.xs }}
+          >
+            {props.selectedModelLabel}
+          </Text>
+        )
       ) : null}
       {props.error ? (
         <Text

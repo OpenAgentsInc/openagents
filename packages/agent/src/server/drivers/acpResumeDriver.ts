@@ -344,7 +344,12 @@ export function makeAcpResumeDriver(
                     .setMode({ sessionId: acpSessionId, modeId: "auto" })
                     .pipe(Effect.ignore)
                 }
-                if (model && model !== sourceHarness) {
+                if (
+                  model &&
+                  model !== sourceHarness &&
+                  !model.startsWith("psionic/") &&
+                  !model.startsWith("local/")
+                ) {
                   yield* client.session
                     .setConfigOption({
                       sessionId: acpSessionId,
@@ -385,6 +390,14 @@ export function makeAcpResumeDriver(
                   prompt: promptBlocks
                 })
                 .pipe(
+                  Effect.mapError((err) => {
+                    const streamed = activeTurnText.trim()
+                    const msg = err instanceof Error ? err.message : String(err)
+                    if (streamed.length > 0 && !msg.includes(streamed.slice(0, 40))) {
+                      return new Error(`${streamed} (${msg})`)
+                    }
+                    return err
+                  }),
                   Effect.ensuring(
                     Effect.yieldNow.pipe(
                       Effect.andThen(Fiber.interrupt(updatesFiber)),
