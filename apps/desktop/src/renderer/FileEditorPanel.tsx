@@ -1,23 +1,14 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { css } from "@codemirror/lang-css";
-import { html } from "@codemirror/lang-html";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { markdown } from "@codemirror/lang-markdown";
-import { python } from "@codemirror/lang-python";
-import { rust } from "@codemirror/lang-rust";
-import { yaml } from "@codemirror/lang-yaml";
 import {
   bracketMatching,
   defaultHighlightStyle,
   foldGutter,
   foldKeymap,
-  HighlightStyle,
   indentOnInput,
   syntaxHighlighting,
 } from "@codemirror/language";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState, type Extension, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -28,7 +19,6 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { tags as t } from "@lezer/highlight";
 import type {
   DesktopBridgeApi,
   WorkspaceDirectoryEntry,
@@ -46,6 +36,13 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatMarkdown } from "./ChatMarkdown.tsx";
+import {
+  coderNoirHighlightStyle,
+  fileBadgeMeta,
+  isMarkdownPath,
+  languageExtensionForPath,
+  splitMarkdownFrontmatter,
+} from "./editorLanguages.ts";
 import {
   basenameOf,
   buildBreadcrumbSegments,
@@ -236,70 +233,6 @@ const coderNoirEditorTheme = EditorView.theme(
   },
   { dark: true },
 );
-
-/** Coder Noir syntax highlighting tokens (`5f806e672d:components/skin/noir.coax`). */
-const coderNoirHighlightStyle = HighlightStyle.define([
-  { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword], color: "#7fb2e8" },
-  { tag: [t.string, t.special(t.string), t.regexp], color: "#9fd08a" },
-  { tag: [t.number, t.bool, t.null, t.atom], color: "#e6c15c" },
-  { tag: [t.typeName, t.className, t.namespace, t.macroName], color: "#e6c15c" },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: "#d093d0" },
-  { tag: [t.propertyName, t.attributeName], color: "#74cfd1" },
-  { tag: [t.variableName, t.definition(t.variableName)], color: "#ededed" },
-  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: "#656565", fontStyle: "italic" },
-  { tag: [t.operator, t.punctuation, t.separator, t.bracket], color: "#818181" },
-  { tag: [t.tagName], color: "#7fb2e8" },
-  { tag: [t.heading, t.heading1, t.heading2, t.heading3], color: "#ededed", fontWeight: "600" },
-  { tag: [t.strong], color: "#ededed", fontWeight: "600" },
-  { tag: [t.emphasis], color: "#d4d4d4", fontStyle: "italic" },
-  { tag: [t.link, t.url], color: "#74cfd1", textDecoration: "underline" },
-  { tag: [t.invalid], color: "#ff4d42" },
-]);
-
-function languageExtensionForPath(filePath: string): Extension[] {
-  const lower = filePath.toLowerCase();
-  if (lower.endsWith(".tsx")) return [javascript({ typescript: true, jsx: true })];
-  if (lower.endsWith(".ts") || lower.endsWith(".mts") || lower.endsWith(".cts")) {
-    return [javascript({ typescript: true })];
-  }
-  if (lower.endsWith(".jsx")) return [javascript({ jsx: true })];
-  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
-    return [javascript()];
-  }
-  if (lower.endsWith(".json") || lower.endsWith(".jsonc")) return [json()];
-  if (lower.endsWith(".md") || lower.endsWith(".mdx") || lower.endsWith(".markdown")) {
-    return [markdown()];
-  }
-  if (lower.endsWith(".css") || lower.endsWith(".scss")) return [css()];
-  if (lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".svg") || lower.endsWith(".xml")) {
-    return [html()];
-  }
-  if (lower.endsWith(".py") || lower.endsWith(".pyi")) return [python()];
-  if (lower.endsWith(".rs")) return [rust()];
-  if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return [yaml()];
-  return [];
-}
-
-function isMarkdownPath(filePath: string): boolean {
-  const lower = filePath.toLowerCase();
-  return lower.endsWith(".md") || lower.endsWith(".mdx") || lower.endsWith(".markdown");
-}
-
-function fileBadgeMeta(filePath: string): { readonly label: string; readonly color: string } {
-  const lower = filePath.toLowerCase();
-  if (lower.endsWith(".tsx")) return { label: "TSX", color: "#7fb2e8" };
-  if (lower.endsWith(".ts") || lower.endsWith(".mts")) return { label: "TS", color: "#7fb2e8" };
-  if (lower.endsWith(".jsx") || lower.endsWith(".js") || lower.endsWith(".mjs")) {
-    return { label: "JS", color: "#e6c15c" };
-  }
-  if (lower.endsWith(".md") || lower.endsWith(".mdx")) return { label: "MD", color: "#74cfd1" };
-  if (lower.endsWith(".json")) return { label: "{}", color: "#e6c15c" };
-  if (lower.endsWith(".css") || lower.endsWith(".scss")) return { label: "#", color: "#d093d0" };
-  if (lower.endsWith(".rs")) return { label: "RS", color: "#e6c15c" };
-  if (lower.endsWith(".py")) return { label: "PY", color: "#9fd08a" };
-  if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return { label: "YML", color: "#9fd08a" };
-  return { label: "TXT", color: "#818181" };
-}
 
 const FINE_POINTER_HOVER = "@media (any-hover: hover) and (any-pointer: fine)";
 
@@ -815,6 +748,32 @@ const sx = stylex.create({
     fontSize: "14px",
     lineHeight: 1.65,
     color: noirColors.ink,
+  },
+  frontmatterCard: {
+    marginBottom: "18px",
+    paddingBlock: "10px",
+    paddingInline: "14px",
+    borderRadius: "8px",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: noirColors.borderSubtle,
+    backgroundColor: noirColors.card,
+    display: "grid",
+    gridTemplateColumns: "auto 1fr",
+    columnGap: "14px",
+    rowGap: "5px",
+    fontFamily: '"Psionic Mono", monospace',
+    fontSize: "12px",
+    lineHeight: 1.5,
+  },
+  frontmatterKey: {
+    color: "#74cfd1",
+    fontWeight: 500,
+    whiteSpace: "nowrap",
+  },
+  frontmatterVal: {
+    color: noirColors.inkSecondary,
+    wordBreak: "break-word",
   },
   stateMessage: {
     height: "100%",
@@ -1621,7 +1580,26 @@ export function FileEditorPanel({
           </div>
         ) : showingPreview ? (
           <div {...stylex.props(sx.markdownPreview)}>
-            <ChatMarkdown text={activeTab.content} onOpenFileLink={onOpenFileLink} />
+            {(() => {
+              const split = splitMarkdownFrontmatter(activeTab.content);
+              return (
+                <>
+                  {split.entries.length > 0 && (
+                    <dl {...stylex.props(sx.frontmatterCard)} aria-label="Document metadata">
+                      {split.entries.map((entry) => (
+                        <div key={entry.key} style={{ display: "contents" }}>
+                          <dt {...stylex.props(sx.frontmatterKey)}>{entry.key}</dt>
+                          <dd style={{ margin: 0 }} {...stylex.props(sx.frontmatterVal)}>
+                            {entry.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                  <ChatMarkdown text={split.body} onOpenFileLink={onOpenFileLink} />
+                </>
+              );
+            })()}
           </div>
         ) : (
           <CodeMirrorSurface
