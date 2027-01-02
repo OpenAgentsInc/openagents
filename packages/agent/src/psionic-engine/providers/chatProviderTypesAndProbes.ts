@@ -306,7 +306,8 @@ export const ChatEndpoint = Schema.Struct({
   sessionHeader: Schema.optionalKey(Schema.String),
   contextLimit: Schema.optionalKey(Schema.Number),
   maxSlots: Schema.optionalKey(Schema.Number),
-  strictTools: Schema.optionalKey(Schema.Boolean)
+  strictTools: Schema.optionalKey(Schema.Boolean),
+  supportsVision: Schema.optionalKey(Schema.Boolean)
 })
 export type ChatEndpoint = typeof ChatEndpoint.Type
 

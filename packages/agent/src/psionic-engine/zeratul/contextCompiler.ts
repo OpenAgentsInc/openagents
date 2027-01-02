@@ -746,10 +746,37 @@ export function compileZeratulRoundContext(
     }
   }
 
+  // Preserve active image attachments from the current user turn (and any subsequent
+  // tool-attached images) so multimodal local endpoints (e.g. Qwen4 with --mmproj) still
+  // receive screenshots/images under `zeratul-crafted` context compilation.
+  const activeTurnImages: Array<NonNullable<ChatMessage["images"]>[number]> = []
+  if (input.appendEquivalentMessages && input.appendEquivalentMessages.length > 0) {
+    let lastUserIdx = -1
+    for (let i = input.appendEquivalentMessages.length - 1; i >= 0; i -= 1) {
+      if (input.appendEquivalentMessages[i]?.role === "user") {
+        lastUserIdx = i
+        break
+      }
+    }
+    const startIdx = lastUserIdx >= 0 ? lastUserIdx : 0
+    for (let i = startIdx; i < input.appendEquivalentMessages.length; i += 1) {
+      const imgs = input.appendEquivalentMessages[i]?.images
+      if (imgs && imgs.length > 0) {
+        for (const img of imgs) {
+          activeTurnImages.push(img)
+        }
+      }
+    }
+  }
+
   const userContent = sections.join("\n\n")
   const craftedMessages: ReadonlyArray<ChatMessage> = [
     { role: "system", content: systemPrompt },
-    { role: "user", content: userContent }
+    {
+      role: "user",
+      content: userContent,
+      ...(activeTurnImages.length > 0 ? { images: activeTurnImages } : {})
+    }
   ]
 
   let craftedContextTokens = craftedMessages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
@@ -763,7 +790,11 @@ export function compileZeratulRoundContext(
     const trimmedUser = capCharsToTokens(userContent, allowedUserTokens)
     finalMessages = [
       { role: "system", content: systemPrompt },
-      { role: "user", content: trimmedUser }
+      {
+        role: "user",
+        content: trimmedUser,
+        ...(activeTurnImages.length > 0 ? { images: activeTurnImages } : {})
+      }
     ]
     craftedContextTokens = finalMessages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
   }

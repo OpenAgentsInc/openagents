@@ -36,6 +36,9 @@ final class SceneDelegate: NitroUISceneDelegate {
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     AppDelegate.markStartupPhase("Scene connecting")
+    if let firstUrl = connectionOptions.urlContexts.first?.url {
+      Self.persistPendingDeepLink(firstUrl)
+    }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     let background = UIColor(named: "LaunchBackground") ?? .black
     window?.backgroundColor = background
@@ -52,6 +55,25 @@ final class SceneDelegate: NitroUISceneDelegate {
       dismissTap.delegate = keyboardDismissDelegate
       targetWindow.addGestureRecognizer(dismissTap)
     }
+  }
+
+  override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    if let firstUrl = URLContexts.first?.url {
+      Self.persistPendingDeepLink(firstUrl)
+    }
+    super.scene(scene, openURLContexts: URLContexts)
+  }
+
+  private static func persistPendingDeepLink(_ url: URL) {
+    guard let scheme = url.scheme?.lowercased(),
+          scheme == "openagents" || scheme == "com.openagents.app" else {
+      return
+    }
+    guard let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+      return
+    }
+    let target = docsDir.appendingPathComponent("oa-pending-deep-link.txt")
+    try? url.absoluteString.write(to: target, atomically: true, encoding: .utf8)
   }
 
   @objc private func handleGlobalOutsideTap() {

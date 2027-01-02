@@ -730,10 +730,19 @@ export function serializeLocalResponsesPayload(
       continue
     }
     if (msg.role === "user") {
+      const userParts: Array<Record<string, unknown>> = [{ type: "input_text", text: msg.content }]
+      if (msg.images && msg.images.length > 0) {
+        for (const img of msg.images) {
+          userParts.push({
+            type: "input_image",
+            image_url: `data:${img.mediaType};base64,${img.base64Data}`
+          })
+        }
+      }
       inputItems.push({
         type: "message",
         role: "user",
-        content: [{ type: "input_text", text: msg.content }]
+        content: userParts
       })
       continue
     }

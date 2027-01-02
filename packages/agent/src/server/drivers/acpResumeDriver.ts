@@ -42,6 +42,8 @@ export function resolveDefaultAcpHarnessSpec(harness: string): {
   readonly args: ReadonlyArray<string>
 } {
   switch (harness) {
+    case "antigravity":
+      return { command: "agy", args: ["acp"] }
     case "gemini-cli":
       return { command: "gemini", args: ["--experimental-acp"] }
     case "opencode":
@@ -51,6 +53,38 @@ export function resolveDefaultAcpHarnessSpec(harness: string): {
     default:
       return { command: "psionic-code", args: ["acp"] }
   }
+}
+
+function buildAcpImageBlocks(
+  rawImages: ReadonlyArray<unknown> | undefined
+): Array<{ readonly type: "image"; readonly mimeType: string; readonly data: string }> {
+  if (!Array.isArray(rawImages) || rawImages.length === 0) return []
+  const out: Array<{ readonly type: "image"; readonly mimeType: string; readonly data: string }> = []
+  for (const item of rawImages) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const rawData =
+      typeof rec["dataBase64"] === "string" && rec["dataBase64"].trim().length > 0
+        ? rec["dataBase64"].trim()
+        : typeof rec["base64Data"] === "string" && rec["base64Data"].trim().length > 0
+          ? rec["base64Data"].trim()
+          : typeof rec["base64"] === "string" && rec["base64"].trim().length > 0
+            ? rec["base64"].trim()
+            : typeof rec["data"] === "string" && rec["data"].trim().length > 0
+              ? rec["data"].trim()
+              : ""
+    if (!rawData) continue
+    const dataUrlMatch = /^data:([^;]+);base64,(.+)$/i.exec(rawData)
+    const data = dataUrlMatch ? dataUrlMatch[2]! : rawData
+    const rawMime =
+      typeof rec["mimeType"] === "string" && rec["mimeType"].trim().length > 0
+        ? rec["mimeType"].trim()
+        : typeof rec["mediaType"] === "string" && rec["mediaType"].trim().length > 0
+          ? rec["mediaType"].trim()
+          : dataUrlMatch?.[1] ?? "image/png"
+    out.push({ type: "image", mimeType: rawMime, data })
+  }
+  return out
 }
 
 export function makeAcpResumeDriver(
@@ -305,6 +339,20 @@ export function makeAcpResumeDriver(
                   const created = yield* client.session.new({ cwd: ctx.cwd })
                   acpSessionId = created.sessionId
                 }
+                if (sourceHarness === "antigravity" && permissionMode === "bypassPermissions") {
+                  yield* client.session
+                    .setMode({ sessionId: acpSessionId, modeId: "auto" })
+                    .pipe(Effect.ignore)
+                }
+                if (model && model !== sourceHarness) {
+                  yield* client.session
+                    .setConfigOption({
+                      sessionId: acpSessionId,
+                      configId: "model",
+                      value: model
+                    })
+                    .pipe(Effect.ignore)
+                }
                 sessionReady = true
               }
 
@@ -325,10 +373,16 @@ export function makeAcpResumeDriver(
                 )
               )
 
+              const imageBlocks = buildAcpImageBlocks(turnCtx.images)
+              const promptBlocks: Array<
+                | { readonly type: "text"; readonly text: string }
+                | { readonly type: "image"; readonly mimeType: string; readonly data: string }
+              > = [...imageBlocks, { type: "text", text: turnCtx.prompt }]
+
               const promptRes = yield* client.session
                 .prompt({
                   sessionId: acpSessionId,
-                  prompt: [{ type: "text", text: turnCtx.prompt }]
+                  prompt: promptBlocks
                 })
                 .pipe(
                   Effect.ensuring(

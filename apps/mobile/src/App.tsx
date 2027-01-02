@@ -19,6 +19,7 @@ import { loadHostCatalog, togglePsionicPlugin } from "./host/hostClient.ts";
 import {
   enableNotificationsAndRegisterHosts,
   normalizePermissionStatus,
+  parseNotificationDeepLink,
   type PushPermissionStatus,
 } from "./host/pushNotifications.ts";
 import { AccountCreditsSheet } from "./screens/AccountCreditsSheet.tsx";
@@ -77,6 +78,46 @@ const Stack = createStackNavigator<AppRoutes>();
 
 function HomeRouteScreen() {
   const navigation = useNavigation<StackNavigationProp<AppRoutes, "Home">>();
+
+  useEffect(() => {
+    const consumeDeepLink = () => {
+      let raw: string | undefined;
+      try {
+        raw = OABridge.readDocumentFileSync("oa-pending-deep-link.txt")?.trim();
+      } catch {
+        return;
+      }
+      if (!raw) return;
+      try {
+        OABridge.writeDocumentFile("oa-pending-deep-link.txt", "");
+      } catch {
+        // ignore clear error
+      }
+      const sessionRoute = parseNotificationDeepLink(raw);
+      if (sessionRoute) {
+        navigation.navigate("Chat", { sessionId: sessionRoute.sessionId });
+        return;
+      }
+      const lower = raw.toLowerCase();
+      if (lower.startsWith("openagents://new")) {
+        const mode: NewChatRunMode | undefined = lower.includes("mode=cloud")
+          ? "cloud"
+          : lower.includes("mode=local")
+            ? "local"
+            : undefined;
+        navigation.navigate("NewChat", mode ? { initialMode: mode } : undefined);
+        return;
+      }
+      if (lower.startsWith("openagents://antigravity")) {
+        navigation.navigate("Antigravity");
+      }
+    };
+
+    consumeDeepLink();
+    const timer = setInterval(consumeDeepLink, 600);
+    return () => clearInterval(timer);
+  }, [navigation]);
+
   return (
     <HomeScreen
       onOpenChat={(sessionId) => navigation.navigate("Chat", { sessionId })}

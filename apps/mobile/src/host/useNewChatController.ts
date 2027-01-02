@@ -64,6 +64,13 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
     [app.capabilities?.agents],
   );
 
+  // Refresh host capabilities whenever New Chat opens on a paired host so newly
+  // installed harnesses or daemon updates appear immediately without restarting the app.
+  useEffect(() => {
+    if (!app.host) return;
+    void app.refreshCapabilities();
+  }, [app.host, app.refreshCapabilities]);
+
   useEffect(() => {
     setSelectedHarnessId((prev) => {
       if (prev && harnesses.some((h) => h.id === prev && h.ready)) return prev;
@@ -254,10 +261,13 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
       if (err || !createdId) {
         throw new Error(err ?? "Could not start local chat.");
       }
-      void sendSessionPrompt(host, createdId, prompt, "prompt", undefined, {
+      const promptRes = await sendSessionPrompt(host, createdId, prompt, "prompt", undefined, {
         ...(selectedHarnessId ? { agentId: selectedHarnessId } : {}),
         model: effectiveModel,
       });
+      if (!promptRes.ok) {
+        throw new Error(promptRes.error ?? "Could not send first message.");
+      }
       options.onCreatedLocalChat(createdId);
     } catch (err) {
       triggerHaptic("error");
@@ -288,6 +298,7 @@ export function useNewChatController(options: UseNewChatControllerOptions) {
     harnesses,
     selectedHarnessId,
     selectHarness,
+    effectiveModel,
     hasCloudToken: Boolean(cloudConfig.token),
     inputRef,
     workspaceSubtitle,

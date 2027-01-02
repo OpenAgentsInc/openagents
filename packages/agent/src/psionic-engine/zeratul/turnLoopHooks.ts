@@ -10,6 +10,7 @@ import type { ToolWireDefinition } from "../../tools/workspaceTools.ts"
 import {
   resolveTurnExecutionStrategy,
   type EngineChatMessage,
+  type EngineImageAttachment,
   type TurnExecutionStrategy
 } from "../contracts.ts"
 import {
@@ -20,6 +21,7 @@ import {
   prewarmPsionicQwen4Prefix,
   probeEndpointServerInfo,
   type ChatEndpoint,
+  type ChatImageAttachment,
   type ChatMessage,
   type ProviderRuntimeAdapter,
   type ProviderToolWireDefinition,
@@ -82,6 +84,7 @@ export interface ZeratulTurnHooks {
     readonly appendEquivalentMessages: ReadonlyArray<{
       readonly role: "system" | "user" | "assistant" | "tool"
       readonly content: string
+      readonly images?: ReadonlyArray<ChatImageAttachment | EngineImageAttachment> | undefined
     }>
   }) => Effect.Effect<ZeratulPreparedEngineRound | undefined>
   readonly ingestToolRecordsEffect: (
@@ -180,20 +183,61 @@ export function createZeratulTurnHooks(init: ZeratulTurnHooksInit): ZeratulTurnH
     controller,
     prepareRoundEffect: (req) =>
       Effect.gen(function* () {
+        const normalizedAppendMessages: ReadonlyArray<ChatMessage> =
+          req.appendEquivalentMessages.map((m) => {
+            if (!m.images || m.images.length === 0) {
+              return { role: m.role, content: m.content }
+            }
+            const chatImages: Array<ChatImageAttachment> = []
+            for (const img of m.images) {
+              const b64 = "dataBase64" in img ? img.dataBase64 : img.base64Data
+              if (b64.length === 0) continue
+              chatImages.push({
+                mediaType: img.mediaType,
+                dataBase64: b64,
+                ...("label" in img && img.label ? { label: img.label } : {}),
+                ...("sourcePath" in img && img.sourcePath ? { label: img.sourcePath } : {})
+              })
+            }
+            return chatImages.length > 0
+              ? { role: m.role, content: m.content, images: chatImages }
+              : { role: m.role, content: m.content }
+          })
         const prep = yield* controller.prepareRoundEffect({
           roundIndex: req.roundIndex,
           baseSystemInstruction: req.baseSystemInstruction,
           availableTools: req.availableTools,
-          appendEquivalentMessages: req.appendEquivalentMessages as ReadonlyArray<ChatMessage>
+          appendEquivalentMessages: normalizedAppendMessages
         })
         recordSessionZeratulStatusSummary(init.sessionId, prep.statusSummary)
         const engineMessages: ReadonlyArray<EngineChatMessage> = prep.compiled.messages
           .filter((m) => m.role !== "system")
-          .map((m) => ({
-            role: m.role,
-            content: m.content,
-            provenance: "UserAuthored" as const
-          }))
+          .map((m) => {
+            const engineImages: ReadonlyArray<EngineImageAttachment> | undefined =
+              m.images && m.images.length > 0
+                ? m.images
+                    .filter(
+                      (img): img is ChatImageAttachment & {
+                        readonly mediaType: EngineImageAttachment["mediaType"]
+                      } =>
+                        img.mediaType === "image/png" ||
+                        img.mediaType === "image/jpeg" ||
+                        img.mediaType === "image/gif" ||
+                        img.mediaType === "image/webp"
+                    )
+                    .map((img) => ({
+                      mediaType: img.mediaType,
+                      base64Data: img.dataBase64,
+                      ...(img.label ? { sourcePath: img.label } : {})
+                    }))
+                : undefined
+            return {
+              role: m.role,
+              content: m.content,
+              ...(engineImages && engineImages.length > 0 ? { images: engineImages } : {}),
+              provenance: "UserAuthored" as const
+            }
+          })
         return {
           prep,
           systemPrompt: prep.compiled.systemPrompt,
@@ -324,10 +368,19 @@ export function createZeratulTurnHooks(init: ZeratulTurnHooksInit): ZeratulTurnH
           userPrefix: activePrefix,
           runtimeAdapter
         }
+        const compiledUserImages = req.zeratulRound.chatMessages.find(
+          (m) => m.role === "user" && m.images && m.images.length > 0
+        )?.images
         return [
           { role: "system", content: req.zeratulRound.systemPrompt },
           { role: "user", content: activePrefix },
-          { role: "user", content: activeSuffix }
+          {
+            role: "user",
+            content: activeSuffix,
+            ...(compiledUserImages && compiledUserImages.length > 0
+              ? { images: compiledUserImages }
+              : {})
+          }
         ]
       }),
     noteRoundCacheUsage: (cachedInputTokens) => {

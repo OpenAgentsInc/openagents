@@ -1203,10 +1203,25 @@ export function makeLocalPsionicProviderRegistry(
               ...(execVmReceipts.length > 0 ? { execVmReceipts } : {})
             }
 
+            let finalFullText = fullText
+            if (
+              hasExplicitEmptyTools &&
+              finalCalls.length === 0 &&
+              /<tool_call>\s*<function=/i.test(finalFullText)
+            ) {
+              const stripped = finalFullText
+                .replace(/<tool_call>\s*<function=[\s\S]*?<\/tool_call>/gi, "")
+                .trim()
+              finalFullText =
+                stripped.length > 0
+                  ? stripped
+                  : "Stopped after repeated tool errors; no further tool calls were permitted in this turn."
+            }
+
             Queue.offerUnsafe(
               queue,
               ProviderRoundStreamEvent.cases.Done.make({
-                text: fullText,
+                text: finalFullText,
                 ...(fullReasoning.length > 0 ? { reasoningText: fullReasoning } : {}),
                 ...(reasoningId !== undefined ? { reasoningId } : {}),
                 ...(reasoningEncryptedContent !== undefined ? { reasoningEncryptedContent } : {}),

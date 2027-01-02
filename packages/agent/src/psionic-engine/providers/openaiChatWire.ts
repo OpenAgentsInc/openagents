@@ -539,6 +539,7 @@ export function serializeOpenAiMessages(
   targetEndpoint?: Pick<ChatEndpoint, "model" | "baseUrl"> & {
     readonly provider?: string | undefined
     readonly protocol?: ChatWireProtocol | undefined
+    readonly supportsVision?: boolean | undefined
   },
   multimodalOptions?: SerializeMultimodalOptions,
   runtimeAdapter: ProviderRuntimeAdapter = LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER

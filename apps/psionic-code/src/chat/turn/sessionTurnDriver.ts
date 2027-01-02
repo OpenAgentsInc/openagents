@@ -993,7 +993,11 @@ export function createChatSessionTurnDriver(
               let zeratulRound = zeratulHooks
                 ? yield* zeratulHooks.prepareRoundEffect({
                     roundIndex: round, availableTools: wireTools,
-                    appendEquivalentMessages: turnMessages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content : "" }))
+                    appendEquivalentMessages: turnMessages.map((m) => ({
+                      role: m.role,
+                      content: typeof m.content === "string" ? m.content : "",
+                      ...(m.images && m.images.length > 0 ? { images: m.images } : {})
+                    }))
                   })
                 : undefined
               if (zeratulRound?.prep.actionGate) {

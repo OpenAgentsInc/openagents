@@ -82,7 +82,12 @@ export function resolveCatalogNativeDriverSpec(
       binaryInstalled: isDriverBinaryResolvable(command, env)
     }
   }
-  if (harness === "gemini-cli" || harness === "opencode" || harness === "hermes") {
+  if (
+    harness === "antigravity" ||
+    harness === "gemini-cli" ||
+    harness === "opencode" ||
+    harness === "hermes"
+  ) {
     const fallback = resolveDefaultAcpHarnessSpec(harness)
     const command = override?.command ?? fallback.command
     const args = override?.args ?? fallback.args

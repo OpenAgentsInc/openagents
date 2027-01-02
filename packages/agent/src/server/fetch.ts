@@ -71,7 +71,7 @@ import {
   type ExternalCatalogRoot,
   type ExternalHarnessName
 } from "./externalHarnessCatalog.ts"
-import { isDriverBinaryResolvable, resolveCatalogNativeDriverSpec } from "./drivers/index.ts"
+import { resolveCatalogNativeDriverSpec } from "./drivers/index.ts"
 import {
   getMobileCorsHeaders,
   handleAuthenticatedMobileRoutesEffect,
@@ -358,7 +358,45 @@ export const makePsionicRoutesLayer = (
         .handle("create", (ctx) =>
           Effect.gen(function* () {
             const ws = yield* WorkspaceDirectory
-            return yield* host.createSession(ctx.payload, ws.directory)
+            const rawAgentId = ctx.payload.agentId?.trim().toLowerCase()
+            let createReq = ctx.payload
+            if (
+              rawAgentId &&
+              rawAgentId !== "psionic-code" &&
+              rawAgentId !== "psionic" &&
+              !ctx.payload.driverKind
+            ) {
+              const normalizedHarness: ExternalHarnessName | undefined =
+                rawAgentId === "antigravity" ||
+                rawAgentId === "claude-code" ||
+                rawAgentId === "codex" ||
+                rawAgentId === "gemini-cli" ||
+                rawAgentId === "opencode" ||
+                rawAgentId === "hermes"
+                  ? rawAgentId
+                  : rawAgentId === "claude"
+                    ? "claude-code"
+                    : undefined
+              if (normalizedHarness) {
+                const spec = resolveCatalogNativeDriverSpec(normalizedHarness, {
+                  commandOverrides: options.driverCommandOverrides
+                })
+                if (spec && spec.binaryInstalled) {
+                  createReq = {
+                    ...ctx.payload,
+                    agentId: normalizedHarness,
+                    driverKind: spec.driverKind,
+                    driverMeta: {
+                      ...(ctx.payload.driverMeta ?? {}),
+                      sourceHarness: normalizedHarness,
+                      command: spec.command,
+                      ...(spec.args ? { args: [...spec.args] } : {})
+                    }
+                  }
+                }
+              }
+            }
+            return yield* host.createSession(createReq, ws.directory)
           })
         )
         .handle("get", (ctx) => host.getSession(ctx.params.sessionID))
@@ -988,73 +1026,121 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
 
     // `/api/capabilities` — mobile host capabilities probe (parity with desktop bridge `routes.ts`).
     if (pathname === "/api/capabilities" && req.method === "GET") {
-      const harnessNames: ReadonlyArray<ExternalHarnessName> = [
-        "psionic-code",
-        "claude-code",
-        "codex",
-        "cursor",
-        "gemini-cli",
-        "antigravity",
-        "opencode",
-        "hermes"
+      const harnessDefs: ReadonlyArray<{
+        readonly id: ExternalHarnessName
+        readonly name: string
+        readonly defaultModel: string | null
+        readonly models: ReadonlyArray<{ readonly id: string; readonly label: string }>
+        readonly supportsEffort: boolean
+      }> = [
+        {
+          id: "psionic-code",
+          name: "Psionic Code",
+          defaultModel: "psionic/zeratul",
+          models: [
+            { id: "psionic/zeratul", label: "Zeratul (Local)" },
+            { id: "local/pq4a", label: "PQ4A (Local)" }
+          ],
+          supportsEffort: true
+        },
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          defaultModel: "gemini-4-neon-medium",
+          models: [
+            { id: "gemini-4-neon-medium", label: "Gemini 4 Neon" },
+            { id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon" },
+            { id: "gemini-helium-medium", label: "Gemini Helium" },
+            { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash" }
+          ],
+          supportsEffort: true
+        },
+        {
+          id: "claude-code",
+          name: "Claude Code",
+          defaultModel: "claude-sonnet-4-6",
+          models: [
+            { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+            { id: "claude-opus-4-6", label: "Claude Opus 4.6" }
+          ],
+          supportsEffort: true
+        },
+        {
+          id: "codex",
+          name: "Codex",
+          defaultModel: "gpt-5.4",
+          models: [{ id: "gpt-5.4", label: "GPT-5.4" }],
+          supportsEffort: true
+        },
+        {
+          id: "gemini-cli",
+          name: "Gemini CLI",
+          defaultModel: "gemini-2.5-pro",
+          models: [{ id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" }],
+          supportsEffort: true
+        },
+        {
+          id: "opencode",
+          name: "OpenCode",
+          defaultModel: null,
+          models: [],
+          supportsEffort: false
+        },
+        {
+          id: "hermes",
+          name: "Hermes",
+          defaultModel: null,
+          models: [],
+          supportsEffort: false
+        }
       ]
-      const agents = harnessNames.map((harness) => {
-        if (harness === "psionic-code") {
+      const agents = harnessDefs.map((def) => {
+        if (def.id === "psionic-code") {
           return {
-            id: harness,
-            name: "Psionic Code",
+            id: def.id,
+            name: def.name,
             installed: true,
             ready: true,
             version: null,
-            defaultModel: "google/gemini-4-neon",
-            models: [] as ReadonlyArray<{ id: string; label: string }>,
-            supportsEffort: true,
+            defaultModel: def.defaultModel,
+            models: def.models,
+            supportsEffort: def.supportsEffort,
             statusDetail: "Ready"
           }
         }
-        if (harness === "antigravity") {
-          const override = options.driverCommandOverrides?.["antigravity"]
-          const installed = isDriverBinaryResolvable(override?.command ?? "agy", process.env)
-          return {
-            id: harness,
-            name: "Antigravity",
-            installed,
-            ready: installed,
-            version: null,
-            defaultModel: installed ? "google/gemini-4-neon" : null,
-            models: [] as ReadonlyArray<{ id: string; label: string }>,
-            supportsEffort: true,
-            statusDetail: installed ? "Ready" : "agy CLI not installed on this computer"
-          }
-        }
-        const spec = resolveCatalogNativeDriverSpec(harness, {
+        const spec = resolveCatalogNativeDriverSpec(def.id, {
           commandOverrides: options.driverCommandOverrides
         })
         const installed = spec?.binaryInstalled ?? false
         return {
-          id: harness,
-          name: harness,
+          id: def.id,
+          name: def.name,
           installed,
           ready: installed,
           version: null,
-          defaultModel: null,
-          models: [] as ReadonlyArray<{ id: string; label: string }>,
-          supportsEffort: harness === "claude-code" || harness === "codex" || harness === "gemini-cli",
-          statusDetail: installed ? "Ready" : "CLI not installed on this computer"
+          defaultModel: installed ? def.defaultModel : null,
+          models: installed ? def.models : ([] as ReadonlyArray<{ id: string; label: string }>),
+          supportsEffort: def.supportsEffort,
+          statusDetail: installed
+            ? "Ready"
+            : `${spec?.command ?? def.id} CLI not installed on this computer`
         }
       })
-      const models = [
-        { id: "google/gemini-4-neon", label: "Gemini 4 Neon", provider: "antigravity" },
-        { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon", provider: "antigravity" },
-        { id: "google/gemini-helium", label: "Gemini Helium", provider: "antigravity" },
-        { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", provider: "antigravity" }
-      ]
+      const models = agents.flatMap((a) =>
+        a.ready
+          ? a.models.map((m) => ({
+              id: m.id,
+              label: m.label,
+              provider: a.id
+            }))
+          : []
+      )
       return HttpServerResponse.jsonUnsafe(
         {
           ok: true,
           hostKind: "psionic-code",
           ...(options.pushHostName ? { hostName: options.pushHostName } : {}),
-          defaultModel: "google/gemini-4-neon",
+          defaultModel: "psionic/zeratul",
           models,
           agents
         },

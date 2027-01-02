@@ -592,11 +592,20 @@ export const DEFAULT_MAX_ACTIVE_IMAGES = 4
 export function isLocalVisionCapableEndpoint(
   endpoint: Pick<ChatEndpoint, "model"> & {
     readonly provider?: string | undefined
+    readonly baseUrl?: string | undefined
+    readonly supportsVision?: boolean | undefined
   }
 ): boolean {
+  if (endpoint.supportsVision === true) return true
+  if (endpoint.supportsVision === false) return false
   const providerLow = (endpoint.provider ?? "").trim().toLowerCase()
   if (providerLow === "psionic-glimmer") return true
-  return isSupportedLocalMuseGlimmerModel(endpoint.model)
+  if (isSupportedLocalMuseGlimmerModel(endpoint.model)) return true
+  if (endpoint.baseUrl) {
+    const probed = getCachedEndpointServerInfo(endpoint.baseUrl)
+    if (probed?.capabilities?.vision === true) return true
+  }
+  return false
 }
 
 export function isVisionCapableEndpoint(
@@ -605,6 +614,7 @@ export function isVisionCapableEndpoint(
     readonly baseUrl?: string | undefined
     readonly provider?: string | undefined
     readonly protocol?: string | undefined
+    readonly supportsVision?: boolean | undefined
   },
   runtimeAdapter: ProviderRuntimeAdapter = LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER
 ): boolean {
@@ -773,6 +783,8 @@ export function optionToEndpoint(
   const resolvedStrategy =
     option.executionStrategy ??
     (isZeratulStrategyModelId(option.id) ? "zeratul-crafted" : undefined)
+  const supportsVision =
+    option.capabilities?.vision === true || Boolean(option.localPsionic?.mmprojPath)
   return {
     provider: option.provider,
     protocol: option.protocol,
@@ -783,7 +795,8 @@ export function optionToEndpoint(
     ...(option.headers ? { headers: option.headers } : {}),
     ...(option.sessionHeader ? { sessionHeader: option.sessionHeader } : {}),
     ...(option.contextLimit !== undefined ? { contextLimit: option.contextLimit } : {}),
-    ...(option.maxSlots !== undefined ? { maxSlots: option.maxSlots } : {})
+    ...(option.maxSlots !== undefined ? { maxSlots: option.maxSlots } : {}),
+    ...(supportsVision ? { supportsVision: true } : {})
   }
 }
 

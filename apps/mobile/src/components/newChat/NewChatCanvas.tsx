@@ -17,6 +17,7 @@ export interface NewChatCanvasProps {
   readonly workspaceSubtitle: string;
   readonly harnesses?: ReadonlyArray<HostHarnessDescriptor>;
   readonly selectedHarnessId?: string;
+  readonly selectedModelLabel?: string;
   readonly onSelectHarness?: (harnessId: string) => void;
   readonly error: string | null;
   readonly showCloudLoginCta: boolean;
@@ -113,6 +114,18 @@ export function NewChatCanvas(props: NewChatCanvasProps) {
             );
           })}
         </View>
+      ) : null}
+      {props.mode === "local" && props.selectedModelLabel ? (
+        <Text
+          color={THEME.inkMuted}
+          font={PSIONIC_FONTS.mono.regular}
+          fontSize={11}
+          numberOfLines={1}
+          textAlign="center"
+          layout={{ marginTop: SPACING.xs }}
+        >
+          {props.selectedModelLabel}
+        </Text>
       ) : null}
       {props.error ? (
         <Text

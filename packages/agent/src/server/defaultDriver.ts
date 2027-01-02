@@ -99,16 +99,31 @@ export interface PsionicEngineSessionDriverOptions {
 function toEngineImageAttachment(value: unknown): EngineImageAttachment | undefined {
   if (typeof value !== "object" || value === null) return undefined
   const rec = value as Record<string, unknown>
-  const media = rec["mediaType"]
-  const b64 =
-    typeof rec["base64Data"] === "string"
-      ? rec["base64Data"]
-      : typeof rec["base64"] === "string"
-        ? rec["base64"]
+  const media =
+    typeof rec["mediaType"] === "string"
+      ? rec["mediaType"]
+      : typeof rec["mimeType"] === "string"
+        ? rec["mimeType"]
         : undefined
-  if (typeof media !== "string" || !b64) return undefined
+  const rawB64 =
+    typeof rec["dataBase64"] === "string"
+      ? rec["dataBase64"]
+      : typeof rec["base64Data"] === "string"
+        ? rec["base64Data"]
+        : typeof rec["base64"] === "string"
+          ? rec["base64"]
+          : undefined
+  if (!rawB64) return undefined
+  const dataUrlMatch = /^data:([^;]+);base64,(.+)$/i.exec(rawB64.trim())
+  const b64 = dataUrlMatch ? dataUrlMatch[2]! : rawB64.trim()
+  const resolvedMedia = media ?? dataUrlMatch?.[1] ?? "image/png"
+  if (!b64) return undefined
   const normalizedMedia: EngineImageAttachment["mediaType"] =
-    media === "image/jpeg" || media === "image/gif" || media === "image/webp" ? media : "image/png"
+    resolvedMedia === "image/jpeg" ||
+    resolvedMedia === "image/gif" ||
+    resolvedMedia === "image/webp"
+      ? resolvedMedia
+      : "image/png"
   return {
     mediaType: normalizedMedia,
     base64Data: b64

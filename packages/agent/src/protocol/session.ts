@@ -74,6 +74,7 @@ export interface SessionSummaryInfo {
   readonly title: string
   readonly status: SessionStatus
   readonly cwd: string
+  readonly agentId?: string | undefined
   readonly model: string
   readonly provider: string
   readonly baseUrl: string
@@ -103,6 +104,7 @@ export const SessionSummaryInfo = Schema.Struct({
   title: Schema.String,
   status: SessionStatusSchema,
   cwd: Schema.String,
+  agentId: Schema.optional(Schema.String),
   model: Schema.String,
   provider: Schema.String,
   baseUrl: Schema.String,
@@ -132,6 +134,7 @@ export interface CreateSessionRequest {
   readonly resumeSessionID?: string | undefined
   readonly title?: string | undefined
   readonly cwd?: string | undefined
+  readonly agentId?: string | undefined
   readonly model?: string | undefined
   readonly provider?: string | undefined
   readonly baseUrl?: string | undefined
@@ -153,6 +156,7 @@ export const CreateSessionRequest = Schema.Struct({
   resumeSessionID: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
   cwd: Schema.optional(Schema.String),
+  agentId: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
   provider: Schema.optional(Schema.String),
   baseUrl: Schema.optional(Schema.String),
@@ -174,6 +178,9 @@ export interface PromptSessionRequest {
   readonly delivery?: "prompt" | "steer" | undefined
   readonly wait?: boolean | undefined
   readonly images?: ReadonlyArray<unknown> | undefined
+  readonly agentId?: string | undefined
+  readonly model?: string | undefined
+  readonly effort?: string | undefined
   readonly clientMessageId?: string | undefined
   readonly metadata?: Readonly<Record<string, unknown>> | undefined
 }
@@ -183,6 +190,9 @@ export const PromptSessionRequest = Schema.Struct({
   delivery: Schema.optional(Schema.Literals(["prompt", "steer"])),
   wait: Schema.optional(Schema.Boolean),
   images: Schema.optional(Schema.Array(Schema.Unknown)),
+  agentId: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  effort: Schema.optional(Schema.String),
   clientMessageId: Schema.optional(Schema.String),
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
 })
@@ -260,6 +270,7 @@ export const RewindSessionResponse = Schema.Struct({
 })
 
 export interface ConfigureSessionRequest {
+  readonly agentId?: string | undefined
   readonly model?: string | undefined
   readonly provider?: string | undefined
   readonly baseUrl?: string | undefined
@@ -272,6 +283,7 @@ export interface ConfigureSessionRequest {
 }
 
 export const ConfigureSessionRequest = Schema.Struct({
+  agentId: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
   provider: Schema.optional(Schema.String),
   baseUrl: Schema.optional(Schema.String),

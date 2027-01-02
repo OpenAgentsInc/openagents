@@ -521,7 +521,8 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       availableTools: input.wireTools,
       appendEquivalentMessages: input.turnMessages.map((m) => ({
         role: m.role,
-        content: typeof m.content === "string" ? m.content : ""
+        content: typeof m.content === "string" ? m.content : "",
+        ...(m.images && m.images.length > 0 ? { images: m.images } : {})
       }))
     })
     if (!prepared) {

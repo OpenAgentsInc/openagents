@@ -1110,11 +1110,27 @@ export function toManagedSessionSummary(entry: ManagedEngineSession): SessionSum
   const runningTaskCount = inst
     ? (inst.getRunningTaskCount?.() ?? taskRt!.getRunningTaskCount())
     : 0
+  const sourceHarnessRaw = entry.driverMeta?.["sourceHarness"]
+  const resolvedAgentId =
+    (typeof sourceHarnessRaw === "string" && sourceHarnessRaw.trim().length > 0
+      ? sourceHarnessRaw.trim()
+      : undefined) ??
+    (typeof entry.createRequest.agentId === "string" && entry.createRequest.agentId.trim().length > 0
+      ? entry.createRequest.agentId.trim()
+      : undefined) ??
+    (entry.driverKind === "claude"
+      ? "claude-code"
+      : entry.driverKind === "codex"
+        ? "codex"
+        : entry.driverKind === "psionic"
+          ? "psionic-code"
+          : entry.provider)
   return {
     id: entry.id,
     title: entry.title,
     status: entry.status,
     cwd: entry.cwd,
+    ...(resolvedAgentId ? { agentId: resolvedAgentId } : {}),
     model: entry.model,
     provider: entry.provider,
     baseUrl: entry.baseUrl,

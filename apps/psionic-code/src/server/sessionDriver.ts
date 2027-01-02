@@ -314,13 +314,15 @@ export async function probeReusableLocalQwen4UrlFromLockError(
       typeof body["max_ctx"] === "number" && body["max_ctx"] > 0
         ? body["max_ctx"]
         : undefined
+    const visionReady = body["vision_ready"] === true
     return {
       provider: isZeratul ? "psionic-local" : "psionic-pq4a",
       protocol: "openai",
       baseUrl: `http://127.0.0.1:${port}/v1`,
       model: isZeratul ? "psionic/zeratul" : "local/pq4a",
       executionStrategy: isZeratul ? ("zeratul-crafted" as const) : ("kv-append" as const),
-      ...(ctxLimit !== undefined ? { contextLimit: ctxLimit } : {})
+      ...(ctxLimit !== undefined ? { contextLimit: ctxLimit } : {}),
+      ...(visionReady ? { supportsVision: true } : {})
     }
   } catch {
     return undefined
