@@ -7,6 +7,8 @@ asar: true
 npmRebuild: false
 afterPack: scripts/afterPackFuses.cjs
 artifactName: openagents-desktop-${os}-${arch}.${ext}
+toolsets:
+  appimage: "1.0.3"
 directories:
   output: release
   buildResources: resources
@@ -71,13 +73,15 @@ nsis:
 linux:
   icon: resources/icons
   category: Development
+  synopsis: Native workspace for coding agents, routines, and local models
+  description: Native workspace for coding agents, routines, and local models.
   maintainer: OpenAgents, Inc. <support@openagents.com>
   vendor: OpenAgents, Inc.
   executableName: openagents
   desktop:
     entry:
       Name: OpenAgents
-      Comment: OpenAgents Desktop coding agent
+      Comment: Native workspace for coding agents, routines, and local models.
       StartupWMClass: OpenAgents
       MimeType: x-scheme-handler/openagents;
   target:

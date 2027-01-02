@@ -8,6 +8,68 @@ export interface SafeStorageCipher {
   decryptString(encrypted: Buffer): string;
 }
 
+export interface ElectronSafeStorageLike extends SafeStorageCipher {
+  getSelectedStorageBackend?: () => string;
+}
+
+export interface ResolveDesktopVaultCipherOptions {
+  readonly isPackaged: boolean;
+  readonly platform: NodeJS.Platform;
+  readonly userDataDir: string;
+  readonly osSafeStorage: ElectronSafeStorageLike;
+}
+
+/**
+ * Selects the encrypted storage cipher for `DesktopSecureStore`:
+ * - On macOS and unpackaged dev builds: always uses the local `0600` AES-256-GCM
+ *   vault (`local-vault.key`) so launching or upgrading OpenAgents never triggers
+ *   macOS Keychain ("OpenAgents Safe Storage") password prompts.
+ * - On packaged Linux: uses Electron `safeStorage` only when a real OS keyring
+ *   backend (e.g. `gnome_libsecret`, `kwallet*`) is active and no existing local
+ *   vault key is already in use; on headless/minimal Linux where `safeStorage` is
+ *   unavailable or reports Chromium's hardcoded `"basic_text"` / `"unknown"`
+ *   backend, falls back to the per-user `0600` AES-256-GCM vault.
+ * - On packaged Windows: uses Electron `safeStorage` (DPAPI) when available,
+ *   otherwise falls back to the local `0600` AES-256-GCM vault.
+ */
+export function resolveDesktopVaultCipher(
+  opts: ResolveDesktopVaultCipherOptions,
+): SafeStorageCipher {
+  const localKeyPath = path.join(opts.userDataDir, "local-vault.key");
+  const localVault = () => createLocalAesGcmCipher(localKeyPath);
+
+  if (!opts.isPackaged || opts.platform === "darwin") {
+    return localVault();
+  }
+
+  if (opts.platform === "linux" && fs.existsSync(localKeyPath)) {
+    return localVault();
+  }
+
+  let available = false;
+  try {
+    available = opts.osSafeStorage.isEncryptionAvailable();
+  } catch {
+    available = false;
+  }
+  if (!available) {
+    return localVault();
+  }
+
+  if (opts.platform === "linux") {
+    try {
+      const backend = opts.osSafeStorage.getSelectedStorageBackend?.();
+      if (!backend || backend === "basic_text" || backend === "unknown") {
+        return localVault();
+      }
+    } catch {
+      return localVault();
+    }
+  }
+
+  return opts.osSafeStorage;
+}
+
 /**
  * Atomically writes a UTF-8 file with `0600` permissions using
  * `open(0600) -> write -> fchmod(0600) -> fsync -> close -> rename`.

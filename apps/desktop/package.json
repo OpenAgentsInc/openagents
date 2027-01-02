@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "OpenAgents Desktop (Electron) sharing @openagentsinc/{app-contracts,client-runtime,design-tokens,shared,wallet} with OpenAgents Mobile (Nitro UI).",
+  "description": "Native workspace for coding agents, routines, and local models.",
   "author": "OpenAgents, Inc. <support@openagents.com>",
   "homepage": "https://openagents.com",
   "main": "dist/main/index.cjs",

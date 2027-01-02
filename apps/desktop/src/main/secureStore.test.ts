@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   createLocalAesGcmCipher,
   DesktopSecureStore,
+  resolveDesktopVaultCipher,
   SecureStorageUnavailableError,
+  type ElectronSafeStorageLike,
   type SafeStorageCipher,
 } from "./secureStore.ts";
 
@@ -300,5 +302,140 @@ describe("createLocalAesGcmCipher", () => {
 
     const store2 = new DesktopSecureStore(filePath, createLocalAesGcmCipher(keyPath));
     expect(store2.get("wallet.key")).toBeUndefined();
+  });
+});
+
+describe("resolveDesktopVaultCipher", () => {
+  function makeOsSafeStorage(
+    available: boolean,
+    backend?: string,
+  ): ElectronSafeStorageLike & { calls: number } {
+    const mock = {
+      calls: 0,
+      isEncryptionAvailable: () => {
+        mock.calls += 1;
+        return available;
+      },
+      encryptString: (plain: string) => Buffer.from(`OS:${plain}`, "utf8"),
+      decryptString: (buf: Buffer) => buf.toString("utf8").slice(3),
+      ...(backend !== undefined ? { getSelectedStorageBackend: () => backend } : {}),
+    };
+    return mock;
+  }
+
+  it("always uses local AES-256-GCM vault on macOS (never touches Keychain)", () => {
+    const dir = makeTempDir();
+    const osStorage = makeOsSafeStorage(true);
+    const cipher = resolveDesktopVaultCipher({
+      isPackaged: true,
+      platform: "darwin",
+      userDataDir: dir,
+      osSafeStorage: osStorage,
+    });
+    expect(osStorage.calls).toBe(0);
+    expect(cipher).not.toBe(osStorage);
+    const ct = cipher.encryptString("mac-secret");
+    expect(cipher.decryptString(ct)).toBe("mac-secret");
+    expect(fs.existsSync(path.join(dir, "local-vault.key"))).toBe(true);
+  });
+
+  it("uses local vault on unpackaged dev builds across all platforms", () => {
+    const dir = makeTempDir();
+    const osStorage = makeOsSafeStorage(true, "gnome_libsecret");
+    const cipher = resolveDesktopVaultCipher({
+      isPackaged: false,
+      platform: "linux",
+      userDataDir: dir,
+      osSafeStorage: osStorage,
+    });
+    expect(cipher).not.toBe(osStorage);
+  });
+
+  it("uses OS safeStorage on packaged Linux when a real keyring backend is active", () => {
+    const dir = makeTempDir();
+    const gnome = makeOsSafeStorage(true, "gnome_libsecret");
+    expect(
+      resolveDesktopVaultCipher({
+        isPackaged: true,
+        platform: "linux",
+        userDataDir: dir,
+        osSafeStorage: gnome,
+      }),
+    ).toBe(gnome);
+
+    const kwallet = makeOsSafeStorage(true, "kwallet6");
+    expect(
+      resolveDesktopVaultCipher({
+        isPackaged: true,
+        platform: "linux",
+        userDataDir: dir,
+        osSafeStorage: kwallet,
+      }),
+    ).toBe(kwallet);
+  });
+
+  it("falls back to local AES-256-GCM vault on headless/minimal Linux (basic_text, unknown, or unavailable)", () => {
+    for (const [avail, backend] of [
+      [false, "gnome_libsecret"],
+      [true, "basic_text"],
+      [true, "unknown"],
+      [true, undefined],
+    ] as const) {
+      const dir = makeTempDir();
+      const osStorage = makeOsSafeStorage(avail, backend);
+      const cipher = resolveDesktopVaultCipher({
+        isPackaged: true,
+        platform: "linux",
+        userDataDir: dir,
+        osSafeStorage: osStorage,
+      });
+      expect(cipher).not.toBe(osStorage);
+      expect(cipher.isEncryptionAvailable()).toBe(true);
+      const store = new DesktopSecureStore(path.join(dir, "secure-store.v1.json"), cipher);
+      store.set("linux.token", "tok_headless_123");
+      expect(store.get("linux.token")).toBe("tok_headless_123");
+      expect(fs.existsSync(path.join(dir, "local-vault.key"))).toBe(true);
+    }
+  });
+
+  it("keeps using existing local-vault.key on Linux even if a keyring later becomes available", () => {
+    const dir = makeTempDir();
+    const localCipher = createLocalAesGcmCipher(path.join(dir, "local-vault.key"));
+    const store1 = new DesktopSecureStore(path.join(dir, "secure-store.v1.json"), localCipher);
+    store1.set("persisted.key", "stay-readable");
+
+    const gnome = makeOsSafeStorage(true, "gnome_libsecret");
+    const cipher2 = resolveDesktopVaultCipher({
+      isPackaged: true,
+      platform: "linux",
+      userDataDir: dir,
+      osSafeStorage: gnome,
+    });
+    expect(cipher2).not.toBe(gnome);
+    const store2 = new DesktopSecureStore(path.join(dir, "secure-store.v1.json"), cipher2);
+    expect(store2.get("persisted.key")).toBe("stay-readable");
+  });
+
+  it("uses DPAPI safeStorage on packaged Windows when available, falling back if unavailable", () => {
+    const dir = makeTempDir();
+    const dpapi = makeOsSafeStorage(true);
+    expect(
+      resolveDesktopVaultCipher({
+        isPackaged: true,
+        platform: "win32",
+        userDataDir: dir,
+        osSafeStorage: dpapi,
+      }),
+    ).toBe(dpapi);
+
+    const broken = makeOsSafeStorage(false);
+    const fallback = resolveDesktopVaultCipher({
+      isPackaged: true,
+      platform: "win32",
+      userDataDir: dir,
+      osSafeStorage: broken,
+    });
+    expect(fallback).not.toBe(broken);
+    expect(fallback.isEncryptionAvailable()).toBe(true);
   });
 });

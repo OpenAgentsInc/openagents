@@ -54,7 +54,7 @@ import {
   normalizeRoutineHarnessId,
 } from "./routineBridge.ts";
 import type { RoutineExecutionOutcome } from "./routineRunner.ts";
-import { createLocalAesGcmCipher, DesktopSecureStore } from "./secureStore.ts";
+import { DesktopSecureStore, resolveDesktopVaultCipher } from "./secureStore.ts";
 import { DesktopSessionDb } from "./sessionDb.ts";
 import { validateExternalUrl } from "./urlGuard.ts";
 import { createGitWorktree, inspectWorkspace, switchGitBranch } from "./workspaceGit.ts";
@@ -68,12 +68,12 @@ export interface BridgeIpcContext {
 
 export function registerBridgeIpc(ctx: BridgeIpcContext): void {
   const userData = app.getPath("userData");
-  // Use our fail-closed `0600` AES-256-GCM vault on macOS (and dev builds) so launching or
-  // upgrading OpenAgents never spams macOS Keychain ("OpenAgents Safe Storage") password prompts.
-  const cipher =
-    app.isPackaged && process.platform !== "darwin"
-      ? safeStorage
-      : createLocalAesGcmCipher(path.join(userData, "local-vault.key"));
+  const cipher = resolveDesktopVaultCipher({
+    isPackaged: app.isPackaged,
+    platform: process.platform,
+    userDataDir: userData,
+    osSafeStorage: safeStorage,
+  });
   const secureStore = new DesktopSecureStore(
     path.join(userData, "secure-store.v1.json"),
     cipher,
